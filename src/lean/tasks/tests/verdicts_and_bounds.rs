@@ -10,8 +10,12 @@ fn a_reviewer_owes_the_goal_the_assigned_criteria_and_the_kind_catalog_only() {
         id: "C2".into(),
         text: "Assigned acceptance text".into(),
     }];
-    let ids: Vec<String> = obligations(&task).into_iter().map(|(id, _)| id).collect();
-    let catalog: Vec<String> = crate::lean::risks::for_kind(task.kind)
+    let ids: Vec<String> = obligations_for(&task, crate::lean::risks::default_for_task(&task))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let catalog: Vec<String> = crate::lean::risks::default_for_kind(task.kind)
+        .into_iter()
         .map(|(id, _)| id)
         .collect();
     assert!(!catalog.is_empty());
@@ -29,13 +33,13 @@ fn a_verdict_counts_only_with_every_obligation_accounted_for() {
         "id": "t1", "title": "Revenue", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "analysis"
     }))
     .unwrap();
-    let obligations = obligations(&task);
+    let obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
     assert_eq!(obligations[0].0, GOAL_CHECK);
     let (first, second) = (&obligations[1], &obligations[2]);
 
     let mut skipped = verdict(true, json!([]));
     assert_eq!(unaccounted(&skipped, &obligations).len(), obligations.len());
-    settle(&mut skipped, &obligations, false);
+    settle(&mut skipped, &obligations);
     assert!(!skipped.approved, "a skipped obligation never approves");
 
     let mut coverage = serde_json::Map::new();
@@ -66,7 +70,7 @@ fn a_verdict_counts_only_with_every_obligation_accounted_for() {
     verdict.coverage[&first.0] = serde_json::json!({"status": "issue", "note": "EUR + PLN"});
     verdict.coverage[&second.0] =
         serde_json::json!({"status": "blocked", "note": "no data to rerun"});
-    settle(&mut verdict, &obligations, false);
+    settle(&mut verdict, &obligations);
     assert!(!verdict.approved);
     assert_eq!(
         findings_text(&verdict.findings),
@@ -78,12 +82,95 @@ fn a_verdict_counts_only_with_every_obligation_accounted_for() {
 }
 
 #[test]
+fn a_verdict_counts_only_with_the_pinned_selection_accounted_for() {
+    let task: TaskContract = serde_json::from_value(serde_json::json!({
+        "id": "t1", "title": "Revenue", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "analysis"
+    }))
+    .unwrap();
+    let pinned = vec![
+        (
+            "R9001".to_owned(),
+            "Custom edited risk. How to check: inspect".to_owned(),
+        ),
+        (
+            "R086".to_owned(),
+            "Edited problem. How to check: edited detection".to_owned(),
+        ),
+    ];
+    let obligations = obligations_for(&task, &pinned);
+    assert_eq!(
+        obligations
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["goal", "C1", "R9001", "R086"]
+    );
+    // A verdict covering only the shipped defaults leaves the pinned
+    // custom and edited checks unaccounted.
+    let mut coverage = serde_json::Map::new();
+    for (id, _) in obligations_for(&task, crate::lean::risks::default_for_task(&task)) {
+        coverage.insert(id, serde_json::json!({"status": "ok", "note": "checked"}));
+    }
+    let mut verdict = Verdict {
+        resolved: Vec::new(),
+        resolution_evidence: Default::default(),
+        approved: true,
+        findings: vec![],
+        coverage,
+    };
+    assert_eq!(
+        unaccounted(&verdict, &obligations)
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        // R086 is also a shipped default, so only the custom id is missing.
+        ["R9001"]
+    );
+    settle(&mut verdict, &obligations);
+    assert!(!verdict.approved);
+    // Complete pinned coverage settles as before; unknown extra ids
+    // are counted nowhere.
+    let mut coverage = serde_json::Map::new();
+    for (id, _) in &obligations {
+        coverage.insert(
+            id.clone(),
+            serde_json::json!({"status": "ok", "note": "checked"}),
+        );
+    }
+    coverage.insert(
+        "R999".into(),
+        serde_json::json!({"status": "ok", "note": "extra"}),
+    );
+    let mut verdict = Verdict {
+        resolved: Vec::new(),
+        resolution_evidence: Default::default(),
+        approved: true,
+        findings: vec![],
+        coverage,
+    };
+    assert!(unaccounted(&verdict, &obligations).is_empty());
+    settle(&mut verdict, &obligations);
+    assert!(verdict.approved && verdict.findings.is_empty());
+    // The prompt carries the pinned ids and edited text, not defaults.
+    let prompt = reviewer_prompt("/p", &task, "report", None, &pinned);
+    assert!(prompt.contains("R9001: Custom edited risk"), "{prompt}");
+    assert!(prompt.contains("R086: Edited problem"), "{prompt}");
+    assert!(!prompt.contains("- R001:"), "{prompt}");
+    // An explicit empty pin composes only goal and authored criteria.
+    let empty = obligations_for(&task, Vec::<(String, String)>::new());
+    assert_eq!(
+        empty.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1"]
+    );
+}
+
+#[test]
 fn an_issue_on_any_obligation_rejects_a_read_only_report_too() {
     let task: TaskContract = serde_json::from_value(serde_json::json!({
         "id": "t1", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "analysis"
     }))
     .unwrap();
-    let obligations = obligations(&task);
+    let obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
     let risk = obligations[1].0.clone();
     let coverage = |status: &str| {
         let mut map = serde_json::Map::new();
@@ -106,7 +193,7 @@ fn an_issue_on_any_obligation_rejects_a_read_only_report_too() {
         findings: vec![],
         coverage: coverage("issue"),
     };
-    settle(&mut verdict, &obligations, true);
+    settle(&mut verdict, &obligations);
     assert!(!verdict.approved);
     assert_eq!(verdict.findings[0]["where"], risk.as_str());
     let mut clean = Verdict {
@@ -116,7 +203,7 @@ fn an_issue_on_any_obligation_rejects_a_read_only_report_too() {
         findings: vec![],
         coverage: coverage("ok"),
     };
-    settle(&mut clean, &obligations, true);
+    settle(&mut clean, &obligations);
     assert!(clean.approved && clean.findings.is_empty());
 }
 
@@ -220,7 +307,16 @@ fn a_reviewer_is_shown_its_earlier_blocking_findings_by_runtime_id() {
         serde_json::json!({"id": "goal:aaaa1111", "check": "goal", "severity": "medium", "issue": "map omits a file", "where": "x"}),
         serde_json::json!({"id": "goal:low00000", "check": "goal", "severity": "low", "issue": "typo", "where": "y"}),
     ];
-    let prompt = reviewer_turn_prompt("/p", &task, "report", None, false, "", &earlier);
+    let prompt = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &task,
+        report: "report",
+        changes: None,
+        fresh: false,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&task),
+    });
     assert!(prompt.contains("- goal:aaaa1111 [goal, medium] map omits a file"));
     assert!(!prompt.contains("goal:low00000"));
     assert!(
@@ -231,7 +327,16 @@ fn a_reviewer_is_shown_its_earlier_blocking_findings_by_runtime_id() {
     assert!(prompt.contains("`resolution_evidence` with the same scenario"));
     assert!(prompt.contains("`carry_findings` for reproduced IDs"));
     assert!(prompt.contains("report new defects as new findings"));
-    let first = reviewer_turn_prompt("/p", &task, "report", None, true, "", &[]);
+    let first = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &task,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &[],
+        selected_risks: &crate::lean::risks::default_for_task(&task),
+    });
     assert!(!first.contains("Put fixed IDs in `resolved`"));
     assert!(first.contains("List all measured violations of any assigned bound"));
     assert!(first.contains("You are the independent Task Reviewer"));
@@ -249,12 +354,32 @@ fn an_options_reviewer_leaves_the_writers_tests_and_validation_to_the_writer() {
     .unwrap();
     // The kind-specific binding lands in the fresh prompt; the resumed
     // follow-up keeps only the re-verification order, never a silent reopen.
-    let fresh = reviewer_prompt("/p", &options, "report", None);
+    let fresh = reviewer_prompt(
+        "/p",
+        &options,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&options),
+    );
     assert!(fresh.contains(SELECTION_REVIEW), "{fresh}");
-    let resumed = reviewer_followup(&options, "report", None);
+    let resumed = reviewer_followup(
+        &options,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&options),
+    );
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     assert!(!resumed.contains(SELECTION_REVIEW), "{resumed}");
-    assert!(!reviewer_prompt("/p", &writer, "report", None).contains(SELECTION_REVIEW));
+    assert!(
+        !reviewer_prompt(
+            "/p",
+            &writer,
+            "report",
+            None,
+            &crate::lean::risks::default_for_task(&writer)
+        )
+        .contains(SELECTION_REVIEW)
+    );
 }
 
 #[test]
@@ -273,8 +398,19 @@ fn code_review_workers_and_reviewers_are_read_only_and_validate_findings_indepen
     assert!(worker.contains("prioritized confirmed findings"));
     assert!(worker.contains("complete.report"));
     assert!(worker.contains("no confirmed findings is valid"));
-    let fresh = reviewer_prompt("/p", &review, "Scope and candidate findings", None);
-    let resumed = reviewer_followup(&review, "Updated report", None);
+    let fresh = reviewer_prompt(
+        "/p",
+        &review,
+        "Scope and candidate findings",
+        None,
+        &crate::lean::risks::default_for_task(&review),
+    );
+    let resumed = reviewer_followup(
+        &review,
+        "Updated report",
+        None,
+        &crate::lean::risks::default_for_task(&review),
+    );
     // The consolidated CODE_REVIEW_REVIEW appears exactly once; the separate
     // CODE_REVIEW_RULES duplicate is gone.
     assert_eq!(fresh.matches("Consolidate duplicates").count(), 1);
@@ -302,8 +438,32 @@ fn on_demand_review_keeps_task_local_criteria_and_preserves_the_reviewed_source(
         "id":"send", "title":"Send", "goal":"Reject incompatible images", "kind":"implementation", "change_kind":"code",
         "acceptance_criteria":[{"id":"C4","text":"After a provider error the draft text and usable attachments remain recoverable"}]
     })).unwrap();
-    let prompt = code_review_prompt("/p", &task, "base", Some("result"), &[]);
+    // An explicit selection: an edited shipped id and a new id, in
+    // order, with every other shipped risk (including R022, the first
+    // implementation risk) removed.
+    let selected = vec![
+        (
+            "R022".to_owned(),
+            "Edited duplication problem How to check: Edited detection".to_owned(),
+        ),
+        (
+            "R900".to_owned(),
+            "New problem How to check: New detection".to_owned(),
+        ),
+    ];
+    let prompt = code_review_prompt("/p", &task, "base", Some("result"), &[], &selected);
+    assert!(prompt.contains("goal: The goal is met: Reject incompatible images"));
     assert!(prompt.contains(
+        "C4: After a provider error the draft text and usable attachments remain recoverable"
+    ));
+    assert!(prompt.contains("- R022: Edited duplication problem How to check: Edited detection"));
+    assert!(prompt.contains("- R900: New problem How to check: New detection"));
+    assert!(prompt.find("- R022:").unwrap() < prompt.find("- R900:").unwrap());
+    assert!(!prompt.contains("R026"), "{prompt}");
+    // An empty selection still retains the goal and authored criteria.
+    let empty = code_review_prompt("/p", &task, "base", Some("result"), &[], &[]);
+    assert!(empty.contains("goal: The goal is met: Reject incompatible images"));
+    assert!(empty.contains(
         "C4: After a provider error the draft text and usable attachments remain recoverable"
     ));
     assert!(prompt.contains(READ_ONLY_REVIEW));
@@ -443,8 +603,19 @@ fn a_report_reviewer_checks_semantic_scope_and_disclosed_in_scope_gaps() {
         "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "security_performance",
         "reviewer": {"summary": "f"}}))
     .unwrap();
-    let fresh = reviewer_prompt("/p", &audit, "report", None);
-    let resumed = reviewer_followup(&audit, "report", None);
+    let fresh = reviewer_prompt(
+        "/p",
+        &audit,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&audit),
+    );
+    let resumed = reviewer_followup(
+        &audit,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&audit),
+    );
     assert!(fresh.contains(REPORT_REVIEW), "{fresh}");
     assert!(!fresh.contains(SELECTION_REVIEW), "{fresh}");
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
@@ -459,21 +630,57 @@ fn a_later_report_round_preserves_the_severity_of_new_in_scope_defects() {
     .unwrap();
     let earlier =
         [serde_json::json!({"id": "f1", "check": "R1", "severity": "medium", "issue": "x"})];
-    let first = reviewer_turn_prompt("/p", &audit, "report", None, true, "", &[]);
+    let first = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &[],
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(
         first.contains("Keep new in-scope defects at their actual severity"),
         "{first}"
     );
-    let later = reviewer_turn_prompt("/p", &audit, "report", None, true, "", &earlier);
+    let later = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(
         later.contains("Keep new in-scope defects at their actual severity"),
         "{later}"
     );
-    let resumed = reviewer_turn_prompt("/p", &audit, "report", None, false, "", &earlier);
+    let resumed = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: false,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let mut writer = audit.clone();
     writer.change_kind = crate::lean::tasks::ChangeKind::Code;
-    let prompt = reviewer_turn_prompt("/p", &writer, "report", None, true, "", &earlier);
+    let prompt = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &writer,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&writer),
+    });
     assert!(
         prompt.contains("Keep new in-scope defects at their actual severity"),
         "{prompt}"
@@ -491,7 +698,13 @@ fn the_reviewer_prompt_shows_artifact_outputs_only_for_artifact_tasks() {
         "id": "t1", "title": "Code", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}], "goal": "g", "change_kind": "code", "kind": "implementation",
         "reviewer": {"summary": "f"}}))
     .unwrap();
-    let prompt = reviewer_prompt("/p", &artifact, "report", None);
+    let prompt = reviewer_prompt(
+        "/p",
+        &artifact,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&artifact),
+    );
     assert!(prompt.contains("Task: Docs (id: docs)"), "{prompt}");
     assert!(
         prompt.contains("Artifact outputs: dist/report.md"),
@@ -501,7 +714,13 @@ fn the_reviewer_prompt_shows_artifact_outputs_only_for_artifact_tasks() {
         prompt.contains(" Inspect declared artifact outputs directly."),
         "{prompt}"
     );
-    let plain = reviewer_prompt("/p", &code, "report", None);
+    let plain = reviewer_prompt(
+        "/p",
+        &code,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&code),
+    );
     assert!(plain.contains("Task: Code (id: t1)"), "{plain}");
     assert!(!plain.contains("Artifact outputs"), "{plain}");
     assert!(

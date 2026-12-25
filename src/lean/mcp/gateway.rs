@@ -26,6 +26,8 @@ pub(crate) const WAIT: &str = "wait_for_answer";
 pub(crate) const ASK_USER: &str = "ask_user";
 /// Ends an interview turn with the requirements summary.
 pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
+/// Ends an eligible orchestrator interview turn with a one-per-entry reframing.
+pub(crate) const SUBMIT_REFRAMING: &str = "submit_reframing";
 /// Ends a review turn with its findings; the runtime derives the verdict.
 pub(crate) const REVIEW: &str = "review";
 /// The tools that end a task turn with its result.
@@ -35,7 +37,7 @@ pub(crate) const TASK_RESULTS: [&str; 4] = ["complete", "select", REVIEW, "repor
 pub(super) fn is_terminal(name: &str) -> bool {
     matches!(
         name,
-        TOOL | SUBMIT_PLAN | WAIT | ASK_USER | SUBMIT_REQUIREMENTS
+        TOOL | SUBMIT_PLAN | WAIT | ASK_USER | SUBMIT_REQUIREMENTS | SUBMIT_REFRAMING
     ) || TASK_RESULTS.contains(&name)
 }
 
@@ -65,7 +67,7 @@ pub(crate) type Handler = dyn Fn(&str, &Value) -> Result<Value> + Send + Sync;
 /// The error of a turn the runtime cancelled while it waited.
 pub(crate) const CANCELLED: &str = "agent turn cancelled";
 /// Largest request body accepted; an answer is text, not a repository.
-pub(super) const BODY: u64 = 64 * 1024 * 1024;
+pub(super) const BODY: u64 = crate::transport::MCP_BODY as u64;
 
 /// What the agent reported when it ended a turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,11 +105,17 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
+    /// The scoped reframing mode: `submit_reframing` is offered only when
+    /// this is set (by the turn boundary) alongside an open interview.
+    pub(super) reframing: bool,
     /// The Planner works on an accepted plan, so revision tools apply;
     /// when `plan_running` is also true, `submit_plan` is refused.
     pub(super) planner_revision: bool,
     pub(super) plan_running: bool,
     pub(super) contract: Option<crate::lean::tasks::TaskContract>,
+    /// Pinned reviewer risk selection for the current reviewer turn;
+    /// the `review` schema is built from it, never from live defaults.
+    pub(super) review_selection: Option<Vec<(String, String)>>,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
     pub(super) receipt: Option<(String, Value)>,
@@ -295,11 +303,34 @@ impl Gateway {
         Ok(())
     }
 
+    /// Set from the running turn's boundary; see `Core::reframing_eligible`.
+    pub(crate) fn set_reframing_mode(&self, enabled: bool) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.reframing = enabled;
+        Ok(())
+    }
+
     pub(crate) fn set_task_contract(
         &self,
         contract: crate::lean::tasks::TaskContract,
     ) -> Result<()> {
         self.shared.state.lock().map_err(invalid)?.contract = Some(contract);
+        Ok(())
+    }
+
+    /// Records the pinned reviewer risk selection for the current turn,
+    /// so the `review` schema requires exactly those checks.
+    pub(crate) fn set_review_selection(&self, selection: Vec<(String, String)>) -> Result<()> {
+        let mut state = self.shared.state.lock().map_err(invalid)?;
+        if let Some(contract) = state.contract.clone() {
+            super::tools::validate_review_transport(&contract, &selection)?;
+        }
+        state.review_selection = Some(selection);
+        Ok(())
+    }
+
+    /// Clears any reviewer selection for a non-reviewer turn.
+    pub(crate) fn clear_review_selection(&self) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.review_selection = None;
         Ok(())
     }
 

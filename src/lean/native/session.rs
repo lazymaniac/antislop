@@ -61,10 +61,32 @@ impl Session {
         }
         gateway.set_capability_inputs(planning_reports, images)?;
         configure_tool_phase(core, &conversation, &gateway)?;
-        if let Some((id, _)) = super::super::task_role(role)
+        let reframing = core.reframing_eligible(&conversation)?;
+        if let Some((id, reviewer)) = super::super::task_role(role)
             && let Some(task) = core.store.task_by_id(id)?
         {
-            gateway.set_task_contract(serde_json::from_value(task.spec)?)?;
+            gateway.set_task_contract(serde_json::from_value(task.spec.clone())?)?;
+            if reviewer {
+                let contract: super::super::tasks::TaskContract =
+                    serde_json::from_value(task.spec.clone())?;
+                // The turn was registered before this session built, so
+                // its generation pin (or legacy defaults) is available.
+                // A genuinely unreviewed generation previews the named
+                // shipped defaults; production registration pins first.
+                let selection = match core
+                    .store
+                    .review_risk_binding(&task.id, task.input_generation)?
+                {
+                    crate::lean::store::ReviewRiskBinding::Pinned(risks)
+                    | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
+                        risks.into_iter().map(Into::into).collect::<Vec<_>>()
+                    }
+                    crate::lean::store::ReviewRiskBinding::Unreviewed => {
+                        crate::lean::risks::default_for_task(&contract)
+                    }
+                };
+                gateway.set_review_selection(selection)?;
+            }
         }
         let launch = launch::command(&spec, &gateway)?;
         let weak = core.weak.get().expect("core weak").clone();
@@ -76,6 +98,7 @@ impl Session {
             core: weak,
             spec,
             signature,
+            reframing,
             gateway,
             terminal: Mutex::new(terminal),
             screen,
@@ -434,6 +457,14 @@ impl Session {
         ));
         terminal::Session::submit(&self.screen, &transmitted)?;
         self.primed.store(true, Ordering::SeqCst);
+        // The fresh CLI now holds the recorded reframing; a restart from here
+        // may resume it.
+        if recorded
+            && let Some(core) = self.core.upgrade()
+            && let Some(identity) = self.identity()
+        {
+            core.bind_reframing_handoff(&self.conversation, turn, Some(&identity))?;
+        }
         Ok(recorded)
     }
 
@@ -443,6 +474,10 @@ impl Session {
             .core
             .upgrade()
             .ok_or_else(|| invalid("agent session lost its core"))?;
+        // Update the gateway schema for the next reviewer turn under the
+        // existing session guards: the exact turn binding, not live
+        // configuration, decides the required checks.
+        update_review_selection(&core, turn, &self.gateway)?;
         configure_tool_phase(&core, &self.conversation, &self.gateway)?;
         let footer = self.gateway.completion_footer(pi_alias, turn)?;
         Ok(turn_text(prompt, &footer))
@@ -656,6 +691,38 @@ impl Session {
     }
 }
 
+/// Refresh the gateway's reviewer selection from the exact turn
+/// binding for `turn`. Non-reviewer turns clear it; reviewer turns
+/// use the pinned (or legacy-derived) selection, erroring on a
+/// missing/corrupt pin instead of rebuilding from live defaults.
+fn update_review_selection(core: &Core, turn: &str, gateway: &mcp::Gateway) -> Result<()> {
+    let role = core
+        .store
+        .db()
+        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?;
+    let Some(role) = role else {
+        return gateway.clear_review_selection();
+    };
+    let Some((_, reviewer)) = super::super::task_role(&role) else {
+        return gateway.clear_review_selection();
+    };
+    if !reviewer {
+        return gateway.clear_review_selection();
+    }
+    match core.store.review_risk_binding_for_turn(turn)? {
+        crate::lean::store::ReviewRiskBinding::Pinned(risks)
+        | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
+            gateway.set_review_selection(risks.into_iter().map(Into::into).collect())
+        }
+        crate::lean::store::ReviewRiskBinding::Unreviewed => Err(invalid(format!(
+            "reviewer turn {turn} has no pinned review risk binding; register it with the risk-retention turn API before launch"
+        ))),
+    }
+}
+
 fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway) -> Result<()> {
     let interviewing = core
         .store
@@ -664,12 +731,8 @@ fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway)
     let planner_revision = core.revisions.view(conversation).is_some();
     let plan_running = core.activity.plan_running(conversation);
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
+    gateway.set_reframing_mode(core.reframing_eligible(conversation)?)?;
     gateway
         .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
-    let session_actions: bool = core.store.db().query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-        rusqlite::params![conversation],
-        |row| row.get(0),
-    )?;
-    gateway.set_session_actions(session_actions)
+    gateway.set_session_actions(core.store.has_finished_goal(conversation)?)
 }

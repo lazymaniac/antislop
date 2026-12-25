@@ -20,7 +20,7 @@ pub(super) const WORKING: Rgb = rgb(ayu::CYAN);
 pub(super) const FAILED: Rgb = rgb(ayu::RED);
 
 // The room: dim, because nothing in it can be acted on.
-pub(super) const TILE: Rgb = 0x131b1f;
+pub(super) const TILE: Rgb = 0x12191d;
 pub(super) const NIGHT: Rgb = 0x0b1013;
 pub(super) const WALL: Rgb = 0x141c20;
 pub(super) const LOW: Rgb = 0x19232a;
@@ -36,9 +36,12 @@ pub(super) const LAMP: Rgb = 0x57503d;
 pub(super) const CABLE: Rgb = 0x4c6a73;
 
 /// The light around a desk where something happens, from its middle out.
-pub(super) const WORK_LIGHT: [Rgb; 3] = [0x252622, 0x1d211e, 0x171c1b];
-pub(super) const DECISION_LIGHT: [Rgb; 3] = [0x3f3320, 0x2d291d, 0x1f201b];
-pub(super) const TROUBLE_LIGHT: [Rgb; 3] = [0x372227, 0x281e21, 0x1c1b1d];
+pub(super) const WORK_LIGHT: [Rgb; 3] = [0x222521, 0x1a1f1d, 0x141919];
+pub(super) const DECISION_LIGHT: [Rgb; 3] = [0x3b301e, 0x29251b, 0x1b1d19];
+pub(super) const TROUBLE_LIGHT: [Rgb; 3] = [0x332025, 0x241c1f, 0x19191b];
+
+pub(super) const BUBBLE_BUSY: (Rgb, Rgb) = (0xc4cfd1, 0x25333b);
+pub(super) const BUBBLE_TROUBLE: (Rgb, Rgb) = (0xf0c4c6, 0x3a2228);
 
 /// All a room may consist of besides its desks.
 #[cfg(test)]

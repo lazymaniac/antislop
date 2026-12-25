@@ -344,6 +344,13 @@ impl Core {
             .join(crate::hash(conversation.as_bytes()))
     }
 
+    /// The checkout where conflicts of this session's merge into main are resolved.
+    pub(in crate::lean) fn session_merge_path(&self, conversation: &str) -> PathBuf {
+        self.state
+            .join("session-merges")
+            .join(crate::hash(conversation.as_bytes()))
+    }
+
     fn load_session_branch(&self, conversation: &str) -> Result<SessionBranch> {
         let path = self.session_branch_path(conversation);
         let text = std::fs::read_to_string(&path).map_err(|error| {

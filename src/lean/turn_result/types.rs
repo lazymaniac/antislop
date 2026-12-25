@@ -32,6 +32,16 @@ pub enum TurnResult {
     Question {
         question: interview::Question,
     },
+    /// A one-per-entry interview reframing from `submit_reframing`: the
+    /// agent supplies the checks and rewrite; the runtime derives the
+    /// conversation, turn, source boundary and entry identity.
+    Reframing {
+        expert_contrast: String,
+        rawest_material: String,
+        methods_and_tools: String,
+        independent_evidence: String,
+        reframed_request: String,
+    },
     /// The interview's requirements summary from `submit_requirements`.
     Requirements {
         markdown: String,

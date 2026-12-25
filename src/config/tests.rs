@@ -1,8 +1,14 @@
+use super::discovery::{ListingSource, discover_models};
 use super::*;
 use crate::Error;
-use crate::lean::process_tree::MARKER;
+use crate::lean::process_tree::{MARKER, listing_contains, marker};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, fs, iter, thread};
 
 #[test]
 fn configuration_errors_explain_location_and_repair_without_values() {
@@ -100,15 +106,19 @@ fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
     assert_eq!(config.providers.len(), 6);
 
     let repo_config = Config::from_toml(include_str!("../../antislop.toml")).unwrap();
-    assert_eq!(repo_config.profiles.len(), 1);
-    assert_eq!(repo_config.providers.len(), 6);
-    assert_eq!(repo_config.orchestrator.profile, "agent");
-    // The repo config's agent profile moved to the pi provider in the agent
-    // graph simplification (096225c76); the pin follows the committed config.
-    assert_eq!(repo_config.profiles["agent"].provider, ProviderKind::Pi);
-    for route in repo_config.routing.values() {
-        assert_eq!(route.executor, "agent");
-        assert_eq!(route.reviewer, "agent");
+    // Which profiles and providers it names is the maintainer's choice; that
+    // every kind of work resolves to a worker and a reviewer is not.
+    assert_eq!(
+        repo_config.routing.keys().collect::<Vec<_>>(),
+        config.routing.keys().collect::<Vec<_>>()
+    );
+    for kind in repo_config.routing.keys() {
+        if *kind == WorkKind::Orchestration {
+            repo_config.resolve(*kind, RoleKind::Orchestrator).unwrap();
+        } else {
+            repo_config.resolve(*kind, RoleKind::Executor).unwrap();
+            repo_config.resolve(*kind, RoleKind::Reviewer).unwrap();
+        }
     }
 }
 
@@ -210,6 +220,145 @@ fn a_route_to_a_missing_profile_is_rejected() {
         .unwrap()
         .executor = "nobody".into();
     assert!(config.validate().is_err());
+}
+
+#[test]
+fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config
+        .providers
+        .get_mut(&ProviderKind::Codex)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
+    config
+        .routing
+        .get_mut(&WorkKind::Research)
+        .unwrap()
+        .reviewer = "missing-reviewer".into();
+
+    let issues = config.validation_issues();
+    let has_issue = |path: &[&str], message: &str| {
+        issues.iter().any(|issue| {
+            issue
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(path.iter().copied())
+                && issue.message.contains(message)
+        })
+    };
+    assert!(has_issue(
+        &["providers", "codex", "binary"],
+        "provider binary must be a nonempty Unicode path"
+    ));
+    assert!(has_issue(
+        &["profiles", "agent", "model"],
+        "model must be nonempty"
+    ));
+    assert!(has_issue(
+        &["routing", "research", "reviewer"],
+        "routing.research.reviewer refers to a missing profile"
+    ));
+
+    let detailed = config.validate_with_issues().unwrap_err();
+    assert_eq!(detailed, issues);
+    let compatibility = config.validate().unwrap_err().to_string();
+    assert_eq!(compatibility, issues[0].message);
+    assert!(compatibility.contains("provider binary"));
+}
+
+#[test]
+fn validation_issues_locate_missing_sections_and_routes() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config.providers.clear();
+    config.profiles.clear();
+    config.routing.remove(&WorkKind::Options);
+    config.routing.remove(&WorkKind::Planning);
+
+    let issues = config.validation_issues();
+    for path in [
+        vec!["providers"],
+        vec!["profiles"],
+        vec!["routing", "options"],
+        vec!["routing", "planning"],
+    ] {
+        let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            issues.iter().any(|issue| issue.path == path),
+            "missing section issue for {path:?} in {issues:?}"
+        );
+    }
+}
+
+#[test]
+fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    // Several independent failures, in traversal order: provider binary,
+    // profile model, then a routing reviewer.
+    config
+        .providers
+        .get_mut(&ProviderKind::Codex)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config
+        .providers
+        .get_mut(&ProviderKind::Claude)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
+    config
+        .routing
+        .get_mut(&WorkKind::Research)
+        .unwrap()
+        .reviewer = "missing-reviewer".into();
+
+    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
+    assert_eq!(
+        first.len(),
+        1,
+        "fail-fast collects exactly one issue: {first:?}"
+    );
+    assert_eq!(first[0].path.len(), 3);
+    assert_eq!(first[0].path[0], "providers");
+    assert_eq!(first[0].path[2], "binary");
+    assert!(
+        first[0].message.contains("provider binary"),
+        "{}",
+        first[0].message
+    );
+    // A provider failed before the remaining providers, so no profile,
+    // routing or gate-route entry was visited.
+    assert!(counts.providers < config.providers.len(), "{counts:?}");
+    assert_eq!(counts.profiles, 0, "{counts:?}");
+    assert_eq!(counts.routing, 0, "{counts:?}");
+    assert_eq!(counts.gate_routes, 0, "{counts:?}");
+    // The compatibility wrapper returns the same first error.
+    assert_eq!(config.validate().unwrap_err().to_string(), first[0].message);
+
+    // Full collection visits everything and preserves deterministic order.
+    let (all, full_counts) = crate::config::validation::collect_with_counts(&config, false);
+    assert!(all.len() >= 4, "{all:?}");
+    assert_eq!(all[0], first[0]);
+    assert_eq!(full_counts.providers, config.providers.len());
+    assert_eq!(full_counts.profiles, config.profiles.len());
+    assert_eq!(full_counts.routing, config.routing.len());
+    assert!(full_counts.gate_routes > 0);
+    assert_eq!(all, config.validation_issues());
+}
+
+#[test]
+fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config.schema_version = 5;
+    config.providers.clear();
+    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].path, vec!["schema_version"]);
+    assert_eq!(counts, crate::config::validation::VisitCounts::default());
+    let all = config.validation_issues();
+    assert_eq!(all[0], first[0]);
+    assert!(all.len() > 1);
 }
 
 #[test]
@@ -467,7 +616,7 @@ fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructi
 fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     let fixture = crate::test_resources::tempdir();
     let path = fixture.path().join("antislop.toml");
-    std::fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
+    fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
     let loaded = Config::load(&path).unwrap();
     let executor = loaded
         .resolve(WorkKind::Implementation, RoleKind::Executor)
@@ -481,7 +630,7 @@ fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     assert_eq!(reviewer.role, RoleKind::Reviewer);
 
     let invalid = fixture.path().join("invalid.toml");
-    std::fs::write(&invalid, "schema_version = [").unwrap();
+    fs::write(&invalid, "schema_version = [").unwrap();
     let error = Config::load(&invalid).unwrap_err().to_string();
     assert!(error.contains(invalid.to_str().unwrap()), "{error}");
     assert!(error.contains("line 1, column"), "{error}");
@@ -558,7 +707,7 @@ fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
         let config = Config::from_toml(&source).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("pi.toml");
-        std::fs::write(&path, &source).unwrap();
+        fs::write(&path, &source).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let saved = serde_json::to_value(&config).unwrap();
         let loaded: Config = serde_json::from_value(saved).unwrap();
@@ -625,17 +774,17 @@ fn single_agent_is_optional_and_rejects_non_boolean_values() {
 
 fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     path
 }
 
-fn discovery_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(10)
+fn discovery_timeout() -> Duration {
+    Duration::from_secs(10)
 }
 
 #[test]
@@ -646,44 +795,48 @@ fn discovery_parses_cli_output() {
         "agy-models",
         "printf 'alpha-one\\tAlpha One\\nbeta-two\\tBeta Two\\n\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout());
+    let listing = discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["alpha-one", "beta-two"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let plain = discovery_script(
         dir.path(),
         "plain-models",
         "printf 'opencode/one\\nopencode/two\\n'",
     );
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Opencode,
         &plain,
         &[],
         discovery_timeout(),
+        None,
     );
     assert_eq!(listing.models, ["opencode/one", "opencode/two"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let gemini = discovery_script(
         dir.path(),
         "gemini-models",
         "printf 'Available Models:\\n\\nauto (Auto)\\n  Description: picks a model\\ngemini-2.5-pro (gemini-2.5-pro)\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Gemini, &gemini, &[], discovery_timeout());
+    let listing = discover_models(
+        &ProviderKind::Gemini,
+        &gemini,
+        &[],
+        discovery_timeout(),
+        None,
+    );
     assert_eq!(listing.models, ["auto", "gemini-2.5-pro"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let pi = discovery_script(
         dir.path(),
         "pi-models",
         "printf 'provider  model  context\\nomlx      mlx-community--Qwen4  1.0M\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout());
+    let listing = discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["omlx/mlx-community--Qwen4"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 }
 
@@ -695,9 +848,8 @@ fn discovery_reports_raw_cli_error() {
         "broken-models",
         "echo listing exploded >&2; exit 1",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.failure.as_deref(),
         Some("listing exploded"),
@@ -708,8 +860,7 @@ fn discovery_reports_raw_cli_error() {
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
     let missing = dir.path().join("definitely-missing-binary");
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout());
+    let listing = discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout(), None);
     assert!(
         listing
             .failure
@@ -718,7 +869,7 @@ fn discovery_reports_raw_cli_error() {
         "{:?}",
         listing.failure
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert!(!listing.models.is_empty());
 }
 
@@ -726,14 +877,13 @@ fn discovery_reports_raw_cli_error() {
 fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
     let dir = tempfile::tempdir().unwrap();
     let script = discovery_script(dir.path(), "empty-models", "printf ''");
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
     assert_eq!(
         listing.failure.as_deref(),
         Some("No models reported by the provider CLI."),
         "the empty-listing note keeps its exact wording"
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
@@ -741,8 +891,175 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
 }
 
 #[test]
+fn discovery_resolves_relative_binary_against_owner_directory() {
+    let project_a = tempfile::tempdir().unwrap();
+    let project_b = tempfile::tempdir().unwrap();
+    let abs_dir = tempfile::tempdir().unwrap();
+    fs::create_dir(project_a.path().join("bin")).unwrap();
+    fs::create_dir(project_b.path().join("bin")).unwrap();
+    discovery_script(project_a.path(), "wrapper", "printf 'a-dot-model\\n'");
+    discovery_script(project_b.path(), "wrapper", "printf 'b-dot-model\\n'");
+    discovery_script(
+        &project_a.path().join("bin"),
+        "wrapper",
+        "printf 'a-sub-model\\n'",
+    );
+    discovery_script(
+        &project_b.path().join("bin"),
+        "wrapper",
+        "printf 'b-sub-model\\n'",
+    );
+    let abs_wrapper = discovery_script(abs_dir.path(), "abs-wrapper", "printf 'abs-model\\n'");
+
+    // Explicit `./name` resolves against each owning project independently.
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        Path::new("./wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_a.path()),
+    );
+    assert_eq!(listing.models, ["a-dot-model"]);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        Path::new("./wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_b.path()),
+    );
+    assert_eq!(listing.models, ["b-dot-model"]);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    // Explicit `dir/name` likewise resolves against each owning project.
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        Path::new("bin/wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_a.path()),
+    );
+    assert_eq!(listing.models, ["a-sub-model"]);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        Path::new("bin/wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_b.path()),
+    );
+    assert_eq!(listing.models, ["b-sub-model"]);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    // Without an owner directory, `./wrapper` cannot be found in the test crate cwd.
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        Path::new("./wrapper"),
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, ListingSource::Catalog);
+    assert!(listing.failure.is_some());
+
+    // An absolute path runs unchanged regardless of the owning project directory.
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        &abs_wrapper,
+        &[],
+        discovery_timeout(),
+        Some(project_a.path()),
+    );
+    assert_eq!(listing.models, ["abs-model"]);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.failure, None);
+}
+
+#[test]
+fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
+    const CHILD_PROJECT: &str = "ANTISLOP_TEST_DISCOVERY_BARE_PROJECT";
+    const CHILD_SENTINEL: &str = "ANTISLOP_TEST_DISCOVERY_BARE_SENTINEL";
+    if let Some(project) = env::var_os(CHILD_PROJECT) {
+        let sentinel = PathBuf::from(env::var_os(CHILD_SENTINEL).unwrap());
+        let listing = discover_models(
+            &ProviderKind::Opencode,
+            Path::new("opencode"),
+            &[],
+            discovery_timeout(),
+            Some(Path::new(&project)),
+        );
+        assert!(
+            !sentinel.exists(),
+            "project directory executable must not run for a bare provider name"
+        );
+        assert_eq!(listing.source, ListingSource::Live);
+        assert_eq!(listing.failure, None);
+        assert_eq!(listing.models, ["path-provider/model"]);
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    let path_bin = root.path().join("path-bin");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&path_bin).unwrap();
+    let sentinel = root.path().join("project-ran.sentinel");
+    let path_ran = root.path().join("path-ran.marker");
+    discovery_script(
+        &project,
+        "opencode",
+        &format!(
+            "printf 'hijacked\\n' > {}\nprintf 'project-hijack/model\\n'",
+            sentinel.display()
+        ),
+    );
+    discovery_script(
+        &path_bin,
+        "opencode",
+        &format!(
+            "printf 'ok\\n' > {}\nprintf 'path-provider/model\\n'",
+            path_ran.display()
+        ),
+    );
+    let path = env::join_paths(
+        iter::once(path_bin.clone())
+            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+    )
+    .unwrap();
+    // Run discovery in a child test process with the custom PATH so this test
+    // never mutates the shared test process's PATH or races sibling tests.
+    let output = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "config::tests::discovery_runs_bare_provider_name_from_path_not_project_dir",
+            "--nocapture",
+        ])
+        .env(CHILD_PROJECT, &project)
+        .env(CHILD_SENTINEL, &sentinel)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(path_ran.exists(), "PATH executable did not run");
+    assert!(
+        !sentinel.exists(),
+        "project directory executable ran instead of PATH"
+    );
+}
+
+#[test]
 fn catalog_covers_every_provider_kind_latest_first() {
-    assert_eq!(super::catalog::CATALOG_VERSION, 1);
+    assert_eq!(super::catalog::CATALOG_VERSION, 2);
     // The pinned latest-first content probed during planning; the pin fails
     // if an entry rotates out, is blanked or is reordered.
     let expected: &[(ProviderKind, &[&str])] = &[
@@ -752,9 +1069,9 @@ fn catalog_covers_every_provider_kind_latest_first() {
                 "fable",
                 "claude-fable-5-2",
                 "opus",
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "sonnet",
-                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
                 "haiku",
                 "claude-haiku-5-5",
             ],
@@ -763,13 +1080,14 @@ fn catalog_covers_every_provider_kind_latest_first() {
             ProviderKind::Codex,
             &[
                 "gpt-6.3-astra",
-                "gpt-6.2-sol",
                 "gpt-6.2-astra",
-                "gpt-6.1-sol",
+                "gpt-6.2-sol",
                 "gpt-6.1-terra",
+                "gpt-6.1-sol",
                 "gpt-6-astra",
                 "gpt-6-sol",
                 "gpt-6-luna",
+                "gpt-5.6-luna",
             ],
         ),
         (
@@ -786,18 +1104,49 @@ fn catalog_covers_every_provider_kind_latest_first() {
             &[
                 "gemini-4-neon-xhigh",
                 "gemini-4-neon-high",
+                "gemini-4-neon-medium",
+                "gemini-4-neon-low",
                 "gemini-4-carbon-high",
+                "gemini-4-carbon-medium",
+                "gemini-4-carbon-low",
+                "gemini-helium-xhigh",
+                "gemini-helium-high",
+                "gemini-helium-medium",
+                "gemini-helium-low",
+                "gemini-4-hydrogen-xhigh",
                 "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-medium",
+                "gemini-4-hydrogen-low",
                 "gemini-pro-orchestrator-neon",
+                "gemini-pro-orchestrator",
                 "claude-opus-5-5-high",
+                "claude-opus-5-5-medium",
+                "claude-opus-5-5-low",
                 "claude-sonnet-5-5-high",
+                "claude-sonnet-5-5-medium",
+                "claude-sonnet-5-5-low",
             ],
         ),
         (
             ProviderKind::Opencode,
-            &["opencode/big-pickle", "colibri/glm-5.3"],
+            &[
+                "opencode/big-pickle",
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/flint-v1.1-free",
+                "opencode/hy4-flash-free",
+                "opencode/iceman-free",
+                "opencode/mimo-v2.6-flash-free",
+                "opencode/muse-ember-1.1-free",
+                "opencode/nemotron-3.5-lightning-free",
+                "opencode/nemotron-3.5-super-vl-free",
+                "opencode/subq-savant-1.4-free",
+                "colibri/glm-5.3",
+            ],
         ),
-        (ProviderKind::Pi, &["omlx/Qwen4-35B-A3B-oQ4h-mtp"]),
+        (
+            ProviderKind::Pi,
+            &["omlx/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"],
+        ),
     ];
     assert_eq!(expected.len(), 6, "every provider kind must be pinned");
     for (kind, models) in expected {
@@ -827,13 +1176,14 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
             super::catalog::catalog_models(&ProviderKind::Claude),
         ),
     ] {
-        let listing = super::discovery::discover_models(
+        let listing = discover_models(
             &kind,
             Path::new("/nonexistent"),
             &[],
             discovery_timeout(),
+            None,
         );
-        assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+        assert_eq!(listing.source, ListingSource::Catalog);
         assert_eq!(listing.failure, None, "{kind:?} must not report a failure");
         assert_eq!(listing.models, expected, "{kind:?} must list the catalog");
         assert!(!listing.models.is_empty());
@@ -842,7 +1192,6 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
 
 #[test]
 fn discovery_kills_on_timeout() {
-    use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
     let tag = dir.path().join("tagged");
     // A unique sleep duration keeps the reap poll below from matching any
@@ -853,27 +1202,28 @@ fn discovery_kills_on_timeout() {
         "slow-models",
         &format!(
             "echo \"${{{}:-untagged}}\" > {}\nsleep {SLEEP}\n",
-            crate::lean::process_tree::MARKER,
+            MARKER,
             tag.display()
         ),
     );
     let start = Instant::now();
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
-        std::time::Duration::from_secs(1),
+        Duration::from_secs(8),
+        None,
     );
     let error = listing.failure.unwrap_or_default();
     assert!(error.contains("timed out"), "{error}");
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert!(start.elapsed() < Duration::from_secs(20));
     // The child ran tagged with the process_tree marker its descendants inherit.
-    let tag = std::fs::read_to_string(&tag).unwrap();
+    let tag = fs::read_to_string(&tag).unwrap();
     assert!(
         !tag.contains("untagged"),
         "child ran without {MARKER:?}: {tag}"
@@ -886,10 +1236,473 @@ fn discovery_kills_on_timeout() {
     // process listing; the unique duration cannot collide with another
     // suite's plain `sleep 30` children.
     let fragment = format!("sleep {SLEEP}");
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    while crate::lean::process_tree::listing_contains(&fragment) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listing_contains(&fragment) {
         assert!(Instant::now() < deadline, "discovery child was not reaped");
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn discovery_drains_both_pipes_above_capacity_and_dedups() {
+    let dir = tempfile::tempdir().unwrap();
+    // >64 KiB on both streams: a wait-before-drain would deadlock, and
+    // duplicate lines must collapse in first-seen order.
+    let script = discovery_script(
+        dir.path(),
+        "loud-models",
+        "python3 -c \"import sys; [print('dup-model') for _ in range(3000)]; print('real-one'); print('real-two', file=sys.stderr) if False else None; [print('stderr noise ' * 8, file=sys.stderr) for _ in range(2000)]\"",
+    );
+    let start = Instant::now();
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        Duration::from_secs(10),
+        None,
+    );
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["dup-model", "real-one"]);
+    assert_eq!(listing.failure, None);
+}
+
+#[test]
+fn discovery_pi_high_output_parses_and_large_line_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(
+        dir.path(),
+        "pi-loud",
+        "python3 -c \"print('x' * 40000); [print('omlx model-a 1.0M') for _ in range(2000)]; print('provider model context'); print('omlx model-b 2.0M')\"",
+    );
+    let listing = discover_models(&ProviderKind::Pi, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["omlx/model-a", "omlx/model-b"]);
+}
+
+#[test]
+fn discovery_failure_keeps_bounded_stderr_tail_with_truncation_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(
+        dir.path(),
+        "loud-broken",
+        "python3 -c \"import sys; [print('noise line ' + 'x'*100, file=sys.stderr) for _ in range(500)]; print('final actionable error', file=sys.stderr); sys.exit(1)\"",
+    );
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Catalog);
+    let failure = listing.failure.unwrap_or_default();
+    assert!(failure.contains("[stderr truncated"), "{failure}");
+    assert!(failure.contains("final actionable error"), "{failure}");
+    assert!(
+        failure.len() < 20_000,
+        "failure must stay bounded: {}",
+        failure.len()
+    );
+}
+
+#[test]
+fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
+    let dir = tempfile::tempdir().unwrap();
+    const SLEEP: &str = "30.987";
+    // The background sleep inherits the stdout pipe; the child exits at
+    // once, so a blocking reader join would hang on the descendant.
+    let script = discovery_script(
+        dir.path(),
+        "orphan-pipe",
+        &format!("sleep {SLEEP} &\nprintf 'held-model\\n'"),
+    );
+    let start = Instant::now();
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        Duration::from_secs(10),
+        None,
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "blocked on descendant pipe"
+    );
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["held-model"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listing_contains(&format!("sleep {SLEEP}")) {
+        assert!(
+            Instant::now() < deadline,
+            "descendant holding the pipe survived"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn discovery_cancellation_kills_child_and_delivers_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(dir.path(), "cancel-me", "sleep 30.555");
+    let delivered = Arc::new(AtomicBool::new(false));
+    let delivered2 = delivered.clone();
+    let control = Arc::new(DiscoveryControl::new());
+    let mut run = DiscoveryRun::start(
+        control.clone(),
+        ProviderKind::Agy,
+        script,
+        vec![],
+        Duration::from_secs(30),
+        None,
+        move |_listing| {
+            delivered2.store(true, Ordering::SeqCst);
+        },
+    );
+    thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    assert!(run.shutdown(Duration::from_secs(5)));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!delivered.load(Ordering::SeqCst));
+    assert!(!listing_contains("sleep 30.555"));
+}
+
+#[test]
+fn discovery_cancel_after_the_child_is_reaped_does_not_signal_its_pid() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = marker(dir.path());
+    let mut bystander = Command::new("sleep").arg("30").spawn().unwrap();
+    let mut exited = Command::new("true").spawn().unwrap();
+    let control = DiscoveryControl::new();
+    control.register(bystander.id() as i32, &marker);
+    while control.try_wait(&mut exited).unwrap().is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    control.cancel();
+    thread::sleep(Duration::from_millis(100));
+    let survived = bystander.try_wait().unwrap().is_none();
+    let _ = bystander.kill();
+    let _ = bystander.wait();
+    assert!(survived);
+}
+
+#[test]
+fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
+    let dir = tempfile::tempdir().unwrap();
+    const SLEEP: &str = "30.246";
+    let script = discovery_script(
+        dir.path(),
+        "straggler",
+        &format!("sleep {SLEEP} >/dev/null 2>&1 &\nprintf 'done-model\\n'"),
+    );
+    let control = Arc::new(DiscoveryControl::new());
+    let run = DiscoveryRun::start(
+        control.clone(),
+        ProviderKind::Agy,
+        script,
+        vec![],
+        discovery_timeout(),
+        None,
+        |_listing| {},
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !run.is_finished() {
+        assert!(Instant::now() < deadline, "discovery never finished");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!control.owns_child());
+    while listing_contains(&format!("sleep {SLEEP}")) {
+        assert!(Instant::now() < deadline, "straggler survived completion");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn discovery_marker_is_scoped_to_the_owning_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let tag = dir.path().join("tagged");
+    let script = discovery_script(
+        dir.path(),
+        "tagged-models",
+        &format!(
+            "echo \"${{{}:-untagged}}\" > {}\nprintf 'm\\n'",
+            MARKER,
+            tag.display()
+        ),
+    );
+    let listing = discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        Some(dir.path()),
+    );
+    assert_eq!(listing.source, ListingSource::Live);
+    let expected = crate::lean::paths::project_state(dir.path())
+        .unwrap()
+        .display()
+        .to_string();
+    let tag = fs::read_to_string(&tag).unwrap();
+    assert!(
+        tag.starts_with(&expected),
+        "marker not project-scoped: {tag} vs {expected}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
+    struct PidGuard(Vec<i32>);
+    impl Drop for PidGuard {
+        fn drop(&mut self) {
+            for &pid in &self.0 {
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
+    }
+
+    fn read_pid(path: &Path) -> i32 {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Ok(text) = fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse::<i32>()
+            {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "detached descendant never recorded its pid at {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_file_text(path: &Path) -> String {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(text) = fs::read_to_string(path)
+                && !text.is_empty()
+            {
+                return text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let timeout = Duration::from_secs(8);
+    let max_elapsed = timeout + Duration::from_secs(5);
+    let lifetime = timeout + Duration::from_secs(15);
+
+    // Helper that writes a wrapper script spawning a detached descendant
+    // (own session via start_new_session=True, discovery marker removed)
+    // that inherits stdout and stderr.
+    let make_wrapper = |dir: &Path,
+                        name: &str,
+                        mode: &str,
+                        pid_file: &Path,
+                        probe_file: &Path,
+                        status_file: &Path| {
+        let script_py = dir.join(format!("{name}.py"));
+        let py = format!(
+            r#"import errno, os, signal, subprocess, sys, time
+
+marker = {marker:?}
+mode = {mode:?}
+pid_file = {pid_file:?}
+probe_file = {probe_file:?}
+status_file = {status_file:?}
+lifetime = {lifetime:?}
+
+descendant = r'''
+import errno, os, signal, sys, time
+signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+mode = sys.argv[1]
+probe_file = sys.argv[2]
+status_file = sys.argv[3]
+deadline = time.monotonic() + float(sys.argv[4])
+if mode.endswith("_chatty"):
+    stdout_closed = False
+    stderr_closed = False
+    while time.monotonic() < deadline and not (stdout_closed and stderr_closed):
+        if not stdout_closed:
+            try:
+                os.write(1, b"   \n")
+            except BrokenPipeError:
+                stdout_closed = True
+            except OSError as e:
+                if e.errno == errno.EPIPE:
+                    stdout_closed = True
+                else:
+                    raise
+        if not stderr_closed:
+            try:
+                os.write(2, b"noise\n")
+            except BrokenPipeError:
+                stderr_closed = True
+            except OSError as e:
+                if e.errno == errno.EPIPE:
+                    stderr_closed = True
+                else:
+                    raise
+        time.sleep(0.005)
+    with open(status_file, "w") as f:
+        f.write(f"stdout_closed={{stdout_closed}} stderr_closed={{stderr_closed}}\n")
+else:
+    while time.monotonic() < deadline and not os.path.exists(probe_file):
+        time.sleep(0.01)
+    def is_closed(fd):
+        try:
+            os.write(fd, b"x")
+            return False
+        except BrokenPipeError:
+            return True
+        except OSError as e:
+            return e.errno == errno.EPIPE
+    sc = is_closed(1)
+    ec = is_closed(2)
+    with open(status_file, "w") as f:
+        f.write(f"stdout_closed={{sc}} stderr_closed={{ec}}\n")
+'''
+
+if mode.startswith("exit0"):
+    sys.stdout.write("detached-model-a\ndetached-model-b\n")
+    sys.stdout.flush()
+
+env = dict(os.environ)
+env.pop(marker, None)
+proc = subprocess.Popen(
+    [sys.executable, "-c", descendant, mode, probe_file, status_file, lifetime],
+    stdin=subprocess.DEVNULL,
+    stdout=None,
+    stderr=None,
+    env=env,
+    start_new_session=True,
+)
+with open(pid_file, "w") as f:
+    f.write(str(proc.pid))
+
+if mode.startswith("exit0"):
+    sys.exit(0)
+else:
+    time.sleep(30.0)
+"#,
+            marker = MARKER,
+            mode = mode,
+            pid_file = pid_file.to_str().unwrap(),
+            probe_file = probe_file.to_str().unwrap(),
+            status_file = status_file.to_str().unwrap(),
+            lifetime = lifetime.as_secs().to_string(),
+        );
+        fs::write(&script_py, py).unwrap();
+        discovery_script(
+            dir,
+            name,
+            &format!("exec python3 '{}'\n", script_py.display()),
+        )
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut guard = PidGuard(Vec::new());
+
+    let mut run_case = |name: &str, mode: &str, expect_alive_probe: bool| {
+        let pid_file = dir.path().join(format!("{name}.pid"));
+        let probe_file = dir.path().join(format!("{name}.probe"));
+        let status_file = dir.path().join(format!("{name}.status"));
+        let wrapper = make_wrapper(dir.path(), name, mode, &pid_file, &probe_file, &status_file);
+        let start = Instant::now();
+        let listing = discover_models(&ProviderKind::Agy, &wrapper, &[], timeout, None);
+        let elapsed = start.elapsed();
+        let pid = read_pid(&pid_file);
+        guard.0.push(pid);
+        assert!(
+            elapsed < max_elapsed,
+            "{mode} overran deadline: elapsed={elapsed:?} >= bound={max_elapsed:?}"
+        );
+        if expect_alive_probe {
+            // Discovery must not have killed the unowned detached descendant.
+            assert_eq!(
+                unsafe { libc::kill(pid, 0) },
+                0,
+                "{mode}: detached descendant should still be alive (not owned by discovery)"
+            );
+            fs::write(&probe_file, "probe").unwrap();
+        }
+        let status = wait_file_text(&status_file);
+        assert_eq!(
+            status.trim(),
+            "stdout_closed=True stderr_closed=True",
+            "{mode}: readers did not release pipe ends: {status}"
+        );
+        listing
+    };
+
+    // 1. Wrapper prints models and exits 0; quiet detached descendant holds stdout & stderr.
+    let listing = run_case("exit0-quiet", "exit0_quiet", true);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["detached-model-a", "detached-model-b"]);
+    assert_eq!(listing.failure, None);
+
+    // 2. Wrapper times out; quiet detached descendant holds stdout & stderr.
+    let listing = run_case("timeout-quiet", "timeout_quiet", true);
+    assert_eq!(listing.source, ListingSource::Catalog);
+    assert!(
+        listing
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("timed out after 8s")),
+        "expected raw timeout reason, got {:?}",
+        listing.failure
+    );
+
+    // 3. Wrapper prints models and exits 0; chatty detached descendant keeps writing to stdout & stderr.
+    let listing = run_case("exit0-chatty", "exit0_chatty", false);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["detached-model-a", "detached-model-b"]);
+    assert_eq!(listing.failure, None);
+
+    // 4. Wrapper times out; chatty detached descendant keeps writing to stdout & stderr.
+    let listing = run_case("timeout-chatty", "timeout_chatty", false);
+    assert_eq!(listing.source, ListingSource::Catalog);
+    assert!(
+        listing
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("timed out after 8s")),
+        "expected raw timeout reason, got {:?}",
+        listing.failure
+    );
+}
+
+#[test]
+fn code_size_limits_are_optional_and_checked() {
+    let source = include_str!("../../examples/antislop.toml");
+    let read = |extra: &str| Config::from_toml(&format!("{source}\n{extra}"));
+    let default = read("").unwrap();
+    assert!(default.code_size.enabled);
+    assert!(
+        !serde_json::to_string(&default)
+            .unwrap()
+            .contains("code_size")
+    );
+
+    let changed = read("[code_size]\nmax_function_lines = 50\n").unwrap();
+    assert_eq!(changed.code_size.max_function_lines, 50);
+    assert_eq!(changed.code_size.max_file_lines, 299);
+    for (line, problem) in [
+        (
+            "max_file_lines = 0",
+            "code_size.max_file_lines must be at least 1",
+        ),
+        (
+            "exclude = [\" \"]",
+            "code_size.exclude must not contain a blank pattern",
+        ),
+        ("max_lines = 3", "unknown field"),
+    ] {
+        let error = read(&format!("[code_size]\n{line}\n")).unwrap_err();
+        assert!(error.to_string().contains(problem), "{error}");
     }
 }
 

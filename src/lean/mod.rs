@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod cli;
+pub mod code_size;
 pub mod content;
 mod core;
 pub use crate::lean::core::Startup;
@@ -297,4 +298,6 @@ struct TurnSetup<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    /// Input generation of the selection pinned before reviewer launch.
+    review_generation: Option<i64>,
 }

@@ -1049,6 +1049,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             add_dirs: vec![],
 
             upto_message: 0,
+            review_generation: None,
         };
         assert!(
             core.turn(setup, &AtomicBool::new(false), |_, _| {
@@ -1779,6 +1780,27 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
     }
 }
 
+#[test]
+fn interview_reframing_retires_a_primed_pi_session_before_the_fresh_launch() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = pi_lifecycle_spec(&core, dir.path(), false);
+    let prepare = || {
+        core.native
+            .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+    };
+    let first = prepare().unwrap();
+    first.primed.store(true, Ordering::SeqCst);
+    *first.identity.lock().unwrap() = Some("reframing.jsonl".into());
+    // Without retirement Pi refuses a fresh launch over a primed session.
+    let refused = prepare().err().expect("the primed session is guarded");
+    assert!(refused.to_string().contains("already has context"));
+    core.native.retire_role("c", "orchestrator").unwrap();
+    let fresh = prepare().unwrap();
+    assert!(!Arc::ptr_eq(&first, &fresh));
+    assert_ne!(fresh.identity().as_deref(), Some("reframing.jsonl"));
+}
+
 fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spec {
     let script = directory.join(if wrapped { "unsloth" } else { "pi-lifecycle" });
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/pi_extension.mjs");
@@ -2104,6 +2126,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
+                    review_generation: None,
                 };
                 let answer = core
                     .turn(setup, &AtomicBool::new(false), |_, inputs| {
@@ -2159,11 +2182,19 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .collect::<Vec<_>>();
         assert_eq!(
             launches.len(),
-            3,
-            "one failed startup and one successful process per round"
+            5,
+            "one failed startup and one process per successful turn, retired after its result"
         );
-        assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[1]);
+        assert!(
+            histories
+                .iter()
+                .all(|path| launches[0]["session_file"] != *path),
+            "the failed startup's session was bound"
+        );
+        for (launch, history) in launches[1..].chunks(2).zip(&histories) {
+            assert_eq!(launch[0]["session_file"], *history);
+            assert_eq!(launch[1]["session_file"], *history);
+        }
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events
@@ -2475,6 +2506,50 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         orch_tools.contains(&"merge_session_with_main"),
         "{orch_tools:?}"
     );
+
+    // Asking to merge or publish the finished result keeps that phase; a new
+    // goal reopens the interview, which can still merge the finished branch.
+    let task = core
+        .store
+        .add_plan(
+            &conversation.id,
+            &[serde_json::json!({"id":"t1","title":"Done","goal":"g","kind":"analysis","change_kind":"none"})],
+        )
+        .unwrap()
+        .remove(0);
+    let db = core.store.db();
+    db.execute("UPDATE tasks SET status='approved' WHERE id=?1", [&task.id])
+        .unwrap();
+    db.execute(
+        "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1",
+        [&conversation.id],
+    )
+    .unwrap();
+    drop(db);
+    for action in [
+        crate::lean::daemon::SessionActionKind::MergeWithMain,
+        crate::lean::daemon::SessionActionKind::CreatePr,
+    ] {
+        core.store
+            .add_message(&conversation.id, "user", action.request_text())
+            .unwrap();
+        assert_eq!(
+            role_phase_scope(&core, &conversation.id, ORCHESTRATOR),
+            "phase:session-actions"
+        );
+    }
+    core.store
+        .add_message(&conversation.id, "user", "Add a dark mode")
+        .unwrap();
+    let scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
+    assert_eq!(scope, "phase:interview-finished");
+    let reopened = core
+        .native
+        .prepare_scoped(&core, &conversation.id, ORCHESTRATOR, &spec, &scope)
+        .unwrap();
+    let tools = reopened.gateway.tool_names();
+    assert!(tools.contains(&"submit_requirements"), "{tools:?}");
+    assert!(tools.contains(&"merge_session_with_main"), "{tools:?}");
 }
 
 #[test]

@@ -1,6 +1,9 @@
 use super::health::{card_lines, describe};
 use super::nodes::draw_node;
 use super::*;
+use crate::lean::store::now_ms;
+use crate::lean::tui::view::TranscriptCard;
+use serde_json::{Value, json};
 
 #[test]
 fn windowed_canvas_storage_is_exactly_the_viewport_area() {
@@ -1128,7 +1131,7 @@ fn planning_specialist_card_uses_its_role_title() {
         ("ui_design", "UI Design"),
     ] {
         let mut view = View::default();
-        let key = format!("planning-{kind}:181b2d5b-8ff1-4526-8b5f-649f09e2672c");
+        let key = format!("planning-{kind}");
         view.agents.insert(key.clone(), Default::default());
         let graph = Graph::new_with_viewport(
             &view,
@@ -1617,4 +1620,539 @@ fn the_office_is_drawn_only_when_the_theme_allows_it() {
             assert!(shown.contains("Orchestration"), "{shown}");
         }
     }
+}
+
+fn planning_event(seq: u64, created_ms: i64, turn_id: &str, kind: &str, payload: Value) -> Value {
+    json!({
+        "seq": seq,
+        "created_ms": created_ms,
+        "turn_id": turn_id,
+        "kind": kind,
+        "payload": payload,
+    })
+}
+
+#[test]
+fn planning_retries_share_one_agent_unit_node_and_row() {
+    use crate::lean::tui::App;
+    use crate::lean::tui::work_units::{WorkUnitId, WorkUnits};
+    use crate::lean::tui::workbench::sidebar_with_units;
+
+    let family = "planning-architecture";
+    let mut app = App::test_app();
+    let assert_single = |app: &App, label: &str| -> (WorkUnitId, String, String) {
+        let arch_agents: Vec<_> = app
+            .view
+            .agents
+            .keys()
+            .filter(|key| key.starts_with(family))
+            .collect();
+        assert_eq!(arch_agents, vec![family], "{label}");
+        let work = WorkUnits::new(&app.view);
+        let units: Vec<_> = work
+            .units
+            .iter()
+            .filter(|unit| unit.card.starts_with(family))
+            .collect();
+        assert_eq!(units.len(), 1, "{label}");
+        let graph = Graph::new_with_viewport(
+            &app.view,
+            &Scope::default(),
+            &Default::default(),
+            GroupingMode::Dependency,
+            Some((120, 40)),
+        );
+        let nodes: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.visible && node.key.starts_with(family))
+            .collect();
+        assert_eq!(nodes.len(), 1, "{label}");
+        let rows = sidebar_with_units(&app.view, &work);
+        let stage_rows: Vec<_> = rows
+            .iter()
+            .filter(|row| row.stage && row.key.starts_with(family))
+            .collect();
+        assert_eq!(stage_rows.len(), 1, "{label}");
+        (
+            units[0].id.clone(),
+            work.card_key(family),
+            app.selected.clone(),
+        )
+    };
+
+    // Attempt 1 starts; select it before failure.
+    app.view.apply(&planning_event(
+        1,
+        1000,
+        "turn-1",
+        "turn_queued",
+        json!({"role": format!("{family}:a1"), "provider": "codex"}),
+    ));
+    app.view.apply(&planning_event(
+        2,
+        1100,
+        "turn-1",
+        "turn_started",
+        json!({"role": format!("{family}:a1"), "provider": "codex"}),
+    ));
+    app.selected = family.into();
+    let before_failure = assert_single(&app, "before first failure");
+    assert_eq!(before_failure.0, WorkUnitId::Other(family.into()));
+    assert_eq!(before_failure.1, family);
+    assert_eq!(before_failure.2, family);
+
+    // Attempt 1 fails, attempt 2 fails, attempt 3 succeeds.
+    app.view.apply(&planning_event(
+        3,
+        1500,
+        "turn-1",
+        "turn_finished",
+        json!({"role": format!("{family}:a1"), "status": "failed", "error": "boom 1"}),
+    ));
+    let after_first_failure = assert_single(&app, "after first failure");
+    assert_eq!(after_first_failure, before_failure);
+    assert_eq!(health(&app.view, family), Health::Problem);
+
+    app.view.apply(&planning_event(
+        4,
+        2000,
+        "turn-2",
+        "turn_started",
+        json!({"role": format!("{family}:a2"), "provider": "codex"}),
+    ));
+    app.view.apply(&planning_event(
+        5,
+        2500,
+        "turn-2",
+        "turn_finished",
+        json!({"role": format!("{family}:a2"), "status": "failed", "error": "boom 2"}),
+    ));
+    assert_eq!(assert_single(&app, "after second failure"), before_failure);
+
+    app.view.apply(&planning_event(
+        6,
+        3000,
+        "turn-3",
+        "turn_started",
+        json!({"role": format!("{family}:a3"), "provider": "codex"}),
+    ));
+    app.view.apply(&planning_event(
+        7,
+        3800,
+        "turn-3",
+        "turn_finished",
+        json!({"role": format!("{family}:a3"), "status": "done"}),
+    ));
+    let after_retry = assert_single(&app, "after retry");
+    assert_eq!(after_retry, before_failure);
+    assert_eq!(health(&app.view, family), Health::Done);
+    assert_eq!(app.view.agents[family].turns, 3);
+}
+
+#[test]
+fn distinct_specialist_families_unknown_roles_and_tasks_stay_separate() {
+    use crate::lean::tui::work_units::WorkUnits;
+    use crate::lean::tui::workbench::sidebar_with_units;
+
+    let mut view = View::default();
+    view.tasks.push(TaskRow {
+        id: "t1".into(),
+        title: "Architecture & Test Design".into(),
+        status: "working".into(),
+        ..Default::default()
+    });
+    for (seq, role) in [
+        (1, "planning-analysis:u1"),
+        (2, "planning-architecture:u2"),
+        (3, "planning-ui_design:u3"),
+        (4, "planning-research:x"),
+    ] {
+        view.apply(&planning_event(
+            seq,
+            seq as i64 * 1000,
+            &format!("turn-{seq}"),
+            "turn_started",
+            json!({"role": role, "provider": "codex"}),
+        ));
+    }
+
+    let expected = [
+        "planning-analysis",
+        "planning-architecture",
+        "planning-ui_design",
+        "planning-research:x",
+        "worker:t1",
+    ];
+    let work = WorkUnits::new(&view);
+    let graph = Graph::new_with_viewport(
+        &view,
+        &Scope::default(),
+        &Default::default(),
+        GroupingMode::Dependency,
+        Some((160, 60)),
+    );
+    let rows = sidebar_with_units(&view, &work);
+    for key in expected {
+        assert!(
+            work.units.iter().any(|unit| unit.card == key),
+            "missing work unit for {key}"
+        );
+        assert!(
+            graph
+                .nodes
+                .iter()
+                .any(|node| node.visible && node.key == key),
+            "missing visible graph node for {key}"
+        );
+        assert!(
+            rows.iter().any(|row| row.stage && row.key == key),
+            "missing sidebar row for {key}"
+        );
+    }
+    assert_eq!(
+        view.agents
+            .keys()
+            .filter(|key| key.starts_with("planning-"))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn overlapping_planning_attempts_keep_the_newest_state() {
+    use crate::lean::tui::work_units::WorkUnits;
+
+    let family = "planning-architecture";
+    let role = |id: &str| format!("{family}:{id}");
+
+    // Order 1: start A, start B, finish A (failed), finish B (done).
+    let mut view = View::default();
+    view.apply(&planning_event(
+        1,
+        1000,
+        "turn-a",
+        "turn_started",
+        json!({"role": role("a"), "provider": "codex", "model": "m1", "effort": "low", "branch": "br-a"}),
+    ));
+    // Repeated start for the same turn does not add a second live attempt.
+    view.apply(&planning_event(
+        2,
+        1000,
+        "turn-a",
+        "turn_started",
+        json!({"role": role("a"), "provider": "codex", "model": "m1", "effort": "low", "branch": "br-a"}),
+    ));
+    assert_eq!(view.live_planning_attempts(family), 1);
+    view.apply(&planning_event(
+        3,
+        1200,
+        "turn-a",
+        "provider_activity",
+        json!({"state": "progress", "at_ms": 1200}),
+    ));
+    assert_eq!(view.agents[family].last_provider_progress_ms, Some(1200));
+
+    view.apply(&planning_event(
+        4,
+        2000,
+        "turn-b",
+        "turn_started",
+        json!({"role": role("b"), "provider": "claude", "model": "m2", "effort": "high", "branch": "br-b"}),
+    ));
+    assert_eq!(view.live_planning_attempts(family), 2);
+    assert_eq!(view.agents[family].started_ms, Some(2000));
+    assert_eq!(view.agents[family].provider, "claude");
+    assert_eq!(view.agents[family].model.as_deref(), Some("m2"));
+    assert_eq!(view.agents[family].effort.as_deref(), Some("high"));
+    assert_eq!(view.agents[family].branch.as_deref(), Some("br-b"));
+    assert_eq!(view.agents[family].last_provider_progress_ms, None);
+
+    // Provider progress from non-displayed A is ignored; progress from displayed B is accepted.
+    view.apply(&planning_event(
+        5,
+        2100,
+        "turn-a",
+        "provider_activity",
+        json!({"state": "progress", "at_ms": 2100}),
+    ));
+    assert_eq!(view.agents[family].last_provider_progress_ms, None);
+    view.apply(&planning_event(
+        6,
+        2200,
+        "turn-b",
+        "provider_activity",
+        json!({"state": "progress", "at_ms": 2200}),
+    ));
+    assert_eq!(view.agents[family].last_provider_progress_ms, Some(2200));
+
+    // A status message from non-displayed A reaches the transcript only.
+    view.apply(&planning_event(
+        7,
+        2300,
+        "turn-a",
+        "provider_activity",
+        json!({"text": "Pi retrying"}),
+    ));
+    assert!(matches!(
+        view.cards.last(),
+        Some(TranscriptCard::System { title, text, .. }) if title == "Pi" && text == "Pi retrying"
+    ));
+    assert_eq!(view.agents[family].activity, "starting turn");
+
+    // Finish A as failed: still working with B's start time and display.
+    view.apply(&planning_event(
+        8,
+        3500,
+        "turn-a",
+        "turn_finished",
+        json!({"role": role("a"), "status": "failed", "error": "superseded"}),
+    ));
+    assert!(view.agents[family].running);
+    assert_eq!(view.agents[family].started_ms, Some(2000));
+    assert_eq!(view.agents[family].turns, 1);
+    assert_eq!(view.agents[family].busy_ms, 2500);
+    assert_eq!(view.agents[family].last_provider_progress_ms, Some(2200));
+    assert_eq!(health(&view, family), Health::Working);
+
+    // Finish B as done: finished, started_ms None, two turns, busy_ms = 2500 + 3000 = 5500.
+    view.apply(&planning_event(
+        9,
+        5000,
+        "turn-b",
+        "turn_finished",
+        json!({"role": role("b"), "status": "done"}),
+    ));
+    assert!(!view.agents[family].running);
+    assert_eq!(view.agents[family].started_ms, None);
+    assert_eq!(view.agents[family].turns, 2);
+    assert_eq!(view.agents[family].busy_ms, 5500);
+    assert_eq!(view.agents[family].activity, "✓ turn finished");
+    assert_eq!(health(&view, family), Health::Done);
+
+    // Order 2 (reverse): start A, start B, finish B (done), finish A (failed).
+    let mut rev = View::default();
+    let now = now_ms();
+    let start_a = now - 5000;
+    let start_b = now - 3000;
+    rev.apply(&planning_event(
+        1,
+        start_a,
+        "turn-a",
+        "turn_started",
+        json!({"role": role("a"), "provider": "codex", "model": "m1", "effort": "low", "branch": "br-a"}),
+    ));
+    rev.apply(&planning_event(
+        2,
+        start_b,
+        "turn-b",
+        "turn_started",
+        json!({"role": role("b"), "provider": "claude", "model": "m2", "effort": "high", "branch": "br-b"}),
+    ));
+    rev.apply(&planning_event(
+        3,
+        start_b + 1500,
+        "turn-b",
+        "turn_finished",
+        json!({"role": role("b"), "status": "done"}),
+    ));
+    assert!(rev.agents[family].running);
+    assert_eq!(rev.agents[family].started_ms, Some(start_a));
+    assert_eq!(rev.agents[family].provider, "codex");
+    assert_eq!(rev.agents[family].model.as_deref(), Some("m1"));
+    assert_eq!(rev.agents[family].last_provider_progress_ms, None);
+    let unit = WorkUnits::new(&rev).for_stage(family).unwrap().clone();
+    assert!(
+        unit.elapsed_ms(&rev) > rev.agents[family].busy_ms,
+        "elapsed time must still include A's running time"
+    );
+
+    // Finish A as failed: B's outcome ("✓ turn finished") is displayed.
+    rev.apply(&planning_event(
+        4,
+        start_a + 4000,
+        "turn-a",
+        "turn_finished",
+        json!({"role": role("a"), "status": "failed", "error": "older failed"}),
+    ));
+    assert!(!rev.agents[family].running);
+    assert_eq!(rev.agents[family].started_ms, None);
+    assert_eq!(rev.agents[family].turns, 2);
+    assert_eq!(rev.agents[family].busy_ms, 5500);
+    assert_eq!(rev.agents[family].activity, "✓ turn finished");
+    assert_eq!(health(&rev, family), Health::Done);
+}
+
+#[test]
+fn queued_retry_does_not_mask_running_specialist_attempt() {
+    use crate::lean::native::Doing;
+    use crate::lean::tui::{App, Update};
+    use std::collections::HashMap;
+
+    let family = "planning-architecture";
+    let mut app = App::test_app();
+    app.view.tasks.push(TaskRow {
+        id: "t1".into(),
+        title: "Build".into(),
+        status: "working".into(),
+        ..Default::default()
+    });
+    app.view.apply(&planning_event(
+        1,
+        1000,
+        "turn-a",
+        "turn_started",
+        json!({"role": format!("{family}:a"), "provider": "codex"}),
+    ));
+    app.view.apply(&planning_event(
+        2,
+        1500,
+        "turn-b",
+        "turn_queued",
+        json!({"role": format!("{family}:b"), "provider": "codex"}),
+    ));
+    app.view.apply(&planning_event(
+        3,
+        1600,
+        "turn-w",
+        "turn_started",
+        json!({"role": "worker:t1", "provider": "codex"}),
+    ));
+
+    // Running attempt's clock and running flag stay intact when another attempt is queued.
+    assert!(app.view.agents[family].running);
+    assert_eq!(app.view.agents[family].started_ms, Some(1000));
+
+    // Colliding Doing and ExecutionQueue updates pick newest started role and lowest position.
+    let mut doing = HashMap::new();
+    doing.insert(format!("{family}:a"), Doing::Reading);
+    doing.insert(format!("{family}:b"), Doing::Editing);
+    app.apply_update(Update::Doing {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        roles: doing,
+    });
+    assert_eq!(app.view.doing.get(family), Some(&Doing::Reading));
+
+    let mut positions = HashMap::new();
+    positions.insert(format!("{family}:b"), 4);
+    positions.insert(format!("{family}:c"), 2);
+    positions.insert("worker:t1".into(), 1);
+    app.apply_update(Update::ExecutionQueue {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        positions,
+    });
+    // Specialist with a started attempt is NOT shown as queued; non-specialist IS.
+    assert_eq!(app.view.queued_position(family), None);
+    assert_eq!(health(&app.view, family), Health::Working);
+    assert_eq!(app.view.queued_position("worker:t1"), Some(1));
+    assert_eq!(health(&app.view, "worker:t1"), Health::Waiting);
+
+    // Office renders the specialist as working (doing "reading"), not queued.
+    let office_scope = Scope {
+        office: true,
+        ..Scope::default()
+    };
+    let office_theme = Theme::new(true, false).with_office(true);
+    let graph = Graph::new_with_viewport(
+        &app.view,
+        &office_scope,
+        &Default::default(),
+        GroupingMode::Dependency,
+        Some((140, 50)),
+    );
+    let mut canvas = Canvas::new(graph.width, graph.height);
+    graph.render_with(
+        &app.view,
+        &mut canvas,
+        Relations::all(),
+        family,
+        &office_theme,
+        0,
+    );
+    let office_text = canvas.lines().join("\n");
+    assert!(office_text.contains("reading"), "{office_text}");
+
+    // The running attempt yielded its slot and is queued itself: the family waits.
+    app.apply_update(Update::ExecutionQueue {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        positions: HashMap::from([(format!("{family}:a"), 3), (format!("{family}:b"), 2)]),
+    });
+    assert_eq!(app.view.queued_position(family), Some(2));
+    assert_eq!(health(&app.view, family), Health::Waiting);
+    app.apply_update(Update::ExecutionQueue {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        positions: HashMap::from([(format!("{family}:b"), 2)]),
+    });
+    assert_eq!(health(&app.view, family), Health::Working);
+
+    // Once the started attempt finishes while the queued attempt remains, family shows as waiting.
+    app.view.apply(&planning_event(
+        4,
+        2500,
+        "turn-a",
+        "turn_finished",
+        json!({"role": format!("{family}:a"), "status": "done"}),
+    ));
+    assert!(!app.view.agents[family].running);
+    assert_eq!(app.view.agents[family].started_ms, None);
+    assert_eq!(app.view.agents[family].activity, "waiting for execution");
+    assert_eq!(app.view.queued_position(family), Some(2));
+    assert_eq!(health(&app.view, family), Health::Waiting);
+}
+
+#[test]
+fn a_newer_specialist_attempt_seen_only_finishing_shows_its_outcome() {
+    let family = "planning-analysis";
+    let role = |id: &str| format!("{family}:{id}");
+    let mut view = View::default();
+    view.apply(&planning_event(
+        1,
+        1000,
+        "turn-a",
+        "turn_started",
+        json!({"role": role("a"), "provider": "codex"}),
+    ));
+    view.apply(&planning_event(
+        2,
+        1500,
+        "turn-a",
+        "turn_finished",
+        json!({"role": role("a"), "status": "done"}),
+    ));
+    view.apply(&planning_event(
+        3,
+        2000,
+        "turn-b",
+        "turn_finished",
+        json!({"role": role("b"), "status": "failed", "error": "binary missing"}),
+    ));
+    assert_eq!(view.agents[family].turns, 2);
+    assert!(
+        view.agents[family].activity.contains("binary missing"),
+        "{}",
+        view.agents[family].activity
+    );
+    assert_eq!(view.newest_planning_attempts[family].turn, "turn-b");
+
+    // An unseen finish never displaces a live attempt.
+    view.apply(&planning_event(
+        4,
+        3000,
+        "turn-c",
+        "turn_started",
+        json!({"role": role("c"), "provider": "codex"}),
+    ));
+    view.apply(&planning_event(
+        5,
+        3100,
+        "turn-old",
+        "turn_finished",
+        json!({"role": role("old"), "status": "done"}),
+    ));
+    assert_eq!(view.newest_planning_attempts[family].turn, "turn-c");
+    assert!(view.agents[family].running);
 }

@@ -5,6 +5,90 @@ use super::*;
 
 mod update;
 
+/// What decides the graph's layout and the card it follows. A scroll
+/// remembered under one of these means nothing under another.
+#[derive(Debug, Clone, PartialEq)]
+struct AnchorContext {
+    selected: String,
+    relations: graph::Relations,
+    scope: graph::Scope,
+    visibility_exception: Option<String>,
+    collapsed: std::collections::HashSet<String>,
+    grouping: graph::GroupingMode,
+    office: bool,
+    expanded: Option<String>,
+}
+
+/// Where the graph was scrolled to in each viewport it has been shown in,
+/// while the same card stayed selected in the same layout and the view was
+/// not panned. Each conversation keeps its own.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct ResizeAnchors {
+    context: Option<AnchorContext>,
+    views: Vec<((u16, u16), (u16, u16))>,
+}
+
+impl ResizeAnchors {
+    /// Enough to return from a window dragged through several sizes.
+    const LIMIT: usize = 16;
+
+    pub(super) fn forget(&mut self) {
+        self.views.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_views(&self) -> bool {
+        !self.views.is_empty()
+    }
+
+    /// Forgets the views of an earlier selection or layout.
+    pub(super) fn follow(&mut self, app: &App) {
+        let same = self.context.as_ref().is_some_and(|context| {
+            context.selected == app.selected
+                && context.relations == app.relations
+                && context.scope == app.graph_scope
+                && context.visibility_exception == app.graph_visibility_exception
+                && context.collapsed == app.graph_collapsed
+                && context.grouping == app.graph_grouping
+                && context.office == app.office_view
+                && context.expanded == app.graph_expanded
+        });
+        if same {
+            return;
+        }
+        self.forget();
+        self.context = Some(AnchorContext {
+            selected: app.selected.clone(),
+            relations: app.relations,
+            scope: app.graph_scope.clone(),
+            visibility_exception: app.graph_visibility_exception.clone(),
+            collapsed: app.graph_collapsed.clone(),
+            grouping: app.graph_grouping,
+            office: app.office_view,
+            expanded: app.graph_expanded.clone(),
+        });
+    }
+
+    /// Records the view being left and returns the offset the one being
+    /// entered had, if it was seen.
+    pub(super) fn change_views(
+        &mut self,
+        (from, offset): ((u16, u16), (u16, u16)),
+        to: (u16, u16),
+    ) -> Option<(u16, u16)> {
+        self.views.retain(|(viewport, _)| *viewport != from);
+        let destination_offset = self
+            .views
+            .iter()
+            .find(|(viewport, _)| *viewport == to)
+            .map(|(_, offset)| *offset);
+        if self.views.len() == Self::LIMIT {
+            self.views.remove(0);
+        }
+        self.views.push((from, offset));
+        destination_offset
+    }
+}
 pub struct App {
     pub(super) native_views: std::collections::HashMap<String, native_view::View>,
     pub(super) workbench_sessions: Vec<crate::lean::store::SessionInfo>,
@@ -55,8 +139,22 @@ pub struct App {
     /// until the next key.
     pub found: Option<usize>,
     pub notice: Option<String>,
+    /// A terminal draw failure is retained until a later frame can render it.
+    /// It is separate from drafts so recovering a frame cannot replace them.
+    pub(super) rendering_error: Option<String>,
     pub updates: UpdateSender,
     pub(super) result_fetch: app::requests::ResultFetchCoordinator,
+    /// Frontend-owned discovery workers, keyed by (project, editor path,
+    /// profile path, resolved target), so quit, error, and drop paths
+    /// retire their children instead of abandoning detached threads and
+    /// identical targets can be coalesced instead of re-launched.
+    pub(super) discovery_runs: Vec<(
+        String,
+        String,
+        Vec<String>,
+        config::DiscoveryTarget,
+        crate::config::DiscoveryRun,
+    )>,
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,
@@ -72,6 +170,8 @@ pub struct App {
     pub plan_view: Option<PlanView>,
     pub editor: Option<Editor>,
     pub picker: Option<Picker>,
+    /// A picker item was picked by mouse and its release is still to come.
+    pub(super) picker_release_pending: bool,
     pub(super) rigor_recommendations_shown: std::collections::HashSet<String>,
     pub help: Option<Help>,
     pub help_scroll: usize,
@@ -119,10 +219,14 @@ pub struct App {
     /// The card last scrolled into view; the graph follows the selection
     /// only when it changes, so the user can scroll away from it.
     pub graph_revealed: Option<String>,
+    /// The graph's views in earlier viewports, to return to.
+    pub(super) graph_resize_anchors: ResizeAnchors,
     pub graph_collapsed: std::collections::HashSet<String>,
     pub graph_grouping: graph::GroupingMode,
     /// Graph cards show their agents as pixel-art office workers (Ctrl+P).
     pub office_view: bool,
+    /// The theme the graph was last painted with.
+    pub(in crate::lean::tui) graph_theme: Option<super::theme::Theme>,
     /// When the event loop started; unset while nothing animates.
     pub(super) scene_clock: Option<std::time::Instant>,
     /// The only card expanded in the graph, if any.
@@ -240,8 +344,10 @@ macro_rules! initial_app {
             scroll: 0,
             found: None,
             notice: None,
+            rendering_error: None,
             updates: $updates,
             result_fetch: app::requests::ResultFetchCoordinator::new(),
+            discovery_runs: Vec::new(),
             navigation: NavigationState {
                 focus: NavigationFocus::Graph,
                 background_focus: Focus::Graph,
@@ -266,6 +372,7 @@ macro_rules! initial_app {
             plan_view: None,
             editor: None,
             picker: None,
+            picker_release_pending: false,
             rigor_recommendations_shown: Default::default(),
             help: None,
             help_scroll: 0,
@@ -302,9 +409,11 @@ macro_rules! initial_app {
             graph_scope: graph::Scope::default(),
             graph_visibility_exception: None,
             graph_revealed: None,
+            graph_resize_anchors: ResizeAnchors::default(),
             graph_collapsed: std::collections::HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            graph_theme: None,
             scene_clock: None,
             graph_expanded: None,
             animate_graph: false,
@@ -382,5 +491,39 @@ impl App {
 
     pub fn test_app_with_client_and_updates(client: Client, updates: UpdateSender) -> App {
         Self::bootstrap(client, updates)
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // Backstop for paths that never reach shutdown_discovery: cancel
+        // every discovery run so its child and owned descendants are
+        // killed rather than abandoned with the frontend.
+        self.cancel_discovery();
+    }
+}
+
+#[cfg(test)]
+mod resize_anchor_tests {
+    use super::ResizeAnchors;
+
+    #[test]
+    fn returning_to_the_oldest_view_at_capacity_keeps_its_offset() {
+        let mut anchors = ResizeAnchors::default();
+        let viewport = |number: u16| (number, number);
+        let offset = |number: u16| (number, number * 10);
+
+        let current = ResizeAnchors::LIMIT as u16;
+        for from in 0..current {
+            assert_eq!(
+                anchors.change_views((viewport(from), offset(from)), viewport(from + 1)),
+                None
+            );
+        }
+
+        assert_eq!(
+            anchors.change_views((viewport(current), offset(current)), viewport(0)),
+            Some(offset(0))
+        );
     }
 }

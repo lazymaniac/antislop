@@ -290,6 +290,22 @@ fn original_tasks(core: &Core, conversation: &str) -> Vec<antislop::lean::store:
         .collect()
 }
 
+/// Retries work refused while the finished session removes its checkouts.
+fn after_cleanup<T>(mut work: impl FnMut() -> antislop::Result<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match work() {
+            Err(error)
+                if error.to_string().contains("finalizing its result")
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 fn wait_idle(core: &Core, conversation: &str) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !core.is_idle(conversation) {
@@ -1418,27 +1434,48 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     assert_eq!(file["lines"][1]["new"], 1);
     assert_eq!(diff["head"], task.result.clone().unwrap().as_str());
 
-    core.comment(&conversation, "diff:t1:hello.txt:1", "add a name")
-        .unwrap();
+    after_cleanup(|| core.comment(&conversation, "diff:t1:hello.txt:1", "add a name"));
     wait_idle(&core, &conversation);
-    core.review_change(&conversation, &plan, "t1").unwrap();
+    let before = core.task(&plan, "t1").unwrap();
+    // Publish catalog B before the independent request: the request
+    // captures B (custom and edited ids, removed defaults gone), while
+    // the task's A-pinned verdict and pin stay untouched.
+    {
+        let mut parsed = Config::from_toml(&format!(
+            "{}\n[[review_risks.implementation]]\nid = \"R9001\"\nproblem = \"Independent custom problem\"\ndetect = \"Independent custom detection\"\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Edited independent problem\"\ndetect = \"Edited independent detection\"\n",
+            include_str!("../examples/antislop.toml")
+        ))
+        .unwrap();
+        let current = core.config_snapshot();
+        parsed.providers = current.providers.clone();
+        parsed.profiles = current.profiles.clone();
+        parsed.routing = current.routing.clone();
+        parsed.orchestrator = current.orchestrator.clone();
+        core.replace_config(parsed);
+    }
+    after_cleanup(|| core.review_change(&conversation, &plan, "t1"));
     assert!(
         core.review_change(&conversation, &plan, "t1").is_err(),
         "one review at a time"
     );
     wait_idle(&core, &conversation);
 
-    let reviews: Vec<Value> = core
+    let events: Vec<_> = core
         .store
         .events_since(&conversation, 0, 10_000)
         .unwrap()
         .into_iter()
         .filter(|event| event.kind == "code_review")
-        .map(|event| event.payload)
         .collect();
+    let completed = events.last().unwrap().seq;
+    let reviews: Vec<Value> = events.into_iter().map(|event| event.payload).collect();
     assert_eq!(reviews.len(), 2);
     assert_eq!(reviews[1]["approved"], false);
-    assert_eq!(reviews[1]["findings"][0]["issue"], "greeting lacks a name");
+    assert_eq!(
+        reviews[1]["findings"][0]["issue"], "greeting lacks a name",
+        "{}",
+        reviews[1]
+    );
     let calls: Vec<Value> = std::fs::read_to_string(dir.path().join("calls.jsonl"))
         .unwrap()
         .lines()
@@ -1454,6 +1491,28 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .unwrap();
     let prompt = review["args"].to_string();
     assert!(prompt.contains("add a name") && prompt.contains("line 1 of hello.txt"));
+    // The request captured catalog B, and the completion event references
+    // that exact ordered list; the prompt carried the same ids.
+    let retained = core
+        .store
+        .session_content(&conversation, completed, "selected_risks", 0)
+        .unwrap();
+    assert!(retained.done);
+    let selected: Vec<Value> = serde_json::from_str(&retained.text).unwrap();
+    assert_eq!(reviews[1]["selected_risks"]["count"], selected.len());
+    assert_eq!(selected.len(), 2);
+    assert_eq!(selected[0]["id"], "R9001");
+    assert_eq!(selected[1]["id"], "R022");
+    assert!(prompt.contains("Independent custom problem"));
+    assert!(prompt.contains("Edited independent problem"));
+    assert!(!prompt.contains("- R023:"));
+    for entry in &selected {
+        let id = entry["id"].as_str().unwrap();
+        assert!(
+            prompt.contains(&format!("- {id}: ")),
+            "prompt missing selected risk {id}"
+        );
+    }
     let task = core.task(&plan, "t1").unwrap();
     with_failure_diagnostics(&core, &conversation, &project, dir.path(), || {
         assert!(prompt.contains(&format!(
@@ -1472,6 +1531,23 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         project.to_str().unwrap(),
         "the worktree is gone"
     );
+    // The review never changes the task's pin, verdict or source.
+    let after = core.task(&plan, "t1").unwrap();
+    assert_eq!(after.verdict, before.verdict);
+    let pinned_ids: Vec<String> = after
+        .obligations
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!pinned_ids.contains(&"R9001".to_owned()), "{pinned_ids:?}");
+    assert!(pinned_ids.contains(&"R022".to_owned()), "{pinned_ids:?}");
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.base, before.base);
+    assert_eq!(after.result, before.result);
     let orchestrator = calls.iter().rfind(|call| call["bin"] == "codex").unwrap();
     assert!(
         orchestrator["args"]
@@ -1525,7 +1601,10 @@ fn an_applied_change_gives_its_card_the_effect_and_the_full_coverage() {
     // the common checks and the kind's checklist — all answered ok.
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations(&spec);
+    let obligations = antislop::lean::tasks::obligations_for(
+        &spec,
+        antislop::lean::risks::default_for_task(&spec),
+    );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     assert_eq!(
         feedback["coverage"]["ok"].as_u64().unwrap()
@@ -1874,6 +1953,40 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
 }
 
 #[test]
+fn a_long_function_goes_back_to_the_writer_in_the_same_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    let refused = dir.path().join("refused");
+    let writes = "    session = \"worker\"\n";
+    let script = std::fs::read_to_string(&agy).unwrap();
+    assert!(script.contains(writes));
+    let long_until_told = format!(
+        "{writes}    told = \"over a size limit\" in prompt\n    if told:\n        open({refused:?}, \"w\").write(prompt)\n    with open(\"steps.py\", \"w\") as f:\n        f.write(\"def steps():\\n\" + \"    step()\\n\" * (5 if told else 40))\n"
+    );
+    std::fs::write(&agy, script.replace(writes, &long_until_told)).unwrap();
+    let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
+    let conversation =
+        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::NoQualityGates);
+    let task = original_tasks(&core, &conversation)[0].clone();
+
+    assert_eq!((task.status.as_str(), task.round), ("approved", 1));
+    let refusal = std::fs::read_to_string(refused).unwrap();
+    assert!(
+        refusal.contains("`steps.py:steps:function_lines` (line 1): 41 lines of code, at most 29"),
+        "{refusal}"
+    );
+    let reviewed = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+    let reviewed = reviewed.lines().any(|call| {
+        let call: Value = serde_json::from_str(call).unwrap();
+        let prompt = call["args"].to_string();
+        prompt.contains("independent Task Reviewer")
+            && prompt.contains("Size measured by the runtime")
+    });
+    assert!(reviewed, "the reviewer reads the measurement");
+}
+
+#[test]
 fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
@@ -1920,7 +2033,11 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let feedback = task.feedback.expect("the task ended with card feedback");
     assert_eq!(
         feedback["coverage"]["total"],
-        antislop::lean::tasks::obligations(&spec).len()
+        antislop::lean::tasks::obligations_for(
+            &spec,
+            antislop::lean::risks::default_for_task(&spec)
+        )
+        .len()
             + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len()
     );
     assert_eq!(feedback["coverage"]["missing"], 0);
@@ -2052,7 +2169,10 @@ fn a_read_only_card_says_not_applicable_and_counts_only_real_obligations() {
     assert_eq!(feedback["effect"], "README read; 3 notes filed");
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations(&spec);
+    let obligations = antislop::lean::tasks::obligations_for(
+        &spec,
+        antislop::lean::risks::default_for_task(&spec),
+    );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     // The invented id is counted nowhere; a domain risk that does not apply
     // to a read-only report is marked n/a and still approves.

@@ -789,3 +789,187 @@ fn carry_pins_the_compared_commit_and_rejects_a_moving_git_reference() {
         }
     }
 }
+
+#[test]
+fn carried_review_preserves_origin_catalog() {
+    use crate::lean::store::{ReviewRiskBinding, ReviewRiskSelection};
+    let sel = |id: &str, text: &str| ReviewRiskSelection::new(id, text);
+
+    // Approved carry preserves edited/removed IDs and an explicitly empty
+    // list, together with the marker and source-generation evidence.
+    {
+        let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
+        let custom = vec![
+            sel("R999", "edited problem text"),
+            sel("R001", "removed catalog id"),
+        ];
+        assert_eq!(
+            store
+                .get_or_pin_review_risks(&sources[0].id, 0, 0, &custom)
+                .unwrap(),
+            custom.clone()
+        );
+        assert_eq!(
+            store
+                .get_or_pin_review_risks(&sources[1].id, 0, 0, &[])
+                .unwrap(),
+            Vec::<ReviewRiskSelection>::new()
+        );
+        store
+            .queue_plan(&conversation, &targets[0].plan_id)
+            .unwrap();
+        for (target, expected) in [
+            (&targets[0], ReviewRiskBinding::Pinned(custom.clone())),
+            (&targets[1], ReviewRiskBinding::Pinned(vec![])),
+        ] {
+            assert_eq!(
+                store.review_risk_binding(&target.id, 0).unwrap(),
+                expected,
+                "destination must carry the originating selection verbatim"
+            );
+            let marker: String = store
+                .db()
+                .query_row(
+                    "SELECT format FROM task_review_risk_bindings WHERE task_id=?1 AND generation=0",
+                    [&target.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(marker, "v1");
+            let carried = store.task_by_id(&target.id).unwrap().unwrap();
+            assert_eq!(
+                carried.feedback.as_ref().unwrap()["review_risk_source"]["task"],
+                sources[if target.id == targets[0].id { 0 } else { 1 }].id
+            );
+            assert_eq!(
+                carried.feedback.as_ref().unwrap()["review_risk_source"]["generation"],
+                0
+            );
+        }
+    }
+
+    // Legacy approved carry derives shipped defaults from the retained
+    // source spec, and pins them on the destination.
+    {
+        let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
+        let legacy_turn = store
+            .start_turn(
+                &conversation,
+                &format!("reviewer:{}", sources[0].id),
+                "fixture",
+                0,
+                Some(&sources[0].plan_id),
+            )
+            .unwrap();
+        store
+            .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
+            .unwrap();
+        let contract: crate::lean::tasks::TaskContract =
+            serde_json::from_value(sources[0].spec.clone()).unwrap();
+        let expected: Vec<ReviewRiskSelection> = crate::lean::risks::default_for_task(&contract)
+            .into_iter()
+            .map(|(id, text)| ReviewRiskSelection::new(id, text))
+            .collect();
+        assert!(!expected.is_empty());
+        store
+            .queue_plan(&conversation, &targets[0].plan_id)
+            .unwrap();
+        assert_eq!(
+            store.review_risk_binding(&targets[0].id, 0).unwrap(),
+            ReviewRiskBinding::Pinned(expected)
+        );
+        // Source 1 was never reviewed: no selection is invented for it.
+        assert_eq!(
+            store.review_risk_binding(&targets[1].id, 0).unwrap(),
+            ReviewRiskBinding::Unreviewed
+        );
+    }
+
+    // A marked source whose pin is missing fails the carry closed.
+    {
+        let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
+        store
+            .get_or_pin_review_risks(&sources[0].id, 0, 0, &[sel("R1", "source text")])
+            .unwrap();
+        store
+            .db()
+            .execute(
+                "DELETE FROM task_review_risks WHERE task_id=?1 AND generation=0",
+                [&sources[0].id],
+            )
+            .unwrap();
+        let error = store
+            .queue_plan(&conversation, &targets[0].plan_id)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pin is missing"), "{error}");
+        assert_eq!(
+            store.task_by_id(&targets[0].id).unwrap().unwrap().status,
+            "proposed"
+        );
+    }
+
+    // Incompatible reuse selects afresh: no pin is copied, and the
+    // destination can then adopt a new candidate.
+    {
+        let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
+        store
+            .get_or_pin_review_risks(&sources[0].id, 0, 0, &[sel("R1", "source text")])
+            .unwrap();
+        let mut changed = targets[0].spec.clone();
+        changed["goal"] = "materially revised goal".into();
+        store
+            .db()
+            .execute(
+                "UPDATE tasks SET spec=?2 WHERE id=?1",
+                params![targets[0].id, changed.to_string()],
+            )
+            .unwrap();
+        store
+            .queue_plan(&conversation, &targets[0].plan_id)
+            .unwrap();
+        assert_eq!(
+            store.task_by_id(&targets[0].id).unwrap().unwrap().status,
+            "queued"
+        );
+        assert_eq!(
+            store.review_risk_binding(&targets[0].id, 0).unwrap(),
+            ReviewRiskBinding::Unreviewed
+        );
+        let fresh = vec![sel("R2", "fresh selection")];
+        assert_eq!(
+            store
+                .get_or_pin_review_risks(&targets[0].id, 0, 0, &fresh)
+                .unwrap(),
+            fresh
+        );
+    }
+
+    // An already-pinned destination with a malformed pin fails the carry
+    // closed instead of being trusted sight-unseen.
+    {
+        let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
+        store
+            .get_or_pin_review_risks(&sources[0].id, 0, 0, &[sel("R1", "source text")])
+            .unwrap();
+        store
+            .db()
+            .execute(
+                "INSERT INTO task_review_risk_bindings(task_id,generation,format) VALUES(?1,0,'v1')",
+                [&targets[0].id],
+            )
+            .unwrap();
+        store
+            .db()
+            .execute(
+                "INSERT INTO task_review_risks(task_id,generation,risks) VALUES(?1,0,'[{\"id\":\"R1\"}]')",
+                [&targets[0].id],
+            )
+            .unwrap();
+        let error = store
+            .queue_plan(&conversation, &targets[0].plan_id)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("malformed"), "{error}");
+    }
+}

@@ -1,0 +1,131 @@
+//! Reads both sides of a change from Git.
+
+use super::{Limits, files};
+use crate::lean::git;
+use crate::{Error, Result};
+use std::path::Path;
+
+const SPACE_RULES: &str = "core.whitespace=blank-at-eol,-blank-at-eof,-space-before-tab,cr-at-eol";
+
+#[derive(Debug, Default)]
+pub(super) struct Side {
+    pub path: String,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct FileChange {
+    pub before: Option<Side>,
+    pub after: Option<Side>,
+}
+
+fn paths(limits: &Limits) -> Vec<String> {
+    let excluded = limits.exclude.iter();
+    std::iter::once(".".to_owned())
+        .chain(excluded.map(|glob| format!(":(top,exclude,glob){glob}")))
+        .collect()
+}
+
+fn raw_diff(dir: &Path, sides: [&str; 2], limits: &Limits) -> Result<String> {
+    let paths = paths(limits);
+    let mut args = vec!["diff", "--raw", "-z", "--no-abbrev", "-M"];
+    args.extend(sides);
+    args.push("--");
+    args.extend(paths.iter().map(String::as_str));
+    git::output_text(dir, &args)
+}
+
+pub(super) fn read(
+    dir: &Path,
+    base: &str,
+    result: &str,
+    limits: &Limits,
+) -> Result<Vec<FileChange>> {
+    let raw = raw_diff(dir, [base, result], limits)?;
+    let entries = entries(&raw)?;
+    let sides = entries.iter().flatten().filter(|side| side.is_file());
+    let ids: Vec<&str> = sides.map(|side| side.id).collect();
+    let mut texts = git::blob_texts(dir, &ids)?.into_iter();
+    let mut read = |side: Entry<'_>| {
+        side.is_file().then(|| Side {
+            path: side.path.to_owned(),
+            text: texts.next().flatten(),
+        })
+    };
+    let change = |[before, after]: [Entry<'_>; 2]| FileChange {
+        before: read(before),
+        after: read(after),
+    };
+    Ok(entries.into_iter().map(change).collect())
+}
+
+/// One side of a line of `git diff --raw`.
+struct Entry<'a> {
+    mode: &'a str,
+    id: &'a str,
+    path: &'a str,
+}
+
+impl Entry<'_> {
+    fn is_file(&self) -> bool {
+        self.mode.starts_with("100")
+    }
+}
+
+fn entries(raw: &str) -> Result<Vec<[Entry<'_>; 2]>> {
+    let mut fields = raw.split('\0');
+    let mut entries = Vec::new();
+    while let Some(entry) = fields.next().and_then(|field| field.strip_prefix(':')) {
+        let columns: Vec<&str> = entry.split(' ').collect();
+        let [old_mode, mode, old_id, id, status] = columns[..] else {
+            return Err(Error::Invalid("git diff: unexpected raw entry".into()));
+        };
+        let old_path = fields.next().unwrap_or_default();
+        let moved = status.starts_with(['R', 'C']);
+        let new_path = moved.then(|| fields.next()).flatten();
+        let old = Entry {
+            mode: old_mode,
+            id: old_id,
+            path: old_path,
+        };
+        let new = Entry {
+            mode,
+            id,
+            path: new_path.unwrap_or(old_path),
+        };
+        entries.push([old, new]);
+    }
+    Ok(entries)
+}
+
+/// Added lines that end with spaces or tabs, as path and line number.
+pub(super) fn trailing_spaces(
+    dir: &Path,
+    base: &str,
+    result: &str,
+    limits: &Limits,
+) -> Result<Vec<(String, usize)>> {
+    let paths = paths(limits);
+    let quoting = "core.quotePath=false";
+    let mut args = vec![
+        "-c",
+        SPACE_RULES,
+        "-c",
+        quoting,
+        "diff",
+        "--check",
+        base,
+        result,
+        "--",
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let report = git::check_text(dir, &args)?;
+    Ok(report.lines().filter_map(space_place).collect())
+}
+
+fn space_place(line: &str) -> Option<(String, usize)> {
+    let place = line.strip_suffix(": trailing whitespace.")?;
+    let (path, line) = place.rsplit_once(':')?;
+    let source = !path.starts_with('+') && !files::is_document(path) && !files::is_foreign(path);
+    source.then_some((path.to_owned(), line.parse().ok()?))
+}

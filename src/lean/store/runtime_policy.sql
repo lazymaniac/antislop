@@ -128,5 +128,18 @@ CREATE TABLE IF NOT EXISTS review_finding_dispositions(
  destination_task TEXT, destination_criterion TEXT,
  PRIMARY KEY(task_id,generation,finding_id)
 );
+CREATE TABLE IF NOT EXISTS interview_reframings(
+    entry_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq) ON DELETE CASCADE,
+    origin_turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    source_seq INTEGER NOT NULL REFERENCES messages(seq) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK(state IN ('pending','claimed','completed')),
+    claimed_turn TEXT REFERENCES turns(id) ON DELETE CASCADE,
+    claimed_session TEXT,
+    completed_turn TEXT REFERENCES turns(id) ON DELETE CASCADE,
+    completed_session TEXT,
+    created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS interview_reframings_by_conversation ON interview_reframings(conversation_id, state);
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;

@@ -9,6 +9,17 @@ mod tests;
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
         self.sync_interview();
+        if key.code == KeyCode::Esc
+            && let Some(editor) = self
+                .config_editor
+                .as_mut()
+                .filter(|editor| editor.visible && editor.pending)
+        {
+            // Help, pickers, and the config's own overlays can consume Escape
+            // before ConfigEditor::key sees it. Mark the request reply now so
+            // none of those paths can replace an unsaved draft.
+            editor.preserve_on_reply = true;
+        }
         if let Some(result) = self.route_native_or_history(key) {
             return result;
         }
@@ -59,9 +70,7 @@ impl App {
         if matches!(
             self.input_owner(InputKind::Key),
             InputOwner::Navigation | InputOwner::Composer
-        ) && key.modifiers == KeyModifiers::ALT
-            && matches!(key.code, KeyCode::Up | KeyCode::Down)
-            && self.completion_error_scroll.step(key.code == KeyCode::Down)
+        ) && self.scroll_completion_error(key)
         {
             return true;
         }
@@ -753,7 +762,18 @@ impl App {
         self.diff.is_some() && self.graph_expanded.is_some()
     }
 
+    /// Alt+Up/Down scrolls the raw error the dock shows under a refused or
+    /// uncertain action, before either arrow can move the raised option.
+    fn scroll_completion_error(&mut self, key: KeyEvent) -> bool {
+        key.modifiers == KeyModifiers::ALT
+            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && self.completion_error_scroll.step(key.code == KeyCode::Down)
+    }
+
     fn route_focused_decision(&mut self, key: KeyEvent) -> bool {
+        if self.scroll_completion_error(key) {
+            return true;
+        }
         if key.code == KeyCode::Esc {
             self.prompt_focus = decision_queue::PromptFocus::Dismissed;
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {

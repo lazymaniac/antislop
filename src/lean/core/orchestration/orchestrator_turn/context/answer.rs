@@ -34,6 +34,10 @@ pub(super) fn finish(
         return Ok(());
     }
 
+    // Recorded atomically by the tool; nothing is published or finalized.
+    if matches!(result, TurnResult::Reframing { .. }) {
+        return Ok(());
+    }
     core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
     match result {
         TurnResult::Question { question } if context.interviewing => {
@@ -66,6 +70,11 @@ pub(super) fn finish(
         _ => {}
     }
     core.store.add_message(conversation, ORCHESTRATOR, &text)?;
+    if context.interviewing
+        && let Some(turn) = core.store.last_turn(conversation, ORCHESTRATOR)?
+    {
+        core.complete_reframing_handoff(conversation, &turn.id)?;
+    }
     finish_interview(core, context, cancel)?;
     Ok(())
 }
@@ -319,6 +328,7 @@ mod tests {
                     restarted: false,
                 },
                 &mut Default::default(),
+                false,
             );
             assert!(prompt.contains("Read the final auditor report with read_audit"));
             assert!(!prompt.contains("Use reported"));

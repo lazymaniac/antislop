@@ -635,6 +635,75 @@ fn clicking_now_focuses_and_scrolls_to_active_agent() {
 }
 
 #[test]
+fn graph_chat_focus_shows_its_draft_and_a_paused_turn_is_not_working() {
+    let mut app = test_app();
+    app.view.tasks = vec![view::TaskRow {
+        id: "t1".into(),
+        status: "working".into(),
+        ..Default::default()
+    }];
+    app.selected = "worker:t1".into();
+    app.set_focus(Focus::Chat);
+    let shown = |app: &mut App, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let cells = terminal.backend().buffer().content();
+        cells.iter().map(|cell| cell.symbol()).collect::<String>()
+    };
+    let empty = shown(&mut app, 120, 40);
+    assert!(empty.contains("Give direction"), "{empty}");
+    assert!(empty.contains("Worker · working"), "{empty}");
+
+    app.input = InputBuffer::with_text("zażółć 👩‍💻");
+    for (width, height) in [(120, 40), (40, 12), (12, 5)] {
+        let drafted = shown(&mut app, width, height);
+        assert!(drafted.contains("zażó"), "{width}x{height}: {drafted}");
+        assert!(!drafted.contains("Give direction"), "{drafted}");
+    }
+    // Moving to the graph keeps the draft for later and hides the editor.
+    app.set_focus(Focus::Graph);
+    let away = shown(&mut app, 120, 40);
+    assert!(away.contains("Give direction"), "{away}");
+    assert_eq!(app.input.text, "zażółć 👩‍💻");
+
+    app.view.paused = true;
+    let paused = shown(&mut app, 120, 40);
+    assert!(paused.contains("Worker · paused"), "{paused}");
+    assert!(!paused.contains("Worker · working"), "{paused}");
+
+    app.view.paused = false;
+    app.view.tasks[0].status = "needs_user".into();
+    let blocked = shown(&mut app, 120, 40);
+    assert!(blocked.contains("! Worker · needs decision"), "{blocked}");
+    assert!(!blocked.contains("Worker · failed"), "{blocked}");
+
+    // On a shared unit, each stage uses its own task status rather than the
+    // selected stage's task status.
+    app.view.tasks.insert(
+        0,
+        view::TaskRow {
+            id: "opt".into(),
+            kind: "options".into(),
+            status: "failed".into(),
+            ..Default::default()
+        },
+    );
+    app.view.tasks[1].depends_on.push("opt".into());
+    app.view.task_meta.insert(
+        "opt".into(),
+        view::TaskMeta {
+            options_for: Some("t1".into()),
+            ..Default::default()
+        },
+    );
+    app.generation += 1;
+    let shared = shown(&mut app, 120, 40);
+    assert!(shared.contains("! Worker · needs decision"), "{shared}");
+    assert!(shared.contains("Options · failed"), "{shared}");
+    assert!(!shared.contains("Options · needs decision"), "{shared}");
+}
+
+#[test]
 fn now_click_mapping_contains_only_the_rows_shown_in_the_bar() {
     let mut app = test_app();
     app.view.tasks = (0..12)
@@ -1480,6 +1549,49 @@ pub fn test_app() -> App {
     App::test_app()
 }
 
+pub(super) fn drawn_app(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+}
+
+pub(super) fn send_mouse(app: &mut App, kind: event::MouseEventKind, (column, row): (u16, u16)) {
+    assert!(app.mouse(event::MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }));
+}
+
+/// Where `label` is first painted inside `area`.
+pub(super) fn painted_at(terminal: &Terminal<TestBackend>, area: Rect, label: &str) -> (u16, u16) {
+    let buffer = terminal.backend().buffer();
+    for row in area.y..area.bottom() {
+        for column in area.x..area.right() {
+            let text: String = (column..area.right())
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            if text.starts_with(label) {
+                return (column, row);
+            }
+        }
+    }
+    panic!("{label:?} is not painted");
+}
+
+/// Draws the app, then presses and returns where `title` is painted.
+fn click_picker_item(app: &mut App, title: &str) -> (u16, u16) {
+    let terminal = drawn_app(app, 80, 24);
+    let position = painted_at(&terminal, terminal.backend().buffer().area, title);
+    send_mouse(
+        app,
+        event::MouseEventKind::Down(event::MouseButton::Left),
+        position,
+    );
+    position
+}
+
 pub fn key_press(code: KeyCode) -> event::KeyEvent {
     event::KeyEvent::new(code, KeyModifiers::NONE)
 }
@@ -1538,12 +1650,12 @@ fn configuration_keeps_ctrl_p_palette_access_and_contextual_help() {
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
     app.picker = None;
     assert!(app.key_inner(key_press(KeyCode::F(1))));
-    assert_eq!(app.help, Some(Help::Picker));
+    assert_eq!(app.help, Some(Help::Config));
     assert!(
-        Help::Picker
+        Help::Config
             .lines_for_width(80)
             .iter()
-            .any(|line| line.contains("Shift+Left/Right"))
+            .any(|line| line.contains("Shift+←/→"))
     );
 }
 
@@ -2273,6 +2385,19 @@ fn conversation_delete_requires_confirmation_and_explains_current_session_lock()
     app.picker = Some(picker);
     assert!(app.key(key_press(KeyCode::Char('x'))));
     assert!(app.picker.as_ref().unwrap().confirm_delete);
+    let item = click_picker_item(&mut app, "delete Current work");
+    let item = (item.0, item.1 + 2);
+    send_mouse(
+        &mut app,
+        event::MouseEventKind::Down(event::MouseButton::Left),
+        item,
+    );
+    send_mouse(&mut app, event::MouseEventKind::ScrollDown, item);
+    let picker = app.picker.as_ref().expect("click swallowed");
+    assert!(picker.confirm_delete);
+    assert_eq!(picker.selected, 0);
+    assert!(app.conversation_deletions.is_empty());
+    assert!(app.notice.is_none());
     assert!(app.key(key_press(KeyCode::Char('y'))));
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
     assert!(app.notice.as_deref().unwrap().contains("Stop this session"));
@@ -2298,6 +2423,18 @@ fn delete_confirmation_keeps_the_session_identity_it_was_opened_for() {
     app.picker = Some(picker);
 
     app.key(key_press(KeyCode::Char('x')));
+    let title = click_picker_item(&mut app, "delete Locked session");
+    let item = (title.0, title.1 + 2);
+    for row in [item.1, item.1 + 1] {
+        send_mouse(
+            &mut app,
+            event::MouseEventKind::Down(event::MouseButton::Left),
+            (item.0, row),
+        );
+        send_mouse(&mut app, event::MouseEventKind::ScrollDown, (item.0, row));
+    }
+    assert_eq!(app.picker.as_ref().unwrap().selected, 0);
+    assert_eq!(app.conversation, "locked-session");
     app.picker.as_mut().unwrap().selected = 1;
     app.key(key_press(KeyCode::Char('y')));
 
@@ -2366,28 +2503,34 @@ fn delayed_session_creation_does_not_switch_linked_project_context() {
 
 #[test]
 fn conversation_picker_routes_to_the_selected_projects_client() {
-    let mut app = test_app();
-    let path_a = std::path::PathBuf::from("/tmp/project-a");
-    let path_b = std::path::PathBuf::from("/tmp/project-b");
-    app.projects = vec![
-        crate::lean::tui::workspace::ProjectConn::new(path_a.clone(), app.client.clone()),
-        crate::lean::tui::workspace::ProjectConn::new(path_b.clone(), app.client.clone()),
-    ];
-    let mut picker = Picker::new(Kind::Conversations);
-    picker
-        .conversations
-        .push(crate::lean::tui::palette::ConversationItem {
-            id: "session-b".into(),
-            project: path_b.to_string_lossy().into_owned(),
-            title: "Project B session".into(),
-        });
-    app.picker = Some(picker);
+    for by_mouse in [false, true] {
+        let mut app = test_app();
+        let path_a = std::path::PathBuf::from("/tmp/project-a");
+        let path_b = std::path::PathBuf::from("/tmp/project-b");
+        app.projects = vec![
+            crate::lean::tui::workspace::ProjectConn::new(path_a.clone(), app.client.clone()),
+            crate::lean::tui::workspace::ProjectConn::new(path_b.clone(), app.client.clone()),
+        ];
+        let mut picker = Picker::new(Kind::Conversations);
+        picker
+            .conversations
+            .push(crate::lean::tui::palette::ConversationItem {
+                id: "session-b".into(),
+                project: path_b.to_string_lossy().into_owned(),
+                title: "Project B session".into(),
+            });
+        app.picker = Some(picker);
 
-    app.key(key_press(KeyCode::Enter));
+        if by_mouse {
+            click_picker_item(&mut app, "Project B session");
+        } else {
+            app.key(key_press(KeyCode::Enter));
+        }
 
-    assert_eq!(app.active_project, 1);
-    assert_eq!(app.conversation, "session-b");
-    assert_eq!(app.conversation_projects.get("session-b"), Some(&path_b));
+        assert_eq!(app.active_project, 1);
+        assert_eq!(app.conversation, "session-b");
+        assert_eq!(app.conversation_projects.get("session-b"), Some(&path_b));
+    }
 }
 
 #[test]
@@ -4102,9 +4245,30 @@ fn workbench_completion_key_marks_the_selected_action_as_pending_for_this_sessio
     app.navigation.screen = Screen::Workbench;
     app.navigation.target = WorkbenchTarget::Session;
     app.details = Some(Details::new("conversation".into()));
-    app.view.apply(&serde_json::json!({"seq":1,"kind":"session_completed","payload":{"branch":"feature/final","summary":"Finished"}}));
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![
+            serde_json::json!({"seq":1,"kind":"session_completed","payload":{"branch":"feature/final","summary":"Finished"}}),
+        ],
+        idle: true,
+        observer: false,
+    });
+    assert_eq!(
+        app.input_owner(input_owner::InputKind::Key),
+        input_owner::InputOwner::Decision,
+        "a finished session asks like every other decision"
+    );
 
     app.key(key_press(KeyCode::Char('2')));
+    let TranscriptCard::Completion { actions, .. } = app.view.cards.last().unwrap() else {
+        panic!("completion card remains the source of action state");
+    };
+    assert!(
+        actions.iter().all(|action| action.result.is_none()),
+        "a digit raises the option and Enter confirms it"
+    );
+    app.key(key_press(KeyCode::Enter));
 
     let TranscriptCard::Completion {
         actions, selected, ..
@@ -4135,7 +4299,7 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
     // is applied to the expectation too, so this holds in ascii mode.
     let chrome = Theme::from_env();
     let question = chrome.chrome("orchestrator question \u{b7} 1 of 1");
-    let highlighted = chrome.chrome("> Continue work");
+    let highlighted = chrome.chrome("> 1. Continue work");
     let head_shown = |terminal: &Terminal<TestBackend>| {
         let screen = terminal_text(terminal);
         screen.contains(&question) && screen.contains(&highlighted)
@@ -6286,5 +6450,7 @@ pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
     app
 }
 
+#[path = "tests/planning_addresses.rs"]
+mod planning_addresses;
 #[path = "tests/workbench_regressions.rs"]
 mod workbench_regressions;

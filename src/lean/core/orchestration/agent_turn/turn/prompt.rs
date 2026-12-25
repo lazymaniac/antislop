@@ -398,6 +398,8 @@ mod tests {
                             add_dirs: vec![],
                             provider: "fixture".into(),
                             resume: (start != SessionStart::Initial).then_some(session),
+                            handoff: false,
+                            replace_session: false,
                             inbox: vec![],
                             history_mail: Default::default(),
                             comments: vec![],
@@ -433,15 +435,18 @@ mod tests {
                             |session, _| {
                                 assert_eq!(session.start, start);
                                 if reviewer {
-                                    tasks::reviewer_turn_prompt(
-                                        &project.to_string_lossy(),
-                                        &contract,
-                                        "RESULT_SENTINEL",
-                                        None,
-                                        session.introduce(),
-                                        "",
-                                        &[],
-                                    )
+                                    tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
+                                        project: &project.to_string_lossy(),
+                                        task: &contract,
+                                        report: "RESULT_SENTINEL",
+                                        changes: None,
+                                        fresh: session.introduce(),
+                                        upstream: "",
+                                        earlier: &[],
+                                        selected_risks: &crate::lean::risks::default_for_task(
+                                            &contract,
+                                        ),
+                                    })
                                 } else {
                                     tasks::worker_turn_prompt(
                                         &project.to_string_lossy(),
@@ -481,7 +486,7 @@ mod tests {
                             !prompt.contains("```json")
                                 && !prompt.contains("antislop activate --binary")
                         );
-                        for (id, text) in crate::lean::risks::for_task(&contract) {
+                        for (id, text) in crate::lean::risks::default_for_task(&contract) {
                             if reviewer {
                                 assert!(prompt.contains(&id) && prompt.contains(&text));
                             } else {
@@ -597,6 +602,8 @@ mod tests {
                     add_dirs: vec![],
                     provider: "fixture".into(),
                     resume: (start != SessionStart::Initial).then(|| format!("{role}-{start:?}")),
+                    handoff: false,
+                    replace_session: false,
                     inbox: vec![],
                     history_mail: Default::default(),
                     comments: vec![],
@@ -613,9 +620,14 @@ mod tests {
                     &spec,
                     |_, _| match role.as_str() {
                         AUDITOR => tasks::audit_prompt("project", "request", "results"),
-                        _ if role.starts_with("code-review:") => {
-                            tasks::code_review_prompt("project", &contract, "base", None, &[])
-                        }
+                        _ if role.starts_with("code-review:") => tasks::code_review_prompt(
+                            "project",
+                            &contract,
+                            "base",
+                            None,
+                            &[],
+                            &crate::lean::risks::default_for_task(&contract),
+                        ),
                         _ => "ASSIGNMENT".into(),
                     },
                     &mut TurnInputs::default(),
@@ -736,6 +748,8 @@ mod tests {
                 add_dirs: vec![],
                 provider: "fixture".into(),
                 resume: None,
+                handoff: false,
+                replace_session: false,
                 inbox: vec![],
                 history_mail: Default::default(),
                 comments: vec![],
@@ -800,6 +814,8 @@ mod tests {
             add_dirs: vec![],
             provider: "fixture".into(),
             resume: Some("old-session".into()),
+            handoff: false,
+            replace_session: false,
             inbox: vec![],
             history_mail: Default::default(),
             comments: vec![],

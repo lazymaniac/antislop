@@ -11,6 +11,11 @@ mod tests {
         .unwrap()
     }
 
+    fn validate_default_review(result: &TurnResult, spec: &TaskContract) -> crate::Result<()> {
+        let risks = crate::lean::risks::default_for_task(spec);
+        result.validate_task_with_selection(spec, true, &risks)
+    }
+
     #[test]
     fn a_reviewer_is_shown_the_recorded_selection() {
         let selection = Selection {
@@ -49,6 +54,26 @@ mod tests {
                 .unwrap();
         assert!(result.validate_task(&task(), false).is_err());
         assert!(serde_json::from_value::<TurnResult>(json!({"text":"done"})).is_err());
+    }
+
+    #[test]
+    fn non_review_result_keeps_the_original_size_boundary() {
+        let mut result = task_tool_result(
+            "complete",
+            &json!({"summary":"API","report":"x","commit_message":"feat: define API"}),
+        )
+        .unwrap();
+        let initial_size = serde_json::to_vec(&result).unwrap().len();
+        let TurnResult::Completed { report, .. } = &mut result else {
+            panic!("expected completion");
+        };
+        report.push_str(&"x".repeat(256 * 1024 - initial_size));
+        assert_eq!(serde_json::to_vec(&result).unwrap().len(), 256 * 1024);
+        result.validate_task(&task(), false).unwrap();
+        if let TurnResult::Completed { report, .. } = &mut result {
+            report.push('x');
+        }
+        assert!(result.validate_task(&task(), false).unwrap_err().to_string().contains("exceeds 256 KiB"));
     }
 
     #[test]
@@ -98,7 +123,91 @@ mod tests {
             json!({"type":"review","report":"Reviewed","verdict":{"approved":true,"findings":[]}}),
         )
         .unwrap();
-        assert!(result.validate_task(&task(), true).is_err());
+        assert!(validate_default_review(&result, &task()).is_err());
+        // With an explicit pinned selection, a complete verdict over
+        // exactly goal + criteria + the pinned ids + hygiene validates, while a
+        // verdict over the shipped defaults (or with an extra/unknown
+        // check, a missing note, or an issue without a blocking
+        // finding) is rejected.
+        let pinned = vec![
+            ("R9001".to_owned(), "Custom risk. How to check: inspect".to_owned()),
+            ("R086".to_owned(), "Edited risk. How to check: edited".to_owned()),
+        ];
+        let mut verdict = json!({"approved": true, "findings": [], "coverage": {
+            "goal": {"status": "ok", "note": "goal checked"},
+            "C1": {"status": "ok", "note": "criteria checked"},
+            "R9001": {"status": "ok", "note": "custom checked"},
+            "R086": {"status": "ok", "note": "edited checked"},
+            "H001": {"status": "ok", "note": "imports checked"},
+            "H002": {"status": "ok", "note": "whitespace checked"},
+            "H003": {"status": "ok", "note": "cleanup checked"},
+            "H004": {"status": "ok", "note": "clarity checked"},
+            "H005": {"status": "ok", "note": "sizes checked"}
+        }});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        result
+            .validate_task_with_selection(&task(), true, &pinned)
+            .unwrap();
+        assert!(validate_default_review(&result, &task()).is_err());
+        // Extra unknown check.
+        verdict["coverage"]["R001"] = json!({"status": "ok", "note": "not selected"});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, &pinned)
+            .is_err());
+        // Missing note on a pinned check.
+        let mut verdict = json!({"approved": true, "findings": [], "coverage": {
+            "goal": {"status": "ok", "note": "goal checked"},
+            "C1": {"status": "ok", "note": "criteria checked"},
+            "R9001": {"status": "ok"},
+            "R086": {"status": "ok", "note": "edited checked"},
+            "H001": {"status": "ok", "note": "imports checked"},
+            "H002": {"status": "ok", "note": "whitespace checked"},
+            "H003": {"status": "ok", "note": "cleanup checked"},
+            "H004": {"status": "ok", "note": "clarity checked"},
+            "H005": {"status": "ok", "note": "sizes checked"}
+        }});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, &pinned)
+            .is_err());
+        // Issue whose only finding is low is inconsistent.
+        verdict["coverage"]["R9001"] = json!({"status": "issue", "note": "bad"});
+        verdict["approved"] = json!(false);
+        verdict["findings"] = json!([{"id": "f1", "check": "R9001", "severity": "low", "issue": "advice", "where": "x"}]);
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, &pinned)
+            .is_err());
+        // An explicit empty pin requires only goal, authored criteria and hygiene.
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed",
+            "verdict": {"approved": true, "findings": [], "coverage": {
+                "goal": {"status": "ok", "note": "goal checked"},
+                "C1": {"status": "ok", "note": "criteria checked"},
+                "H001": {"status": "ok", "note": "imports checked"},
+                "H002": {"status": "ok", "note": "whitespace checked"},
+                "H003": {"status": "ok", "note": "cleanup checked"},
+                "H004": {"status": "ok", "note": "clarity checked"},
+                "H005": {"status": "ok", "note": "sizes checked"}
+            }}
+        }))
+        .unwrap();
+        result
+            .validate_task_with_selection(&task(), true, &[])
+            .unwrap();
     }
 
     #[test]
@@ -214,24 +323,24 @@ mod tests {
         let mut spec = task();
         spec.kind = crate::config::WorkKind::Options;
         spec.change_kind = crate::lean::tasks::ChangeKind::None;
-        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations(&spec)
+        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
             .into_iter().map(|(id, _)| (id, json!({"status":"ok","note":"Selection satisfies this obligation"}))).collect();
         let mut args = json!({"report":"Chosen approach is feasible; a regression test can confirm its premise.","checks":checks,"findings":[{"check":"goal","severity":"low","issue":"Optional test recommendation","where":"rationale"}]});
         let accepted = task_tool_result("review", &args).unwrap();
-        accepted.validate_task(&spec, true).unwrap();
+        validate_default_review(&accepted, &spec).unwrap();
         assert!(matches!(accepted, TurnResult::Review { verdict, .. } if verdict.approved));
         args["checks"]["goal"]["status"] = json!("issue");
         let ambiguous = task_tool_result("review", &args).unwrap();
-        assert!(ambiguous.validate_task(&spec, true).unwrap_err().to_string().contains("all low"));
+        assert!(validate_default_review(&ambiguous, &spec).unwrap_err().to_string().contains("all low"));
         args["findings"][0]["severity"] = json!("high");
         args["findings"][0]["issue"] = json!("The selected option cannot preserve drafts");
         let failure = task_tool_result("review", &args).unwrap();
-        failure.validate_task(&spec, true).unwrap();
+        validate_default_review(&failure, &spec).unwrap();
         assert!(matches!(failure, TurnResult::Review { verdict, .. } if !verdict.approved));
     }
 
     fn scoped_checks(spec: &TaskContract, role: &str) -> serde_json::Map<String, serde_json::Value> {
-        crate::lean::tasks::task_review_obligations(spec, role)
+        crate::lean::tasks::task_review_obligations(spec, role, &crate::lean::risks::default_for_task(spec))
             .unwrap()
             .into_iter()
             .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": format!("inspected {id}")})))
@@ -241,17 +350,17 @@ mod tests {
     #[test]
     fn reviewer_admission_uses_ordinary_rules_for_h_issues() {
         let spec = task();
-        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
+        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local", &crate::lean::risks::default_for_task(&spec)).unwrap();
         let clean = task_tool_result("review", &json!({"report": "Reviewed", "checks": scoped_checks(&spec, "reviewer:local"), "findings": []})).unwrap();
-        clean.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        clean.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         assert!(matches!(clean, TurnResult::Review { ref verdict, .. } if verdict.approved));
         // A non-reviewer role keeps the authored list and rejects H keys.
-        assert!(clean.validate_task_for_role(&spec, "worker:local").is_err());
+        assert!(clean.validate_task(&spec, false).is_err());
 
         let mut missing = scoped_checks(&spec, "reviewer:local");
         missing.remove("H003");
         let incomplete = task_tool_result("review", &json!({"report": "Reviewed", "checks": missing, "findings": []})).unwrap();
-        assert!(incomplete.validate_task_for_role(&spec, "reviewer:local").is_err());
+        assert!(incomplete.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).is_err());
 
         // Concrete H002 fixture: line 2 is space-only, line 3 ends with a space.
         const AFTER: &[&str] = &[
@@ -266,32 +375,32 @@ mod tests {
         // Note-only: admitted by ordinary coverage/consistency, but not approved;
         // ordinary settlement supplies the blocking check finding.
         let note_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating.clone(), "findings": []})).unwrap();
-        note_only.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        note_only.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         let TurnResult::Review { mut verdict, .. } = note_only else { panic!("a review") };
         assert!(!verdict.approved);
-        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved);
         assert!(verdict.findings.iter().any(|finding| finding["check"] == "H002" && finding["severity"] == "medium" && finding["issue"].as_str().unwrap_or_default().contains("src/lib.rs:2")), "{:?}", verdict.findings);
         // An ordinary blocking linked finding is also admitted and cannot approve.
         let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating, "findings": [{"check": "H002", "severity": "high", "issue": "H002: src/lib.rs:2 is a space-only blank line", "where": "src/lib.rs:2"}]} )).unwrap();
-        linked.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        linked.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         let TurnResult::Review { mut verdict, .. } = linked else { panic!("a review") };
         assert!(!verdict.approved);
-        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved && verdict.findings.len() == 1 && verdict.findings[0]["severity"] == "high");
         // Generic consistency still rejects an issue whose only finding is low.
         let mut low = scoped_checks(&spec, "reviewer:local");
         low["H002"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line"});
         let low_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": low, "findings": [{"check": "H002", "severity": "low", "issue": "tidy whitespace", "where": "src/lib.rs:2"}]} )).unwrap();
-        assert!(low_only.validate_task_for_role(&spec, "reviewer:local").unwrap_err().to_string().contains("all low"));
+        assert!(low_only.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap_err().to_string().contains("all low"));
         // Blocked cannot approve, either by derivation or by settlement.
         let mut blocked = scoped_checks(&spec, "reviewer:local");
         blocked["H001"] = json!({"status": "blocked", "note": "could not inspect src/lib.rs"});
         let result = task_tool_result("review", &json!({"report": "Reviewed", "checks": blocked, "findings": []})).unwrap();
-        result.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        result.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         let TurnResult::Review { mut verdict, .. } = result else { panic!("a review") };
         assert!(!verdict.approved);
-        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved && verdict.findings.iter().any(|finding| finding["check"] == "H001"));
         // An empty note is rejected when the review is built.
         let mut empty = scoped_checks(&spec, "reviewer:local");
@@ -305,7 +414,7 @@ mod tests {
         let mut checks = scoped_checks(&spec, "reviewer:local");
         checks["H002"] = json!({"status": "n/a", "note": "only assets/logo.bin changed: Binary files a/assets/logo.bin and b/assets/logo.bin differ; no added or changed text lines"});
         let na = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": []})).unwrap();
-        na.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        na.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         assert!(matches!(na, TurnResult::Review { verdict, .. } if verdict.approved));
     }
 
@@ -352,6 +461,25 @@ mod tests {
         let encoded = tool_result("review", &blocked).unwrap().encode().unwrap();
         assert!(!TurnResult::review_verdict(&encoded).unwrap().approved);
         assert!(TurnResult::review_verdict("Plan review: approved.").is_none());
+    }
+
+    #[test]
+    fn reframing_round_trips_five_fields_and_rejects_blank_or_malformed() {
+        let args = json!({"expert_contrast":"Experts measure first", "rawest_material":"Raw logs only", "methods_and_tools":"Benchmark and trace", "independent_evidence":"None available", "reframed_request":"Measure, then decide"});
+        let result = tool_result("submit_reframing", &args).unwrap();
+        result.validate_reframing().unwrap();
+        assert_eq!(result.text(), "Measure, then decide");
+        let encoded = result.encode().unwrap();
+        assert_eq!(TurnResult::decode(&encoded), result);
+        let raw = serde_json::to_value(&result).unwrap();
+        assert_eq!(raw["type"], "reframing");
+        for field in ["expert_contrast", "rawest_material", "methods_and_tools", "independent_evidence", "reframed_request"] {
+            let mut bad = args.clone(); bad[field] = json!("  ");
+            assert!(tool_result("submit_reframing", &bad).is_err(), "blank {field}");
+            let mut missing = args.clone(); missing.as_object_mut().unwrap().remove(field);
+            assert!(tool_result("submit_reframing", &missing).is_err(), "missing {field}");
+        }
+        assert!(tool_result("submit_reframing", &json!({"expert_contrast": 1})).is_err());
     }
 
     #[test]

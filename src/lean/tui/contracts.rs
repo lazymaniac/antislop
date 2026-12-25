@@ -1,3 +1,5 @@
+use super::config::DiscoveryTarget;
+use super::state::ResizeAnchors;
 use super::*;
 
 pub enum Update {
@@ -71,12 +73,17 @@ pub enum Update {
     },
     /// Models discovered for a profile's provider: a live CLI listing or the
     /// built-in catalog fallback, with the raw failure reason when the live
-    /// path did not produce it. A reply whose generation moved on, whose
-    /// profile entry changed or whose provider was switched is dropped
-    /// before it reaches the editor.
+    /// path did not produce it. Tagged with the owning project's
+    /// state-directory identity and the editor's config path so a reply
+    /// reaches the active or background per-project editor, never the wrong
+    /// one. A reply whose generation moved on, whose profile entry changed
+    /// or whose provider, binary, command or args drifted is dropped before
+    /// it reaches the editor.
     ModelCandidates {
+        project: String,
+        editor_path: String,
         profile_path: Vec<String>,
-        provider: crate::config::ProviderKind,
+        target: DiscoveryTarget,
         generation: u64,
         result: crate::config::ModelListing,
     },
@@ -375,6 +382,8 @@ pub struct ConversationState {
     pub workbench_memory: std::collections::HashMap<(String, WorkbenchTab), (usize, String)>,
     pub details_query_memory: std::collections::HashMap<(String, usize), String>,
     pub graph_viewport: Option<(u16, u16)>,
+    /// Earlier scrolls of this conversation's graph.
+    graph_resize_anchors: ResizeAnchors,
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
@@ -419,6 +428,7 @@ impl ConversationState {
         self.graph_collapsed = app.graph_collapsed.clone();
         self.graph_grouping = app.graph_grouping;
         self.graph_viewport = app.graph_viewport;
+        self.graph_resize_anchors = app.graph_resize_anchors.clone();
     }
 
     fn capture_overlays(&mut self, app: &App) {
@@ -473,6 +483,7 @@ impl ConversationState {
         app.graph_collapsed = self.graph_collapsed.clone();
         app.graph_grouping = self.graph_grouping;
         app.graph_viewport = self.graph_viewport;
+        app.graph_resize_anchors = self.graph_resize_anchors.clone();
     }
 
     fn restore_overlays(&self, app: &mut App) {

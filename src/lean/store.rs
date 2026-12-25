@@ -13,7 +13,7 @@ mod run_context;
 mod workflow;
 pub use history::{AgentMessage, ContentOwner, Delivery, HistoryScope};
 pub use run_context::RunContext;
-pub use workflow::Workflow;
+pub use workflow::{InterviewReframingRecord, Workflow};
 
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -260,6 +260,11 @@ pub struct Task {
     /// read for a frontend, never stored on the task row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Value>,
+    /// Ordered obligation/selected-risk projection (`id`, `text`) for the
+    /// task's input generation, alongside `checks` and `verdict`. Filled
+    /// when a task is read for a frontend, never stored on the task row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligations: Option<Value>,
 }
 
 impl Task {
@@ -307,6 +312,9 @@ mod plan_report_handoff;
 pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReferences};
 #[path = "store/messages_and_turns.rs"]
 mod messages_and_turns;
+#[path = "store/review_risks.rs"]
+mod review_risks;
+pub use review_risks::{ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest};
 #[path = "store/plan_history.rs"]
 mod plan_history;
 #[path = "store/plan_tasks.rs"]

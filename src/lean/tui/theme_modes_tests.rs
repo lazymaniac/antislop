@@ -155,6 +155,38 @@ fn actual_draw_mode_child() {
                 theme.overlay().bg.unwrap_or(Color::Reset)
             );
         }
+        // Compact config: a Unicode model value stays intact while the
+        // pager chrome is ASCII-converted and colours follow NO_COLOR.
+        let mut compact = app();
+        let mut editor = config::ConfigEditor::new(
+            include_str!("../../../examples/antislop.toml"),
+            "antislop.toml".into(),
+        )
+        .unwrap();
+        let model = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["profiles", "agent", "model"])
+            .unwrap();
+        editor.selected = model;
+        editor.fields[model].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
+        compact.config_editor = Some(editor);
+        for size in [(39, 12), (12, 5)] {
+            let buffer = draw(&mut compact, size);
+            application_cells(&buffer, &theme, "compact config");
+            assert!(
+                text(&buffer).contains("zażółć") || size.0 < 20,
+                "compact config split the user value at {size:?}: {}",
+                text(&buffer)
+            );
+            if theme.ascii {
+                let painted = text(&buffer);
+                assert!(
+                    !painted.contains(['←', '→', '↑', '↓']),
+                    "compact config chrome not ASCII-converted at {size:?}: {painted}"
+                );
+            }
+        }
         let mut palette = app();
         palette.picker = Some(Picker::new(Kind::Commands));
         let buffer = draw(&mut palette, size);

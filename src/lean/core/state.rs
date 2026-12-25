@@ -139,6 +139,19 @@ impl Drop for OperationLease<'_> {
     }
 }
 impl Core {
+    /// Cleanup removes the session's checkouts, so no work starts in them until
+    /// it ends. Callers hold the lifecycle admission fence.
+    pub(in crate::lean) fn require_not_finishing(&self, conversation: &str) -> Result<()> {
+        require(
+            !self
+                .activity
+                .finishing
+                .lock()
+                .expect("session finish mutex")
+                .contains(conversation),
+            "the session is finalizing its result; retry when cleanup finishes",
+        )
+    }
     /// Work registration callers hold the lifecycle admission fence.
     pub(in crate::lean) fn require_accepting(&self) -> Result<()> {
         require(
@@ -181,15 +194,7 @@ impl Core {
             .lock()
             .expect("session lifecycle mutex");
         self.require_accepting()?;
-        require(
-            !self
-                .activity
-                .finishing
-                .lock()
-                .expect("session finish mutex")
-                .contains(conversation),
-            "the session is finalizing its result; retry when cleanup finishes",
-        )?;
+        self.require_not_finishing(conversation)?;
         let id = crate::id();
         let cancel = Arc::new(AtomicBool::new(false));
         self.activity

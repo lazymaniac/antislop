@@ -25,8 +25,9 @@ pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
-    planning_specialist,
+    is_planning_family, planning_family, planning_specialist, role_belongs_to,
 };
+pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
     session_action_words, status_label, target_name, truncate, wrap,
@@ -234,6 +235,20 @@ impl TranscriptCard {
             Self::Completion { sent_at, .. } => *sent_at,
         }
     }
+
+    /// The event that finished the session, while the user still owes it a
+    /// choice: nothing was chosen yet, or what was chosen did not work out.
+    /// An action under way or done asks for nothing new.
+    pub(super) fn completion_awaiting_choice(&self) -> Option<u64> {
+        use crate::lean::daemon::SessionActionResult::{Queued, Succeeded};
+        let Self::Completion { seq, actions, .. } = self else {
+            return None;
+        };
+        actions
+            .iter()
+            .all(|action| !matches!(action.result, Some(Queued { .. } | Succeeded { .. })))
+            .then_some(*seq)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -402,6 +417,8 @@ pub struct View {
     /// Source timestamp for cards produced by the event currently being projected.
     event_created_ms: Option<i64>,
     pub agents: HashMap<String, Agent>,
+    pub newest_planning_attempts: HashMap<String, PlanningAttempt>,
+    planning_families: HashMap<String, PlanningFamilyState>,
     /// Messages between agents by (sender key, recipient key).
     pub links: HashMap<(String, String), Link>,
     /// Every message to or from an agent, by its key, for its details.
@@ -671,6 +688,69 @@ impl View {
         super::flow_editor::critical_path_tasks(self)
     }
 
+    pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
+        if !is_planning_family(key) {
+            return self.execution_queue.get(key).copied();
+        }
+        let working = self.planning_families.get(key).is_some_and(|state| {
+            state
+                .live
+                .iter()
+                .any(|attempt| attempt.started && !self.execution_queue.contains_key(&attempt.role))
+        });
+        if working {
+            return None;
+        }
+        self.execution_queue
+            .iter()
+            .filter(|(role, _)| role_belongs_to(role, key))
+            .map(|(_, position)| *position)
+            .min()
+    }
+
+    pub(in crate::lean::tui) fn newest_started_planning_role(&self, family: &str) -> Option<&str> {
+        self.planning_families
+            .get(family)?
+            .live
+            .iter()
+            .rev()
+            .find(|attempt| attempt.started)
+            .map(|attempt| attempt.role.as_str())
+    }
+
+    pub(in crate::lean::tui) fn live_planning_attempts(&self, family: &str) -> usize {
+        self.planning_families
+            .get(family)
+            .map_or(0, |state| state.live.len())
+    }
+
+    pub(in crate::lean::tui) fn latest_family_round(&self, key: &str) -> u64 {
+        if !is_planning_family(key) {
+            return 0;
+        }
+        let turns = self
+            .agents
+            .get(key)
+            .map_or(0, |agent| u64::from(agent.turns));
+        turns
+            .saturating_add(self.live_planning_attempts(key) as u64)
+            .saturating_sub(1)
+    }
+
+    pub(in crate::lean::tui) fn latest_agent_round(&self, key: &str) -> u64 {
+        if is_planning_family(key) {
+            return self.latest_family_round(key);
+        }
+        self.agents.get(key).map_or(0, |agent| {
+            let turns = u64::from(agent.turns);
+            if agent.running {
+                turns
+            } else {
+                turns.saturating_sub(1)
+            }
+        })
+    }
+
     pub fn agent_live_clock(&self, key: &str, ascii: bool) -> Option<String> {
         let prefix = if ascii { "T+" } else { "⏱ " };
         let elapsed = |agent: &Agent| {
@@ -741,6 +821,101 @@ mod tests {
             json!({"role":"orchestrator"}),
         ));
         assert_eq!(view.agents[ORCHESTRATOR].branch, None);
+    }
+
+    #[test]
+    fn interview_reframing_is_one_card_between_the_request_and_the_question() {
+        let request = event(
+            1,
+            None,
+            "message",
+            json!({"author":"user","text":"original request","seq":1}),
+        );
+        let reframing = event(
+            2,
+            Some("t"),
+            "interview_reframing",
+            json!({
+                "expert_contrast":"contrast","rawest_material":"material",
+                "methods_and_tools":"methods","independent_evidence":"evidence",
+                "reframed_request":"rewrite","source_text":"original request"
+            }),
+        );
+        let question = event(
+            3,
+            Some("t"),
+            "message",
+            json!({"author":"orchestrator","text":"normal question"}),
+        );
+        let mut view = View::default();
+        for event in [&request, &reframing, &question] {
+            view.apply(event);
+        }
+        let cards: Vec<_> = view
+            .cards
+            .iter()
+            .map(|card| match card {
+                TranscriptCard::Message(message) => (message.sender.clone(), message.text.clone()),
+                TranscriptCard::System { title, text, .. } => (title.clone(), text.clone()),
+                other => panic!("unexpected card {other:?}"),
+            })
+            .collect();
+        assert_eq!(cards.len(), 3, "{cards:?}");
+        assert_eq!(cards[0].1, "original request");
+        assert_eq!(
+            cards[1],
+            (
+                "Interview reframing".to_owned(),
+                "Expert contrast\ncontrast\n\nPrimary material\nmaterial\n\nMethods and tools\nmethods\n\nIndependent evidence\nevidence\n\nReframed request\nrewrite".to_owned()
+            )
+        );
+        assert_eq!(cards[2].1, "normal question");
+        assert!(!view.user_decision);
+        assert!(view.interview_question.is_none() && view.scope_confirmation_summary.is_none());
+
+        let mut older = View::default();
+        older.apply(&request);
+        older.apply(&question);
+        assert_eq!(older.cards.len(), 2);
+    }
+
+    #[test]
+    fn newest_planning_attempt_survives_late_events_of_older_attempts() {
+        let family = "planning-analysis";
+        let role = |attempt: &str| json!({"role":format!("{family}:{attempt}"),"status":"failed"});
+        let newest = |view: &View| view.newest_planning_attempts[family].clone();
+        let attempt = |name: &str| PlanningAttempt {
+            role: format!("{family}:{name}"),
+            turn: format!("turn-{name}"),
+        };
+        let mut view = View::default();
+        for (seq, turn, kind) in [
+            (1, "a", "turn_queued"),
+            (2, "b", "turn_queued"),
+            (3, "a", "turn_started"),
+            (4, "a", "turn_finished"),
+            (5, "b", "turn_started"),
+            (6, "b", "turn_finished"),
+        ] {
+            let id = format!("turn-{turn}");
+            view.apply(&event(seq, Some(&id), kind, role(turn)));
+            let expected = if seq == 1 { "a" } else { "b" };
+            assert_eq!(newest(&view), attempt(expected), "{kind} {turn}");
+        }
+        // A start without its queue event is a new attempt.
+        view.apply(&event(7, Some("turn-c"), "turn_started", role("c")));
+        assert_eq!(newest(&view), attempt("c"));
+
+        let mut finished = View::default();
+        finished.apply(&event(1, Some("turn-a"), "turn_finished", role("a")));
+        assert_eq!(newest(&finished), attempt("a"));
+        finished.apply(&event(
+            2,
+            Some("w"),
+            "turn_queued",
+            json!({"role":"worker:x"}),
+        ));
+        assert_eq!(finished.newest_planning_attempts.len(), 1);
     }
 
     #[test]

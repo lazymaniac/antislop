@@ -21,12 +21,14 @@ pub(super) struct OrchestrationContext<'a> {
     comments: CommentContext,
     workflow: store::Workflow,
     interviewing: bool,
+    finished_session: bool,
     graph: Vec<Task>,
     graph_json: String,
     scope_context: Option<String>,
     decision: Option<ExecutionDecision>,
     pending_questions: Vec<serde_json::Value>,
     plan_report: Option<PlanReportContext>,
+    handoff: Option<serde_json::Value>,
 }
 
 pub(super) enum ExecutionDecision {
@@ -39,7 +41,10 @@ pub(super) fn prepare<'a>(
     conversation: &'a str,
     upto: u64,
 ) -> Result<OrchestrationContext<'a>> {
-    let request = request_context(core, conversation, upto)?;
+    let handoff = core
+        .reframing_handoff(conversation)?
+        .map(|record| record.payload);
+    let request = request_context(core, conversation, upto, handoff.as_ref())?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
@@ -97,6 +102,7 @@ pub(super) fn prepare<'a>(
         project,
         comments,
         interviewing,
+        finished_session: core.store.has_finished_goal(conversation)?,
         workflow: view.workflow,
         graph: view.graph,
         graph_json: view.graph_json,
@@ -104,6 +110,7 @@ pub(super) fn prepare<'a>(
         decision,
         pending_questions,
         plan_report,
+        handoff,
     })
 }
 
@@ -140,8 +147,21 @@ struct RequestContext {
     asked: Vec<store::Message>,
 }
 
-fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<RequestContext> {
+fn request_context(
+    core: &Core,
+    conversation: &str,
+    upto: u64,
+    handoff: Option<&serde_json::Value>,
+) -> Result<RequestContext> {
     let answered = core.store.last_orchestration_answered(conversation)?;
+    // A fresh handoff session saw nothing: the record covers everything up to
+    // its boundary and every later message is pasted.
+    if let Some(boundary) = handoff.and_then(|payload| payload["source_boundary"].as_u64()) {
+        return Ok(RequestContext {
+            answered,
+            asked: core.asked_since(conversation, boundary, upto)?,
+        });
+    }
     // A resumed orchestration session already saw everything its line of
     // turns delivered; pasting those messages again would duplicate history.
     let asked = core.asked_since(
@@ -168,6 +188,7 @@ fn turn_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        review_generation: None,
     }
 }
 
@@ -175,6 +196,7 @@ fn render_prompt(
     context: &OrchestrationContext<'_>,
     session: crate::lean::prompt_context::SessionContext,
     inputs: &mut TurnInputs,
+    reframing: bool,
 ) -> String {
     orchestrator_prompt_text(
         PromptContext {
@@ -186,11 +208,14 @@ fn render_prompt(
             graph: &context.graph,
             graph_json: &context.graph_json,
             interviewing: context.interviewing,
+            finished_session: context.finished_session,
             workflow: &context.workflow,
             scope_context: context.scope_context.as_deref(),
             decision: context.decision.as_ref(),
             pending_questions: &context.pending_questions,
             plan_report: context.plan_report.as_ref(),
+            reframing,
+            handoff: context.handoff.as_ref(),
         },
         inputs,
     )
@@ -209,7 +234,12 @@ pub(super) fn ask(
     );
     setup.plan_id = context.graph.first().map(|task| task.plan_id.clone());
     core.turn(setup, cancel, |session, inputs| {
-        render_prompt(context, session, inputs)
+        // A read failure leaves the ordinary instructions; dispatch still
+        // enforces the gate and reports the error.
+        let reframing = core
+            .reframing_eligible(context.conversation)
+            .unwrap_or(false);
+        render_prompt(context, session, inputs, reframing)
     })
 }
 

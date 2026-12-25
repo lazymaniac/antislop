@@ -17,6 +17,7 @@ mod results;
 mod review_evidence;
 mod revision_patches;
 mod session_actions;
+mod size_check;
 pub(crate) mod turn_inputs;
 
 /// The tasks of `submit_plan` or `revise_plan`, with an error that names the
@@ -75,6 +76,7 @@ impl Core {
             "ask_user" | "submit_requirements" => {
                 self.interview_tool(conversation, role, turn, tool, args)
             }
+            "submit_reframing" => self.reframing_tool(conversation, role, turn, args),
             "answer_agent" | "defer_to_user" | "decide_approval" | "retry_task" | "resume_task" => {
                 self.orchestrator_tool(conversation, role, turn, tool, args)
             }
@@ -135,6 +137,7 @@ impl Core {
             self.carry_review_findings(conversation, role, turn, verdict, &args["carry_findings"])?;
             self.keep_required_resolution_evidence(conversation, role, turn, verdict)?;
         }
+        self.check_change_size(role, args, &mut result)?;
         let evidence = self.completion_evidence(conversation, role, turn, args, &result)?;
         self.record_task_result_with_evidence(conversation, role, turn, result, &evidence)
     }

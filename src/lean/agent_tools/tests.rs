@@ -758,6 +758,8 @@ mod blockers;
 
 mod result_evidence;
 
+mod size_check;
+
 #[test]
 fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller() {
     let (_directory, core, conversation) = core();
@@ -816,3 +818,156 @@ fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller
 
 #[path = "tests/context.rs"]
 mod context;
+
+#[test]
+fn submit_reframing_is_orchestrator_interview_only_and_records_once() {
+    let (_directory, core, conversation) = core();
+    let first = core
+        .store
+        .add_message(&conversation, "user", "Build the thing")
+        .unwrap();
+    let turn = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", first.seq, None)
+        .unwrap();
+    let args = json!({"expert_contrast":"Experts measure","rawest_material":"Raw logs","methods_and_tools":"Benchmark","independent_evidence":"Unavailable","reframed_request":"Measure first"});
+    let receipt = core
+        .agent_tool(
+            &conversation,
+            "orchestrator",
+            &turn.id,
+            "submit_reframing",
+            &args,
+        )
+        .unwrap();
+    assert_eq!(receipt["recorded"], json!(true));
+    assert_eq!(receipt["result"]["type"], json!("reframing"));
+    let events: Vec<_> = core
+        .store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "interview_reframing")
+        .collect();
+    assert_eq!(events.len(), 1);
+    let planner = core
+        .store
+        .start_turn(&conversation, "planner", "codex", first.seq, None)
+        .unwrap();
+    assert!(
+        core.agent_tool(
+            &conversation,
+            "planner",
+            &planner.id,
+            "submit_reframing",
+            &args
+        )
+        .is_err()
+    );
+    let turn2 = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", first.seq, None)
+        .unwrap();
+    let mut blank = args.clone();
+    blank["reframed_request"] = json!(" ");
+    assert!(
+        core.agent_tool(
+            &conversation,
+            "orchestrator",
+            &turn2.id,
+            "submit_reframing",
+            &blank
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn interview_work_entry_rejects_questions_and_requirements_until_reframed() {
+    let (_directory, core, conversation) = core();
+    let first = core
+        .store
+        .add_message(&conversation, "user", "Build the thing")
+        .unwrap();
+    let turn = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", first.seq, None)
+        .unwrap();
+    for tool in ["ask_user", "submit_requirements"] {
+        let error = core
+            .agent_tool(&conversation, "orchestrator", &turn.id, tool, &json!({}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("submit_reframing"), "{tool}: {error}");
+    }
+}
+
+#[test]
+fn interview_reframing_handoff_waits_after_failures_and_resumes_only_its_fresh_session() {
+    let (_directory, core, conversation) = core();
+    let message = core
+        .store
+        .add_message(&conversation, "user", "Build the thing")
+        .unwrap();
+    let start = || {
+        core.store
+            .start_turn(&conversation, "orchestrator", "codex", message.seq, None)
+            .unwrap()
+            .id
+    };
+    let session = |recorded: &str| {
+        core.interview_session(&conversation, "orchestrator", Some(recorded.into()))
+            .unwrap()
+    };
+    let due = || core.reframing_handoff_due(&conversation).unwrap();
+    let origin = start();
+    core.store.set_session(&origin, "old").unwrap();
+    assert_eq!(session("old"), (Some("old".into()), false, false));
+    core.agent_tool(
+        &conversation,
+        "orchestrator",
+        &origin,
+        "submit_reframing",
+        &json!({"expert_contrast":"e","rawest_material":"r","methods_and_tools":"m",
+            "independent_evidence":"i","reframed_request":"Build it, verifiably"}),
+    )
+    .unwrap();
+    core.store
+        .finish_turn(&origin, TurnStatus::Done, None)
+        .unwrap();
+    assert_eq!(due(), Some(message.seq));
+    assert_eq!(session("old"), (None, true, true));
+
+    let failed = start();
+    core.bind_reframing_handoff(&conversation, &failed, Some("fresh"))
+        .unwrap();
+    for status in [TurnStatus::Failed, TurnStatus::Cancelled] {
+        core.store.finish_turn(&failed, status, None).unwrap();
+        assert_eq!(due(), None, "{status:?} must not retry by itself");
+    }
+    core.store
+        .finish_turn(&failed, TurnStatus::Interrupted, None)
+        .unwrap();
+    assert_eq!(due(), Some(message.seq));
+    assert_eq!(session("fresh"), (Some("fresh".into()), true, true));
+    assert_eq!(session("old"), (None, true, true));
+
+    let retry = start();
+    core.bind_reframing_handoff(&conversation, &retry, Some("fresh"))
+        .unwrap();
+    core.complete_reframing_handoff(&conversation, &retry)
+        .unwrap();
+    assert_eq!(
+        core.reframing_handoff(&conversation)
+            .unwrap()
+            .map(|r| r.state),
+        None
+    );
+    assert_eq!(session("fresh"), (Some("fresh".into()), false, false));
+    assert_eq!(session("old"), (None, false, true));
+    assert_eq!(
+        core.interview_session(&conversation, "planner", Some("old".into()))
+            .unwrap(),
+        (Some("old".into()), false, false)
+    );
+}

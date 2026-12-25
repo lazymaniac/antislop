@@ -1085,7 +1085,7 @@ fn assert_no_answer_for(app: &mut App, updates: &UpdateReceiver, request: &str, 
 /// module, so the dispatch check in [`assert_no_answer_for`] and the choice the
 /// daemon finally records carry the rest of the claim.
 fn dock_raises(painted: &str, label: &str) -> bool {
-    painted.contains(&format!("> {label}"))
+    (1..=9).any(|number| painted.contains(&format!("> {number}. {label}")))
 }
 
 /// Whether one of the terminals this workbench has attached is showing `needle`

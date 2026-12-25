@@ -22,12 +22,18 @@ impl Execution<'_> {
             (Some(changes), Some(report)) => Some(format!("{changes}\n{}", report.for_reviewer())),
             (changes, _) => changes.clone(),
         };
-        let Some(verdict) =
+        let Some(completed) =
             self.review_round(round, state, &finished.report, changes.as_deref())?
         else {
             return Ok(false);
         };
-        self.settle_round(state, verdict, finished, started)
+        self.settle_round(
+            state,
+            completed.verdict,
+            finished,
+            started,
+            &completed.selected_risks,
+        )
     }
 
     /// The worker's committed result once the project checks accept it. The
@@ -119,7 +125,7 @@ impl Execution<'_> {
         else {
             return Ok(None);
         };
-        let changes = worker::commit_round(
+        let mut changes = worker::commit_round(
             self.task,
             &self.spec,
             self.worktree.as_deref(),
@@ -131,6 +137,11 @@ impl Execution<'_> {
         if let Some(path) = self.worktree.as_deref() {
             self.core
                 .validate_artifact_delta(self.task, &self.spec, path)?;
+            let measured = |text| {
+                self.core
+                    .with_change_size(path, self.task, &self.spec, text)
+            };
+            changes = changes.map(measured);
         }
         if let Some(result) = &self.task.result {
             self.core.store.db().execute("INSERT INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3) ON CONFLICT(task_id,generation) DO UPDATE SET revision=excluded.revision",rusqlite::params![self.task.id,self.task.input_generation,result])?;
@@ -225,7 +236,7 @@ impl Execution<'_> {
         state: &RoundState,
         report: &str,
         changes: Option<&str>,
-    ) -> Result<Option<Verdict>> {
+    ) -> Result<Option<review::CompletedReview>> {
         review::run(review::ReviewRound {
             core: self.core,
             conversation: self.conversation,
@@ -249,17 +260,12 @@ impl Execution<'_> {
         mut verdict: Verdict,
         finished: FinishedWorker,
         started: std::time::SystemTime,
+        selected_risks: &[(String, String)],
     ) -> Result<bool> {
-        let obligations = tasks::task_review_obligations(&self.spec, &self.reviewer)
-            .unwrap_or_else(|_| tasks::obligations(&self.spec));
-        let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
-        tasks::settle(
-            &mut verdict,
-            &obligations,
-            !self.spec.change_kind.has_delivery(),
-        );
+        let obligations = tasks::review_obligations(&self.spec, selected_risks);
+        let incomplete = !tasks::settle(&mut verdict, &obligations).is_empty();
         let report = finished.report.clone();
-        self.save_round_verdict(&verdict, finished)?;
+        self.save_round_verdict(&verdict, finished, selected_risks)?;
         self.sweep_runtime(&report, &verdict, started);
         if incomplete {
             return self.incomplete();
@@ -271,8 +277,20 @@ impl Execution<'_> {
         self.update_progress(state, verdict)
     }
 
-    fn save_round_verdict(&mut self, verdict: &Verdict, finished: FinishedWorker) -> Result<()> {
-        review::record_checks(self.core, self.conversation, self.task, &self.spec, verdict)?;
+    fn save_round_verdict(
+        &mut self,
+        verdict: &Verdict,
+        finished: FinishedWorker,
+        selected_risks: &[(String, String)],
+    ) -> Result<()> {
+        review::record_checks(
+            self.core,
+            self.conversation,
+            self.task,
+            &self.spec,
+            verdict,
+            selected_risks,
+        )?;
         review::save_verdict(review::VerdictSave {
             core: self.core,
             task: self.task,
@@ -282,6 +300,7 @@ impl Execution<'_> {
             changes: finished.changes.as_deref(),
             summary_effect: Some(finished.summary),
             repairs: self.integration_repairs,
+            selected_risks: selected_risks.to_vec(),
         })
     }
 

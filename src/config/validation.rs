@@ -1,186 +1,392 @@
 //! Semantic validation for resolved runtime configuration.
+//!
+//! Validation exposes structured issues for frontends while `validate` keeps
+//! the original fail-fast `Result` contract for runtime callers.
 
-use super::{Config, WorkKind, resolve_command};
-use crate::{Error, Result, require};
+use super::{Config, ProviderKind, WorkKind, resolve_command};
+use crate::{Error, Result};
+use std::fmt;
 
-pub(super) fn validate(config: &Config) -> Result<()> {
-    require(
-        config.schema_version == super::SCHEMA_VERSION,
-        "schema_version is unsupported; merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
-    )?;
-    require(
-        !config.providers.is_empty(),
-        "providers is empty; add a [providers.<name>] table with a binary or command",
-    )?;
-    require(
-        !config.profiles.is_empty(),
-        "profiles is empty; add a [profiles.<name>] table with provider and effort",
-    )?;
-    require(
-        config
-            .verification
-            .commands
-            .iter()
-            .all(|command| nonempty_text(command)),
-        "verification.commands: each command must be nonempty without control characters",
-    )?;
-    validate_providers(config)?;
-    validate_profiles(config)?;
-    validate_routing(config)
+/// One actionable configuration problem, located by its canonical TOML path.
+///
+/// `message` retains the established user-facing diagnostic text.  The path
+/// is structured so a panel can associate an issue with a field or section
+/// without parsing the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationIssue {
+    pub path: Vec<String>,
+    pub message: String,
 }
 
-fn validate_providers(config: &Config) -> Result<()> {
+impl ValidationIssue {
+    pub fn new<I, S>(path: I, message: impl Into<String>) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            path: path.into_iter().map(Into::into).collect(),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ValidationIssue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ValidationIssue {}
+
+/// How many entries of each section the traversal visited.  The fail-fast
+/// mode stops at the first issue, so these counts prove that later sections
+/// were not traversed when an earlier one already failed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VisitCounts {
+    pub providers: usize,
+    pub profiles: usize,
+    pub routing: usize,
+    pub gate_routes: usize,
+}
+
+/// One shared traversal behind both the fail-fast and the full collection.
+/// `fail_fast` stops the traversal at the first recorded issue; the full
+/// mode keeps collecting every independent issue in deterministic order.
+struct Collector {
+    issues: Vec<ValidationIssue>,
+    fail_fast: bool,
+    counts: VisitCounts,
+}
+
+impl Collector {
+    fn stopped(&self) -> bool {
+        self.fail_fast && !self.issues.is_empty()
+    }
+
+    fn push(&mut self, path: Vec<String>, message: impl Into<String>) {
+        if self.stopped() {
+            return;
+        }
+        self.issues.push(ValidationIssue::new(path, message));
+    }
+}
+
+pub(crate) fn collect_with_counts(
+    config: &Config,
+    fail_fast: bool,
+) -> (Vec<ValidationIssue>, VisitCounts) {
+    let mut collector = Collector {
+        issues: Vec::new(),
+        fail_fast,
+        counts: VisitCounts::default(),
+    };
+    if config.schema_version != super::SCHEMA_VERSION {
+        collector.push(
+            vec!["schema_version".into()],
+            "schema_version is unsupported; merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
+        );
+    }
+    if !collector.stopped() && config.providers.is_empty() {
+        collector.push(
+            vec!["providers".into()],
+            "providers is empty; add a [providers.<name>] table with a binary or command",
+        );
+    }
+    if !collector.stopped() && config.profiles.is_empty() {
+        collector.push(
+            vec!["profiles".into()],
+            "profiles is empty; add a [profiles.<name>] table with provider and effort",
+        );
+    }
+    if !collector.stopped() {
+        validate_providers(config, &mut collector);
+    }
+    if !collector.stopped() {
+        validate_profiles(config, &mut collector);
+    }
+    if !collector.stopped() {
+        validate_routing(config, &mut collector);
+    }
+    if !collector.stopped()
+        && let Err(error) = super::review_risks::validate(config)
+    {
+        collector.push(vec!["review_risks".into()], error.to_string());
+    }
+    let commands = &config.verification.commands;
+    if !commands.iter().all(|command| nonempty_text(command)) {
+        collector.push(
+            vec!["verification".into(), "commands".into()],
+            "verification.commands: each command must be nonempty without control characters",
+        );
+    }
+    if let Some((key, message)) = config.code_size.problem() {
+        collector.push(
+            vec!["code_size".into(), key.into()],
+            format!("code_size.{key} {message}"),
+        );
+    }
+    (collector.issues, collector.counts)
+}
+
+/// Collect all independent semantic problems in deterministic config order.
+pub(crate) fn issues(config: &Config) -> Vec<ValidationIssue> {
+    collect_with_counts(config, false).0
+}
+
+/// Compatibility wrapper: existing callers still receive the first error as
+/// `Error::Invalid`, while new callers can request the complete issue list.
+pub(super) fn validate(config: &Config) -> Result<()> {
+    match collect_with_counts(config, true).0.into_iter().next() {
+        Some(issue) => Err(Error::Invalid(issue.message)),
+        None => Ok(()),
+    }
+}
+
+fn validate_providers(config: &Config, collector: &mut Collector) {
     for (name, provider) in &config.providers {
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.providers += 1;
+        let key = provider_key(name);
         if let Some(cmd) = &provider.command {
-            require(
-                !cmd.0.is_empty() && cmd.0.iter().all(|arg| nonempty_text(arg)),
-                &format!(
-                    "providers.{name:?}: provider command tokens must be nonempty without control characters; replace the invalid command tokens"
-                ),
-            )?;
-        } else {
-            require(
-                provider.binary.to_str().is_some_and(nonempty_text),
-                &format!(
+            if !command_tokens_valid(cmd.0.as_slice()) {
+                collector.push(
+                    vec!["providers".into(), key.clone(), "command".into()],
+                    format!(
+                        "providers.{name:?}: provider command tokens must be nonempty without control characters; replace the invalid command tokens"
+                    ),
+                );
+            }
+        } else if !path_valid(&provider.binary) {
+            collector.push(
+                vec!["providers".into(), key.clone(), "binary".into()],
+                format!(
                     "providers.{name:?}: provider binary must be a nonempty Unicode path without control characters; replace the invalid binary"
                 ),
-            )?;
+            );
         }
-        require(
-            provider.args.iter().all(|arg| nonempty_text(arg)),
-            &format!(
-                "providers.{name:?}: provider args must be nonempty and contain no control characters; replace the invalid args"
-            ),
-        )?;
+        if !collector.stopped() && !provider.args.iter().all(|arg| nonempty_text(arg)) {
+            collector.push(
+                vec!["providers".into(), key, "args".into()],
+                format!(
+                    "providers.{name:?}: provider args must be nonempty and contain no control characters; replace the invalid args"
+                ),
+            );
+        }
     }
-    Ok(())
 }
 
-fn validate_profiles(config: &Config) -> Result<()> {
+fn validate_profiles(config: &Config, collector: &mut Collector) {
     for (name, profile) in &config.profiles {
-        validate_profile(config, name, profile)?;
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.profiles += 1;
+        validate_profile(config, name, profile, collector);
     }
-    Ok(())
 }
 
-fn validate_profile(config: &Config, name: &str, profile: &super::Profile) -> Result<()> {
-    validate_profile_name(name)?;
-    validate_profile_values(name, profile)?;
-    let provider = config.providers.get(&profile.provider).ok_or_else(|| {
-        Error::Invalid(format!(
-            "profiles.{name:?}.provider: profile refers to an unconfigured provider; \
-             add the matching [providers.<name>] table or select a configured provider"
-        ))
-    })?;
-    let (binary, _) = resolve_command(provider, profile)?;
-    require(
-        binary.to_str().is_some_and(nonempty_text),
-        "resolved profile binary must be a nonempty Unicode path without control characters",
-    )
-}
+fn validate_profile(
+    config: &Config,
+    name: &str,
+    profile: &super::Profile,
+    collector: &mut Collector,
+) {
+    if !identifier(name) {
+        collector.push(
+            vec!["profiles".into(), name.into()],
+            format!(
+                "profiles.{name:?}: profile name is invalid; rename it using only letters, digits, underscores or hyphens"
+            ),
+        );
+    }
+    if collector.stopped() {
+        return;
+    }
 
-fn validate_profile_name(name: &str) -> Result<()> {
-    require(
-        identifier(name),
-        &format!(
-            "profiles.{name:?}: profile name is invalid; rename it using only letters, digits, underscores or hyphens"
-        ),
-    )
-}
-
-fn validate_profile_values(name: &str, profile: &super::Profile) -> Result<()> {
-    validate_model(name, profile)?;
-    validate_profile_binary(name, profile)?;
-    validate_profile_command(name, profile)?;
-    require(
-        profile.args.iter().all(|arg| nonempty_text(arg)),
-        &format!(
-            "profiles.{name:?}: args must be nonempty and contain no control characters; remove or replace invalid arguments"
-        ),
-    )
-}
-
-fn validate_model(name: &str, profile: &super::Profile) -> Result<()> {
-    require(
-        profile
-            .model
-            .as_ref()
-            .is_none_or(|model| nonempty_text(model)),
-        &format!(
-            "profiles.{name:?}: model must be nonempty and contain no control characters; set a valid model name or remove model"
-        ),
-    )
-}
-
-fn validate_profile_binary(name: &str, profile: &super::Profile) -> Result<()> {
-    if let Some(bin) = &profile.binary {
-        require(
-            bin.to_str().is_some_and(nonempty_text),
-            &format!(
+    if profile
+        .model
+        .as_ref()
+        .is_some_and(|model| !nonempty_text(model))
+    {
+        collector.push(
+            vec!["profiles".into(), name.into(), "model".into()],
+            format!(
+                "profiles.{name:?}: model must be nonempty and contain no control characters; set a valid model name or remove model"
+            ),
+        );
+    }
+    if collector.stopped() {
+        return;
+    }
+    let profile_binary_valid = profile
+        .binary
+        .as_ref()
+        .is_none_or(|binary| path_valid(binary));
+    if !profile_binary_valid {
+        collector.push(
+            vec!["profiles".into(), name.into(), "binary".into()],
+            format!(
                 "profiles.{name:?}: binary must be a nonempty Unicode path without control characters; replace binary with a valid executable path"
             ),
-        )?;
+        );
     }
-    Ok(())
-}
-
-fn validate_profile_command(name: &str, profile: &super::Profile) -> Result<()> {
-    if let Some(cmd) = &profile.command {
-        require(
-            !cmd.0.is_empty() && cmd.0.iter().all(|arg| nonempty_text(arg)),
-            &format!(
+    if collector.stopped() {
+        return;
+    }
+    let profile_command_valid = profile
+        .command
+        .as_ref()
+        .is_none_or(|command| command_tokens_valid(command.0.as_slice()));
+    if !profile_command_valid {
+        collector.push(
+            vec!["profiles".into(), name.into(), "command".into()],
+            format!(
                 "profiles.{name:?}: command tokens must be nonempty without control characters; provide an executable followed by valid arguments"
             ),
-        )?;
+        );
     }
-    Ok(())
+    if collector.stopped() {
+        return;
+    }
+    if !profile.args.iter().all(|arg| nonempty_text(arg)) {
+        collector.push(
+            vec!["profiles".into(), name.into(), "args".into()],
+            format!(
+                "profiles.{name:?}: args must be nonempty and contain no control characters; remove or replace invalid arguments"
+            ),
+        );
+    }
+    if collector.stopped() {
+        return;
+    }
+
+    let Some(provider) = config.providers.get(&profile.provider) else {
+        collector.push(
+            vec!["profiles".into(), name.into(), "provider".into()],
+            format!(
+                "profiles.{name:?}.provider: profile refers to an unconfigured provider; \
+                 add the matching [providers.<name>] table or select a configured provider"
+            ),
+        );
+        return;
+    };
+
+    // Resolve only when the selected launch command is structurally valid.
+    // Invalid command/binary fields already have their own precise issues;
+    // avoiding a second resolution error prevents duplicate diagnostics.
+    let provider_command_valid = provider
+        .command
+        .as_ref()
+        .is_none_or(|command| command_tokens_valid(command.0.as_slice()));
+    let provider_binary_valid = path_valid(&provider.binary);
+    let selected_valid = if profile.command.is_some() {
+        profile_command_valid
+    } else if profile.binary.is_some() {
+        profile_binary_valid
+    } else if provider.command.is_some() {
+        provider_command_valid
+    } else {
+        provider_binary_valid
+    };
+    if !selected_valid {
+        return;
+    }
+
+    let selected_path = if profile.command.is_some() {
+        vec!["profiles".into(), name.into(), "command".into()]
+    } else if profile.binary.is_some() {
+        vec!["profiles".into(), name.into(), "binary".into()]
+    } else if provider.command.is_some() {
+        vec![
+            "providers".into(),
+            provider_key(&profile.provider),
+            "command".into(),
+        ]
+    } else {
+        vec![
+            "providers".into(),
+            provider_key(&profile.provider),
+            "binary".into(),
+        ]
+    };
+    match resolve_command(provider, profile) {
+        Ok((binary, _)) if !path_valid(&binary) => collector.push(
+            selected_path,
+            "resolved profile binary must be a nonempty Unicode path without control characters",
+        ),
+        Ok(_) => {}
+        Err(error) => collector.push(selected_path, error.to_string()),
+    }
 }
 
-fn validate_routing(config: &Config) -> Result<()> {
-    require_profile(config, "orchestrator.profile", &config.orchestrator.profile)?;
-    validate_routes(config)?;
-    require(
-        config.routing.contains_key(&WorkKind::Options),
-        "routing.options is required by rigor teams; \
-             add an options route with executor and reviewer profiles",
-    )?;
-    require(
-        config.routing.contains_key(&WorkKind::Planning),
-        "routing.planning is required: the planner drafts every plan with its executor profile",
-    )?;
-    require_gate_routes(config)
-}
-
-fn validate_routes(config: &Config) -> Result<()> {
+fn validate_routing(config: &Config, collector: &mut Collector) {
+    require_profile(
+        config,
+        collector,
+        vec!["orchestrator".into(), "profile".into()],
+        &config.orchestrator.profile,
+    );
+    if collector.stopped() {
+        return;
+    }
     for (kind, route) in &config.routing {
-        validate_orchestration_route(config, *kind, &route.executor)?;
-        validate_route_profiles(config, *kind, &route.executor, &route.reviewer)?;
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.routing += 1;
+        let kind_name = crate::lean::tasks::work_kind_name(*kind).to_owned();
+        if *kind == WorkKind::Orchestration && route.executor != config.orchestrator.profile {
+            collector.push(
+                vec!["routing".into(), kind_name.clone(), "executor".into()],
+                "routing.orchestration.executor must match orchestrator.profile; set both fields to the same configured profile",
+            );
+        }
+        if collector.stopped() {
+            return;
+        }
+        require_profile(
+            config,
+            collector,
+            vec!["routing".into(), kind_name.clone(), "executor".into()],
+            &route.executor,
+        );
+        if collector.stopped() {
+            return;
+        }
+        require_profile(
+            config,
+            collector,
+            vec!["routing".into(), kind_name, "reviewer".into()],
+            &route.reviewer,
+        );
     }
-    Ok(())
-}
-
-fn validate_orchestration_route(config: &Config, kind: WorkKind, executor: &str) -> Result<()> {
-    if kind == WorkKind::Orchestration {
-        require(
-            executor == config.orchestrator.profile,
-            "routing.orchestration.executor must match orchestrator.profile; set both fields to the same configured profile",
-        )?;
+    if collector.stopped() {
+        return;
     }
-    Ok(())
+    for kind in [WorkKind::Options, WorkKind::Planning] {
+        if collector.stopped() {
+            return;
+        }
+        if !config.routing.contains_key(&kind) {
+            let kind_name = crate::lean::tasks::work_kind_name(kind).to_owned();
+            let message = if kind == WorkKind::Options {
+                "routing.options is required by rigor teams; \
+                 add an options route with executor and reviewer profiles"
+            } else {
+                "routing.planning is required: the planner drafts every plan with its executor profile"
+            };
+            collector.push(vec!["routing".into(), kind_name], message);
+        }
+    }
+    if !collector.stopped() {
+        require_gate_routes(config, collector);
+    }
 }
 
-fn validate_route_profiles(
-    config: &Config,
-    kind: WorkKind,
-    executor: &str,
-    reviewer: &str,
-) -> Result<()> {
-    let kind = crate::lean::tasks::work_kind_name(kind);
-    require_profile(config, &format!("routing.{kind}.executor"), executor)?;
-    require_profile(config, &format!("routing.{kind}.reviewer"), reviewer)
-}
-
-fn require_gate_routes(config: &Config) -> Result<()> {
+fn require_gate_routes(config: &Config, collector: &mut Collector) {
     for kind in crate::lean::tasks::GATE_KINDS
         .into_iter()
         .chain(
@@ -192,24 +398,67 @@ fn require_gate_routes(config: &Config) -> Result<()> {
         // require a `[routing.<kind>]` table in existing user configurations.
         .filter(|kind| !crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(kind))
     {
-        require(
-            config.routing.contains_key(&kind),
-            &format!(
-                "rigor teams require {kind:?} tasks, \
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.gate_routes += 1;
+        if !config.routing.contains_key(&kind) {
+            collector.push(
+                vec![
+                    "routing".into(),
+                    crate::lean::tasks::work_kind_name(kind).to_owned(),
+                ],
+                format!(
+                    "rigor teams require {kind:?} tasks, \
                      but there is no route for that work: add executor and reviewer profiles"
-            ),
-        )?;
+                ),
+            );
+        }
     }
-    Ok(())
 }
 
-fn require_profile(config: &Config, path: &str, name: &str) -> Result<()> {
-    require(
-        config.profiles.contains_key(name),
-        &format!(
-            "{path} refers to a missing profile; set it to a name defined in [profiles.<name>]"
-        ),
-    )
+fn require_profile(config: &Config, collector: &mut Collector, path: Vec<String>, name: &str) {
+    if !config.profiles.contains_key(name) {
+        let dotted = path.join(".");
+        collector.push(
+            path,
+            format!(
+                "{dotted} refers to a missing profile; set it to a name defined in [profiles.<name>]"
+            ),
+        );
+    }
+}
+
+fn provider_key(name: &ProviderKind) -> String {
+    serde_json::to_value(name)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{name:?}"))
+}
+
+pub(crate) fn command_tokens_valid(tokens: &[String]) -> bool {
+    !tokens.is_empty() && tokens.iter().all(|arg| nonempty_text(arg))
+}
+
+pub(crate) fn string_list_valid(tokens: &[String]) -> bool {
+    tokens.iter().all(|arg| nonempty_text(arg))
+}
+
+/// Parse a draft `args`/`command` field exactly as the editor emits it:
+/// a JSON array of strings. An empty field means no tokens (the editor's
+/// empty `args`/`command` representation); any other text that is not a
+/// JSON string array is rejected rather than split on whitespace, so a
+/// mid-edit or malformed draft can never resolve through a permissive
+/// fallback.
+pub(crate) fn string_array_from_text(text: &str) -> Option<Vec<String>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    serde_json::from_str::<Vec<String>>(text).ok()
+}
+
+pub(crate) fn path_valid(path: &std::path::Path) -> bool {
+    path.to_str().is_some_and(nonempty_text)
 }
 
 fn identifier(value: &str) -> bool {
@@ -219,6 +468,6 @@ fn identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn nonempty_text(value: &str) -> bool {
+pub(crate) fn nonempty_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }

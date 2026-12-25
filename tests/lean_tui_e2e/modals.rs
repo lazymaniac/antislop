@@ -456,9 +456,9 @@ fn stacked_unwind() {
     tui.key(b"X");
     settle(&mut tui);
     // The fixture's base config is `examples/antislop.toml`, whose first
-    // editable field is `[orchestrator].profile = "orchestrator"`.
+    // editable field is `[orchestrator].profile = "agent"`.
     assert!(
-        tui.display.text().contains("orchestratorX"),
+        tui.display.text().contains("agentX"),
         "the config field did not take the edit: {}",
         tui.display.text()
     );
@@ -488,7 +488,7 @@ fn stacked_unwind() {
         "the config editor closed with the palette"
     );
     assert!(
-        tui.display.text().contains("orchestratorX"),
+        tui.display.text().contains("agentX"),
         "the dirty draft changed: {}",
         tui.display.text()
     );

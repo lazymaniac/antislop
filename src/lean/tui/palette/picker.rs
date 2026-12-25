@@ -1,7 +1,8 @@
-use super::catalog::COMMANDS;
-use super::picker_layout::PickerLayout;
+use super::catalog::{COMMANDS, DrawnItems};
+use super::picker_layout::{HeaderSpec, PickerLayout};
 use super::*;
 use crate::lean::tui::theme::Theme;
+use ratatui::layout::Position;
 
 const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
     "planner alone; options when enabled; static analysis + tests";
@@ -406,6 +407,7 @@ impl Picker {
             confirm_delete: false,
             delete_target: None,
             recommendation: None,
+            drawn: None,
         }
     }
 
@@ -419,10 +421,93 @@ impl Picker {
             .get(self.selected)
             .map(|(_, action)| action.clone());
         self.conversations = items;
+        self.invalidate_drawn();
         let choices = self.items(view);
         self.selected = selected
             .and_then(|selected| choices.iter().position(|(_, action)| *action == selected))
-            .unwrap_or(self.selected.min(choices.len().saturating_sub(1)));
+            .unwrap_or_else(|| Self::clamped(self.selected, choices.len()));
+    }
+
+    /// Forget the painted rows; no pointer event hits until the next draw.
+    pub(in crate::lean::tui) fn invalidate_drawn(&mut self) {
+        self.drawn = None;
+    }
+
+    /// Whether the position is inside the box as last drawn.
+    pub(super) fn drawn_box_contains(&self, position: Position) -> bool {
+        self.drawn
+            .as_ref()
+            .is_some_and(|drawn| drawn.area.contains(position))
+    }
+
+    /// The filtered index painted at `position`, or `None` when the position
+    /// is not on an item row or the list no longer matches what was drawn.
+    pub(super) fn drawn_hit(&self, view: &View, position: Position) -> Option<usize> {
+        let drawn = self.drawn.as_ref()?;
+        if !drawn.rows.contains(position)
+            || drawn.query != self.query
+            || drawn.headers != self.header_state()
+        {
+            return None;
+        }
+        let offset = usize::from(position.y - drawn.rows.y);
+        let index = drawn.start + offset;
+        let items = self.items(view);
+        (items.len() == drawn.count
+            && drawn.actions.get(offset) == items.get(index).map(|(_, action)| action))
+        .then_some(index)
+    }
+
+    fn header_state(&self) -> (bool, bool) {
+        (self.status.is_some(), self.recommendation.is_some())
+    }
+
+    /// Clamp a selection into `count` entries: zero when empty, otherwise
+    /// the last valid index. Pure, so callers can clamp a stale value
+    /// without recomputing the filtered list.
+    fn clamped(selection: usize, count: usize) -> usize {
+        if count == 0 {
+            0
+        } else {
+            selection.min(count - 1)
+        }
+    }
+
+    fn clamp_selection(&mut self, count: usize) {
+        self.selected = Self::clamped(self.selected, count);
+    }
+
+    /// Move the selection by `step` entries in the filtered list, wrapping
+    /// modulo the current filtered length. A stale oversized selection is
+    /// clamped to the last valid entry before wrapping, and an empty list
+    /// always selects zero. This is the shared movement API for keyboard
+    /// and future pointer callers; callers must not clamp afterwards.
+    pub(in crate::lean::tui) fn move_selection(&mut self, view: &View, down: bool, step: usize) {
+        let count = self.items(view).len();
+        if count == 0 {
+            self.selected = 0;
+            return;
+        }
+        let current = Self::clamped(self.selected, count);
+        let step = step % count;
+        self.selected = if down {
+            (current + step) % count
+        } else {
+            (current + count - step) % count
+        };
+    }
+
+    /// Select the first (`end == false`, Home) or last (`end == true`, End)
+    /// entry of the filtered list, or zero when the list is empty.
+    pub(in crate::lean::tui) fn move_to_endpoint(&mut self, view: &View, end: bool) {
+        let count = self.items(view).len();
+        self.selected = if count == 0 {
+            0
+        } else if end {
+            count - 1
+        } else {
+            0
+        };
     }
 
     pub fn rigor(view: &View) -> Self {
@@ -505,6 +590,7 @@ impl Picker {
         show_cursor: bool,
         theme: &Theme,
     ) {
+        self.invalidate_drawn();
         let items = if matches!(self.kind, Kind::Agents | Kind::Recipients) {
             let canonical = self.unfiltered_items(view, "·");
             let themed = self.unfiltered_items(view, theme.glyphs().dot);
@@ -517,15 +603,17 @@ impl Picker {
         } else {
             self.items(view)
         };
-        self.selected = self.selected.min(items.len().saturating_sub(1));
-        let header_rows = usize::from(self.status.is_some())
-            + if self.recommendation.is_some() {
-                1 + usize::from(frame.area().height.saturating_sub(5).min(2))
-            } else {
-                1
-            };
-        let Some(layout) = PickerLayout::new(frame.area(), items.len(), self.selected, header_rows)
-        else {
+        self.clamp_selection(items.len());
+        let Some(layout) = PickerLayout::new_with_headers(
+            frame.area(),
+            items.len(),
+            self.selected,
+            HeaderSpec {
+                status: self.status.is_some(),
+                recommendation_rows: usize::from(self.recommendation.is_some()) * 2,
+                query: true,
+            },
+        ) else {
             return;
         };
         let lines = self.draw_lines(&items, layout, theme);
@@ -545,7 +633,21 @@ impl Picker {
         } else {
             theme.chrome(picker_title(self.kind, layout.width))
         };
-        draw_picker(frame, layout.box_area, lines, &title, theme);
+        draw_picker(frame, layout, lines, &title, theme);
+        self.drawn = layout.item_rows(items.len()).map(|rows| DrawnItems {
+            area: layout.box_area,
+            rows,
+            start: layout.start,
+            count: items.len(),
+            query: self.query.clone(),
+            headers: self.header_state(),
+            actions: items
+                .iter()
+                .skip(layout.start)
+                .take(usize::from(rows.height))
+                .map(|(_, action)| action.clone())
+                .collect(),
+        });
         if show_cursor {
             self.place_cursor(frame, layout);
         }
@@ -558,20 +660,22 @@ impl Picker {
         theme: &Theme,
     ) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        if let Some(status) = &self.status {
+        if layout.show_status
+            && let Some(status) = &self.status
+        {
             lines.push(Line::styled(
                 truncate(status, layout.inner),
                 theme.metadata(),
             ));
         }
-        if let Some((team, reason)) = &self.recommendation
-            && layout.header_rows >= 2
+        if layout.recommendation_rows >= 1
+            && let Some((team, reason)) = &self.recommendation
         {
             lines.push(Line::raw(truncate(
                 &format!("Orchestrator recommends: {}", team.name()),
                 layout.inner,
             )));
-            if layout.header_rows >= 3 {
+            if layout.recommendation_rows >= 2 {
                 let reason = if reason.trim().is_empty() {
                     "Default rigor for this plan."
                 } else {
@@ -584,10 +688,12 @@ impl Picker {
                 ));
             }
         }
-        lines.push(Line::raw(truncate(
-            &format!("> {}", self.query),
-            layout.inner,
-        )));
+        if layout.show_query {
+            lines.push(Line::raw(truncate(
+                &format!("> {}", self.query),
+                layout.inner,
+            )));
+        }
         if items.is_empty() {
             lines.push(Line::styled(
                 truncate(
@@ -598,27 +704,39 @@ impl Picker {
             ));
         }
         self.append_visible_items(&mut lines, items, layout, theme);
-        lines.push(Line::styled(
-            truncate(
-                &theme.chrome("↑/↓ move · Enter select · Esc close"),
-                layout.inner,
-            ),
-            theme.dim(),
-        ));
+        if layout.show_footer {
+            lines.push(Line::styled(
+                truncate(
+                    &theme.chrome("↑/↓ move · Enter select · Esc close"),
+                    layout.inner,
+                ),
+                theme.dim(),
+            ));
+        }
         lines
     }
 
     fn place_cursor(&self, frame: &mut Frame, layout: PickerLayout) {
-        if layout.box_area.width < 3
-            || usize::from(layout.box_area.height) <= layout.header_rows + 1
-        {
+        if !layout.show_query || layout.inner == 0 || layout.header_rows == 0 {
             return;
         }
-        let col = (2 + self.query.width()).min(layout.inner.saturating_sub(1)) as u16;
-        frame.set_cursor_position((
-            layout.box_area.x + 1 + col,
-            layout.box_area.y + layout.header_rows as u16,
-        ));
+        // The query is the last header line; its row follows the title
+        // row (when drawn) plus every header line above it.
+        let row =
+            layout.box_area.y + u16::from(layout.show_title) + (layout.header_rows - 1) as u16;
+        if row >= layout.box_area.bottom() {
+            return;
+        }
+        let col = (2 + self.query.width()).min(layout.inner - 1) as u16;
+        let x = layout
+            .box_area
+            .x
+            .saturating_add(layout.horizontal_padding)
+            .saturating_add(col);
+        if x >= layout.box_area.right() {
+            return;
+        }
+        frame.set_cursor_position((x, row));
     }
     fn append_visible_items(
         &self,
@@ -709,30 +827,31 @@ fn picker_title(kind: Kind, width: u16) -> &'static str {
 
 fn draw_picker(
     frame: &mut Frame,
-    area: Rect,
+    layout: PickerLayout,
     lines: Vec<Line<'static>>,
     title: &str,
     theme: &Theme,
 ) {
+    let area = layout.box_area;
     frame.render_widget(Clear, area);
     frame.render_widget(Block::default().style(theme.card()), area);
-    frame.render_widget(
-        Paragraph::new(theme.fit(title.trim(), usize::from(area.width.saturating_sub(2))))
-            .style(theme.accent()),
-        Rect::new(
-            area.x + u16::from(area.width > 1),
-            area.y,
-            area.width.saturating_sub(2),
-            area.height.min(1),
-        ),
-    );
-    frame.render_widget(
-        Paragraph::new(lines).style(theme.card()),
-        Rect::new(
-            area.x + u16::from(area.width > 1),
-            area.y.saturating_add(1),
-            area.width.saturating_sub(2),
-            area.height.saturating_sub(1),
-        ),
-    );
+    let text_width = area.width.saturating_sub(2 * layout.horizontal_padding);
+    if layout.show_title && text_width > 0 && area.height > 0 {
+        frame.render_widget(
+            Paragraph::new(theme.fit(title.trim(), usize::from(text_width))).style(theme.accent()),
+            Rect::new(area.x + layout.horizontal_padding, area.y, text_width, 1),
+        );
+    }
+    let body_y = area.y + u16::from(layout.show_title);
+    if body_y < area.bottom() && text_width > 0 {
+        frame.render_widget(
+            Paragraph::new(lines).style(theme.card()),
+            Rect::new(
+                area.x + layout.horizontal_padding,
+                body_y,
+                text_width,
+                area.bottom() - body_y,
+            ),
+        );
+    }
 }

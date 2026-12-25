@@ -138,3 +138,38 @@ reviewer = "agent"
 [routing.orchestration]
 executor = "agent"
 reviewer = "agent"
+
+# Reviewer risk catalog overrides (optional). The binary ships 92 checks
+# across the work kinds; omit a kind here and it inherits its shipped
+# checks. Naming a kind replaces that kind's whole list with exactly the
+# entries below, so copy any shipped entries you want to keep. An explicit
+# empty list (code_quality = []) disables only that kind's catalog; the
+# task's goal and acceptance criteria remain mandatory obligations.
+# IDs are uppercase R plus ASCII digits (e.g. R900) and must be unique
+# across the effective catalog; built-in IDs keep their original domain
+# and cannot be reassigned (even if that domain is disabled). The light
+# small-change code_quality gate admits only the four shipped static-
+# analysis IDs R181, R183, R184 and R186; new IDs are ordinary risks only.
+# The first reviewer for a task's input generation pins the effective
+# selection; see the README section "Reviewer risk catalog".
+#
+# Uncomment either form to use it (both together are valid TOML):
+#
+# [review_risks]
+# code_quality = []
+#
+# [[review_risks.implementation]]
+# id = "R900"
+# problem = "A new failure mode to rule out for implementation tasks."
+# detect = "How the reviewer should check for it."
+
+# Largest values accepted in the code a task writes. A task that goes over
+# one is sent back before review. These are the defaults.
+#
+# [code_size]
+# enabled = true
+# max_function_lines = 29
+# max_file_lines = 299
+# max_nesting = 3
+# max_parameters = 5
+# exclude = ["vendor/**"]

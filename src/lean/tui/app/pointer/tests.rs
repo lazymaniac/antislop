@@ -189,7 +189,7 @@ fn check_approval_choice_after_refusal(raise_while_sending: bool) {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(
-        screen.contains("> Deny"),
+        screen.contains("> 2. Deny"),
         "the click did not move the highlight the dock paints: {screen:?}"
     );
 
@@ -237,7 +237,7 @@ fn first_click_raises_a_queued_option_and_the_second_confirms() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(
-        screen.contains("> Deny"),
+        screen.contains("> 2. Deny"),
         "the raised option becomes the highlighted one: {screen:?}"
     );
 

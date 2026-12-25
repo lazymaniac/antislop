@@ -71,6 +71,7 @@ const HANDLERS: &[(&str, Handler)] = &[
         conversation::on_scope_confirmation_requested,
     ),
     ("interview_question", conversation::on_interview_question),
+    ("interview_reframing", conversation::on_interview_reframing),
     ("session_started", conversation::on_session_started),
     ("session_completed", conversation::on_session_completed),
     ("session_finalizing", conversation::on_session_finalizing),

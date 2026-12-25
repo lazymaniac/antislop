@@ -90,6 +90,9 @@ fn prepare_agent(
         contract.require_not_deferred()?;
     }
     let scope = session_scope(core, state, &profile_name, effort, &spec)?;
+    if state.replace_session {
+        core.native.retire_role(state.conversation, &state.role)?;
+    }
     let native =
         core.native
             .prepare_scoped(core, state.conversation, &state.role, &spec, &scope)?;
@@ -223,6 +226,13 @@ fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
         .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
     let contract: TaskContract = serde_json::from_value(task.spec)?;
     if reviewer {
+        // The turn must be an exactly-registered marked review turn
+        // whose generation pin is present and intact; a missing or
+        // corrupt pin errors before the native CLI connects, never
+        // falls back to defaults or live configuration.
+        // Errors on a missing/corrupt pin, a scope or generation
+        // mismatch, or a marked generation whose pin is gone.
+        let _binding = core.store.review_risk_binding_for_turn(&state.turn.id)?;
         core.check_planning_task_inputs(
             state.conversation,
             &state.role,
@@ -402,7 +412,8 @@ fn run_cli(
                 core.store.set_session(&state.turn.id, &identity)?;
             }
         }
-        if !should_retry(&prepared.native, &result, cancel) {
+        // A failed handoff stays pending; it is retried only on request.
+        if state.handoff || !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
             // a closing message. Workers and reviewers start each round on a
             // fresh conversation, so end the process now; the provider

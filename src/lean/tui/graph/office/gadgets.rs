@@ -3,19 +3,22 @@
 
 use super::pixmap::{Pixmap, Rgb};
 
-const WOOD: [Rgb; 2] = [0xb58358, 0x8d6948];
-const STEEL: [Rgb; 2] = [0x7e8c8e, 0x566063];
-const LEAF: [Rgb; 2] = [0x7fa045, 0x4d6630];
-const SKY: [Rgb; 2] = [0x4a9cc9, 0x2c5770];
-const BRICK: [Rgb; 2] = [0xc4675a, 0x78433b];
-const PAPER: Rgb = 0xc9d3d0;
-const PALE: Rgb = 0xe7edeb;
-const YELLOW: Rgb = 0xe9c593;
-const VIOLET: Rgb = 0xd2a6ff;
+const WOOD: [Rgb; 2] = [0xa87a52, 0x7e5d40];
+const STEEL: [Rgb; 2] = [0x788688, 0x4e585b];
+const LEAF: [Rgb; 2] = [0x6c8f42, 0x455e2d];
+const SKY: [Rgb; 2] = [0x4a8fb8, 0x2c5269];
+const BRICK: [Rgb; 2] = [0xad5b50, 0x6e3d36];
+const PAPER: Rgb = 0xb0bab8;
+const PAPER_SHADE: Rgb = 0x849090;
+const PALE: Rgb = 0xd6dedc;
+const BALL_WIDTH: i32 = 3;
+const BALL_GAP: i32 = 1;
+const YELLOW: Rgb = 0xd4b078;
+const VIOLET: Rgb = 0xa886cc;
 const DARK: Rgb = 0x23282e;
 const SCREEN: Rgb = 0x0b1013;
 const INK: Rgb = 0x1d1a22;
-const COATS: [Rgb; 5] = [0xc68f5d, 0x7e8c8e, 0xd9cdb8, 0xa8663c, 0x4a4f5c];
+const COATS: [Rgb; 5] = [0xc68f5d, 0xd4b483, 0xb36a3c, 0x9aa4a8, 0x3c414d];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Gadget {
@@ -61,8 +64,8 @@ impl Gadget {
             Self::Paperwork | Self::Duck => 14,
             Self::LavaLamp => 9,
             Self::Pizza | Self::Cans | Self::Cat => 20,
-            Self::Radio | Self::Books => 18,
-            Self::Lamp | Self::Cradle => 16,
+            Self::Radio | Self::Books | Self::Cradle => 18,
+            Self::Lamp => 16,
             Self::Cactus => 11,
         }
     }
@@ -79,9 +82,9 @@ impl Gadget {
                 at,
                 &[
                     (0, -2, 12, 2, PAPER),
-                    (1, -4, 12, 2, 0x9aa6a5),
+                    (1, -4, 12, 2, PAPER_SHADE),
                     (0, -6, 12, 2, PAPER),
-                    (2, -8, 12, 2, 0x9aa6a5),
+                    (2, -8, 12, 2, PAPER_SHADE),
                     (1, -10, 12, 2, PAPER),
                     (3, -12, 6, 2, BRICK[0]),
                 ],
@@ -93,31 +96,32 @@ impl Gadget {
                     at,
                     &[
                         (1, -3, 6, 3, STEEL[1]),
-                        (1, -13, 6, 10, 0x5a2f5c),
+                        (1, -13, 6, 10, 0x4f2b52),
                         (2, -15, 4, 2, STEEL[1]),
-                        (2, -6 - rise, 3, 3, 0xf29668),
-                        (4, -12 + rise, 2, 2, 0xf29668),
+                        (2, -6 - rise, 3, 3, 0xd9845c),
+                        (4, -12 + rise, 2, 2, 0xd9845c),
                     ],
                 );
             }
             Self::Duck => p.blocks(
                 at,
                 &[
-                    (0, -5, 10, 5, 0xe8c04a),
-                    (5, -10, 5, 5, 0xe8c04a),
-                    (10, -8, 2, 2, 0xff8f40),
-                    (8, -9, 1, 1, INK),
-                    (0, -6, 2, 2, 0xe8c04a),
+                    (0, -4, 8, 4, 0xd4ac48),
+                    (0, -2, 8, 2, 0xb08932),
+                    (4, -8, 4, 4, 0xd4ac48),
+                    (8, -6, 2, 2, 0xd97938),
+                    (6, -8, 2, 2, INK),
+                    (0, -6, 2, 2, 0xd4ac48),
                 ],
             ),
             Self::Pizza => p.blocks(
                 at,
                 &[
-                    (0, -3, 18, 3, WOOD[1]),
-                    (0, -4, 18, 1, WOOD[0]),
-                    (1, -7, 17, 3, WOOD[1]),
-                    (1, -8, 17, 1, WOOD[0]),
-                    (6, -6, 6, 1, BRICK[0]),
+                    (0, -4, 18, 4, WOOD[1]),
+                    (0, -4, 18, 2, WOOD[0]),
+                    (1, -8, 16, 4, WOOD[1]),
+                    (1, -8, 16, 2, WOOD[0]),
+                    (6, -6, 6, 2, BRICK[0]),
                 ],
             ),
             Self::Radio => radio(p, at, frame, awake),
@@ -125,21 +129,16 @@ impl Gadget {
                 p.blocks(
                     at,
                     &[
-                        (2, -1, 7, 1, STEEL[0]),
-                        (5, -9, 1, 8, STEEL[0]),
-                        (5, -12, 6, 3, BRICK[0]),
-                        (9, -13, 5, 5, BRICK[0]),
+                        (0, -2, 10, 2, STEEL[1]),
+                        (4, -8, 2, 6, STEEL[0]),
+                        (2, -12, 2, 4, STEEL[0]),
+                        (4, -14, 4, 2, STEEL[0]),
+                        (8, -14, 4, 2, PAPER),
+                        (6, -12, 8, 2, PAPER_SHADE),
                     ],
                 );
                 if awake {
-                    p.blocks(
-                        at,
-                        &[
-                            (9, -8, 5, 1, 0xffe9b0),
-                            (8, -7, 7, 2, 0x8a7a55),
-                            (7, -5, 9, 5, 0x5e543f),
-                        ],
-                    );
+                    p.blocks(at, &[(8, -10, 4, 2, 0xe8d59b)]);
                 }
             }
             Self::Cans => p.blocks(
@@ -176,26 +175,36 @@ impl Gadget {
                     (7, -11, 2, 3, LEAF[1]),
                     (4, -12, 1, 6, LEAF[0]),
                     // It was invited to the party.
-                    (3, -15, 4, 2, VIOLET),
-                    (4, -17, 2, 2, YELLOW),
+                    (3, -14, 4, 2, VIOLET),
+                    (4, -16, 2, 2, YELLOW),
                 ],
             ),
             Self::Cradle => {
                 p.blocks(
                     at,
                     &[
-                        (0, -11, 14, 1, STEEL[0]),
-                        (0, -11, 1, 11, STEEL[0]),
-                        (13, -11, 1, 11, STEEL[0]),
-                        (0, -1, 14, 1, WOOD[1]),
+                        (0, -14, 18, 2, STEEL[0]),
+                        (0, -12, 2, 10, STEEL[0]),
+                        (16, -12, 2, 10, STEEL[0]),
+                        (0, -2, 18, 2, WOOD[1]),
                     ],
                 );
-                let outer = if (frame / 2).is_multiple_of(2) { 0 } else { 3 };
-                for ball in 0..4 {
-                    let swing = i32::from(ball == outer) * beat;
-                    let push = if outer == 0 { -2 } else { 2 };
-                    let left = 4 + ball * 2 + swing * push;
-                    p.blocks(at, &[(left, -5 - swing, 1, 2, PALE)]);
+                let outer = if (frame / 2).is_multiple_of(2) { 0 } else { 2 };
+                for ball in 0..3 {
+                    let at_rest = 5 + ball * (BALL_WIDTH + BALL_GAP);
+                    let (x, y) = match (ball == outer && beat == 1, ball) {
+                        (true, 0) => (at_rest - 1, -10),
+                        (true, _) => (at_rest + 1, -10),
+                        (false, _) => (at_rest, -8),
+                    };
+                    p.blocks(
+                        at,
+                        &[
+                            (at_rest, -12, 1, 2, STEEL[1]),
+                            (x, -10, 1, y + 10, STEEL[1]),
+                            (x - BALL_WIDTH / 2, y, BALL_WIDTH, 4, PALE),
+                        ],
+                    );
                 }
             }
         }
@@ -203,26 +212,20 @@ impl Gadget {
 }
 
 fn fern(p: &mut Pixmap, (x, base): (i32, i32)) {
-    let art = [
-        "....l....l......",
-        ".l..ll..ll..l...",
-        ".ll..ld.dl.ll...",
-        "..ll.ld.dllld...",
-        "l..lldd.ddl...l.",
-        "ll..ddddd...lll.",
-        ".lldd.dd..ddl...",
-        "...ddddddddd....",
-        ".....dddd.......",
-        "......dd........",
-    ];
-    p.stamp((x, base - 16), &art, |letter| match letter {
-        b'l' => Some(LEAF[0]),
-        b'd' => Some(LEAF[1]),
-        _ => None,
-    });
     p.blocks(
         (x, base),
-        &[(3, -7, 9, 2, 0x8e655e), (4, -5, 7, 5, BRICK[1])],
+        &[
+            (7, -16, 2, 8, LEAF[0]),
+            (2, -14, 2, 2, LEAF[0]),
+            (4, -12, 2, 4, LEAF[0]),
+            (12, -14, 2, 2, LEAF[0]),
+            (10, -12, 2, 4, LEAF[0]),
+            (0, -10, 4, 2, LEAF[1]),
+            (12, -10, 4, 2, LEAF[1]),
+            (4, -8, 8, 2, LEAF[1]),
+            (3, -6, 10, 2, 0x8e6258),
+            (4, -4, 8, 4, BRICK[1]),
+        ],
     );
 }
 
@@ -231,17 +234,16 @@ fn laptop(p: &mut Pixmap, (x, base): (i32, i32), frame: u64) {
     p.blocks(
         (x, base),
         &[
-            (1, -12, 18, 11, DARK),
-            (2, -11, 16, 9, SCREEN),
-            (0, -1, 20, 1, STEEL[0]),
+            (2, -12, 16, 10, STEEL[1]),
+            (4, -10, 12, 6, SCREEN),
+            (0, -2, 20, 2, STEEL[0]),
         ],
     );
-    for row in 0..4 {
+    for row in 0..2 {
         let line = ((frame / 2 + row) % 7) as usize;
-        let width = [9, 5, 12, 7, 3, 10, 6][line];
-        let color = [0xa4dfcc, SKY[0], YELLOW, LEAF[0]][line % 4];
-        let at = (x + 3 + line as i32 % 3, base - 10 + row as i32 * 2);
-        p.rect(at, (width, 1), color);
+        let width = [8, 6, 10, 6, 4, 8, 6][line];
+        let color = [0x8ec4b4, SKY[0], YELLOW, LEAF[0]][line % 4];
+        p.rect((x + 4, base - 10 + row as i32 * 4), (width, 2), color);
     }
 }
 
@@ -253,14 +255,14 @@ fn aquarium(p: &mut Pixmap, (x, base): (i32, i32), frame: u64) {
     p.blocks(
         (x, base),
         &[
-            (1, -12, 14, 12, 0x24485a),
-            (1, -12, 14, 1, 0xa1b1b3),
-            (0, -11, 1, 10, STEEL[0]),
-            (15, -11, 1, 10, STEEL[0]),
+            (1, -12, 14, 12, 0x203f4f),
+            (1, -12, 14, 2, STEEL[0]),
+            (0, -10, 1, 8, STEEL[0]),
+            (15, -10, 1, 8, STEEL[0]),
             (1, -2, 14, 2, WOOD[1]),
-            (12, -7, 1, 5, LEAF[0]),
-            (fish + 1, -8, 3, 2, 0xff8f40),
-            (fish + tail, -9 + (frame % 2) as i32, 1, 2, 0xff8f40),
+            (12, -8, 2, 6, LEAF[0]),
+            (fish + 1, -8, 3, 2, 0xd97e3b),
+            (fish + tail, -9 + (frame % 2) as i32, 1, 2, 0xd97e3b),
         ],
     );
 }
@@ -270,24 +272,24 @@ fn radio(p: &mut Pixmap, (x, base): (i32, i32), frame: u64, awake: bool) {
     p.blocks(
         (x, base),
         &[
-            (0, -9, 16, 9, BRICK[1]),
-            (0, -9, 16, 1, BRICK[0]),
-            (2, -7, 5, 5, DARK),
-            (3, -6, 3, 3, STEEL[0]),
-            (9, -7, 5, 2, YELLOW),
-            (9, -3, 2, 1, PALE),
-            (12, -3, 2, 1, PALE),
-            (14, -15, 1, 6, STEEL[0]),
+            (0, -8, 10, 8, BRICK[1]),
+            (0, -8, 10, 2, BRICK[0]),
+            (2, -6, 4, 4, DARK),
+            (7, -6, 2, 2, YELLOW),
+            (7, -2, 2, 2, PALE),
+            (1, -12, 1, 4, STEEL[0]),
         ],
     );
     if awake {
-        let up = (frame % 6) as i32;
+        let bob = ((frame / 2) % 2) as i32 * 2;
         p.blocks(
-            (x + 3 + up, base - 14 - up),
+            (x + 12, base - 16 + bob),
             &[
-                (0, 0, 1, 4, VIOLET),
-                (1, 0, 2, 1, VIOLET),
-                (-1, 3, 2, 2, VIOLET),
+                (3, 0, 1, 10, VIOLET),
+                (4, 2, 2, 2, VIOLET),
+                (5, 4, 1, 2, VIOLET),
+                (1, 8, 3, 2, VIOLET),
+                (0, 10, 3, 2, VIOLET),
             ],
         );
     }
@@ -299,15 +301,15 @@ pub(super) fn sleeping_cat(p: &mut Pixmap, at: (i32, i32), coat: Rgb, frame: u64
     p.blocks(
         at,
         &[
-            (1, -5 - breath, 14, 5 + breath, coat),
-            (4, -5, 1, 3, dark),
-            (7, -5, 1, 3, dark),
-            (10, -7, 8, 6, coat),
-            (10, -9, 2, 2, coat),
-            (16, -9, 2, 2, coat),
-            (12, -4, 2, 1, dark),
-            (15, -4, 2, 1, dark),
-            (0, -1, 9, 1, dark),
+            (1, -6 - breath, 14, 6 + breath, coat),
+            (4, -6, 2, 3, dark),
+            (8, -6, 2, 3, dark),
+            (10, -8, 8, 6, coat),
+            (10, -10, 2, 2, coat),
+            (16, -10, 2, 2, coat),
+            (12, -4, 2, 2, dark),
+            (15, -4, 2, 2, dark),
+            (0, -2, 8, 2, dark),
         ],
     );
 }

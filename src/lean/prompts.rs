@@ -77,7 +77,7 @@ pub(crate) const CURRENT_PLAN_INDEX_LABEL: &str =
 pub(crate) const ORCHESTRATOR_ROLE: &str =
     "You are the orchestrator of a team of coding agents. Answer in the user’s language.";
 
-pub(crate) const PLAN_DELIVERY_RESPONSE: &str = "\nAnswer the user in their language. State what was delivered, which checks ran and what they showed, and what remains open. Base your answer on the task results and the recorded audit. Read further evidence only when needed. Use finish_turn for the user-facing answer.\n";
+pub(crate) const PLAN_DELIVERY_RESPONSE: &str = "\nAnswer the user in their language. State what was delivered, which checks ran and what they showed, and what remains open. If the user asked for this work to be merged into main, and its audit did not reject it, call merge_session_with_main first and include its result. Base your answer on the task results and the recorded audit. Read further evidence only when needed. Use finish_turn for the user-facing answer.\n";
 
 pub(crate) const AUDIT_APPROVED_RESPONSE: &str =
     "The audit approved delivery. Report verified results and material limitations.\n";
@@ -108,6 +108,21 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     For a work request, establish the desired outcome and how to verify it. Read relevant project files when they can clarify the request. If the user explicitly delegates a decision about the expected outcome, make it and record why.\n\n\
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
     - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
+
+/// The first turn of a work entry: deepen the request, record it, stop.
+pub(crate) const REFRAMING_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n\
+    If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe.\n\n\
+    For a work request, before any question or requirements, check:\n\
+    1. What would a top professional in this field do that the user did not mention?\n\
+    2. What is the rawest primary material (code, logs, data, specifications, sources)? Read it where you can, and name what you inspected and what is missing.\n\
+    3. Which concrete methods, tools and commands should the work use?\n\
+    4. Which independent evidence, tests, or reproducible or falsifying checks would show the result is right? State the gaps explicitly.\n\n\
+    Then call submit_reframing. Write reframed_request as the user's request, in their language, rewritten to ask for that deepened result: keep their intent and every target they named, mark expert additions as assumptions or proposals, and do not widen the scope silently. Do not ask the user anything in this turn; the interview continues from your record.\n";
+
+pub(crate) const REFRAMING_HANDOFF_INSTRUCTIONS: &str = "\nThe request below was already reframed; continue the interview from it and do not reframe again. The reframed request is authoritative for the work. The original input is provenance: it shows what the user actually said. Its expert additions are proposals, not decisions of the user. Any user message outside these blocks arrived later and clarifies or overrides them.\n";
+pub(crate) const REFRAMED_REQUEST_LABEL: &str = "Reframed request (authoritative)";
+pub(crate) const REFRAMING_CHECKS_LABEL: &str = "Recorded checks";
+pub(crate) const ORIGINAL_INPUT_LABEL: &str = "Original user input (provenance)";
 
 // core/orchestration/planner_turn/prompt.rs
 pub(crate) const PLANNING_REPORT_INDEX_LABEL: &str = "Completed planning report references";
@@ -150,10 +165,15 @@ pub(crate) const COORDINATION_GUIDANCE: &str = "\nCoordinate execution of the ac
     - When a task stops, use retry_task for a failed task with a concrete recovery step. Use resume_task when a coordinating task can continue under the same contract. Provide its current round, input_generation, and what resolved the blocker.\n\
     - When the plan needs a change, use request_replan with the affected task IDs, required outcome, reason, and evidence. Leave dependent questions open and finish the turn. When the runtime supplies a revision request ID, use answer_agent with wait_for_revision if the answer is known and the task must wait for that revision.\n\
     - For a CLI approval, use decide_approval for the request shown. Choose the narrowest sufficient permission. Deny unrelated actions. Escalate when the user must decide.\n\n\
+    - When the user asks to merge this session into main, do it yourself with merge_session_with_main once the plan is finished. A merge is never a task: do not use request_replan for it.\n\n\
     Use finish_turn to report actions taken and anything still waiting.\n";
 
-pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str =
-    "Inspect project files read-only. Coordinate through MCP.";
+pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str = "Inspect project files read-only, except in a conflict checkout that merge_session_with_main gives you. Coordinate through MCP.";
+
+/// Added to the interview of a session whose finished branch can be merged.
+pub(crate) const FINISHED_SESSION_REQUESTS: &str = "\nThe earlier work of this session is finished on its own branch. If the user only asks to merge it into main, call merge_session_with_main now, and for a pull request call create_session_pr. Then report the result with finish_turn. Do not use submit_requirements or ask for confirmation for this: it needs no reframing, scope, plan or tasks.\n";
+
+pub(crate) const RESOLVE_MERGE_CONFLICTS: &str = "main has not moved. Resolve the listed files in `checkout`, a separate checkout that is yours to edit: keep the intent of both sides and leave no conflict markers. Read both histories when the intent is unclear, and use ask_user only if the two sides want different behavior. Stage each file there with `git add` or `git rm`, but do not commit. Then call merge_session_with_main again. Do not edit the user's checkout and do not plan tasks for this.";
 
 pub(crate) const CURRENT_TASK_STATES_LABEL: &str = "Task states for this turn";
 
@@ -317,6 +337,20 @@ pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markd
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
 
+pub(crate) const TOOL_SUBMIT_REFRAMING_EXPERT_CONTRAST: &str =
+    "What an expert would see or do differently from the request as phrased";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_RAWEST_MATERIAL: &str =
+    "The rawest material behind the request; state explicitly if none is available";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_METHODS_AND_TOOLS: &str =
+    "The methods and tools the reframed work should use";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_INDEPENDENT_EVIDENCE: &str =
+    "Evidence independent of the request itself; state explicitly if unavailable";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_REFRAMED_REQUEST: &str = "The reframed request, in Markdown";
+
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (1-60 chars after the slash), no session IDs or antislop/ prefixes.";
 
 pub(crate) const TOOL_COMPLETE_SUMMARY: &str =
@@ -326,6 +360,14 @@ pub(crate) const TOOL_COMPLETE_REPORT: &str =
     "The full result your reviewer checks: what you did, where, and how you checked it";
 
 pub(crate) const TOOL_COMPLETE_COMMIT_MESSAGE: &str = "For delivery tasks, a specific one-line Conventional Commits subject describing the changes actually made: type: summary or type(scope): summary. Choose an appropriate type such as feat, fix, docs, refactor, or test. Do not reuse generic wording across different tasks. For non-delivery tasks this may be empty.";
+
+pub(crate) const TOOL_COMPLETE_SIZE_EXCEPTIONS: &str = "Only after `complete` listed places over a size limit, and only where splitting would make the code worse: copy the place and give the reason. Your reviewer judges it.";
+
+pub(crate) const SIZE_EXCEPTIONS_LABEL: &str = "Size exceptions";
+
+pub(crate) const SIZE_WITHIN_LIMITS: &str = "Size measured by the runtime: every place this change is answerable for is within the limits.\n";
+
+pub(crate) const SIZE_FAILED: &str = "The runtime could not measure the size of this change";
 
 pub(crate) const TOOL_ASK: &str = "Ask the orchestrator a question about your task without ending your turn. Waits up to 25 seconds and returns the answer if one came; asking the same question again returns its state.";
 
@@ -377,7 +419,7 @@ pub(crate) const TOOL_RESUME_TASK: &str = "Continue a coordinating task after re
 
 pub(crate) const TOOL_CREATE_SESSION_PR: &str = "Create a pull request for the branch recorded by this completed session. The branch is resolved from the session completion event; do not supply a branch. Returns and durably records a session_action_result with succeeded, failed (raw gh output), or missing_inputs; queued is never success.";
 
-pub(crate) const TOOL_MERGE_SESSION_WITH_MAIN: &str = "Merge the completed session branch with main through the existing orchestrator conversation. Returns and durably records a session_action_result with succeeded, failed, or missing_inputs; queued is never success.";
+pub(crate) const TOOL_MERGE_SESSION_WITH_MAIN: &str = "Merge this session's finished branch into the local main branch when the user asks for it. Works with uncommitted changes in the checkout of main: they stay uncommitted and are combined with the merge where both touch the same file. Never ask the user to commit or stash first. Returns `conflicts` with a checkout and the files to resolve there before you call it again. Otherwise it returns and durably records a session_action_result with succeeded, failed, or missing_inputs; queued is never success.";
 
 pub(crate) const TOOL_REQUEST_REPLAN: &str = "Hand a planning need to the Planner. Provide the required outcome, why the current plan cannot meet it, and relevant evidence or references. The Planner prepares the revised draft or a patch for the accepted plan. This tool records the request and does not change task contracts.";
 
@@ -489,6 +531,7 @@ pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION:\n\
     - Keep a cohesive small change together. Do not create artificial micro-tasks for a single function or split focused tests into a separate task from their writer.\n\
     - Order shared-contract changes first. Assign affected callers, tests, and fixtures to that first task, or name the compatibility bridge and the follow-up task that removes it.\n\
     - Add depends_on only when a task actually needs another task's code, artifact, or report. Runtime-generated Options and quality gates do not count as decomposition.\n\
+    - Never plan a task that merges this session's result into main, prepares or verifies that merge, or moves main. The orchestrator does it after delivery; mention a requested merge in the plan text only.\n\
     - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
 
 pub(crate) const PLAN_FORMAT: &str = concat!(
@@ -508,7 +551,7 @@ pub(crate) const PREPARATION_REVIEW_RULES: &str = "Cited planning reports: read 
 
 pub(crate) const CODE_REVIEW_PLAN_RULES: &str = "CODE-REVIEW PLAN SAFEGUARDS:\n- Target: one explicit review scope derived from the user's request. If no target can be inferred, reject with a high finding requiring scope clarification before planning.\n- Read-only graph: every task uses `change_kind=none`, inspects that same target, and forbids editing or repairing project files. Reject any code-changing, refactoring, options, artifact-writing, or quality-gate task.\n- Structure and outputs: include required review/validation tasks with final synthesis depending on all of them. Require confirmed findings (severity, path/line, trigger, impact, evidence, remediation) separated from unresolved questions, checks actually run with outcomes, and coverage gaps. No confirmed findings is valid.\n";
 
-pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
+pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Merging into main: the orchestrator merges the finished session itself. Reject a task that merges this session's result into main or moves main; a requested merge without a task is not missing scope.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
 
 /// Emitted with PLAN_CHECKS only for plans that change code.
 pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n";
@@ -587,7 +630,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 // tasks/prompts/worker.rs
 pub(crate) const READ_ONLY_CODE_REVIEW_WORKER_RULES: &str = "Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix. Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -763,6 +806,7 @@ macro_rules! template {
     (FINISH_TURN) => { "End the turn with your answer. {RETRY}" };
     (TOOL_ASK_USER) => { "Ask the user one question with 2–6 choices; this ends your turn and the answer arrives as the user's next message. {RETRY}" };
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
+    (TOOL_SUBMIT_REFRAMING) => { "Interview only, once per interview entry: reframe the user's original request. State the expert contrast, the rawest material, the methods and tools, independent evidence (or explicitly that it is unavailable), and the reframed request. The runtime derives the conversation, turn, source boundary and entry identity; do not claim them. This ends your turn. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
     (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };
@@ -902,6 +946,15 @@ macro_rules! template {
     (VERIFICATION_RESULT) => { "- `{command}`: {status}{base}. Log: {log}\n" };
     (VERIFICATION_FAILS_AT_BASE) => { "; it also fails on the task's base (log: {log}), so compare both logs for new failures" };
     (VERIFICATION_REVIEW) => { "Runtime verification of the reviewed tree {tree}, run by the runtime and not by the worker:\n{checks}Use these results for criteria that ask for these commands and do not repeat them on this unchanged tree unless you have a concrete reason to doubt one. Judge every nonzero exit from its log: a failure this change caused is an issue. Passing checks do not prove the goal; still inspect the diff and run any additional targeted test you need." };
+    // code_size/text.rs
+    (SIZE_REFUSAL) => { "not finished yet: this change leaves {count} place(s) over a size limit:\n{places}\n{unknown}\
+         Your turn is still open. Fix them now, run the affected checks again, then call `complete` again. \
+         Split by responsibility, so that every part has a clear name and purpose; do not squeeze lines together or cut a function into pieces only to pass. \
+         Where a split would make the code worse, add size_exceptions: [{{\"place\": the place copied from this list, \"reason\": why}}]." };
+    (SIZE_UNKNOWN_EXCEPTIONS) => { "These size_exceptions match no place in the list: {names}.\n" };
+    (SIZE_OVER_LIMITS) => { "Size measured by the runtime. Over a limit because of this change:\n{places}\nThe worker's reasons are in the report under Size exceptions.\n" };
+    (SIZE_OTHER_PLACES) => { "Not to be reported: {count} more place(s) are over a limit in tests, or were before this change.\n" };
+    (SIZE_UNMEASURED) => { "Not measured, look at the size of these files yourself:\n{files}\n" };
     (CHANGES_TEXT) => { "The worker's changes are recorded as commits in this repository. \
          Inspect them with `git diff {base} {result}`.\nSummary:\n{stat}" };
     // tasks/templates.rs
@@ -915,125 +968,7 @@ macro_rules! template {
 
 pub(crate) use template;
 
-/// Domain risk text included in reviewer acceptance checks.
-pub(crate) const RISK_CATALOGS: &[&str] = &[
-    // analysis
-    r#"R086	analysis	Errors in units, denominators, arithmetic, or transformations.	Spot-check the reported calculations, units, and denominators against the stated inputs.
-R087	analysis	Missing data, assumptions, or arbitrary thresholds are not disclosed or justified.	Check that the report states where its data came from, what is missing or assumed, and whether conclusions hold across plausible thresholds.
-R241	analysis	A conclusion does not follow from its premises, confuses correlation with causation, or generalizes beyond examined cases.	Reconstruct the inference, look for a counterexample, and compare each claim's scope with the evidence analyzed.
-R243	analysis	A hypothesis or plausible explanation is presented as an established fact.	Check that the evidence distinguishes the conclusion from competing explanations, or that it is marked as a hypothesis.
-R244	analysis	The method or metric does not answer the analytical question, or the analysis cannot be reproduced.	Trace how the method answers the goal and check that inputs, versions, method, and parameters are named well enough to repeat it.
-"#,
-    // architecture
-    r#"R023	architecture	Excessive abstractions, dogmatic or ill-fitting patterns, or forwarding layers without a contract.	Compare new layers, options, and patterns against the existing architecture and simpler alternatives.
-R155	architecture	A public interface exposes unnecessary implementation details or external provider types/errors.	Compare exported types and errors with what consumers actually need across the boundary.
-R157	architecture	Hidden shared state or duplicated state without a consistency rule complicates reasoning and tests.	Look for mutable globals, singletons, implicit dependencies, and multiple sources of truth without a sync rule.
-R201	architecture	A dependency cycle prevents independent module changes.	Look for import or call cycles between the modules the design touches.
-R202	architecture	Domain logic leaks into UI, transport, or persistence, or depends on volatile implementation details.	Trace where each rule lives and verify dependencies point toward domain rules.
-R207	architecture	Apparent modularity hides temporal coupling.	Look for components that work only when initialized or called in an order nothing enforces.
-R208	architecture	Failure impact on data, consumers, or unrelated capabilities is undefined.	Trace what happens to data, dependents, and unrelated features when each new or changed component fails.
-R210	architecture	Migration or future maintenance of stored data or public contracts is ignored.	Where stored formats or public contracts change, check how existing data and consumers are migrated.
-R247	architecture	A rule or invariant has no unambiguous owning component, or callers can bypass it.	Check that one component owns and enforces each invariant without scattered edits or bypass paths.
-"#,
-    // delivery
-    r#"R033	delivery	Completion is declared while a requirement is missing, hidden, or has no clear delivered location.	Compare the overall status with every obligation and open referenced locations to confirm the result is there.
-R194	delivery	A test is cited for a requirement but does not check it.	Read the cited test's assertions and check they would fail if the requirement were not met.
-R198	delivery	Marking a risk not applicable conveniently excludes a difficult one.	Check that each not applicable has a reason that matches the task's actual scope.
-R200	delivery	The report claims an unperformed check or hides check limits and remaining uncertainty.	Compare claimed checks and verdicts with recorded commands, configurations, output, and any skipped checks.
-R260	delivery	Usage instructions omit prerequisites, behavior/migration impact, or command side effects.	Read the instructions as the recipient and check prerequisites, migrations, overwrites, and side effects are explicit.
-R263	delivery	Open issues are listed without consequences or next steps.	For each material issue, check its impact, next action, and any decision or missing input needed to proceed.
-"#,
-    // implementation
-    r#"R022	implementation	Repetitive or semantically duplicated code remains in the diff.	Look for repeated blocks or duplicated rules/transformations in the diff that one cohesive helper would serve.
-R026	implementation	Stubs, TODOs, debug code, or hardcoded values replace or accompany the requested behavior.	Look in the diff for placeholders, leftover debugging, hardcoded values, and paths that skip the requested work.
-R027	implementation	Errors are hidden by ignored results, silent fallbacks that weaken the contract, or apparent success on failure.	Follow each error and fallback path in the diff and verify failures propagate rather than returning empty or ok results.
-R163	implementation	Reachable invalid input causes a crash instead of the required error.	Trace input validation and check that invalid input produces the specified error outcome.
-R164	implementation	Mutating input surprises the caller.	Look for arguments the diff modifies and check callers expect it.
-R211	implementation	A parameter, environment variable, or persisted state has no documented contract.	Check that each new parameter, environment variable, or stored value documents its accepted values and default.
-R212	implementation	Missing, null, and empty values are confused.	Check that missing, null, and empty are handled separately where the contract distinguishes them.
-R215	implementation	Numeric overflow/NaN, text encoding/Unicode handling, or fragmented/truncated/large input breaks invariants.	Check external/large arithmetic, grapheme/UTF-8 slicing and decoding, and partial or oversized parser inputs.
-R271	implementation	Conditions and branches do not implement the required rule.	Compare each condition with the rule it implements and look for cases that take the wrong branch.
-R272	implementation	Boundaries cause elements to be skipped or processed twice.	Trace ranges for empty input, a single element, and the first and last positions.
-R273	implementation	Data conversion silently loses information or changes meaning.	Compare the ranges, precision, and semantics of both representations where the diff converts.
-R274	implementation	An operation reads or changes the wrong object or data scope.	Trace object identity from input to effect, especially among objects with similar data.
-R275	implementation	An exit path skips required effects or resource release.	Check postconditions on the success, failure, and early return paths.
-R276	implementation	An operation is treated as complete before its effects are confirmed.	Trace where work starts, is confirmed, and is reported complete, and what happens under delay or failure.
-"#,
-    // options
-    r#"R231	options	The first workable idea wins without comparing genuinely distinct, usable alternatives.	Check that the report compares real alternatives with distinct mechanisms rather than strawmen.
-R234	options	Criteria are tailored to the preferred option, correlated criteria double-count it, or options face uneven conditions.	Check that criteria come from requirements and every option is evaluated on the same assumptions and data.
-R235	options	An average score compensates for an unmet requirement.	Check that options failing a requirement are excluded before ranking.
-R236	options	Ratings or decisive premises lack evidence, or missing evidence is treated as a confirmed fact.	Check that claims cite code/sources, unknowns stay separate from facts, and weak premises are tested for sensitivity.
-R237	options	A significant solution class is omitted, including a minimal change or reusing an existing mechanism.	Check that no change, reuse, and the smallest viable correction were considered where they could meet the goal.
-R286	options	The selection hides material trade-offs or lifecycle/migration costs of the chosen option.	Check that the report states what the chosen option gives up, including migration, operation, and maintenance costs.
-"#,
-    // orchestration
-    r#"R011	orchestration	An agent acts outside its assigned role or ignores another agent's feedback.	Compare agent actions and responses against assigned roles and prior findings.
-R012	orchestration	The same steps repeat without new outcomes or disputes continue without evidence.	Look for repeated rounds with unchanged findings or unsupported claims.
-R289	orchestration	Changed upstream results, blocked tasks, or parallel shared contracts are not properly coordinated.	Check reassessment after upstream changes, actionable recovery paths for blockers, and consistent parallel contracts.
-"#,
-    // security_performance
-    r#"R051	security_performance	Trust/permission boundaries are unclear, authorization or isolation is wrong, or privileges can be escalated.	Trace where untrusted data enters and verify authorization, isolation, and identity checks precede every effect.
-R052	security_performance	Injection into queries, commands, templates, or HTML, or code executed from untrusted data.	Trace external data to queries, shells, templates, markup, or dynamic execution and verify parameterization/escaping.
-R053	security_performance	Path traversal, symlinks, or unsafe temporary files.	Check that paths from input are confined, symlinks are handled, and temporary files are created safely.
-R054	security_performance	Unsafe requests, deserialization, or parsing of untrusted input.	Check that URLs, serialized data, and parsed input from untrusted sources are restricted and validated.
-R055	security_performance	Secrets in code, logs, or reports.	Look for credentials, tokens, and keys in the diff and in what the code logs or reports.
-R056	security_performance	Unsafe cryptography, sessions, or defaults.	Review the cryptographic libraries, session handling, and default settings the change uses.
-R058	security_performance	A vulnerable dependency, uncontrolled install script, or unpinned supply-chain component is added.	Check added dependencies, plugins, or scripts against advisories and verify pinned trusted sources.
-R061	security_performance	Untrusted content reaches a model's instructions.	Where the change passes external content to a model, check it is kept apart from instructions.
-R071	security_performance	Poor scaling: quadratic/nested scans, unbounded allocations/queues, leaks, or missing streaming.	Check how time, memory, queues, and stored data grow with input on hot paths, and look for missing bounds or streaming.
-R072	security_performance	N+1 queries, unnecessary I/O, or repeated network calls.	Look for queries, I/O, or network calls inside loops that one batched call would serve.
-R074	security_performance	Contention, serialization, deadlock, starvation, or blocking the event loop / UI thread.	Look for locks held across slow work, blocking I/O or heavy work on UI/event threads, and competing waits.
-R076	security_performance	Retries amplify load, cancelled work keeps consuming resources, or a cache returns stale data.	Check retry backoff/limits, resource cleanup on cancellation, and cache invalidation when inputs change.
-R079	security_performance	A benchmark or optimization is unrepresentative, lacks a baseline/percentiles, hides outside cost, or breaks behavior.	When performance is measured or optimized, check repeatable baseline/percentile evidence, full end-to-end cost, and behavior tests.
-"#,
-    // planning
-    r#"R006	planning	Unverified assumptions are presented as requirements or checked only after costly dependent work.	Look for unsupported plan premises and check high-risk assumptions are flagged or resolved before dependent work.
-R007	planning	The plan omits review, integration, or migration where the goal needs them.	Check how results are reviewed and connected, and how existing data or users are migrated when affected.
-R008	planning	Tasks are too large, too fragmented, or hide difficulty behind vague words like "handle properly".	Look for bundled independent deliverables, pass-through context chains, and underspecified contract verbs.
-R127	planning	Component contracts lack preconditions/results, do not compose, or rely on circular justification.	Follow data and errors handed between steps and verify explicit preconditions, guarantees, and matching assumptions.
-R128	planning	An event has no defined outcome in some state, or the representation permits impossible states.	Check state transitions for unhandled events and field combinations that allow contradictory states.
-R131	planning	Side effects, failure/cancellation recovery, retry idempotency, or resource release are undefined.	For multi-step or persistent operations, check state left behind on failure/cancel, retry safety, and cleanup ownership.
-R133	planning	Correctness depends on unenforced ordering, or loops/waits/retries lack an end condition.	Look for assumed execution orderings nothing enforces and waits/retries without termination conditions.
-R148	planning	Plan elements serve no requirement, or scope grows in the name of completeness.	Trace each operation and entity to a requirement and look for unrequested features.
-R299	planning	A requirement has no delivering task, or a task lacks a recognizable completion criterion.	Check that every requirement has an owning deliverable and observable completion criteria.
-R301	planning	Task environment/permissions, dependency edges, or external prerequisites cannot deliver the goal.	Verify permissions/artifacts, missing or needless dependencies, and how required external access or decisions are obtained.
-"#,
-    // code_quality
-    r#"R024	code_quality	Needed cleanup or simplification in touched code is skipped or only cosmetic.	Compare the task goal and touched modules with the diff and look for remaining workarounds or unaddressed duplication.
-R172	code_quality	A structural transformation changes observable behavior, mixes behavior changes in, or lacks protecting tests.	Compare public contracts before and after and check that recorded tests cover the refactored behavior.
-R173	code_quality	A new abstraction or tiny unit has only hypothetical uses or worsens maintainability.	Compare complexity and current consumers before and after; verify each abstraction earns its indirection.
-R175	code_quality	Cleanup spreads into unrelated areas or performs an unsplit risky rewrite.	Compare changed files with the task scope and check that transformations stay bounded and reviewable.
-R178	code_quality	Dead paths and old mechanisms remain after the change.	Look for unused symbols, configuration, and compatibility shims of the replaced mechanism.
-R305	code_quality	A touched function mixes responsibilities/abstraction levels or repeats unnamed parameter groups.	Check that modified functions have cohesive steps and clear parameter concepts rather than arbitrary splits.
-R316	code_quality	Repeated state branching, phase-only fields, or reaching into another component's internals obscures contracts.	Look for duplicated discriminators, partially valid fields, and access to another module's private representation.
-R181	code_quality	Static analysis covered only part of the workspace/targets/features or stopped early.	Compare recorded analyzer commands and outputs with the project's workspace members, targets, and features to confirm completion.
-R183	code_quality	An exit code of 0 hides warnings or findings.	Read the recorded analyzer output, not only the exit code.
-R184	code_quality	Suppressions, lowered severity/baselines, or false-positive dismissals hide real issues without justification.	Inspect new allow/ignore annotations, analyzer config changes, and false-positive claims against the actual code.
-R186	code_quality	An issue in changed code is ignored as preexisting.	Check that findings in the code the task changed are not dismissed as preexisting.
-"#,
-    // research
-    r#"R081	research	Sources or quotes are invented, misattributed, or based only on summaries/snippets.	Open cited primary sources, verify the quoted evidence exists and supports the claim, and check access limits are disclosed.
-R083	research	Outdated data or old results applied to the present.	Check the dates of the events and publications cited.
-R084	research	Cherry-picked, low-credibility, or non-independent sources, or ignored conflicting findings.	Check source credibility, independence, and how counterevidence or disagreements are weighed.
-R326	research	Findings apply to conditions different from the research question.	Compare versions, populations, environments, and configurations in the source with the task.
-R329	research	Failing to find evidence is presented as proof of absence.	Check the search scope and terms and separate no result found from a supported absence claim.
-R330	research	Research stops before important parts of the question have evidence or named unknowns.	Check that each research question has evidence or an explicit unknown.
-"#,
-    // testing
-    r#"R031	testing	Review is missing or incomplete.	Look for criteria without a test or other evidence.
-R034	testing	A test reproduces the implementation instead of the requirement.	Compare the assertions with the specification rather than with the code.
-R035	testing	A test passes despite a wrong result, or coverage/exit codes substitute for meaningful assertions.	Read each assertion and check it would fail on the targeted defect rather than relying on metrics, constants, or mocked return values.
-R036	testing	Excessive mocks hide incorrect integration.	Check where mocks replace real components and whether a contract or integration test covers that boundary.
-R038	testing	Tests are weakened or deleted to make them pass.	Compare the test changes in the diff with the original tests.
-R039	testing	A regression is confused with an environment failure, or a test is flaky.	Check that the worker's record separates failures caused by the change from environment failures, with the evidence.
-"#,
-    // writing
-    r#"R088	writing	Vague, repetitive text without information.	Look for passages that repeat or say nothing the reader needs for the brief.
-R089	writing	Sections contradict each other.	Check that terms, requirements, and references are used consistently across sections.
-R090	writing	Conclusions are overstated or uncertainty is missing.	Compare recommendations with the scope of their evidence.
-"#,
-];
+// Reviewer risk rules remain here; the shipped rows live in config/review_risks.toml.
 
 // Shared task delivery and reviewer bindings.
 pub(crate) const OPTIONS_BINDING: &str = "Implement the approved selected_approach from your Options dependency within this contract. Never silently switch variants; if a premise fails or another approach is needed, ask the orchestrator with ask so options can be re-evaluated.";

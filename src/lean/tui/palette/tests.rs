@@ -2,6 +2,18 @@ use super::catalog::COMMANDS;
 
 use super::*;
 
+fn buffer_row(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+    (0..buffer.area.width)
+        .map(|x| buffer[(x, y)].symbol())
+        .collect()
+}
+
+fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+    (0..buffer.area.height)
+        .map(|y| buffer_row(buffer, y))
+        .collect()
+}
+
 #[test]
 fn typing_narrows_commands_by_every_word() {
     let view = View::default();
@@ -450,9 +462,238 @@ fn picker_layout_keeps_large_lists_compact_and_last_selection_visible() {
     let area = ratatui::layout::Rect::new(0, 0, 120, 40);
     let layout = super::picker_layout::PickerLayout::new(area, 1_000, 999, 1).unwrap();
     assert_eq!(layout.inner, 72);
-    assert_eq!(layout.visible_rows, 8);
-    assert_eq!(layout.box_area.height, 12);
+    // Available height is 40 - 4 frame margins; one header row plus the
+    // title, footer and slack rows leave 32 item rows.
+    assert_eq!(layout.visible_rows, 32);
+    assert_eq!(layout.box_area.height, 36);
+    assert_eq!(layout.start, 968);
     assert_eq!(layout.start + layout.visible_rows, 1_000);
+    assert!(layout.start <= 999 && 999 < layout.start + layout.visible_rows);
+    assert_eq!(layout.box_area, ratatui::layout::Rect::new(23, 2, 74, 36));
+    assert!(layout.box_area.right() <= area.right());
+    assert!(layout.box_area.bottom() <= area.bottom());
+}
+
+#[test]
+fn picker_layout_fits_short_lists_and_shrinks_after_filtering() {
+    use super::picker_layout::HeaderSpec;
+    let query_only = HeaderSpec {
+        status: false,
+        recommendation_rows: 0,
+        query: true,
+    };
+    let tall = ratatui::layout::Rect::new(0, 0, 160, 50);
+    let all = super::picker_layout::PickerLayout::new_with_headers(tall, 9, 8, query_only).unwrap();
+    assert_eq!(all.inner, 72);
+    assert_eq!(all.visible_rows, 9);
+    assert_eq!(all.box_area, ratatui::layout::Rect::new(43, 18, 74, 13));
+    assert_eq!(all.start, 0);
+    assert!(all.box_area.right() <= tall.right() && all.box_area.bottom() <= tall.bottom());
+
+    let filtered =
+        super::picker_layout::PickerLayout::new_with_headers(tall, 1, 0, query_only).unwrap();
+    assert_eq!(filtered.visible_rows, 1);
+    assert_eq!(filtered.box_area, ratatui::layout::Rect::new(43, 22, 74, 5));
+    assert!(filtered.box_area.height < all.box_area.height);
+
+    // Centering is relative to an offset frame, not to the origin.
+    let offset = ratatui::layout::Rect::new(10, 5, 120, 40);
+    let shifted =
+        super::picker_layout::PickerLayout::new_with_headers(offset, 9, 8, query_only).unwrap();
+    assert_eq!(shifted.box_area, ratatui::layout::Rect::new(33, 18, 74, 13));
+    assert!(shifted.box_area.right() <= offset.right());
+    assert!(shifted.box_area.bottom() <= offset.bottom());
+    // A selection past the end is clamped into the rendered window.
+    let clamped =
+        super::picker_layout::PickerLayout::new_with_headers(offset, 9, 999, query_only).unwrap();
+    assert_eq!(clamped.start, 0);
+    assert!(clamped.start <= 8 && 8 < clamped.start + clamped.visible_rows);
+}
+
+#[test]
+fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let view = View::default();
+    let theme = crate::lean::tui::theme::Theme::new(true, false);
+    let mut picker = Picker::new(Kind::Commands);
+    let items = picker.items(&view);
+    assert_eq!(items.len(), 9);
+    picker.selected = items.len() - 1;
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    terminal
+        .draw(|frame| picker.draw_themed(frame, &view, true, &theme))
+        .unwrap();
+    let rows = buffer_rows(terminal.backend().buffer());
+    for (label, _) in &items {
+        assert!(
+            rows.iter().any(|row| row.contains(label)),
+            "missing {label:?} in {rows:?}"
+        );
+    }
+    let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
+    assert!(cursor_x < 160 && cursor_y < 50);
+
+    picker.query = "approvals orchestrator".into();
+    picker.selected = 0;
+    let filtered = picker.items(&view);
+    assert_eq!(filtered.len(), 1);
+    terminal
+        .draw(|frame| picker.draw_themed(frame, &view, true, &theme))
+        .unwrap();
+    let rows = buffer_rows(terminal.backend().buffer());
+    assert!(rows.iter().any(|row| row.contains(&filtered[0].0)));
+    assert!(!rows.iter().any(|row| row.contains("New session")));
+    assert!(
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|cell| cell.bg == crate::lean::tui::theme::ayu::SELECTION)
+    );
+}
+
+#[test]
+fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
+    use super::picker_layout::HeaderSpec;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    // 12x5 with status and a two-line recommendation: the reason line is
+    // dropped, the first recommendation line, status and query remain,
+    // and the single item row is the selected item.
+    let spec = HeaderSpec {
+        status: true,
+        recommendation_rows: 2,
+        query: true,
+    };
+    let layout = super::picker_layout::PickerLayout::new_with_headers(
+        ratatui::layout::Rect::new(0, 0, 12, 5),
+        8,
+        0,
+        spec,
+    )
+    .unwrap();
+    assert_eq!(layout.header_rows, 3);
+    assert!(layout.show_status);
+    assert_eq!(layout.recommendation_rows, 1);
+    assert!(layout.show_query && layout.show_title && !layout.show_footer);
+    assert_eq!(layout.visible_rows, 1);
+    assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 12, 5));
+
+    for color in [true, false] {
+        let theme = crate::lean::tui::theme::Theme::new(color, false);
+        let mut picker = Picker::new(Kind::Rigor);
+        picker.status = Some("STATUS-MARKER".into());
+        picker.recommendation = Some((crate::lean::tasks::Team::Feature, "Reason text".into()));
+        picker.selected = 0;
+        let mut terminal = Terminal::new(TestBackend::new(12, 5)).unwrap();
+        terminal
+            .draw(|frame| picker.draw_themed(frame, &View::default(), true, &theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let rows = buffer_rows(buffer);
+        assert!(rows[1].contains("STATUS"), "status row: {rows:?}");
+        assert!(rows[2].contains("Orch"), "recommendation row: {rows:?}");
+        assert!(rows[3].contains(">"), "query row: {rows:?}");
+        assert!(rows[4].contains("small"), "selected row: {rows:?}");
+        assert!(
+            (0..12).any(|x| {
+                let cell = &buffer[(x, 4)];
+                cell.bg == crate::lean::tui::theme::ayu::SELECTION
+                    || cell.modifier.contains(Modifier::REVERSED)
+            }),
+            "selected 12x5 row has no selection style: {rows:?}"
+        );
+        let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
+        assert_eq!((cursor_x, cursor_y), (3, 3));
+    }
+
+    // 10x4: title, query, selected item and footer exactly fill the frame.
+    let query_only = HeaderSpec {
+        status: false,
+        recommendation_rows: 0,
+        query: true,
+    };
+    let layout = super::picker_layout::PickerLayout::new_with_headers(
+        ratatui::layout::Rect::new(0, 0, 10, 4),
+        9,
+        8,
+        query_only,
+    )
+    .unwrap();
+    assert_eq!(layout.visible_rows, 1);
+    assert_eq!(layout.start, 8);
+    assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 10, 4));
+    assert!(layout.show_title && layout.show_query && layout.show_footer);
+    let mut picker = Picker::new(Kind::Commands);
+    picker.selected = 8;
+    let mut terminal = Terminal::new(TestBackend::new(10, 4)).unwrap();
+    terminal
+        .draw(|frame| picker.draw(frame, &View::default()))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let rows = buffer_rows(buffer);
+    assert!(rows.iter().any(|row| row.contains("Graph")), "{rows:?}");
+    let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
+    assert!(cursor_x < 10 && cursor_y < 4);
+
+    // 2x2: padding relaxes so a two-column item row exists; the title is
+    // omitted in favour of the query and the selected item.
+    let layout = super::picker_layout::PickerLayout::new_with_headers(
+        ratatui::layout::Rect::new(0, 0, 2, 2),
+        9,
+        8,
+        query_only,
+    )
+    .unwrap();
+    assert_eq!(layout.horizontal_padding, 0);
+    assert_eq!(layout.inner, 2);
+    assert_eq!(layout.visible_rows, 1);
+    assert_eq!(layout.start, 8);
+    assert!(!layout.show_title && layout.show_query);
+    assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 2, 2));
+    let mut picker = Picker::new(Kind::Commands);
+    picker.selected = 8;
+    let mut terminal = Terminal::new(TestBackend::new(2, 2)).unwrap();
+    terminal
+        .draw(|frame| picker.draw(frame, &View::default()))
+        .unwrap();
+    let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
+    assert_eq!((cursor_x, cursor_y), (1, 0));
+
+    // Degenerate frames still report a logical row, and empty frames
+    // report no layout at all.
+    let layout = super::picker_layout::PickerLayout::new_with_headers(
+        ratatui::layout::Rect::new(0, 0, 1, 1),
+        9,
+        8,
+        query_only,
+    )
+    .unwrap();
+    assert_eq!(layout.visible_rows, 1);
+    assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 1, 1));
+    assert!(!layout.show_title && !layout.show_query);
+    assert!(
+        super::picker_layout::PickerLayout::new_with_headers(
+            ratatui::layout::Rect::new(0, 0, 0, 5),
+            9,
+            0,
+            query_only
+        )
+        .is_none()
+    );
+    assert!(
+        super::picker_layout::PickerLayout::new_with_headers(
+            ratatui::layout::Rect::new(0, 0, 5, 0),
+            9,
+            0,
+            query_only
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -599,4 +840,70 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
     }
     assert!(!help.contains("1–4, Tab/Shift+Tab"));
     assert!(help.contains("other keys go to CLI"));
+}
+
+#[test]
+fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
+    for inner in [20, 39, 60, 100] {
+        let lines = Help::Config.lines_for_width(inner);
+        assert!(
+            lines
+                .iter()
+                .all(|line| unicode_width::UnicodeWidthStr::width(line.as_str()) <= inner),
+            "help line exceeds inner width {inner}: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("Compact view")),
+            "compact config help missing at width {inner}: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("F1") && line.contains("help")),
+            "F1 help missing at width {inner}: {lines:?}"
+        );
+    }
+    let help = Help::Config.lines_for_width(100).join("\n");
+    for entry in ["Shift+←/→", "Ctrl+N / Ctrl+D", "Ctrl+O", "Ctrl+S", "Ctrl+R"] {
+        assert!(help.contains(entry), "missing {entry}");
+    }
+    // Ctrl+R is an explicit reload that discards a dirty draft on success;
+    // F8 reopening is the draft-preserving refresh. The help must not
+    // conflate them.
+    assert!(
+        help.contains("Ctrl+R") && help.contains("discards a dirty draft on success"),
+        "Ctrl+R reload semantics missing: {help}"
+    );
+    assert!(
+        help.contains("F8") && help.contains("preserves a dirty draft"),
+        "F8 draft-preserving refresh missing: {help}"
+    );
+    assert!(
+        help.contains("failed reload keeps the draft"),
+        "failed-reload draft preservation missing: {help}"
+    );
+    assert!(
+        !help.contains("refresh without losing a dirty draft"),
+        "stale Ctrl+R wording remains: {help}"
+    );
+    // The warning is reachable by scrolling at both compact sizes.
+    for (width, height) in [(12, 5), (39, 12)] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        let max = Help::Config.max_scroll(Rect::new(0, 0, width, height));
+        let mut text = String::new();
+        for scroll in 0..=max {
+            terminal
+                .draw(|frame| Help::Config.draw_scroll(frame, scroll))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            text.extend(buffer.content.iter().map(|cell| cell.symbol()));
+        }
+        for entry in ["Ctrl+R", "discards", "F2", "optional"] {
+            assert!(
+                text.contains(entry),
+                "{entry} not reachable at {width}x{height}: {text}"
+            );
+        }
+    }
 }

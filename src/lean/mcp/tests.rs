@@ -614,11 +614,45 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     assert!(schema["properties"]["goal"].is_object());
     assert!(schema["properties"]["C1"].is_object());
     assert!(schema["properties"]["C1"].get("description").is_none());
-    let scoped = crate::lean::tasks::task_review_obligations(&task, "reviewer:t").unwrap();
+    let scoped = crate::lean::tasks::review_obligations(&task, &crate::lean::risks::default_for_task(&task));
     let ids = scoped.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
     assert_eq!(review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"], json!(ids));
-    assert_eq!(schema["required"].as_array().unwrap().len(), scoped.len());
+    assert_eq!(schema["required"].as_array().unwrap().len(),scoped.len());
     assert!(ids.iter().any(|id| id == "H001"), "code review schema includes H001: {ids:?}");
+    // A pinned selection replaces the defaults exactly: a custom id and
+    // an edited known id are required, other-domain ids are not.
+    let pinned = vec![
+        ("R9001".to_owned(), "Custom edited risk. How to check: inspect".to_owned()),
+        ("R086".to_owned(), "Edited problem. How to check: edited detection".to_owned()),
+    ];
+    let list = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(task.clone()),
+        review_selection: Some(pinned.clone()),
+        ..State::default()
+    });
+    let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
+    let schema = &review["inputSchema"]["properties"]["checks"];
+    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H002", "H003", "H004", "H005"]));
+    assert!(schema["properties"]["R9001"].is_object());
+    assert!(schema["properties"]["R086"].is_object());
+    assert!(schema["properties"].get("R001").is_none());
+    assert_eq!(
+        review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"],
+        json!(["goal", "C1", "R9001", "R086", "H001", "H002", "H003", "H004", "H005"])
+    );
+    // An explicit empty pin requires only goal and authored criteria.
+    let list = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(task.clone()),
+        review_selection: Some(vec![]),
+        ..State::default()
+    });
+    let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
+    assert_eq!(
+        review["inputSchema"]["properties"]["checks"]["required"],
+        json!(["goal", "C1", "H001", "H002", "H003", "H004", "H005"])
+    );
 }
 
 #[test]
@@ -696,7 +730,18 @@ fn result_footer_matches_the_gateway_tool_scope() {
         ..State::default()
     });
     assert!(!interview.iter().any(|entry| entry["name"] == "create_session_pr"));
-    assert!(!execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    // Delivery may include the merge, so execution offers it; a first
+    // interview has nothing to merge, a later one does.
+    assert!(!execution.iter().any(|entry| entry["name"] == "create_session_pr"));
+    assert!(execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    assert!(!interview.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    let finished = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        interviewing: true,
+        session_actions: true,
+        ..State::default()
+    });
+    assert!(finished.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
     assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     gateway.set_role("planner").unwrap();
@@ -947,4 +992,258 @@ fn review_schema_offers_resolution_evidence_only_to_delivering_tasks() {
             "{change_kind}"
         );
     }
+}
+
+#[test]
+fn review_selection_limits_cover_real_mcp_artifacts() {
+    let unit = ['\"', '\\'].iter().collect::<String>();
+    let text = format!("{}x", unit.repeat(263));
+    assert_eq!(text.len(), 527);
+    let selected = (0..962)
+        .map(|index| (format!("R{index:015}"), text.clone()))
+        .collect::<Vec<(String, String)>>();
+    crate::config::review_risks::validate_admission(
+        selected
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str())),
+    )
+    .unwrap();
+    let accounting = crate::config::review_risks::account_selection(
+        selected
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str())),
+    )
+    .unwrap();
+    assert!(accounting.encoded_bytes <= crate::config::review_risks::MAX_RISK_SELECTION_BYTES);
+
+    let contract: crate::lean::tasks::TaskContract = serde_json::from_value(json!({
+        "id":"t", "title":"Task", "goal":"Report", "kind":"analysis",
+        "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Verified"}]
+    }))
+    .unwrap();
+    let state = State {
+        role: "reviewer:t".into(),
+        contract: Some(contract.clone()),
+        review_selection: Some(selected.clone()),
+        ..State::default()
+    };
+    let schema = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1,
+        "result":{"tools":crate::lean::mcp::tools::scoped_tool_list(&state)}
+    }))
+    .unwrap();
+    let prompt = crate::lean::tasks::reviewer_prompt("/p", &contract, "report", None, &selected);
+    let prompt = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1, "result":{"prompt":prompt}
+    }))
+    .unwrap();
+
+    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
+    let checks = obligations
+        .iter()
+        .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
+        .collect::<serde_json::Map<_, _>>();
+    let mut result = crate::lean::turn_result::task_tool_result(
+        "review",
+        &json!({"report":"x", "checks":checks, "findings":[]}),
+    )
+    .unwrap();
+    let mut without_coverage = result.clone();
+    if let crate::lean::turn_result::TurnResult::Review { verdict, .. } = &mut without_coverage {
+        verdict.coverage.clear();
+    }
+    let discretionary = serde_json::to_vec(&without_coverage).unwrap().len();
+    let allowance = crate::config::review_risks::DISCRETIONARY_REVIEW_RESULT_BYTES;
+    assert!(allowance > discretionary);
+    if let crate::lean::turn_result::TurnResult::Review { report, .. } = &mut result {
+        report.push_str(&"x".repeat(allowance - discretionary));
+    }
+    result
+        .validate_task_with_selection(&contract, true, &selected)
+        .unwrap();
+    let result = result.encode().unwrap();
+    let result = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1,
+        "result":{"content":[{"type":"text", "text":result}]}
+    }))
+    .unwrap();
+
+    for size in [schema.len(), prompt.len(), result.len()] {
+        assert!(size <= crate::transport::MCP_BODY, "{size}");
+    }
+    let combined = schema
+        .len()
+        .checked_add(prompt.len())
+        .and_then(|size| size.checked_add(result.len()))
+        .and_then(|size| size.checked_add(accounting.encoded_bytes))
+        .and_then(|size| size.checked_add(accounting.rendered_prompt_bytes()))
+        .and_then(|size| size.checked_add(64 * 1024))
+        .unwrap();
+    assert!(combined < crate::transport::MCP_BODY, "{combined}");
+    assert_eq!(crate::transport::MAX_FRAME, 4 * 1024 * 1024);
+    assert_eq!(crate::transport::MCP_BODY, 64 * 1024 * 1024);
+}
+
+#[test]
+fn historical_transport_check_separates_admission_from_body_impossibility() {
+    let contract: crate::lean::tasks::TaskContract = serde_json::from_value(json!({
+        "id":"t", "title":"Task", "goal":"Report", "kind":"analysis",
+        "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Verified"}]
+    }))
+    .unwrap();
+    let historical = vec![(
+        "R1".to_owned(),
+        "x".repeat(crate::config::review_risks::MAX_RISK_SELECTION_BYTES + 1),
+    )];
+    // This predates the 1 MiB admission rule but is still transportable.
+    crate::lean::mcp::tools::validate_review_transport(&contract, &historical).unwrap();
+
+    // Artifacts are separate bodies: this pin's encoding, prompt and result
+    // sum past BODY, but every body fits, so it must still execute.
+    let near = vec![("R1".to_owned(), "x".repeat(40 * 1024 * 1024))];
+    crate::lean::mcp::tools::validate_review_transport(&contract, &near).unwrap();
+
+    // Escaping doubles this text past BODY. The gateway refuses it and keeps
+    // the selection it had, without shortening or dropping the obligation.
+    let gateway = Gateway::start().unwrap();
+    gateway.set_task_contract(contract).unwrap();
+    let kept = vec![("R2".to_owned(), "kept".to_owned())];
+    gateway.set_review_selection(kept.clone()).unwrap();
+    let impossible = vec![(
+        "R1".to_owned(),
+        "\"".repeat(crate::transport::MCP_BODY / 2 + 1),
+    )];
+    let error = gateway
+        .set_review_selection(impossible)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        gateway.shared.state.lock().unwrap().review_selection,
+        Some(kept)
+    );
+    assert!(error.contains("64 MiB"), "{error}");
+    assert!(error.contains("fresh input generation"), "{error}");
+    assert!(error.contains("MAX_FRAME"), "{error}");
+}
+
+#[test]
+fn many_small_review_checks_leave_absolute_body_headroom() {
+    // The shortest unique IDs with one-byte text give the most entries the
+    // 1 MiB encoded budget admits, which maximizes per-check schema and
+    // mandatory coverage. The last text pads the encoding to the exact limit.
+    let limit = crate::config::review_risks::MAX_RISK_SELECTION_BYTES;
+    let mut selected = Vec::<(String, String)>::new();
+    let mut encoded = 2;
+    let ids = (1..=5usize)
+        .flat_map(|width| (0..10usize.pow(width as u32)).map(move |n| format!("R{n:0width$}")));
+    for id in ids {
+        let entry = json!({"id":id, "text":"x"}).to_string().len();
+        let size = entry + usize::from(!selected.is_empty());
+        if encoded + size > limit {
+            break;
+        }
+        encoded += size;
+        selected.push((id, "x".to_owned()));
+    }
+    let admit = |selected: &[(String, String)]| {
+        crate::config::review_risks::validate_admission(
+            selected
+                .iter()
+                .map(|(id, text)| (id.as_str(), text.as_str())),
+        )
+    };
+    let last = selected.len() - 1;
+    selected[last].1.push_str(&"x".repeat(limit - encoded));
+    let accounting = admit(&selected).unwrap();
+    assert_eq!(accounting.encoded_bytes, limit);
+    selected[last].1.push('x');
+    let error = admit(&selected).unwrap_err().to_string();
+    assert!(error.contains("1048577"), "{error}");
+    assert!(error.contains("1 MiB"), "{error}");
+    selected[last].1.pop();
+    let contract: crate::lean::tasks::TaskContract = serde_json::from_value(json!({
+        "id":"t", "title":"Task", "goal":"Report", "kind":"analysis",
+        "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Verified"}]
+    }))
+    .unwrap();
+    let state = State {
+        role: "reviewer:t".into(),
+        contract: Some(contract.clone()),
+        review_selection: Some(selected.clone()),
+        ..State::default()
+    };
+    let schema = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1,
+        "result":{"tools":crate::lean::mcp::tools::scoped_tool_list(&state)}
+    }))
+    .unwrap();
+    let prompt = crate::lean::tasks::reviewer_prompt("/p", &contract, "report", None, &selected);
+    let prompt = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1, "result":{"prompt":prompt}
+    }))
+    .unwrap();
+    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
+    let checks = obligations
+        .iter()
+        .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
+        .collect::<serde_json::Map<_, _>>();
+    let result = crate::lean::turn_result::task_tool_result(
+        "review",
+        &json!({"report":"x", "checks":checks, "findings":[]}),
+    )
+    .unwrap();
+    let result = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1,
+        "result":{"content":[{"type":"text", "text":result.encode().unwrap()}]}
+    }))
+    .unwrap();
+    let combined = schema
+        .len()
+        .checked_add(prompt.len())
+        .and_then(|size| size.checked_add(result.len()))
+        .and_then(|size| size.checked_add(accounting.encoded_bytes))
+        .and_then(|size| size.checked_add(accounting.rendered_prompt_bytes()))
+        .and_then(|size| size.checked_add(256 * 1024 + 64 * 1024))
+        .unwrap();
+    println!(
+        "entries={} encoded={} rendered={} schema={} prompt={} result={} combined={combined}",
+        selected.len(),
+        accounting.encoded_bytes,
+        accounting.rendered_prompt_bytes(),
+        schema.len(),
+        prompt.len(),
+        result.len()
+    );
+    assert!(combined < crate::transport::MCP_BODY, "{combined}");
+}
+
+#[test]
+fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
+    use crate::lean::mcp::tools::{scoped_tool_list, scoped_tools};
+    let ordinary = State { role: "orchestrator".into(), interviewing: true, ..State::default() };
+    assert!(!scoped_tools(&ordinary).contains(&"submit_reframing"));
+    assert!(scoped_tools(&ordinary).contains(&"submit_requirements"));
+    let scoped = State { role: "orchestrator".into(), interviewing: true, reframing: true, ..State::default() };
+    assert!(scoped_tools(&scoped).contains(&"submit_reframing"));
+    assert!(!scoped_tools(&scoped).contains(&"submit_requirements"));
+    let planner = State { role: "planner".into(), interviewing: true, reframing: true, ..State::default() };
+    assert!(!scoped_tools(&planner).contains(&"submit_reframing"));
+    let list = scoped_tool_list(&scoped);
+    let tool = list.iter().find(|t| t["name"] == "submit_reframing").expect("reframing schema");
+    assert_eq!(tool["inputSchema"]["required"], json!(["turn", "expert_contrast", "rawest_material", "methods_and_tools", "independent_evidence", "reframed_request"]));
+    let gateway = Gateway::start().unwrap();
+    gateway.set_role("orchestrator").unwrap();
+    gateway.set_tool_phase(true, false, false).unwrap();
+    assert!(!gateway.tool_names().contains(&"submit_reframing"));
+    gateway.set_reframing_mode(true).unwrap();
+    assert!(gateway.tool_names().contains(&"submit_reframing"));
+    assert!(!gateway.tool_names().contains(&"submit_requirements"));
+    assert!(!gateway.tool_names().contains(&"ask_user"));
+    assert!(gateway.tool_names().contains(&"finish_turn"));
+    gateway.set_reframing_mode(false).unwrap();
+    assert!(gateway.tool_names().contains(&"ask_user"));
+    assert!(gateway.tool_names().contains(&"submit_requirements"));
+    gateway.set_reframing_mode(true).unwrap();
+    let footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(footer.contains("`submit_reframing`"), "{footer}");
 }

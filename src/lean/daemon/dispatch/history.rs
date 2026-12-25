@@ -138,8 +138,12 @@ fn task_round(context: &Context<'_>, request: Request) -> Result<Route> {
                 "task history requires a task UUID",
             )?;
             validate_plan_task(core, &plan, &id)?;
-            core.store
-                .task_round_with_references(&id, round, references.unwrap_or(false))?
+            core.store.task_round_with_config(
+                &id,
+                round,
+                references.unwrap_or(false),
+                Some(&core.config_snapshot()),
+            )?
         }),
         request => Route::Unmatched(request),
     })

@@ -20,13 +20,7 @@ pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'
     let (inbox, history_mail) =
         pending_inbox(core, start.conversation, &start.role, start.upto_message)?;
     let comments = pending_comments(core, start.conversation, &start.role, start.upto_message)?;
-    let turn = core.store.start_turn(
-        start.conversation,
-        &start.role,
-        &start.provider,
-        start.upto_message,
-        start.plan_id.as_deref(),
-    )?;
+    let turn = register_turn(core, &start)?;
     attribute_inbox(core, start.conversation, &inbox, &turn.id)?;
     Ok(start.finish(turn, inbox, history_mail, comments))
 }
@@ -43,13 +37,52 @@ struct TurnStart<'a> {
     upto_message: u64,
     provider: String,
     resume: Option<String>,
+    review_generation: Option<i64>,
+    handoff: bool,
+    replace_session: bool,
+}
+
+/// Register reviewer turns against the generation pinned by the caller.
+fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
+    let Some((task_id, true)) = task_role(&start.role) else {
+        return core.store.start_turn(
+            start.conversation,
+            &start.role,
+            &start.provider,
+            start.upto_message,
+            start.plan_id.as_deref(),
+        );
+    };
+    let request = |expected_generation| store::ReviewTurnRequest {
+        conversation: start.conversation,
+        task: task_id,
+        provider: &start.provider,
+        upto_message: start.upto_message,
+        plan_id: start.plan_id.as_deref(),
+        expected_generation,
+    };
+    if let Some(generation) = start.review_generation {
+        return core.store.start_review_turn_marked(request(generation));
+    }
+    let task = core
+        .store
+        .task_by_id(task_id)?
+        .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
+    let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+    let candidate = core.review_risk_candidate(&spec)?;
+    core.store
+        .start_review_turn(request(task.input_generation), &candidate)
 }
 
 impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let resume = resume_session(core, &parts, &provider)?;
+        let (resume, handoff, replace_session) = core.interview_session(
+            parts.conversation,
+            &parts.role,
+            resume_session(core, &parts, &provider)?,
+        )?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -62,6 +95,9 @@ impl<'a> TurnStart<'a> {
             upto_message: parts.upto_message,
             provider,
             resume,
+            review_generation: parts.review_generation,
+            handoff,
+            replace_session,
         })
     }
 
@@ -82,6 +118,8 @@ impl<'a> TurnStart<'a> {
 
             provider: self.provider,
             resume: self.resume,
+            handoff: self.handoff,
+            replace_session: self.replace_session,
             inbox,
             history_mail,
             comments,
@@ -163,6 +201,7 @@ struct SetupParts<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    review_generation: Option<i64>,
 }
 
 impl<'a> SetupParts<'a> {
@@ -177,6 +216,7 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            review_generation,
         } = setup;
         Self {
             session_policy,
@@ -188,6 +228,7 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            review_generation,
         }
     }
 }

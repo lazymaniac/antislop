@@ -2,7 +2,7 @@
 //! completion actions (UI-DQ-001..004).
 
 use crate::faults::{Phase, Relay, Selector};
-use crate::support::{Fixture, Foreground, Keyboard, cases, helpers, providers};
+use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases, helpers, providers};
 use antislop::lean::daemon::{ConversationRequest, Request};
 use serde_json::json;
 use std::path::Path;
@@ -102,7 +102,15 @@ fn messages_containing(fixture: &Fixture, needle: &str) -> usize {
 // guard, and failed submit retaining queue head + draft.
 
 fn supervised_approval_queue() {
-    let mut fixture = Fixture::configured(
+    // The fixture shows a Codex dialog, so the orchestrator has to be Codex.
+    let example = include_str!("../../examples/antislop.toml");
+    let config = example.replace("provider = \"agy\"", "provider = \"codex\"");
+    assert_ne!(config, example, "the example profile no longer names agy");
+    let mut fixture = Fixture::with_options(
+        FixtureOptions {
+            custom_config_toml: Some(config),
+            ..FixtureOptions::default()
+        },
         |root, _| {
             providers::install_approval_provider(root);
         },

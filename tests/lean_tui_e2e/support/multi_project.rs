@@ -43,6 +43,30 @@ impl MultiProjectFixture {
     }
 
     pub fn with_seeds(seed0: impl FnOnce(&Store, &str), seed1: impl FnOnce(&Store, &str)) -> Self {
+        Self::build(None, seed0, seed1)
+    }
+
+    /// Like [`Self::with_seeds`], but each project gets its own supplied
+    /// `antislop.toml` (written verbatim, before its daemon starts) so
+    /// workspace-relative launch targets can differ per project.
+    pub fn with_configs(
+        config0: &str,
+        config1: &str,
+        seed0: impl FnOnce(&Store, &str),
+        seed1: impl FnOnce(&Store, &str),
+    ) -> Self {
+        Self::build(
+            Some((config0.to_string(), config1.to_string())),
+            seed0,
+            seed1,
+        )
+    }
+
+    fn build(
+        configs: Option<(String, String)>,
+        seed0: impl FnOnce(&Store, &str),
+        seed1: impl FnOnce(&Store, &str),
+    ) -> Self {
         let directory = common::tempdir();
         let root = directory.path();
         let state_root = root.join("r");
@@ -73,9 +97,18 @@ impl MultiProjectFixture {
                 &format!("binary = {:?}", root.join("codex")),
             );
 
-        for dir in [&p0, &p1, &unopened] {
+        for (idx, dir) in [&p0, &p1, &unopened].into_iter().enumerate() {
             common::initialize_git_project(dir);
-            std::fs::write(dir.join("antislop.toml"), &config_toml).unwrap();
+            let toml = configs
+                .as_ref()
+                .and_then(|pair| match idx {
+                    0 => Some(&pair.0),
+                    1 => Some(&pair.1),
+                    _ => None,
+                })
+                .cloned()
+                .unwrap_or_else(|| config_toml.clone());
+            std::fs::write(dir.join("antislop.toml"), toml).unwrap();
         }
 
         let slot0 = prepare_slot(&state_root, p0, seed0);
@@ -120,7 +153,11 @@ impl MultiProjectFixture {
     }
 
     pub fn unopened_state_dir(&self) -> PathBuf {
-        state_in_root(&self.state_root, &self.unopened_dir)
+        // A new project's state is named after its directory; the pre-launched
+        // ones keep the identity-hash layout of earlier versions.
+        self.state_root
+            .join("projects")
+            .join(self.unopened_dir.file_name().unwrap())
     }
 
     pub fn foreground(

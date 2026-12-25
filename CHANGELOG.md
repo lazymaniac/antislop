@@ -13,6 +13,29 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Review tools accept harmless extra arguments, say which rounds have a review
   instead of failing, and repeat the reproduced scenario when it does not match.
 - `tests/run_parallel.py` runs the test binaries several at a time.
+- The size of written code is measured when a worker finishes, in any
+  programming language: functions under 30 lines of code, files under 300,
+  nesting up to 3, parameters up to 5, no spaces at the end of lines. The worker
+  fixes the listed places in the same turn or gives a reason, which the reviewer
+  judges (H005). Limits are set in `[code_size]` of `antislop.toml`.
+- The model picker's built-in lists match the current CLIs, including Claude
+  Opus 5.6 and Sonnet 5.6.
+- Reviewer risk checks can be replaced or disabled per work kind in
+  `[review_risks]` of `antislop.toml`. A task keeps the checks its review
+  started with. The goal, acceptance criteria and H001-H005 always stay.
+- A code review asked for while a finished session cleans up is refused with
+  that reason instead of failing in a checkout that is being removed.
+- The orchestrator merges a finished session into `main` itself, on request or
+  from "Merge with main", without a new scope interview, plan or tasks.
+  Uncommitted changes in the checkout of `main` no longer block it: they stay
+  uncommitted, changes to the same files are combined, and the version from
+  before is kept under `refs/antislop/local-changes/`. The orchestrator resolves
+  conflicts in a separate checkout; `main` moves only once they are settled.
+- "Create PR", "Merge with main" and "Continue work" are offered in the same
+  panel as approvals and questions: it takes the keys when the session finishes,
+  a digit or arrow picks an option, Enter confirms it and Esc leaves it waiting.
+  The separate list on the session's Summary tab, and its 1–3 keys that ran an
+  action at once, are gone. Options of approvals are numbered too.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.

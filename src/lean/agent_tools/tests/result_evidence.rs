@@ -378,7 +378,13 @@ fn evidence_tools_are_nonterminal_and_completion_links_the_wire_record() {
     assert_eq!(result.text(), "Read immutable output references.");
     assert_eq!(core.store.result_evidence(&turn.id).unwrap()[0].id, id);
     let spec: TaskContract = serde_json::from_value(tasks[0].spec.clone()).unwrap();
-    let prompt = tasks::reviewer_prompt(".", &spec, &result.text(), None);
+    let prompt = tasks::reviewer_prompt(
+        ".",
+        &spec,
+        &result.text(),
+        None,
+        &crate::lean::risks::default_for_task(&spec),
+    );
     assert!(prompt.contains("read_evidence"));
     assert!(prompt.contains("retained command output"));
 }
@@ -826,9 +832,8 @@ fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
     };
     let spec: tasks::TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
     let checks = |status: &str| {
-        tasks::obligations(&spec)
+        tasks::review_obligations(&spec, &crate::lean::risks::default_for_task(&spec))
             .into_iter()
-            .chain(tasks::hygiene_obligations())
             .map(|(id, _)| {
                 let status = if id == "C1" { status } else { "ok" };
                 (id, json!({"status":status,"note":"ran it"}))

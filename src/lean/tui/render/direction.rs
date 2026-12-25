@@ -35,6 +35,8 @@ const HEAD_ROWS: u16 = 3;
 /// Rows an expanded question form needs before its own padding is worth it;
 /// below this it paints compact, because padding would erase the only option.
 const FORM_ROWS: u16 = 5;
+/// The narrowest terminal whose option rows still carry their number.
+const NUMBERED_COLUMNS: u16 = 20;
 /// Stands in for an option label no decision offers, so the head line never
 /// reads as a dangling separator.
 const NO_OPTION: &str = "nothing to confirm";
@@ -44,6 +46,16 @@ fn editing(app: &App) -> bool {
         || (app.input_owner(InputKind::Key) != InputOwner::Decision
             && (app.navigation.focus == NavigationFocus::Composer
                 || app.details.as_ref().is_some_and(|details| details.editing)))
+}
+
+/// Whether the dock shows the draft. Beyond the composer, the graph's chat
+/// focus types into it, and Enter sends it from there.
+fn showing_draft(app: &App) -> bool {
+    editing(app)
+        || (app.navigation.screen == Screen::Graph
+            && app.navigation.focus == NavigationFocus::Chat
+            && !app.input.is_empty()
+            && app.input_owner(InputKind::Key) != InputOwner::Decision)
 }
 
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
@@ -403,11 +415,20 @@ impl Head {
                 || vec![Text::chrome(NO_OPTION)],
                 |(option, _)| option.clone(),
             );
+        // Options are numbered like the ones of an open question, and the digit
+        // raises the option it names. A minimum terminal keeps the columns.
+        let numbered = app.terminal_area.width >= NUMBERED_COLUMNS;
         let mut rows: Vec<_> = options
             .into_iter()
             .enumerate()
             .map(|(index, (_, label))| Row {
-                label,
+                label: if numbered {
+                    std::iter::once(Text::chrome(format!("{}. ", index + 1)))
+                        .chain(label)
+                        .collect()
+                } else {
+                    label
+                },
                 mark: if index == raised {
                     Mark::Raised
                 } else {
@@ -636,7 +657,7 @@ fn input_height(app: &App, viewport: Rect) -> u16 {
     } else {
         app.input.text.lines().take(5).count().max(1)
     };
-    if editing(app) {
+    if showing_draft(app) {
         lines as u16 + 2
     } else if viewport.height < 20 {
         1
@@ -822,7 +843,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     if input_area.is_empty() {
         return;
     }
-    if !editing(app) {
+    if !showing_draft(app) {
         super::chrome::direction(
             frame,
             input_area,

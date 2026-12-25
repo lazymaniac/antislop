@@ -530,6 +530,7 @@ impl Core {
             cwd: project,
             add_dirs: vec![],
             upto_message,
+            review_generation: None,
         };
         let team = self.store.team(conversation)?;
         let answer = self.turn(setup, cancel, |_, turn_inputs| {

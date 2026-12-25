@@ -236,7 +236,7 @@ fn local_criteria_are_required_unique_nonempty_and_distinct_from_runtime_checks(
         serde_json::json!([{"id":"C1","text":"Do not upload records; preserve café 👩‍💻"}]);
     assert!(check(&value).is_ok());
     let task: TaskContract = serde_json::from_value(value.clone()).unwrap();
-    let prompt = super::super::obligations(&task);
+    let prompt = super::super::obligations_for(&task, crate::lean::risks::default_for_task(&task));
     assert!(
         prompt
             .iter()

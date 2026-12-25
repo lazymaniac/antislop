@@ -120,5 +120,6 @@ fn review_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        review_generation: None,
     }
 }

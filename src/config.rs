@@ -5,14 +5,19 @@ mod diagnostics;
 mod discovery;
 mod model;
 mod resolution;
+pub(crate) mod review_risks;
 pub use model::*;
 
 /// Only configuration format accepted by this build.
 pub const SCHEMA_VERSION: u32 = 6;
 #[cfg(test)]
+#[path = "config/risk_tests.rs"]
+mod risk_tests;
+#[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;
-mod validation;
+pub mod validation;
+pub use validation::ValidationIssue;
 
 use crate::{Error, Result, require};
 use serde::{Deserialize, Serialize};
@@ -20,9 +25,12 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 pub(crate) use catalog::catalog_models;
-pub(crate) use discovery::{DISCOVERY_TIMEOUT, discover_models};
+pub(crate) use discovery::{DISCOVERY_TIMEOUT, DiscoveryControl, DiscoveryRun};
 pub use discovery::{ListingSource, ModelListing};
 pub(crate) use resolution::resolve_command;
+pub(crate) use review_risks::{
+    effective as effective_review_risks, shipped as shipped_review_risks,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +62,23 @@ impl Config {
         Ok(config)
     }
 
+    /// Return every independent semantic issue with its canonical TOML path.
+    pub fn validation_issues(&self) -> Vec<ValidationIssue> {
+        validation::issues(self)
+    }
+
+    /// Detailed validation result for frontends that need to associate issues
+    /// with fields or sections.  The list is empty for a valid configuration.
+    pub fn validate_with_issues(&self) -> std::result::Result<(), Vec<ValidationIssue>> {
+        let issues = self.validation_issues();
+        if issues.is_empty() {
+            Ok(())
+        } else {
+            Err(issues)
+        }
+    }
+
+    /// Compatibility wrapper retained for runtime and existing callers.
     pub fn validate(&self) -> Result<()> {
         validation::validate(self)
     }
