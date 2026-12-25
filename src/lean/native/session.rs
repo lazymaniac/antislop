@@ -1,4 +1,41 @@
 use super::*;
+mod detection;
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "unused until task switch-loop calls it")
+)]
+pub(crate) mod fallback {
+    use super::*;
+    use crate::lean::doctor;
+    use crate::lean::native::blocks::{BlockCause, ProviderBlock};
+
+    impl Session {
+        /// Turns block detection on or off; it is off for a new session. Set
+        /// it for every attempt of a turn whose profile chain has more than
+        /// one profile, the attempt on the last profile included, and leave it
+        /// off for a chain of one. It does not say that an untried profile
+        /// remains. While off, a run behaves as without detection and stores
+        /// no block.
+        pub(crate) fn set_fallback_available(&self, available: bool) {
+            self.fallback_available.store(available, Ordering::SeqCst);
+        }
+
+        /// Why the provider blocked the last run, if it did.
+        pub(crate) fn take_block(&self) -> Option<ProviderBlock> {
+            self.block.lock().ok()?.take()
+        }
+    }
+
+    /// Why a CLI could not be spawned: only an executable that cannot be found
+    /// is a block.
+    pub(crate) fn spawn_block(binary: &Path, error: &Error) -> Option<ProviderBlock> {
+        doctor::find_executable(binary)
+            .is_none()
+            .then(|| ProviderBlock::new(BlockCause::CliMissing, &error.to_string()))
+    }
+}
+
 impl Session {
     pub(super) fn start(
         core: &Core,
@@ -111,6 +148,9 @@ impl Session {
             finished_pi_turn: Mutex::new(None),
             startup_failed: AtomicBool::new(false),
             stop_baseline: Mutex::new(None),
+            fallback_available: AtomicBool::new(false),
+            block: Mutex::new(None),
+            prompt_lines: Mutex::new(None),
             approver: Mutex::new(None),
             touched: Mutex::new(Instant::now()),
         })
@@ -131,8 +171,7 @@ impl Session {
         if self.stop.load(Ordering::SeqCst) {
             return Err(StopCause::Cancelled.diagnostic("the agent session was stopped"));
         }
-        let screen =
-            terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]");
+        let screen = self.redacted_tail();
         if let Some(pi) = &self.pi {
             pi.poll()?;
             pi.check_transport(&screen)?;
@@ -277,6 +316,7 @@ impl Session {
                 return Ok(());
             }
             self.check_alive()?;
+            self.end_at_login_screen()?;
             self.serve_approval(cancel)?;
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -307,8 +347,11 @@ impl Session {
         cancel: &AtomicBool,
     ) -> Result<agent::Outcome> {
         // For Pi, classify exits before the first prompt in the startup path.
-        if self.pi.is_none() || self.primed.load(Ordering::SeqCst) {
-            self.check_alive()?;
+        if (self.pi.is_none() || self.primed.load(Ordering::SeqCst))
+            && let Err(error) = self.check_alive()
+        {
+            self.record_early_block(&error, cancel);
+            return Err(error);
         }
         require(
             self.executing
@@ -316,7 +359,12 @@ impl Session {
                 .is_ok(),
             "the agent session already has an executing turn",
         )?;
+        self.forget_block();
         let result = self.execute(registry, turn, prompt, cancel);
+        match &result {
+            Ok(_) => self.forget_block(),
+            Err(error) => self.record_block(error, cancel),
+        }
         // A failed/cancelled turn must never spawn provider history queries.
         if result.is_err()
             && self.identity().is_none()
@@ -455,6 +503,7 @@ impl Session {
             self.spec.provider,
             &terminal::buffer(&self.screen),
         ));
+        self.mark_prompt()?;
         terminal::Session::submit(&self.screen, &transmitted)?;
         self.primed.store(true, Ordering::SeqCst);
         // The fresh CLI now holds the recorded reframing; a restart from here
@@ -573,11 +622,16 @@ impl Session {
         let paused = core.store.paused(&self.conversation)?;
         let mut tracker = readiness.lock().map_err(invalid)?;
         let ready = if let Some(pi) = &self.pi {
-            pi.submitted_turn_idle()?
-                .is_some_and(|idle| tracker.observe_pi(idle, paused))
+            match pi.submitted_turn()? {
+                Some(report) => {
+                    self.end_if_pi_gave_up(report.final_error.as_deref())?;
+                    tracker.observe_pi(report.idle, paused)
+                }
+                None => false,
+            }
         } else {
-            let screen = terminal::tail(&self.screen, SCREEN_LINES)
-                .replace(self.gateway.token(), "[REDACTED]");
+            let screen = self.redacted_tail();
+            self.end_if_cli_gave_up(&screen)?;
             tracker.observe(self.spec.provider, &screen, false, paused)
         };
         drop(tracker);

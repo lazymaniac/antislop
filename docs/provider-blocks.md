@@ -1,9 +1,35 @@
 # Provider blocks
 
 Which failures let a turn move to a fallback agent, and how each is recognised.
-The classifier is `src/lean/native/blocks.rs`. It does not decide that a turn
-failed (`stops.rs` and the session do) and it is not yet called in production.
-A message that no shape matches in full is not a block, so no switch.
+The classifier is `src/lean/native/blocks.rs`; a running session calls it from
+`src/lean/native/session/detection.rs`. A message that no shape matches in full
+is not a block, so no switch.
+
+## When a session records a block
+
+Detection is off unless the turn has another profile to move to
+(`Session::set_fallback_available`). While on:
+
+- A stop that `stops.rs` reports, or a CLI that exits, is a block only if a shape
+  matches output printed since the prompt and the CLI is no longer working. The
+  session watches for at most 2 s. Before the prompt only a login screen counts.
+- A running turn also ends when a matching message is the last output of a CLI
+  that is not working, before a reminder would be typed. A login screen shown
+  before the CLI connected to the gateway ends it too.
+- `unavailable` further needs the ready prompt, the message as the last output
+  and no visible retry status line. That is a line that ends with the attempt or
+  the wait it counts and is a CLI's status row: it has an interrupt key hint,
+  starts with a braille or OpenCode `■⬝` spinner, is a `⎿ API Error` line, or
+  starts at the left edge without the mark of a message, tool output or box.
+  Wrapped messages and tool output that mention a retry therefore do not count.
+  OpenCode's overload line is itself a retry line, so it records no block.
+- `start_failed` is a CLI that exited before it took the prompt.
+- Pi's screen is never read. Its adapter error counts once Pi reports
+  `agent_settled` without an abort and nothing followed the error; a Pi without
+  that event counts once it is confirmed idle with the error as its last
+  activity.
+- Approval dialogs, cancellation, a stopped daemon and Pi's gateway connection
+  never record a block.
 
 ## How to read the table
 

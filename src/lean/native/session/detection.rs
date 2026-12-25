@@ -1,0 +1,260 @@
+//! Whether the provider blocked a session's run. Everything here does nothing
+//! until the session is told that the turn has another profile to move to.
+
+use super::*;
+use crate::config::ProviderKind;
+use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
+use crate::lean::native::readiness::{self, ScreenState};
+
+/// How long a failed run is watched for the CLI to stop working.
+const BUSY_LIMIT: Duration = Duration::from_secs(2);
+
+impl Session {
+    fn detects_blocks(&self) -> bool {
+        self.fallback_available.load(Ordering::SeqCst)
+    }
+
+    fn halted(&self, cancel: &AtomicBool) -> bool {
+        cancel.load(Ordering::SeqCst) || self.stop.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn forget_block(&self) {
+        if let Ok(mut block) = self.block.lock() {
+            *block = None;
+        }
+        if let Ok(mut lines) = self.prompt_lines.lock() {
+            *lines = None;
+        }
+    }
+
+    /// Remembers what the terminal showed before the prompt is typed.
+    pub(super) fn mark_prompt(&self) -> Result<()> {
+        if self.detects_blocks() {
+            let mut lines = HashMap::new();
+            for line in terminal::buffer(&self.screen).lines() {
+                *lines.entry(line.to_owned()).or_default() += 1;
+            }
+            *self.prompt_lines.lock().map_err(invalid)? = Some(lines);
+        }
+        Ok(())
+    }
+
+    pub(super) fn redacted_tail(&self) -> String {
+        terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]")
+    }
+
+    /// The lines printed since the prompt was typed, without the copies the
+    /// terminal already held then; `None` before a prompt.
+    fn fresh_output(&self) -> Option<String> {
+        let mut earlier = self.prompt_lines.lock().ok()?.clone()?;
+        let buffer = terminal::buffer(&self.screen);
+        let fresh: Vec<&str> = buffer
+            .lines()
+            .filter(|line| match earlier.get_mut(*line) {
+                Some(copies) if *copies > 0 => {
+                    *copies -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        Some(fresh.join("\n").replace(self.gateway.token(), "[REDACTED]"))
+    }
+
+    /// The block `screen` shows once the CLI has given up: it is not working,
+    /// and for an unavailable provider it is back at its ready prompt with the
+    /// error as its last output. With `last_only` every cause must be the last
+    /// output. Before the prompt only a login screen counts, as any other
+    /// message there is replayed history.
+    fn screen_block(&self, screen: &str, last_only: bool, exited: bool) -> Option<ProviderBlock> {
+        let provider = self.spec.provider;
+        let state = readiness::classify(provider, screen);
+        if !exited && state == ScreenState::Working {
+            return None;
+        }
+        let last = last_messages(provider, screen);
+        if last_only && last.is_empty() {
+            return None;
+        }
+        let fresh = self.fresh_output();
+        let submitted = fresh.is_some();
+        let retrying = screen.lines().any(readiness::is_retry_status);
+        blocks::screen_blocks(provider, fresh.as_deref().unwrap_or(screen))
+            .map(|(block, _)| block)
+            .find(|block| {
+                let is_last = last.contains(&block.reason);
+                (submitted || block.cause == BlockCause::Login)
+                    && (is_last || !last_only)
+                    && (block.cause != BlockCause::Unavailable
+                        || is_last && !retrying && state == ScreenState::Ready)
+            })
+    }
+
+    /// The block of a Pi run, from the error its adapter reports as final. Pi's
+    /// screen is never read.
+    fn pi_block(&self) -> Option<ProviderBlock> {
+        self.prompt_lines.lock().ok()?.as_ref()?;
+        let report = self.pi.as_ref()?.submitted_turn().ok()??;
+        self.pi_error_block(&report.final_error?)
+    }
+
+    fn pi_error_block(&self, error: &str) -> Option<ProviderBlock> {
+        blocks::classify_pi(&error.replace(self.gateway.token(), "[REDACTED]"))
+    }
+
+    fn store_block(&self, block: ProviderBlock) {
+        if let Ok(mut stored) = self.block.lock() {
+            *stored = Some(block.with_reset_as_of(store::now_ms()));
+        }
+    }
+
+    /// Stores `block` and ends the run with the CLI's own words.
+    fn give_up(&self, block: ProviderBlock, detail: &str) -> Result<()> {
+        let error = match block.cause {
+            BlockCause::Quota => StopCause::ProviderLimit.diagnostic(detail),
+            BlockCause::Login => StopCause::LoginRequired.diagnostic(detail),
+            cause => invalid(format!("[provider_{}] {detail}", cause.name())),
+        };
+        self.store_block(block);
+        Err(error)
+    }
+
+    /// Fails a running turn whose CLI printed a final provider error.
+    pub(super) fn end_if_cli_gave_up(&self, screen: &str) -> Result<()> {
+        if !self.detects_blocks() {
+            return Ok(());
+        }
+        match self.screen_block(screen, true, false) {
+            Some(block) => self.give_up(block, screen),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn end_if_pi_gave_up(&self, error: Option<&str>) -> Result<()> {
+        if !self.detects_blocks() {
+            return Ok(());
+        }
+        match error.and_then(|error| self.pi_error_block(error)) {
+            Some(block) => {
+                let detail = format!("Pi provider error: {}", block.reason);
+                self.give_up(block, &detail)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Fails a CLI that shows a login screen before it ever connected, where it
+    /// would wait for a person. A marked message line is left to `stops`: a
+    /// resumed session replays it.
+    pub(super) fn end_at_login_screen(&self) -> Result<()> {
+        if !self.detects_blocks() || self.gateway.connected() {
+            return Ok(());
+        }
+        let screen = self.redacted_tail();
+        let login = blocks::screen_blocks(self.spec.provider, &screen).any(|(block, _)| {
+            block.cause == BlockCause::Login && !block.reason.starts_with(['⎿', '■'])
+        });
+        if login && readiness::classify(self.spec.provider, &screen) != ScreenState::Working {
+            return Err(StopCause::LoginRequired.diagnostic(screen));
+        }
+        Ok(())
+    }
+
+    /// Records the block of a run that failed before its prompt was typed. A
+    /// CLI that never took a prompt failed before its start, whether it still
+    /// runs or not.
+    pub(super) fn record_early_block(&self, error: &Error, cancel: &AtomicBool) {
+        if !self.detects_blocks() || self.executing.load(Ordering::SeqCst) {
+            return;
+        }
+        self.forget_block();
+        if !self.primed.load(Ordering::SeqCst) {
+            self.startup_failed.store(true, Ordering::SeqCst);
+        }
+        self.record_block(error, cancel);
+    }
+
+    /// Records why the provider blocked the run that failed with `error`, if it
+    /// did. Dialogs, cancellation, a stopped daemon and Pi's connection to the
+    /// gateway are never the provider's block.
+    pub(super) fn record_block(&self, error: &Error, cancel: &AtomicBool) {
+        if !self.detects_blocks()
+            || self.halted(cancel)
+            || self.approval().is_some()
+            || self.block.lock().map_or(true, |block| block.is_some())
+        {
+            return;
+        }
+        let error = error.to_string();
+        let stopped_by = |cause: StopCause| error.starts_with(&format!("[{}]", cause.marker()));
+        if error == mcp::CANCELLED
+            || stopped_by(StopCause::UnexpectedDialog)
+            || stopped_by(StopCause::Cancelled)
+            || error.starts_with("Pi MCP transport")
+        {
+            return;
+        }
+        let gave_up = [
+            StopCause::ProviderLimit,
+            StopCause::LoginRequired,
+            StopCause::ProcessExit,
+        ]
+        .into_iter()
+        .any(stopped_by);
+        let shown = gave_up.then(|| self.await_block(cancel)).flatten();
+        let block = shown.or_else(|| {
+            (self.failed_before_start() && self.exited()).then(|| {
+                ProviderBlock::new(
+                    BlockCause::StartFailed,
+                    &error.replace(self.gateway.token(), "[REDACTED]"),
+                )
+            })
+        });
+        if let Some(block) = block.filter(|_| !self.halted(cancel)) {
+            self.store_block(block);
+        }
+    }
+
+    fn await_block(&self, cancel: &AtomicBool) -> Option<ProviderBlock> {
+        let until = Instant::now() + BUSY_LIMIT;
+        loop {
+            let exited = self.exited();
+            let block = if self.pi.is_some() {
+                self.pi_block()
+            } else {
+                self.screen_block(&self.redacted_tail(), false, exited)
+            };
+            if self.halted(cancel) {
+                return None;
+            }
+            let drained = exited && terminal::quiet_for(&self.screen) >= SETTLE;
+            if block.is_some() || drained || Instant::now() >= until {
+                return block;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn exited(&self) -> bool {
+        self.terminal
+            .lock()
+            .is_ok_and(|mut terminal| terminal.exited().is_some())
+    }
+}
+
+/// The messages that end the screen's output, ignoring the empty input box and
+/// its ready prompt below them.
+fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String> {
+    let mut lines: Vec<&str> = screen.lines().collect();
+    while lines.last().is_some_and(|line| {
+        line.chars()
+            .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
+            || readiness::is_ready_prompt(provider, line)
+    }) {
+        lines.pop();
+    }
+    blocks::screen_blocks(provider, &lines.join("\n"))
+        .filter(|(_, end)| end + 1 == lines.len())
+        .map(|(block, _)| block.reason)
+        .collect()
+}

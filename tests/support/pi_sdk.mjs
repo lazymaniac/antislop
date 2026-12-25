@@ -3,18 +3,23 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 const sdk = await import(pathToFileURL(process.env.ANTISLOP_TEST_PI_MODULE).href);
 const argv = process.argv.slice(2);
 const adapter = argv[argv.indexOf('--extension') + 1];
 const expected = JSON.parse(process.env.ANTISLOP_PI_EXPECTED);
 const agentDir = join(dirname(process.env.ANTISLOP_PI_STATUS_PATH), 'sdk-agent');
 mkdirSync(agentDir);
-const settingsManager = sdk.SettingsManager.inMemory();
+const settingsManager = sdk.SettingsManager.inMemory({ retry: { enabled: false } });
+const unreachable = pi => pi.registerProvider('unreachable', {
+    baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'none', api: 'openai-completions',
+    models: [{ id: 'offline', name: 'offline', reasoning: false, input: ['text'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 1000 }],
+});
 const loader = new sdk.DefaultResourceLoader({
     cwd: process.cwd(), agentDir, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: [sdk.createMcpExtension()],
+    extensionFactories: [sdk.createMcpExtension(), unreachable],
     additionalExtensionPaths: [adapter],
 });
 await loader.reload();
@@ -46,6 +51,13 @@ try {
     const accepted = await tool.execute('current-call', { turn: 'current', report: 'adapter result', commit_message: 'test: adapter' });
     assert(accepted.content.some(c => c.type === 'text' && c.text.includes('recorded')));
     console.log('real Pi adapter gateway result accepted');
+    await session.setModel(session.modelRuntime.getModel('unreachable', 'offline'));
+    await session.prompt('hello');
+    const { activity } = JSON.parse(readFileSync(process.env.ANTISLOP_PI_STATUS_PATH, 'utf8'));
+    assert(activity.error, 'the unreachable provider recorded no error');
+    assert(activity.settled.sequence > activity.error.sequence);
+    assert.equal(activity.settled.aborted, false);
+    console.log(`real Pi settled after: ${activity.error.error}`);
 } finally {
     session.dispose();
 }

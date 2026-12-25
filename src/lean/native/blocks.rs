@@ -23,6 +23,7 @@ impl BlockCause {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn parse(name: &str) -> Option<Self> {
         [
             Self::Quota,
@@ -44,7 +45,7 @@ pub(crate) struct ProviderBlock {
 }
 
 impl ProviderBlock {
-    fn new(cause: BlockCause, message: &str) -> Self {
+    pub(super) fn new(cause: BlockCause, message: &str) -> Self {
         Self {
             cause,
             reason: persisted_error(message),
@@ -261,33 +262,50 @@ const PI_LOCAL_MEMORY: &[Rule] = &[
     ),
 ];
 
+#[cfg(test)]
 pub(crate) fn classify_screen(provider: ProviderKind, fresh_lines: &str) -> Option<ProviderBlock> {
+    screen_blocks(provider, fresh_lines)
+        .next()
+        .map(|(block, _)| block)
+}
+
+/// Every rule the lines match, in table order, each with the index of the line
+/// its last message ends on.
+pub(super) fn screen_blocks(
+    provider: ProviderKind,
+    fresh_lines: &str,
+) -> impl Iterator<Item = (ProviderBlock, usize)> {
     let rules = match provider {
         ProviderKind::Claude => CLAUDE,
         ProviderKind::Codex => CODEX,
         ProviderKind::Agy => AGY,
         ProviderKind::Gemini => GEMINI,
         ProviderKind::Opencode => OPENCODE,
-        ProviderKind::Pi => return None,
+        ProviderKind::Pi => &[],
     };
     let lines: Vec<&str> = fresh_lines.lines().collect();
     let messages: Vec<Vec<String>> = (0..lines.len())
         .map(|index| wrapped_readings_longest_first(provider, &lines[index..]))
         .collect();
-    let find_newest = |shape: &str| {
-        messages.iter().rev().find_map(|readings| {
-            readings.iter().find(|message| {
-                matches_whole_shape(shape, &collapse_spacing_and_apostrophes(message))
-            })
-        })
-    };
-    rules.iter().find_map(|Rule(cause, shapes)| {
+    rules.iter().filter_map(move |Rule(cause, shapes)| {
+        let find_newest = |shape: &str| {
+            messages
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(start, readings)| {
+                    let shorter = readings.iter().position(|message| {
+                        matches_whole_shape(shape, &collapse_spacing_and_apostrophes(message))
+                    })?;
+                    Some((&readings[shorter], start + readings.len() - 1 - shorter))
+                })
+        };
         let (first, others) = shapes.split_first()?;
-        let message = find_newest(first)?;
-        others
-            .iter()
-            .all(|shape| find_newest(shape).is_some())
-            .then(|| ProviderBlock::new(*cause, message))
+        let (message, mut end) = find_newest(first)?;
+        for shape in others {
+            end = end.max(find_newest(shape)?.1);
+        }
+        Some((ProviderBlock::new(*cause, message), end))
     })
 }
 

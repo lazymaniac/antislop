@@ -15,8 +15,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
-// Unused outside tests until task live-detection, which removes this attribute.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod blocks;
 mod doing;
 mod readiness;
@@ -24,7 +22,7 @@ mod registry;
 mod stops;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
-mod session;
+pub(crate) mod session;
 
 /// Adapts fixture scripts to the interactive CLI protocol in tests.
 #[cfg(test)]
@@ -78,6 +76,13 @@ pub struct Session {
     /// Stop lines the terminal held when the current prompt was typed; `None`
     /// until one was. Only output beyond them stops the turn.
     stop_baseline: Mutex<Option<stops::StopLines>>,
+    /// Block detection is on; see `set_fallback_available`.
+    fallback_available: AtomicBool,
+    /// Why the provider blocked the last run, until it is taken.
+    block: Mutex<Option<blocks::ProviderBlock>>,
+    /// The terminal's lines, counted when the current run typed its prompt;
+    /// kept only while block detection is on.
+    prompt_lines: Mutex<Option<HashMap<String, usize>>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }

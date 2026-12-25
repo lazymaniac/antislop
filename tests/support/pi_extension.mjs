@@ -100,6 +100,17 @@ if (mode === 'provider-activity') {
     handlers.get('agent_start')({}, ctx);
     handlers.get('message_end')({message: {role: 'assistant', stopReason: 'stop'}}, ctx);
 }
+if (mode?.startsWith('settled')) {
+    idle = false;
+    handlers.get('agent_start')({}, ctx);
+    handlers.get('message_end')({message: {
+        role: 'assistant', stopReason: 'error', errorMessage: 'model unloaded',
+    }}, ctx);
+    handlers.get('agent_end')({}, ctx);
+    idle = true;
+    if (mode === 'settled-missing') handlers.get('session_start')({}, ctx);
+    else handlers.get('agent_settled')({aborted: mode === 'settled-aborted'}, ctx);
+}
 if (mode) process.exit(0);
 async function request(method, params) {
     const response = await fetch(server.url, {
@@ -150,6 +161,20 @@ if (lifecycle) {
             reminderDeadline = undefined;
             assert(prompt.includes('is still open'));
             assert(prompt.includes('`mcp__antislop__complete`'));
+        }
+        if (prompt.includes('fixture-provider-error')) {
+            idle = false;
+            handlers.get('message_end')({message: {role: 'assistant', stopReason: 'error',
+                errorMessage: `Connection error.: connect ECONNREFUSED 127.0.0.1:8000`}}, ctx);
+            if (prompt.includes('fixture-recovered')) {
+                handlers.get('agent_start')({}, ctx);
+                handlers.get('message_end')({message: {role: 'assistant', stopReason: 'stop'}}, ctx);
+            }
+            handlers.get('agent_end')({}, ctx);
+            idle = true;
+            if (!prompt.includes('fixture-no-settled'))
+                handlers.get('agent_settled')({aborted: prompt.includes('fixture-aborted')}, ctx);
+            continue;
         }
         if (prompt.includes('fixture-exit')) process.exit(7);
         if (prompt.includes('fixture-disconnect')) console.log(`${expected.alias}: failed: connection reset by peer`);

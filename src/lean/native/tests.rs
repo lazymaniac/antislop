@@ -2589,7 +2589,7 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
         .prepare_scoped(&core, "reader", "orchestrator", &spec, "")
         .unwrap();
     let launch_deadline = Instant::now() + Duration::from_secs(5);
-    while !launches.exists() {
+    while !fs::read_to_string(&launches).is_ok_and(|log| log.ends_with('\n')) {
         assert!(
             Instant::now() < launch_deadline,
             "fixture CLI did not launch"
@@ -2675,4 +2675,531 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
         "retry open launched an unexpected restore storm"
     );
     core.native.shutdown().unwrap();
+}
+
+/// How one turn of a double ended and what the session says blocked it.
+struct Ended {
+    result: Result<agent::Outcome>,
+    block: Option<blocks::ProviderBlock>,
+    reminders: usize,
+}
+
+impl Ended {
+    fn error(&self) -> String {
+        match &self.result {
+            Err(error) => error.to_string(),
+            Ok(outcome) => panic!("the turn ended with {outcome:?}"),
+        }
+    }
+
+    fn cause(&self) -> Option<blocks::BlockCause> {
+        self.block.clone().map(|block| block.cause)
+    }
+}
+
+/// Runs one turn and cancels it if it has not ended after a minute.
+fn end_turn(core: &Arc<Core>, session: &Arc<Session>, prompt: &str) -> Result<agent::Outcome> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, receive) = mpsc::channel();
+    let (core, worker, worker_cancel) = (core.clone(), session.clone(), cancel.clone());
+    let prompt = prompt.to_owned();
+    thread::spawn(move || {
+        let _ = send.send(worker.run(&core.native, "turn-1", &prompt, &worker_cancel));
+    });
+    receive
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| {
+            cancel.store(true, Ordering::SeqCst);
+            panic!(
+                "the turn did not end: {}",
+                terminal::tail(&session.screen, 40)
+            )
+        })
+}
+
+/// What a Claude double of this name shows: replayed `history`, then either a
+/// refusal of the prompt, or an answer whose turn stays open below `printed`.
+#[derive(Default)]
+struct Claude {
+    history: Option<&'static str>,
+    refusal: Option<&'static str>,
+    printed: Option<&'static str>,
+}
+
+impl Claude {
+    fn run(self, core: &Arc<Core>, root: &Path, name: &str, detect: bool) -> Ended {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let binary = claude_double(&dir, self.history, self.refusal);
+        if let Some(printed) = self.printed {
+            fs::write(binary.with_extension("wait_for_reminder"), "hold").unwrap();
+            fs::write(binary.with_extension("readiness_work_signal"), "✻ Thinking").unwrap();
+            fs::write(
+                binary.with_extension("final_output"),
+                format!("{printed}\n"),
+            )
+            .unwrap();
+        }
+        let session = core
+            .native
+            .prepare_scoped(
+                core,
+                name,
+                "orchestrator",
+                &claude_spec(core, &dir, binary.clone()),
+                "",
+            )
+            .unwrap();
+        session.set_fallback_available(detect);
+        let result = end_turn(core, &session, "Report");
+        let block = session.take_block();
+        core.native.retire_role(name, "orchestrator").unwrap();
+        Ended {
+            result,
+            block,
+            reminders: fs::read_to_string(binary.with_extension("reminders"))
+                .map_or(0, |text| text.lines().count()),
+        }
+    }
+}
+
+const LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 4pm";
+const AUTO_CONTINUE: &str = "∷ Usage limit reached · set to continue automatically at 2:30am";
+const OVERLOADED: &str =
+    "  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)";
+
+#[test]
+fn a_refused_prompt_is_a_typed_block_only_with_detection_on() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let refused = |name: &str, refusal, detect| {
+        Claude {
+            refusal: Some(refusal),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, detect)
+    };
+
+    let quota = refused("quota", LIMIT, true);
+    assert!(
+        quota.error().contains("[provider_limit]"),
+        "{}",
+        quota.error()
+    );
+    let block = quota.block.unwrap();
+    assert_eq!(block.cause, BlockCause::Quota);
+    assert_eq!(block.reason, LIMIT.trim());
+
+    let login = refused("login", "  ⎿  Not logged in · Please run /login", true);
+    assert!(
+        login.error().contains("[login_required]"),
+        "{}",
+        login.error()
+    );
+    assert_eq!(login.cause(), Some(BlockCause::Login));
+
+    let off = refused("off", LIMIT, false);
+    assert!(off.error().contains("[provider_limit]"), "{}", off.error());
+    assert_eq!(off.block, None);
+
+    let working = refused(
+        "working",
+        "  ⎿  You've hit your 5-hour limit · resets 4pm\r\n✻ Thinking",
+        true,
+    );
+    assert!(
+        working.error().contains("[provider_limit]"),
+        "{}",
+        working.error()
+    );
+    assert_eq!(working.block, None);
+}
+
+#[test]
+fn a_final_error_ends_the_turn_before_a_reminder_only_with_detection_on() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let printed = |name: &str, printed, detect| {
+        Claude {
+            printed: Some(printed),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, detect)
+    };
+
+    for (name, text, message, cause, marker) in [
+        (
+            "overloaded",
+            OVERLOADED,
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-prose",
+            "⏺ I fixed the code path for retrying uploads.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-wrapped-prose",
+            "⏺ I updated the client. A failed request is now\r\n  sent again, retrying in 5 seconds.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-dot-message",
+            "● The client now backs off, retrying in 5 seconds.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-tool-output",
+            "  ⎿  WARN upload failed, retrying in 2s\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "continues",
+            AUTO_CONTINUE,
+            AUTO_CONTINUE,
+            BlockCause::Quota,
+            "[provider_limit]",
+        ),
+    ] {
+        let on = printed(name, text, true);
+        assert!(on.error().contains(marker), "{}", on.error());
+        assert!(on.error().contains(message.trim()), "{}", on.error());
+        assert_eq!(on.reminders, 0, "{name}");
+        let block = on.block.unwrap();
+        assert_eq!(
+            (block.cause, block.reason.as_str()),
+            (cause, message.trim())
+        );
+
+        let off = printed(&format!("{name}-off"), text, false);
+        assert_eq!(off.result.unwrap().text, "claude answer");
+        assert_eq!(off.reminders, 1, "{name}");
+        assert_eq!(off.block, None);
+    }
+}
+
+#[test]
+fn retries_prose_and_followed_errors_are_not_blocks() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for (name, printed) in [
+        (
+            "retrying",
+            "Retrying in 5 seconds… (attempt 2/10)\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+        ),
+        (
+            "retrying-status",
+            "  ⎿  API Error (529) · Retrying in 4s · attempt 3/10\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+        ),
+        (
+            "followed",
+            "  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)\r\n⏺ The request went through",
+        ),
+        (
+            "prose",
+            "The log said: You've hit your 5-hour limit · resets 4pm",
+        ),
+        (
+            "quoted",
+            "⏺ Usage limit reached · set to continue automatically at 2:30am",
+        ),
+    ] {
+        let ended = Claude {
+            printed: Some(printed),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, true);
+        assert_eq!(ended.result.unwrap().text, "claude answer", "{name}");
+        assert_eq!(ended.reminders, 1, "{name}");
+        assert_eq!(ended.block, None, "{name}");
+    }
+}
+
+#[test]
+fn replayed_limits_and_unrecognized_exits_are_not_blocks() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let history = "> earlier prompt\n  ⎿  You've hit your 5-hour limit · resets 1:10pm";
+    let resumed = Claude {
+        history: Some(history),
+        ..Default::default()
+    }
+    .run(&core, dir.path(), "resumed", true);
+    assert_eq!(resumed.result.unwrap().text, "claude answer");
+    assert_eq!(resumed.block, None);
+
+    let crash = dir.path().join("crash");
+    fs::write(&crash, "#!/bin/sh\necho 'segmentation fault' >&2\nexit 7\n").unwrap();
+    fs::set_permissions(&crash, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture::interactive(&crash);
+    let mut history_path = crash.as_os_str().to_owned();
+    history_path.push(".history");
+    fs::write(history_path, format!("{history}\n")).unwrap();
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "crash",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), crash.canonicalize().unwrap()),
+            "",
+        )
+        .unwrap();
+    session.set_fallback_available(true);
+    let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+    assert!(error.contains("[process_exit]"), "{error}");
+    assert!(!session.failed_before_start());
+    assert_eq!(session.take_block(), None);
+}
+
+/// A CLI that never connects: it prints `screen` and, unless it `exits`, stays.
+fn unconnected(
+    core: &Arc<Core>,
+    root: &Path,
+    provider: ProviderKind,
+    name: &str,
+    screen: &str,
+    exits: Option<i32>,
+) -> Arc<Session> {
+    let dir = root.join(name);
+    fs::create_dir(&dir).unwrap();
+    let binary = dir.join(name);
+    let end = exits.map_or("exec sleep 60".into(), |code| format!("exit {code}"));
+    fs::write(
+        &binary,
+        format!("#!/bin/sh\ncat <<'END'\n{screen}\nEND\nprintf '%s\\n' \"$@\"\n{end}\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut spec = claude_spec(core, &dir, binary.canonicalize().unwrap());
+    spec.provider = provider;
+    core.native
+        .prepare_scoped(core, name, "orchestrator", &spec, "")
+        .unwrap()
+}
+
+#[test]
+fn a_cli_that_cannot_start_reports_a_login_screen_or_a_failed_start() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for (name, provider, screen, shown) in [
+        (
+            "claude-login",
+            ProviderKind::Claude,
+            "Select login method:\n\n ❯ 1. Claude account with subscription · Pro, Max, Team, or Enterprise",
+            "Claude account",
+        ),
+        (
+            "codex-login",
+            ProviderKind::Codex,
+            include_str!(
+                "../../../tests/fixtures/provider_blocks/codex/login-documented-onboarding.txt"
+            ),
+            "usage-based billing",
+        ),
+    ] {
+        for drawn_before_run in [false, true] {
+            let name = format!("{name}-{drawn_before_run}");
+            let session = unconnected(&core, dir.path(), provider, &name, screen, None);
+            session.set_fallback_available(true);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while drawn_before_run && !terminal::tail(&session.screen, SCREEN_LINES).contains(shown)
+            {
+                assert!(Instant::now() < deadline, "{name}: the screen is not drawn");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+            assert!(error.contains("[login_required]"), "{name}: {error}");
+            assert!(session.failed_before_start(), "{name}");
+            let block = session.take_block().expect(&name);
+            assert_eq!(block.cause, BlockCause::Login, "{name}");
+        }
+    }
+
+    let session = unconnected(
+        &core,
+        dir.path(),
+        ProviderKind::Claude,
+        "broken",
+        "missing backend",
+        Some(13),
+    );
+    session.set_fallback_available(true);
+    let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+    assert!(session.failed_before_start());
+    let block = session.take_block().expect(&error);
+    assert_eq!(block.cause, BlockCause::StartFailed);
+    assert!(block.reason.contains("missing backend"), "{}", block.reason);
+    assert!(block.reason.contains("13"), "{}", block.reason);
+    assert!(
+        !block.reason.contains(session.gateway.token()),
+        "{}",
+        block.reason
+    );
+
+    let session = unconnected(
+        &core,
+        dir.path(),
+        ProviderKind::Claude,
+        "replayed",
+        LIMIT,
+        None,
+    );
+    session.set_fallback_available(true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let timer = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(1));
+        timer.store(true, Ordering::SeqCst);
+    });
+    let error = session
+        .run(&core.native, "turn-1", "Report", &cancel)
+        .unwrap_err();
+    assert_eq!(error.to_string(), mcp::CANCELLED);
+    assert_eq!(
+        session.take_block(),
+        None,
+        "a limit on the startup screen is replayed history"
+    );
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn only_a_missing_executable_is_a_spawn_block() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = claude_spec(&core, dir.path(), dir.path().join("absent/claude"));
+    let error = core
+        .native
+        .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+        .err()
+        .expect("nothing to spawn");
+    let block = session::fallback::spawn_block(&spec.binary, &error).unwrap();
+    assert_eq!(block.cause, blocks::BlockCause::CliMissing);
+    assert!(block.reason.contains("absent/claude"), "{}", block.reason);
+    assert_eq!(
+        session::fallback::spawn_block(Path::new("sh"), &error),
+        None
+    );
+}
+
+#[test]
+fn dialogs_and_cancellation_are_never_blocks() {
+    let dir = test_tempdir();
+    let dialog = dialog_text(include_str!(
+        "../../../tests/fixtures/approvals/claude/command.txt"
+    ));
+    let (core, session, _) = session_with_dialog(dir.path(), "turn", &dialog);
+    session.set_fallback_available(true);
+    let error = run_turn(&core, &session).unwrap_err().to_string();
+    assert!(error.contains("[unexpected_dialog]"), "{error}");
+    assert_eq!(session.take_block(), None);
+
+    for (name, cancelled) in [("finished", false), ("cancelled", true)] {
+        let dir = dir.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        let binary = claude_double(&dir, None, None);
+        for (suffix, text) in [
+            ("wait_for_reminder", "hold".to_owned()),
+            ("hold_after_work", "hold".to_owned()),
+            ("readiness_work_signal", format!("{LIMIT}\r\n✻ Thinking")),
+            ("final_output", format!("{LIMIT}\n")),
+        ] {
+            fs::write(binary.with_extension(suffix), text).unwrap();
+        }
+        let session = core
+            .native
+            .prepare_scoped(
+                &core,
+                name,
+                "orchestrator",
+                &claude_spec(&core, &dir, binary.clone()),
+                "",
+            )
+            .unwrap();
+        session.set_fallback_available(true);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let timer = cancel.clone();
+        thread::spawn(move || {
+            let working = binary.with_extension("working");
+            while !working.exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            thread::sleep(Duration::from_millis(300));
+            timer.store(cancelled, Ordering::SeqCst);
+            fs::write(binary.with_extension("release_work"), "go").unwrap();
+        });
+        let error = session
+            .run(&core.native, "turn-2", "Report", &cancel)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("[provider_limit]"), "{name}: {error}");
+        assert_eq!(
+            session.take_block().map(|block| block.cause),
+            (!cancelled).then_some(blocks::BlockCause::Quota),
+            "{name}"
+        );
+    }
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn a_pi_error_is_a_block_once_pi_has_given_up() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = pi_lifecycle_spec(&core, dir.path(), false);
+    for (name, prompt, blocked) in [
+        ("settled", "fixture-provider-error", true),
+        ("older", "fixture-provider-error fixture-no-settled", true),
+        ("aborted", "fixture-provider-error fixture-aborted", false),
+        (
+            "recovered",
+            "fixture-provider-error fixture-recovered",
+            false,
+        ),
+    ] {
+        for detect in [true, false] {
+            let conversation = format!("{name}-{detect}");
+            let session = core
+                .native
+                .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
+                .unwrap();
+            pi_fixture_handler(&session);
+            session.set_fallback_available(detect);
+            let result = end_turn(&core, &session, prompt);
+            let history = fs::read_to_string(session.identity().unwrap()).unwrap();
+            let prompts = history.matches("\"role\":\"user\"").count();
+            if detect && blocked {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("ECONNREFUSED"), "{name}: {error}");
+                assert_eq!(prompts, 1, "{name}: no reminder is typed");
+                let block = session.take_block().expect(name);
+                assert_eq!(block.cause, blocks::BlockCause::Unavailable);
+                assert_eq!(
+                    block.reason,
+                    "Connection error.: connect ECONNREFUSED 127.0.0.1:8000"
+                );
+            } else {
+                result.unwrap();
+                assert_eq!(prompts, 2, "{name}: the reminder is typed as before");
+                assert_eq!(session.take_block(), None, "{name}");
+            }
+            core.native
+                .retire_role(&conversation, "worker:task")
+                .unwrap();
+        }
+    }
 }

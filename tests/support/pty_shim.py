@@ -458,7 +458,9 @@ def wait_for_readiness_reminder(fd):
             while not os.path.exists(here + ".release_work"):
                 time.sleep(0.01)
         time.sleep(0.25)
-        sys.stdout.write("\x1b[2J\x1b[H❯\r\n")
+        sys.stdout.write("\x1b[2J\x1b[H")
+        show(".final_output")
+        sys.stdout.write("❯\r\n")
         sys.stdout.flush()
         buffer = b""
         while True:
