@@ -1,3 +1,4 @@
+use super::work_units::WorkUnits;
 use super::*;
 use crate::id;
 use crate::lean::daemon::{ConversationRequest, RequestEnvelope, socket};
@@ -102,6 +103,22 @@ fn details_with_draft(app: &mut App, text: &str) -> (String, String) {
 }
 
 fn assert_comments_target(app: &mut App, attempt: Option<&str>, case: &str) {
+    if attempt.is_some() && !app.view.agents.is_empty() {
+        let work = WorkUnits::new(&app.view);
+        let family_units: Vec<_> = work
+            .units
+            .iter()
+            .filter(|unit| unit.card == FAMILY)
+            .collect();
+        assert_eq!(family_units.len(), 1, "{case}");
+        let graph = Graph::new(&app.view);
+        let family_nodes: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.visible && node.key == FAMILY)
+            .collect();
+        assert_eq!(family_nodes.len(), 1, "{case}");
+    }
     for palette in [false, true] {
         app.editor = None;
         app.notice = None;
@@ -125,7 +142,7 @@ fn graph_and_palette_comments_target_the_newest_planning_attempt() {
     let mut app = test_app();
     app.set_focus(Focus::Graph);
     assert_comments_target(&mut app, None, "no attempt");
-    for started in [false, true] {
+    for (started, outdated_sessions) in [(false, false), (true, false), (true, true)] {
         let mut app = test_app();
         app.set_focus(Focus::Graph);
         attempt_event(&mut app, "a", "turn_queued");
@@ -135,7 +152,9 @@ fn graph_and_palette_comments_target_the_newest_planning_attempt() {
         assert_comments_target(&mut app, Some("a"), "live");
         attempt_event(&mut app, "a", "turn_finished");
         assert_comments_target(&mut app, Some("a"), "failed");
-        app.workbench_sessions = vec![session("a")];
+        if outdated_sessions {
+            app.workbench_sessions = vec![session("a")];
+        }
         attempt_event(&mut app, "b", "turn_queued");
         assert_comments_target(&mut app, Some("b"), "queued retry");
         attempt_event(&mut app, "b", "turn_started");

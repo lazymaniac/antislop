@@ -404,6 +404,8 @@ pub struct View {
     pub agents: HashMap<String, Agent>,
     /// The newest attempt of each planning-specialist family, kept after it ends.
     pub planning_attempts: HashMap<String, PlanningAttempt>,
+    /// Live attempt state per recognized planning-specialist family.
+    planning_families: HashMap<String, PlanningFamilyState>,
     /// Messages between agents by (sender key, recipient key).
     pub links: HashMap<(String, String), Link>,
     /// Every message to or from an agent, by its key, for its details.
@@ -671,6 +673,74 @@ impl View {
 
     pub fn critical_path_chain(&self) -> Vec<String> {
         super::flow_editor::critical_path_tasks(self)
+    }
+
+    /// Queue position shown for `key`, if it is waiting in the execution queue.
+    /// A planning-specialist family is working, not waiting, while any started
+    /// attempt is out of the queue, even if another attempt is queued.
+    pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
+        if !is_planning_family(key) {
+            return self.execution_queue.get(key).copied();
+        }
+        let working = self.planning_families.get(key).is_some_and(|state| {
+            state
+                .live
+                .iter()
+                .any(|attempt| attempt.started && !self.execution_queue.contains_key(&attempt.role))
+        });
+        if working {
+            return None;
+        }
+        self.execution_queue
+            .iter()
+            .filter(|(role, _)| role_belongs_to(role, key))
+            .map(|(_, position)| *position)
+            .min()
+    }
+
+    pub(in crate::lean::tui) fn newest_started_planning_role(&self, family: &str) -> Option<&str> {
+        self.planning_families
+            .get(family)?
+            .live
+            .iter()
+            .rev()
+            .find(|attempt| attempt.started)
+            .map(|attempt| attempt.role.as_str())
+    }
+
+    pub(in crate::lean::tui) fn live_planning_attempts(&self, family: &str) -> usize {
+        self.planning_families
+            .get(family)
+            .map_or(0, |state| state.live.len())
+    }
+
+    /// The newest run of a planning-specialist family, counting live attempts.
+    /// Other keys give 0, so it never overrides what their loaded run reports.
+    pub(in crate::lean::tui) fn latest_family_round(&self, key: &str) -> u64 {
+        if !is_planning_family(key) {
+            return 0;
+        }
+        let turns = self
+            .agents
+            .get(key)
+            .map_or(0, |agent| u64::from(agent.turns));
+        turns
+            .saturating_add(self.live_planning_attempts(key) as u64)
+            .saturating_sub(1)
+    }
+
+    pub(in crate::lean::tui) fn latest_agent_round(&self, key: &str) -> u64 {
+        if is_planning_family(key) {
+            return self.latest_family_round(key);
+        }
+        self.agents.get(key).map_or(0, |agent| {
+            let turns = u64::from(agent.turns);
+            if agent.running {
+                turns
+            } else {
+                turns.saturating_sub(1)
+            }
+        })
     }
 
     pub fn agent_live_clock(&self, key: &str, ascii: bool) -> Option<String> {

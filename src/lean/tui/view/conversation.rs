@@ -279,8 +279,12 @@ impl View {
             && !self.agents.get(AUDITOR).is_some_and(|agent| agent.running)
     }
 
-    /// The agent key of a session role (`worker:<uuid>` → `worker:t1`).
+    /// The agent key of a session role (`worker:<uuid>` → `worker:t1`,
+    /// `planning-<kind>:<uuid>` → `planning-<kind>`).
     pub(in crate::lean::tui) fn agent_key(&self, role: &str) -> String {
+        if let Some(family) = planning_family(role) {
+            return family.to_owned();
+        }
         match role.split_once(':') {
             Some((who, uuid)) => match self.task_rows.get(uuid) {
                 Some(&row) => format!("{who}:{}", self.tasks[row].id),

@@ -344,7 +344,7 @@ fn draw_workbench_list(
         };
         let label = if row.stage {
             let health = crate::lean::tui::graph::health(view, &row.key);
-            let status = if !view.execution_queue.contains_key(&row.key)
+            let status = if view.queued_position(&row.key).is_none()
                 && row.key == owner
                 && view.agents.get(&row.key).is_some_and(|agent| agent.running)
             {

@@ -1,8 +1,14 @@
 use super::*;
+use crate::lean::daemon::socket;
+use crate::lean::tui::UpdateReceiver;
+use crate::transport::{read, write};
 use crossterm::event::KeyEvent;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::io::BufReader;
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
+use std::thread;
+use tempfile::TempDir;
 
 #[test]
 fn reopening_details_restores_independent_workbench_tab_state() {
@@ -182,10 +188,8 @@ fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
         let mut targets = Vec::new();
         for index in 0..2 {
             let (stream, _) = listener.accept().unwrap();
-            let mut reader = std::io::BufReader::new(stream);
-            let request = crate::transport::read::<serde_json::Value>(&mut reader)
-                .unwrap()
-                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let request = read::<Value>(&mut reader).unwrap().unwrap();
             assert_eq!(request["request"]["op"], "sessions");
             targets.push(
                 request["request"]["conversation"]
@@ -247,10 +251,8 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
     let server = std::thread::spawn(move || {
         for operation in ["conversations", "delete_session"] {
             let (stream, _) = listener.accept().unwrap();
-            let mut reader = std::io::BufReader::new(stream);
-            let request = crate::transport::read::<serde_json::Value>(&mut reader)
-                .unwrap()
-                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let request = read::<Value>(&mut reader).unwrap().unwrap();
             assert_eq!(request["request"]["op"], operation);
             started_tx.send(()).unwrap();
             release_rx.recv().unwrap();
@@ -605,4 +607,241 @@ fn apply_model_candidates_drops_stale_generation() {
         editor.fields[model].input.text, "",
         "a reply never writes into the field"
     );
+}
+
+/// An app whose daemon serves one failed `family` run, with its prompt if any.
+fn failed_run_app(
+    family: &str,
+    error: &str,
+    prompt: Option<&str>,
+    requests: usize,
+) -> (
+    thread::JoinHandle<Vec<String>>,
+    App,
+    UpdateReceiver,
+    TempDir,
+) {
+    let state = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(socket(state.path())).unwrap();
+    let runs = json!([{
+        "turn_id": "turn-1",
+        "role": format!("{family}:a1"),
+        "status": "failed",
+        "error": error,
+    }]);
+    let events = match prompt {
+        Some(text) => json!({
+            "turn-1": [{"seq": 1, "created_ms": 100, "kind": "agent", "payload": {"type": "prompt", "text": text}}]
+        }),
+        None => json!({}),
+    };
+    let server = inspection::serve_runs(listener, requests, runs, events);
+    let (app, updates) = App::test_app_with_client(Client::at(state.path()));
+    (server, app, updates, state)
+}
+
+#[test]
+fn planning_failure_before_and_after_start_opens_with_status_and_error() {
+    let family = "planning-ui_design";
+    for (started, error, prompt) in [
+        (false, "binary missing", None),
+        (true, "timed out", Some("Design the header")),
+    ] {
+        // Default tab for planning specialists is Summary (3 requests: sessions, session_events, result_documents).
+        let (server, mut app, updates, _state) = failed_run_app(family, error, prompt, 3);
+        app.view.apply(&json!({
+            "seq": 1, "created_ms": 1000, "turn_id": "turn-1", "kind": "turn_queued",
+            "payload": {"role": format!("{family}:a1"), "provider": "codex"},
+        }));
+        if started {
+            app.view.apply(&json!({
+                "seq": 2, "created_ms": 1100, "turn_id": "turn-1", "kind": "turn_started",
+                "payload": {"role": format!("{family}:a1"), "provider": "codex"},
+            }));
+        }
+        app.view.apply(&json!({
+            "seq": 3, "created_ms": 1500, "turn_id": "turn-1", "kind": "turn_finished",
+            "payload": {"role": format!("{family}:a1"), "status": "failed", "error": error},
+        }));
+
+        assert_eq!(
+            app.view
+                .agents
+                .keys()
+                .filter(|key| key.starts_with(family))
+                .count(),
+            1
+        );
+        assert_eq!(app.view.agents[family].turns, 1);
+        assert!(app.view.agents[family].activity.contains(error));
+
+        app.open_details(format!("{family}:a1"));
+        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        app.apply_update(update);
+        let details = app.details.as_ref().unwrap();
+        assert_eq!(details.key, family);
+        let text = inspection::document_text(details.documents.get("result").unwrap());
+        assert!(text.contains("Status: failed"), "{text}");
+        assert!(text.contains(&format!("Error: {error}")), "{text}");
+        let has_prompt = details.task.as_ref().unwrap()["_conversation_prompts"]
+            .as_array()
+            .is_some_and(|prompts| !prompts.is_empty());
+        assert!(!has_prompt, "Summary tab does not load prompts");
+        server.join().unwrap();
+
+        // Also verify Conversation tab loads the prompt only when one was recorded.
+        let (server, mut app, updates, _state) = failed_run_app(family, error, prompt, 4);
+        app.navigation
+            .presentations
+            .entry(WorkbenchTarget::Agent(family.into()))
+            .or_default()
+            .tab = WorkbenchTab::Conversation;
+        app.open_details(format!("{family}:a1"));
+        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        app.apply_update(update);
+        let details = app.details.as_ref().unwrap();
+        let prompts = details.task.as_ref().unwrap()["_conversation_prompts"]
+            .as_array()
+            .unwrap();
+        match prompt {
+            Some(expected) => {
+                assert_eq!(prompts.len(), 1);
+                assert_eq!(prompts[0]["text"], expected);
+            }
+            None => assert!(prompts.is_empty()),
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_replies() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use std::sync::{Arc, Mutex};
+
+    let family = "planning-architecture";
+    let state = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(socket(state.path())).unwrap();
+    let runs = Arc::new(Mutex::new(json!([
+        {"turn_id": "turn-0", "role": format!("{family}:a0"), "status": "failed", "error": "err 0"},
+        {"turn_id": "turn-1", "role": format!("{family}:a1"), "status": "done"},
+    ])));
+    let runs_server = Arc::clone(&runs);
+    let server = thread::spawn(move || {
+        // Serve 6 fetches × 3 requests each (sessions, session_events, result_documents):
+        // 1: initial open (round 1)
+        // 2: ',' -> round 0
+        // 3: new attempt starts while round 0 selected -> refetch round 0 with rounds [0,1,2]
+        // 4: '.' -> round 1
+        // 5: '.' -> round 2 (current)
+        for _ in 0..15 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let request = read::<Value>(&mut reader).unwrap().unwrap();
+            let data = match request["request"]["op"].as_str().unwrap() {
+                "sessions" => runs_server.lock().unwrap().clone(),
+                "session_events" => json!({"events": [], "has_more": false}),
+                "result_documents" => json!([]),
+                op => panic!("unexpected op {op}"),
+            };
+            write(reader.get_mut(), &json!({"data": data, "error": null})).unwrap();
+        }
+    });
+
+    let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
+    for (seq, turn, role, status) in [
+        (1, "turn-0", format!("{family}:a0"), "failed"),
+        (2, "turn-1", format!("{family}:a1"), "done"),
+    ] {
+        app.view.apply(&json!({
+            "seq": seq * 2 - 1, "created_ms": seq as i64 * 1000, "turn_id": turn, "kind": "turn_started",
+            "payload": {"role": role, "provider": "codex"},
+        }));
+        app.view.apply(&json!({
+            "seq": seq * 2, "created_ms": seq as i64 * 1000 + 500, "turn_id": turn, "kind": "turn_finished",
+            "payload": {"role": role, "status": status},
+        }));
+    }
+
+    // Opening from an exact role normalizes to the family key.
+    app.open_details(format!("{family}:a0"));
+    assert_eq!(app.details.as_ref().unwrap().key, family);
+    assert_eq!(app.navigation.target, WorkbenchTarget::Agent(family.into()));
+    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.apply_update(update);
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-1"
+    );
+
+    // ',' steps to round 0.
+    app.key(KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE));
+    let req_round_0 = app.task_request_id;
+    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.apply_update(update);
+    assert_eq!(app.details.as_ref().unwrap().selected_round, Some(0));
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-0"
+    );
+
+    // New attempt starts while round 0 is selected: selected run stays round 0, refetch sees round 2.
+    runs.lock().unwrap().as_array_mut().unwrap().push(json!({
+        "turn_id": "turn-2",
+        "role": format!("{family}:a2"),
+        "status": "running",
+    }));
+    app.view.apply(&json!({
+        "seq": 5, "created_ms": 4000, "turn_id": "turn-2", "kind": "turn_started",
+        "payload": {"role": format!("{family}:a2"), "provider": "codex"},
+    }));
+    assert_eq!(app.latest_round_for_key(family), 2);
+    app.refetch_stale_details();
+    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.apply_update(update);
+    assert_eq!(app.details.as_ref().unwrap().selected_round, Some(0));
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-0"
+    );
+    assert_eq!(
+        app.details.as_ref().unwrap().available_rounds,
+        vec![0, 1, 2]
+    );
+
+    // '.' visits round 1, then '.' reaches the new attempt (round 2 / current).
+    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.apply_update(update);
+    assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-1"
+    );
+
+    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.apply_update(update);
+    assert_eq!(app.details.as_ref().unwrap().selected_round, None);
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-2"
+    );
+
+    // A late reply for a previously selected run (older request_id) is ignored.
+    app.apply_update(Update::Task {
+        conversation: app.conversation.clone(),
+        plan: app.view.plan.clone(),
+        generation: app.generation,
+        request_id: req_round_0,
+        key: family.into(),
+        round: 0,
+        task: json!({"round": 0, "_run": "turn-0"}),
+        documents: Default::default(),
+    });
+    assert_eq!(
+        app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
+        "turn-2"
+    );
+    server.join().unwrap();
 }

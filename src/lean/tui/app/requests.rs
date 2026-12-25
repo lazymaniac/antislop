@@ -81,18 +81,13 @@ impl App {
             && details.fetched_events != self.view.after
     }
 
+    pub(super) fn latest_round_for_key(&self, key: &str) -> u64 {
+        self.task_row_round(key)
+            .unwrap_or_else(|| self.view.latest_agent_round(key))
+    }
+
     fn latest_round(&self, details: &Details) -> u64 {
-        self.task_row_round(&details.key)
-            .or_else(|| {
-                self.view.agents.get(&details.key).map(|agent| {
-                    if agent.running {
-                        u64::from(agent.turns)
-                    } else {
-                        u64::from(agent.turns.saturating_sub(1))
-                    }
-                })
-            })
-            .unwrap_or(0)
+        self.latest_round_for_key(&details.key)
     }
 }
 

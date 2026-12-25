@@ -123,7 +123,7 @@ fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
         return Mood::Asking;
     }
     match unit.health(view) {
-        Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
+        Health::Working if view.paused || view.queued_position(stage).is_some() => Mood::Queued,
         Health::Working => Mood::Working,
         Health::Problem => Mood::Trouble,
         Health::Waiting => Mood::Queued,

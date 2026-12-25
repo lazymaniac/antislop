@@ -35,14 +35,14 @@ impl Health {
 }
 
 pub(in crate::lean::tui) fn stage_glyph(view: &View, key: &str, theme: &Theme) -> String {
-    view.execution_queue.get(key).map_or_else(
+    view.queued_position(key).map_or_else(
         || theme.status_glyph(health(view, key).name()).into(),
         |position| format!("{position} {}", if theme.ascii { "||" } else { "⏸" }),
     )
 }
 
 pub fn health(view: &View, key: &str) -> Health {
-    if view.execution_queue.contains_key(key) {
+    if view.queued_position(key).is_some() {
         return Health::Waiting;
     }
     match task_card(view, key) {

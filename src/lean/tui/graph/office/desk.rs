@@ -252,7 +252,7 @@ impl Room<'_> {
             Mood::Queued if view.paused => "paused",
             _ => health.name(),
         };
-        let sign = if view.execution_queue.contains_key(key) {
+        let sign = if view.queued_position(key).is_some() {
             health::stage_glyph(view, key, self.theme)
         } else {
             self.sign(health)

@@ -378,7 +378,7 @@ fn append_run_status(builder: &mut document::Builder, run: &Value) -> Result<()>
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::lean::daemon::socket;
     use crate::transport::{read, write};
@@ -391,7 +391,7 @@ mod tests {
 
     const REQUESTS_PER_SELECTION: usize = 4;
 
-    fn document_text(document: &document::Document) -> String {
+    pub(in crate::lean::tui) fn document_text(document: &document::Document) -> String {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(page) = document.viewport(100, 100, 0, false).unwrap() {
@@ -407,7 +407,7 @@ mod tests {
         }
     }
 
-    fn serve_runs(
+    pub(in crate::lean::tui) fn serve_runs(
         listener: UnixListener,
         request_count: usize,
         runs: Value,

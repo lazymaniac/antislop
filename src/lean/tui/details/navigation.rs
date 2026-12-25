@@ -160,7 +160,13 @@ impl Details {
             .task_id()
             .and_then(|id| view.tasks.iter().find(|task| task.id == id))
             .map_or_else(
-                || self.available_rounds.last().copied().unwrap_or(0),
+                || {
+                    self.available_rounds
+                        .last()
+                        .copied()
+                        .unwrap_or(0)
+                        .max(view.latest_family_round(&self.key))
+                },
                 |task| task.round,
             );
         let mut rounds = self.available_rounds.clone();

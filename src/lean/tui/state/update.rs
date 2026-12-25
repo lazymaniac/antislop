@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::HashMap;
+use view::planning_family;
 
 #[path = "update_delivery.rs"]
 mod delivery;
@@ -105,10 +107,22 @@ impl App {
                 roles,
             } => {
                 if conversation == self.conversation && generation == self.generation {
-                    self.view.doing = roles
-                        .into_iter()
-                        .map(|(role, doing)| (self.view.agent_key(&role), doing))
-                        .collect();
+                    let mut doing_map = HashMap::new();
+                    for (role, doing) in roles {
+                        let key = self.view.agent_key(&role);
+                        if let Some(family) = planning_family(&role) {
+                            if let Some(active) = self.view.newest_started_planning_role(family) {
+                                if role == active {
+                                    doing_map.insert(key, doing);
+                                }
+                            } else {
+                                doing_map.entry(key).or_insert(doing);
+                            }
+                        } else {
+                            doing_map.insert(key, doing);
+                        }
+                    }
+                    self.view.doing = doing_map;
                 }
             }
             Update::ExecutionQueue {
@@ -119,7 +133,10 @@ impl App {
                 if conversation == self.conversation && generation == self.generation {
                     self.view.execution_queue = positions
                         .into_iter()
-                        .map(|(role, position)| (self.view.agent_key(&role), position))
+                        .map(|(role, position)| match planning_family(&role) {
+                            Some(_) => (role, position),
+                            None => (self.view.agent_key(&role), position),
+                        })
                         .collect();
                 }
             }

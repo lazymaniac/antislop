@@ -399,17 +399,8 @@ impl App {
         Some(fetch)
     }
 
-    fn latest_round_for_key(&self, key: &str) -> u64 {
-        self.view.agents.get(key).map_or(0, |agent| {
-            if agent.running {
-                u64::from(agent.turns)
-            } else {
-                u64::from(agent.turns.saturating_sub(1))
-            }
-        })
-    }
-
     pub fn open_details(&mut self, key: String) {
+        let key = self.view.agent_key(&key);
         let target = if key == "conversation" {
             WorkbenchTarget::Session
         } else {
