@@ -75,7 +75,9 @@ impl StartupTracker {
                 return live(limit, format!("printed after history ended: {boundary:?}"));
             }
         }
-        if let Some((limit, status)) = stops::live_limit(provider, tail, buffer, now_ms) {
+        if let Some((limit, status)) =
+            stops::live_limit(provider, tail, || buffer.to_owned(), now_ms)
+        {
             // History is never interactive, so the menu belongs to a limit
             // that is active now, even when its line reads like a replayed one.
             return live(Some(limit), format!("live provider quota menu: {status}"));

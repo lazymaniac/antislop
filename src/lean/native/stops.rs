@@ -234,15 +234,15 @@ pub(crate) fn live_status(provider: ProviderKind, tail: &str) -> Option<&str> {
 
 /// The limit a live quota menu in `tail` belongs to: the line printed last, or
 /// the menu row itself (with no known reset) when the line is gone.
-pub(crate) fn live_limit<'a>(
+pub(crate) fn live_limit(
     provider: ProviderKind,
-    tail: &'a str,
-    buffer: &str,
+    tail: &str,
+    buffer: impl FnOnce() -> String,
     now_ms: i64,
-) -> Option<(LimitBlock, &'a str)> {
+) -> Option<(LimitBlock, &str)> {
     let status = live_status(provider, tail)?;
     let limit =
-        latest_limit(provider, buffer, now_ms).unwrap_or_else(|| LimitBlock::at(status, now_ms));
+        latest_limit(provider, &buffer(), now_ms).unwrap_or_else(|| LimitBlock::at(status, now_ms));
     Some((limit, status))
 }
 
@@ -380,6 +380,17 @@ mod tests {
             "The error was: You've hit your 5-hour limit"
         ));
         assert!(!limit_showing(ProviderKind::Claude, "working"));
+    }
+
+    #[test]
+    fn live_limit_reads_the_scrollback_only_under_a_quota_menu() {
+        let claude = ProviderKind::Claude;
+        let line = "⎿  You've hit your 5-hour limit · resets 4pm";
+        let unread = || panic!("the scrollback was read without a menu");
+        assert_eq!(live_limit(claude, line, unread, 0), None);
+        let menu = "❯ 1. Stop and wait for limit to reset";
+        let (limit, status) = live_limit(claude, menu, || format!("{line}\n{menu}"), 0).unwrap();
+        assert_eq!((limit.raw_line.as_str(), status), (line, menu));
     }
 
     #[test]

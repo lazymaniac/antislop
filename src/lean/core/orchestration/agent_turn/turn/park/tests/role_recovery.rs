@@ -9,11 +9,14 @@ use crate::lean::git;
 use crate::lean::store::PlanRevision;
 use crate::lean::store::parked_turns::{Continuation, LaunchEvidence, ParkPolicy};
 use crate::lean::tasks::{self, Outcome, TaskContract, status};
+use crate::lean::turn_result::TurnResult;
 use crate::lean::{
     AUDITOR, CODE_REVIEW, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER_DRAFT, Startup, TurnCaller,
     TurnSetup,
 };
+use std::fs;
 use std::process::Command;
+use std::thread;
 
 const HOUR: i64 = 3_600_000;
 
@@ -100,6 +103,19 @@ const REVIEWER_TOOLS: &[&str] = &[
     "read_dependency_result",
     "read_evidence",
     "read_plan_context",
+    "read_task_contract",
+    "read_turn_input",
+    "record_evidence",
+    "review",
+];
+const PLAN_REVIEWER_TOOLS: &[&str] = &[
+    "current_turn",
+    "inspect_plan_witness",
+    "read_audit",
+    "read_dependency_result",
+    "read_evidence",
+    "read_plan_context",
+    "read_planning_result",
     "read_task_contract",
     "read_turn_input",
     "record_evidence",
@@ -1229,8 +1245,8 @@ fn parked_role_recovery_unsubmitted_startup_late_identity_and_unbound_hold() {
 }
 
 /// A writer task whose integration repair was asked for, as the repair records
-/// it, and the turn that was asked to do it.
-fn repairable(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task, String, String) {
+/// it.
+fn conflicted(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task) {
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
@@ -1301,6 +1317,12 @@ fn repairable(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task, Stri
         }
     }));
     harness.core.store.update_task(&task).unwrap();
+    (project, task)
+}
+
+/// The same task, with the turn that was asked to repair it and its answer.
+fn repairable(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task, String, String) {
+    let (project, task) = conflicted(harness, batch);
     let turn = harness
         .core
         .store
@@ -1349,6 +1371,121 @@ fn parked_role_recovery_integration_repair_applies_result_and_queues_one_review(
             .unwrap();
         assert_eq!(mail.len(), 1);
     }
+}
+
+/// A repair turn parked on a limit resumes its own session after a restart, and
+/// its answer is reviewed once and landed.
+#[test]
+fn parked_role_recovery_integration_repair_resumes_same_session_and_lands_once() {
+    let mut harness = Harness::with(
+        ProviderKind::Claude,
+        false,
+        r#"
+if "provider usage limit interrupted" in sys.argv[-1]:
+    answer = json.dumps({"type": "completed", "report": "Resolved conflict cleanly",
+        "summary": "Resolved conflict", "commit_message": "fix: resolve conflict"})
+else:
+    answer = "Reviewed the repair"
+print(json.dumps({"type": "text", "part": {"text": answer}}))
+sys.exit(0)
+"#,
+    );
+    let (project, task) = conflicted(&mut harness, false);
+    // The review that follows reads the producer's stored result.
+    let store = &harness.core.store;
+    let producer = store
+        .task_in_plan_by_id(&task.plan_id, "producer")
+        .unwrap()
+        .unwrap();
+    let produced = store
+        .start_turn(
+            &harness.conversation,
+            &format!("worker:{}", producer.id),
+            "claude",
+            0,
+            Some(&task.plan_id),
+        )
+        .unwrap()
+        .id;
+    let result = completed_json("Changed base.txt", "Changed base.txt", "fix: change base");
+    store
+        .save_turn_result(&produced, &TurnResult::decode(&result))
+        .unwrap();
+    store
+        .finish_turn(&produced, store::TurnStatus::Done, None)
+        .unwrap();
+    let worker = format!("worker:{}", task.id);
+    let reset_at = store::now_ms() + HOUR;
+    let turn = park_turn(
+        &harness,
+        Some(&task.plan_id),
+        &Parked {
+            session: Some("repair-session-1".into()),
+            reset_at_ms: Some(reset_at),
+            continuation: Continuation::IntegrationRepair {
+                task: task.id.clone(),
+                round: 1,
+            },
+            policy: ParkPolicy::TaskRound {
+                task: task.id.clone(),
+                round: 1,
+            },
+            cwd: Some(worktree_path(&harness.core.state, &task).unwrap()),
+            inputs: retained_input(&harness),
+            ..parked(&worker)
+        },
+    );
+    let current = |harness: &Harness| harness.core.store.task_by_id(&task.id).unwrap().unwrap();
+
+    harness.reopen(Startup::Resume);
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(current(&harness).status, status::WAITING);
+    assert!(harness.prompts().is_empty(), "{:?}", harness.prompts());
+
+    harness.advance_to(reset_at + 500);
+    until("the repaired task is approved", || {
+        current(&harness).status == status::APPROVED
+    });
+    until("no continuations remain owed", || harness.owed() == 0);
+
+    let reviewer = format!("reviewer:{}", task.id);
+    let repaired = harness.turn(&worker).unwrap();
+    assert_eq!(repaired.id, turn);
+    assert_eq!(repaired.session_id.as_deref(), Some("repair-session-1"));
+    assert!(
+        launched_resumes(&harness.core, &turn).contains(&"repair-session-1".to_owned()),
+        "{:?}",
+        launched_resumes(&harness.core, &turn)
+    );
+    assert_restored(&harness, &turn, WORKER_TOOLS);
+    let session = harness
+        .core
+        .session_worktree(&harness.conversation, &project)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(session.join("base.txt")).unwrap(),
+        "repaired content\n"
+    );
+    let landed = format!("{}..HEAD", task.base.as_deref().unwrap());
+    let assert_landed_once = |harness: &Harness| {
+        assert_eq!(harness.count("integration"), 1);
+        assert_eq!(
+            git::ok(&session, &["rev-list", "--count", &landed]).unwrap(),
+            "1"
+        );
+        for role in [&worker, &reviewer] {
+            assert_eq!(count_turns(&harness.core, &harness.conversation, role), 1);
+        }
+    };
+    assert_landed_once(&harness);
+
+    // The double answers no audit, so the plan is stopped before the reopen.
+    stop(&harness);
+    harness.reopen(Startup::Resume);
+    thread::sleep(Duration::from_millis(600));
+    assert_landed_once(&harness);
+    assert_eq!(current(&harness).status, status::APPROVED);
+    stop(&harness);
 }
 
 /// A recovered repair of a final landing integrates from the repair's target, so
@@ -1747,11 +1884,9 @@ fn parked_role_recovery_manual_review_applies_verdict_once_and_awaits_consent() 
     }
 }
 
-/// Focused caller test: PlanReview recovery records the approval of the plan.
-#[test]
-fn parked_role_recovery_plan_review_result_approves_the_plan() {
-    let harness = Harness::new(ProviderKind::Claude);
-    let tasks = harness
+/// A proposed one-task draft awaiting its independent review.
+fn drafted_plan(harness: &Harness) -> store::Task {
+    let mut tasks = harness
         .core
         .store
         .add_plan(
@@ -1782,8 +1917,17 @@ fn parked_role_recovery_plan_review_result_approves_the_plan() {
         .store
         .add_message(&harness.conversation, PLANNER_DRAFT, "# Plan\nDraft")
         .unwrap();
+    tasks.remove(0)
+}
 
-    let spec: TaskContract = serde_json::from_value(tasks[0].spec.clone()).unwrap();
+/// Focused caller test: PlanReview recovery records the approval of the plan.
+#[test]
+fn parked_role_recovery_plan_review_result_approves_the_plan() {
+    let harness = Harness::new(ProviderKind::Claude);
+    let task = drafted_plan(&harness);
+    let plan = task.plan_id.clone();
+
+    let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
     let verdict = review_verdict_for(&spec, true, "Plan looks solid");
     harness
         .core
@@ -1802,6 +1946,76 @@ fn parked_role_recovery_plan_review_result_approves_the_plan() {
             .plan_review_approved(&harness.conversation, &plan)
             .unwrap()
     );
+}
+
+/// A plan review parked on a limit resumes its own session after a restart and
+/// proposes the reviewed draft once.
+#[test]
+fn parked_role_recovery_plan_review_resumes_same_session_and_proposes_once() {
+    let mut harness = Harness::with(
+        ProviderKind::Claude,
+        false,
+        r#"
+print(json.dumps({"type": "text", "part": {"text": json.dumps({"approved": True, "findings": []})}}))
+sys.exit(0)
+"#,
+    );
+    let plan = drafted_plan(&harness).plan_id;
+    let reset_at = store::now_ms() + HOUR;
+    let turn = park_turn(
+        &harness,
+        Some(&plan),
+        &Parked {
+            session: Some("plan-review-session-1".into()),
+            reset_at_ms: Some(reset_at),
+            continuation: Continuation::PlanReview { plan: plan.clone() },
+            policy: ParkPolicy::Independent,
+            inputs: retained_input(&harness),
+            ..parked(PLAN_REVIEWER)
+        },
+    );
+
+    harness.reopen(Startup::Resume);
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(harness.status(PLAN_REVIEWER), "parked");
+    assert!(harness.prompts().is_empty(), "{:?}", harness.prompts());
+    assert_eq!(harness.count("plan_proposed"), 0);
+
+    harness.advance_to(reset_at + 500);
+    until("the reviewed plan is proposed", || {
+        harness.count("plan_proposed") == 1
+    });
+    until("no continuations remain owed", || harness.owed() == 0);
+
+    assert!(
+        harness
+            .core
+            .store
+            .plan_review_approved(&harness.conversation, &plan)
+            .unwrap()
+    );
+    assert_eq!(
+        count_turns(&harness.core, &harness.conversation, PLAN_REVIEWER),
+        1
+    );
+    let review = harness.turn(PLAN_REVIEWER).unwrap();
+    assert_eq!(review.id, turn);
+    assert_eq!(review.session_id.as_deref(), Some("plan-review-session-1"));
+    assert!(
+        launched_resumes(&harness.core, &turn).contains(&"plan-review-session-1".to_owned()),
+        "{:?}",
+        launched_resumes(&harness.core, &turn)
+    );
+    assert_restored(&harness, &turn, PLAN_REVIEWER_TOOLS);
+
+    harness.reopen(Startup::Resume);
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(harness.count("plan_proposed"), 1);
+    assert_eq!(
+        count_turns(&harness.core, &harness.conversation, PLAN_REVIEWER),
+        1
+    );
+    stop(&harness);
 }
 
 /// Focused caller test: TaskReview recovery preserves exact round and generation.

@@ -8762,6 +8762,7 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
 fn parked_turns_keep_their_row_until_they_wake() {
     use antislop::lean::tui::{
         graph::{Health, health},
+        taskinfo::{reviewer_activity, worker_activity},
         view::{TaskRow, View},
     };
     use jiff::{Timestamp, tz::TimeZone};
@@ -8821,5 +8822,37 @@ fn parked_turns_keep_their_row_until_they_wake() {
             "worker resumed after provider limit"
         );
         assert_eq!(health(&view, "worker:t1"), Health::Working);
+
+        // Cancelling a parked turn ends it: nothing is left waiting.
+        let cancelled =
+            |role: &str| json!({"role":role,"status":"cancelled","error":"agent turn cancelled"});
+        view.apply(&event(
+            6,
+            "turn_parked",
+            json!({"role":"worker:t1","reset_at_ms":reset_at_ms}),
+        ));
+        view.apply(&event(7, "turn_finished", cancelled("worker:t1")));
+        let agent = &view.agents["worker:t1"];
+        assert_eq!((agent.parked.as_deref(), agent.running), (None, false));
+        assert_eq!((agent.turns, agent.latest_round()), (2, 1));
+        assert_ne!(health(&view, "worker:t1"), Health::Waiting);
+        assert_ne!(
+            worker_activity(&view, &view.tasks[0]).as_deref(),
+            Some(state.as_str())
+        );
+
+        // The reviewer's line and the orchestrator's status say the same.
+        let parked = |role: &str| json!({"role":role,"reset_at_ms":reset_at_ms});
+        view.apply(&event(8, "turn_parked", parked("reviewer:t1")));
+        assert_eq!(
+            reviewer_activity(&view, &view.tasks[0]).as_deref(),
+            Some(state.as_str())
+        );
+        assert_eq!(health(&view, "reviewer:t1"), Health::Waiting);
+        view.apply(&event(9, "turn_parked", parked("orchestrator")));
+        assert_eq!(view.activity, Some(format!("orchestrator {state}")));
+        view.apply(&event(10, "turn_finished", cancelled("orchestrator")));
+        assert_eq!(view.activity, None);
+        assert_eq!(view.agents["orchestrator"].parked, None);
     }
 }

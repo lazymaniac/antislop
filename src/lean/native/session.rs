@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::ProviderKind;
+use std::cell::LazyCell;
 
 impl Session {
     pub(super) fn start(
@@ -140,7 +141,7 @@ impl Session {
         }
         let screen =
             terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]");
-        let buffer = terminal::buffer(&self.screen);
+        let buffer = LazyCell::new(|| terminal::buffer(&self.screen));
         if let Some(pi) = &self.pi {
             pi.poll()?;
             pi.check_transport(&screen)?;
@@ -194,8 +195,12 @@ impl Session {
             // An active limit menu would take the keys of a prompt not yet
             // typed, however often its line was already reported.
             if record.state == agent::SubmissionState::ProvenUnsubmitted
-                && let Some((limit, status)) =
-                    stops::live_limit(self.spec.provider, &screen, &buffer, store::now_ms())
+                && let Some((limit, status)) = stops::live_limit(
+                    self.spec.provider,
+                    &screen,
+                    || buffer.clone(),
+                    store::now_ms(),
+                )
             {
                 let evidence = vec![format!("live provider quota menu: {status}")];
                 let block = self.parked_from_limit(limit, screen, evidence)?;
@@ -656,7 +661,13 @@ impl Session {
     /// Whether the menu of an active limit would take a prompt's keys.
     pub(crate) fn limit_menu_showing(&self) -> bool {
         let screen = terminal::tail(&self.screen, SCREEN_LINES);
-        stops::live_limit(self.spec.provider, &screen, &screen, store::now_ms()).is_some()
+        stops::live_limit(
+            self.spec.provider,
+            &screen,
+            || screen.clone(),
+            store::now_ms(),
+        )
+        .is_some()
     }
 
     pub(crate) fn invocation(&self) -> &str {
