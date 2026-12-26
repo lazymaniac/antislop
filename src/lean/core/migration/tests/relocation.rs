@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
 mod batched;
+mod checks;
 mod citations;
 
 const STARTS: usize = 20;

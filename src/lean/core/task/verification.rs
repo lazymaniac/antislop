@@ -239,11 +239,13 @@ impl Core {
             git::ok(&path, &["clean", "--quiet", "--force", "-d"])?;
         } else {
             std::fs::create_dir_all(self.state.join("verification"))?;
-            git::ok(project, &["worktree", "prune"])?;
-            git::ok(
-                project,
-                &["worktree", "add", "--quiet", "--detach", &target, base],
-            )?;
+            // A check never prunes, which could drop a checkout waiting for repair.
+            // Forcing twice takes over this path's own registration, even one
+            // locked by a creation that was killed.
+            let add = [
+                "worktree", "add", "--quiet", "--force", "--force", "--detach", &target, base,
+            ];
+            git::ok(project, &add)?;
         }
         Ok(path)
     }
