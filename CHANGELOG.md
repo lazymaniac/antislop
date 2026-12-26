@@ -95,6 +95,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   and the airship over the roof carries the number of finished tasks. It needs
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
   glyphs.
+- In the office view the author of a result waits for CI while the project's own
+  checks run, and says in changing words whether it is building, testing,
+  linting or formatting, or in line behind another task.
 - The agent graph shows how much every writer changed: the files, new ones
   included, and the lines added and removed. It counts while the agent works
   and hangs as a sign in its room; in the other looks it stands beside
