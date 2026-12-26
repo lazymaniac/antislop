@@ -452,29 +452,96 @@ fn counted_changes_reach_only_their_own_conversation() {
     assert_eq!(app.view.changes.get("uuid"), Some(&stat));
 }
 
-#[test]
-fn a_room_says_that_project_checks_run_after_its_worker_finished() {
-    use crate::lean::tui::view::{CheckStep, ProjectCheck};
-    let mut view = team();
+/// The project's own checks are at `step` with the result of `office`.
+fn check(view: &mut View, step: crate::lean::tui::view::CheckStep) {
     let task = view.tasks.iter_mut().find(|task| task.id == "office");
-    task.unwrap().check = Some(ProjectCheck {
-        step: CheckStep::Running {
-            command: "make test".into(),
-            position: 2,
-            total: 3,
-            at_base: false,
-            log: "check.log".into(),
-        },
+    task.unwrap().check = Some(crate::lean::tui::view::ProjectCheck {
+        step,
         since_ms: None,
     });
     view.agents.get_mut("worker:office").unwrap().running = false;
+}
+
+fn running(command: &str, at_base: bool) -> crate::lean::tui::view::CheckStep {
+    crate::lean::tui::view::CheckStep::Running {
+        command: command.into(),
+        position: 2,
+        total: 3,
+        at_base,
+        log: "check.log".into(),
+    }
+}
+
+#[test]
+fn who_handed_in_waits_for_ci_while_the_project_checks_run() {
+    use crate::lean::tui::view::CheckStep;
+    let mut view = team();
+    check(&mut view, running("make test", false));
     let shown = text(&view, (118, 44), 0);
     assert!(
         shown.contains("Software Engineer · project checks"),
         "{shown}"
     );
-    let said = says(&view, "worker:office");
-    assert!(said.contains("Now check 2 of 3: / make test"), "{said}");
+    let mut said = |step| {
+        check(&mut view, step);
+        says(&view, "worker:office")
+    };
+    for (command, own) in [
+        ("make test", "The tests are running."),
+        (
+            "./mvnw -q -B -DskipTests package",
+            "The project is building.",
+        ),
+        (
+            "./cargo.sh clippy --all-targets",
+            "The linter reads every line.",
+        ),
+        ("./cargo.sh fmt --check", "CI looks for crooked lines."),
+        ("python3 hologram.py check", "I wait for CI."),
+    ] {
+        let said = said(running(command, false));
+        assert!(
+            said.contains(&format!("{own} / 2 of 3: {command}")),
+            "{said}"
+        );
+        assert!(said.contains("I wait for CI."), "{said}");
+        assert!(said.lines().count() >= 3, "always the same: {said}");
+    }
+    // Nobody says a script aloud, but it still tells what it does.
+    let script = "if [ -f tests/run_parallel.py ]; then python3 tests/run_parallel.py; else ./cargo.sh test; fi";
+    let told = said(running(script, false));
+    assert!(
+        told.contains("The tests are running. / Check 2 of 3."),
+        "{told}"
+    );
+    assert!(!told.contains("python3"), "{told}");
+    let told = said(running("make test", true));
+    assert!(
+        told.contains("Is that my fault?") && !told.contains("I wait"),
+        "{told}"
+    );
+    let told = said(CheckStep::Waiting);
+    assert!(told.contains("I am in line for CI."), "{told}");
+    assert!(told.lines().count() >= 3, "{told}");
+    // A check that runs already goes on while the session is paused.
+    view.paused = true;
+    assert!(says(&view, "worker:office").contains("I am in line for CI."));
+}
+
+#[test]
+fn a_check_command_is_told_by_its_first_telling_word() {
+    use talk::ci::Kind;
+    for (command, kind) in [
+        ("uv run --extra dev ruff check src tests", Some(Kind::Lint)),
+        ("python3 -m compileall -q .", Some(Kind::Build)),
+        ("npm run test:unit", Some(Kind::Test)),
+        ("make deps && make test", Some(Kind::Test)),
+        ("sh scripts/lint.sh", Some(Kind::Lint)),
+        ("bash -n install.sh", None),
+        ("", None),
+    ] {
+        assert_eq!(Kind::of(command), kind, "{command}");
+    }
 }
 
 #[test]

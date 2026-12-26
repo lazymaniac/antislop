@@ -6,6 +6,8 @@ use super::brief::Brief;
 use super::jobs::Job;
 use super::*;
 
+pub(super) mod ci;
+
 /// Columns of a bubble's text: of a few words, and of a whole story.
 pub(super) const COLUMNS: usize = 34;
 pub(super) const WIDE: usize = 56;
@@ -82,13 +84,13 @@ pub(super) fn rows(speech: &[String], columns: usize, most: usize) -> Vec<String
 }
 
 fn topics(brief: &Brief<'_>) -> Vec<Speech> {
+    let task = brief.task.filter(|_| !brief.is_held());
+    let check = task.and_then(|task| Some(&task.check.as_ref()?.step));
     match brief.state {
         State::Asking => asking(brief),
         State::Failed => vec![stopped(brief)],
         State::Reviewing => reviewing(brief),
-        State::Working if brief.task.is_some_and(|task| task.check.is_some()) => {
-            vec![project_check(brief)]
-        }
+        State::Working | State::Waiting if let Some(step) = check => ci::waiting_for(step),
         State::Working => working(brief),
         State::Waiting | State::Shared => vec![waiting(brief)],
         State::Done => vec![done(brief)],
@@ -122,27 +124,6 @@ fn stopped(brief: &Brief<'_>) -> Speech {
     } else {
         reason
     })
-}
-
-fn project_check(brief: &Brief<'_>) -> Speech {
-    use crate::lean::tui::view::CheckStep;
-    let step = brief.task.and_then(|task| task.check.as_ref());
-    match step.map(|check| &check.step) {
-        Some(CheckStep::Running { at_base: true, .. }) => say(
-            "Red. Was it red before me, too?",
-            "Running it on the old code.",
-        ),
-        Some(CheckStep::Running {
-            command,
-            position,
-            total,
-            ..
-        }) => say(
-            format!("Now check {position} of {total}:"),
-            command.as_str(),
-        ),
-        _ => say("My part is in.", "Another task's checks go first."),
-    }
 }
 
 /// `C3: what it asks for`, or only its name.
