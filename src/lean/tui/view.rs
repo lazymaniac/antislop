@@ -19,6 +19,7 @@ mod header;
 mod model;
 mod presentation;
 mod projection;
+mod rounds;
 mod session_time;
 pub(super) use goals::task_goal;
 pub use header::main_footer_hint;
@@ -33,6 +34,7 @@ pub use presentation::{
     session_action_name, session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use projection::session_action_message;
+pub use rounds::{Moment, Round, RoundEnd, Story};
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
@@ -327,12 +329,12 @@ impl ReviewChecks {
     pub fn rejected(&self) -> impl Iterator<Item = &str> {
         self.states
             .iter()
-            .filter(|(_, state)| {
-                state
-                    .as_deref()
-                    .is_some_and(|state| matches!(state, "issue" | "blocked"))
-            })
+            .filter(|(_, state)| state.as_deref().is_some_and(Self::is_rejection))
             .map(|(id, _)| id.as_str())
+    }
+
+    fn is_rejection(state: &str) -> bool {
+        matches!(state, "issue" | "blocked")
     }
 
     /// The check the reviewer looks at right now.
@@ -477,6 +479,10 @@ pub struct View {
     pub task_check_events: HashMap<String, u64>,
     /// What the reviewer said about each check, by plan-local task id.
     pub review_checks: HashMap<String, ReviewChecks>,
+    /// What became of each task round by round, by plan-local task id.
+    pub stories: HashMap<String, Story>,
+    /// The last thing worth a scene that happened to each task, and when.
+    moments: HashMap<String, (Moment, i64)>,
     /// The words the worker handed its latest result in with, by plan-local
     /// task id. [`View::handed_in`] tells whether they still hold.
     handovers: HashMap<String, String>,
@@ -775,6 +781,24 @@ impl View {
         let whole = self.handovers.get(&task.id);
         let whole = whole.filter(|whole| whole.starts_with(kept));
         Some(whole.map_or(effect, String::as_str))
+    }
+
+    /// What just happened to `task`, and how many milliseconds ago.
+    pub fn moment(&self, task: &str) -> Option<(Moment, i64)> {
+        let (moment, at) = self.moments.get(task)?;
+        let ago = crate::lean::store::now_ms() - at;
+        (0..Moment::LASTS_MS)
+            .contains(&ago)
+            .then_some((*moment, ago))
+    }
+
+    /// The time until the next of these moments is over.
+    pub(super) fn moment_ends_in(&self) -> Option<std::time::Duration> {
+        let left = self.moments.keys().filter_map(|task| {
+            let (_, ago) = self.moment(task)?;
+            u64::try_from(Moment::LASTS_MS - ago).ok()
+        });
+        left.min().map(std::time::Duration::from_millis)
     }
 
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {

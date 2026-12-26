@@ -15,6 +15,7 @@ pub(super) fn on_task(view: &mut View, payload: &Value) {
     view.task_check_events.insert(id.clone(), view.check_events);
     view.task_rows.insert(task_uuid.clone(), index);
     let progress = update_task_row(view, index, payload, &task_uuid);
+    record_story(view, &id, &progress);
     report_task_reason(view, &id, &progress);
     if report_task_selection(view, &id, &progress, payload) {
         return;
@@ -43,6 +44,21 @@ pub(super) fn on_task(view: &mut View, payload: &Value) {
         (&progress.status, progress.round),
         progress.reason,
     );
+}
+
+fn record_story(view: &mut View, id: &str, progress: &TaskProgress) {
+    let story = view.stories.entry(id.to_owned()).or_default();
+    let came_back = story.stands(progress.round, &progress.status, progress.reason.as_deref());
+    let approved =
+        progress.status == status::APPROVED && progress.previous_status != status::APPROVED;
+    let moment = match (approved, came_back) {
+        (true, _) => Moment::Approved,
+        (_, true) => Moment::SentBack,
+        _ => return,
+    };
+    if let Some(at) = view.event_created_ms {
+        view.moments.insert(id.to_owned(), (moment, at));
+    }
 }
 
 fn report_task_selection(
@@ -200,6 +216,10 @@ pub(super) fn on_check(view: &mut View, event: &Value, payload: &Value, key: Str
         if !check.is_empty() {
             let status = payload["status"].as_str().map(str::to_ascii_lowercase);
             let round = payload["round"].as_u64().unwrap_or(row.round);
+            if let Some(status) = &status {
+                let story = view.stories.entry(row.id.clone()).or_default();
+                story.judge(round, &check, status);
+            }
             let checks = view.review_checks.entry(row.id.clone()).or_default();
             checks.record(round, check, status);
         }

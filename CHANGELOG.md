@@ -101,6 +101,19 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - In the office view the author of a result waits for CI while the project's own
   checks run, and says in changing words whether it is building, testing,
   linting or formatting, or in line behind another task.
+- Floors of the office view where nothing goes on are closed: a row of windows
+  with the title and the result, or with what has to happen first, so more of
+  the plan fits on the screen. A closed floor opens for whoever you select, and
+  what you look at stays where it is while others open and close; `z` keeps a
+  room open or closes it. Who needs you is never behind closed windows.
+- Results have consequences in the office view: whoever gets an approval cheers
+  and says what they did, the reviewer carries work that did not pass back to
+  its author, and once the whole plan is done there is a party with fireworks.
+- The side panel of the agent graph tells what became of a task round by round:
+  which checks came back and why, what the next round fixed and which check
+  keeps coming back. The checks of the task are marked as met, not met or open.
+- The look of the agent graph is remembered for the next start, in
+  `preferences.json` beside the list of projects.
 - The agent graph shows how much every writer changed: the files, new ones
   included, and the lines added and removed. It counts while the agent works
   and hangs as a sign in its room; in the other looks it stands beside

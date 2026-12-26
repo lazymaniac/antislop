@@ -132,10 +132,13 @@ impl LayoutCache {
             (request.expanded.clone(), request.expanded_tab),
             request.step,
         ));
+        // A room closes once the moment that kept it open is over.
+        let moment = view.moment_ends_in().filter(|_| request.scope.office);
         let expires = view
             .links
             .values()
             .filter_map(|link| link.last.checked_add(RECENT))
+            .chain(moment.and_then(|left| now.checked_add(left)))
             .filter(|expiry| *expiry > now)
             .min();
         self.entry = Some(CachedGraph {

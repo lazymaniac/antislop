@@ -6510,3 +6510,33 @@ pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
 mod planning_addresses;
 #[path = "tests/workbench_regressions.rs"]
 mod workbench_regressions;
+
+#[test]
+fn the_look_of_the_graph_is_the_one_chosen_last() {
+    use crate::lean::preferences::{Kept, Preferences};
+    let config = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut app = test_app();
+        app.keep_preferences(Kept::at(config.path()));
+        app
+    };
+    let mut app = start();
+    assert!(!app.office_view);
+    app.run_workflow(Command::ToggleOfficeView);
+    assert!(start().office_view);
+    app.run_workflow(Command::ToggleOfficeView);
+    assert!(!start().office_view);
+    // Where nothing can be kept the choice holds until the end, and says so.
+    let file = config.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    app.keep_preferences(Kept::at(&file));
+    app.run_workflow(Command::ToggleOfficeView);
+    assert!(app.office_view);
+    let notice = app.notice.clone().unwrap();
+    assert!(notice.contains("only until you leave"), "{notice}");
+    // Tests and other screens without a place to keep it change nothing.
+    let mut app = test_app();
+    app.run_workflow(Command::ToggleOfficeView);
+    assert_eq!(app.notice.as_deref(), Some("Graph style: office"));
+    assert_eq!(Kept::at(config.path()).read(), Preferences::default());
+}

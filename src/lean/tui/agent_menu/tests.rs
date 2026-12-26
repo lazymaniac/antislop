@@ -85,6 +85,8 @@ fn shown(terminal: &Terminal<TestBackend>) -> String {
 #[test]
 fn the_menu_offers_what_can_be_done_with_the_card() {
     let mut app = app();
+    // The side panel lists the checks, too.
+    app.graph_inspector_visible = false;
     app.key(key_press(KeyCode::Char('m')));
     assert_eq!(titles(&app), ["AGENT", "GRAPH"]);
     let terminal = drawn_app(&mut app, 160, 44);

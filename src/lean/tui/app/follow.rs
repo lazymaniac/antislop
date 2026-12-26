@@ -110,7 +110,7 @@ impl App {
         self.graph_follow.prompt = self.graph_follow.prompt.max(newest);
         if let Some(card) = next.filter(|card| *card != self.selected) {
             self.graph_follow.rests_until = Some(Instant::now() + Follow::STAY);
-            self.focus_card(graph, card);
+            self.focus_card(card);
         }
     }
 
@@ -130,13 +130,11 @@ impl App {
     }
 
     /// Selects `card` in the middle of the view and goes on following there.
-    fn focus_card(&mut self, graph: &Graph, card: String) {
+    fn focus_card(&mut self, card: String) {
         self.select_node(card);
         self.graph_follow.card = Some(self.selected.clone());
         self.graph_revealed = None;
-        if let (Some(node), Some((_, height))) = (graph.node(&self.selected), self.graph_viewport) {
-            self.offset.1 = node.mid_y().saturating_sub(height / 2);
-        }
+        self.graph_centers = true;
     }
 
     /// Goes to the next one who needs the user or works, or only to those of
@@ -161,7 +159,7 @@ impl App {
             return;
         };
         let (card, quiet) = (unit.card.clone(), attention.is_quiet());
-        self.focus_card(&graph, card);
+        self.focus_card(card);
         self.set_focus(Focus::Graph);
         if quiet {
             // Looking at who rests is a choice, not something to leave again.

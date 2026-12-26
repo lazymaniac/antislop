@@ -14,6 +14,15 @@ pub(super) fn on_agent_final(
     const HANDOVER_LIMIT: usize = 1_000;
     let _ = (event, turn);
     let result = TurnResult::decode(payload["text"].as_str().unwrap_or_default());
+    if let Some((task, true)) = crate::lean::task_role(&key) {
+        if let TurnResult::Review { verdict, .. } = result
+            && let Some(row) = view.tasks.iter().find(|row| row.id == task)
+        {
+            let story = view.stories.entry(task.to_owned()).or_default();
+            story.explain(row.round, &verdict.findings);
+        }
+        return;
+    }
     match (result, key.strip_prefix("worker:")) {
         (TurnResult::Completed { summary, .. }, Some(task)) => {
             let summary = crate::lean::tasks::bound(&clean_line(&summary), HANDOVER_LIMIT);

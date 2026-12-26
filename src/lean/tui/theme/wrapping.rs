@@ -195,7 +195,8 @@ fn hanging_indent(paragraph: &str) -> Option<usize> {
     let numbered = marker.strip_suffix('.').is_some_and(|number| {
         !number.is_empty() && number.len() <= 3 && number.bytes().all(|b| b.is_ascii_digit())
     });
-    (matches!(marker, "-" | "*" | "•") || numbered).then_some(lead + marker.width() + 1)
+    (matches!(marker, "-" | "*" | "•" | "✓" | "✗" | "○") || numbered)
+        .then_some(lead + marker.width() + 1)
 }
 
 #[cfg(test)]

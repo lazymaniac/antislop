@@ -5,6 +5,22 @@ mod edges;
 mod units;
 
 impl Graph {
+    /// Cards to keep in place while rooms of the office open and close, with
+    /// the rows they stand on: the one in focus and the uppermost one, as far
+    /// as they are within `rows`.
+    pub(in crate::lean::tui) fn landmarks(
+        &self,
+        focus: &str,
+        rows: std::ops::Range<u16>,
+    ) -> Vec<(String, u16)> {
+        let within =
+            |node: &&Node| node.visible && node.y < rows.end && node.y + node.height > rows.start;
+        let shown = self.nodes.iter().filter(|_| self.office).filter(within);
+        let focus = shown.clone().find(|node| node.key == focus);
+        let landmarks = focus.into_iter().chain(shown.min_by_key(|node| node.y));
+        landmarks.map(|node| (node.key.clone(), node.y)).collect()
+    }
+
     /// The rows to have in view with `node` where `rows` fit: the first one
     /// and how many. In the office people talk above their room, some of them
     /// at length, and the uppermost floor comes with the roof.

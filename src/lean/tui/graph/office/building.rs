@@ -6,8 +6,8 @@ use super::super::Node;
 
 /// Rows of a room: ten of picture, then two of text.
 pub(in crate::lean::tui::graph) const ROOM_HEIGHT: u16 = 12;
-/// Where the work is done the lights are out and the ceiling is lower.
-pub(in crate::lean::tui::graph) const DONE_HEIGHT: u16 = 11;
+/// Rows of a floor where nothing goes on: a row of windows and one of text.
+pub(in crate::lean::tui::graph) const CLOSED_HEIGHT: u16 = 4;
 /// Rows of text below the picture of a room.
 pub(in crate::lean::tui::graph) const STRIP: u16 = 2;
 /// Columns of the lift shaft between two rooms.
@@ -48,8 +48,27 @@ pub(in crate::lean::tui::graph) struct Floor {
 impl Floor {
     /// Rows of text below the rooms of this floor.
     pub(in crate::lean::tui::graph) fn strip(&self) -> u16 {
-        if self.captioned { STRIP } else { 0 }
+        if self.captioned {
+            strip(self.height)
+        } else {
+            0
+        }
     }
+
+    /// Whether only its windows are seen.
+    pub(in crate::lean::tui::graph) fn is_closed(&self) -> bool {
+        is_closed(self.height)
+    }
+}
+
+/// Whether a floor `height` rows high is too low to look into its rooms.
+pub(in crate::lean::tui::graph) fn is_closed(height: u16) -> bool {
+    height <= CLOSED_HEIGHT
+}
+
+/// Rows of text below the picture of a room `height` rows high.
+pub(in crate::lean::tui::graph) fn strip(height: u16) -> u16 {
+    if is_closed(height) { 1 } else { STRIP }
 }
 
 /// How many rooms stand side by side in `width` columns with `reserve` kept

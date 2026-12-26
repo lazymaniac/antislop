@@ -1,5 +1,6 @@
 use super::super::*;
 use super::confirm::{ConfirmAction, linked};
+use crate::lean::preferences::{Kept, Preferences};
 
 mod recovery;
 
@@ -63,16 +64,30 @@ impl App {
             || self.view.agents.values().any(|agent| agent.running)
     }
 
+    /// Starts with the look the user chose last, and remembers the next one.
+    pub(in crate::lean::tui) fn keep_preferences(&mut self, kept: Kept) {
+        self.office_view = kept.read().office_view;
+        self.preferences = Some(kept);
+    }
+
     /// Switches the graph cards between the classic look and the office look.
     pub fn toggle_office_view(&mut self) {
         self.office_view = !self.office_view;
-        self.notice = Some(match (self.office_view, self.office_layout()) {
-            (false, _) => "Graph style: classic".into(),
+        let mut notice = match (self.office_view, self.office_layout()) {
+            (false, _) => "Graph style: classic".to_owned(),
             (true, true) => "Graph style: office".into(),
             (true, false) => {
                 "Graph style: office (needs color and Unicode; cards stay classic here)".into()
             }
-        });
+        };
+        let chosen = Preferences {
+            office_view: self.office_view,
+        };
+        let kept = self.preferences.as_ref().map(|kept| kept.write(chosen));
+        if let Some(Err(error)) = kept {
+            notice = format!("{notice} (only until you leave: {error})");
+        }
+        self.notice = Some(notice);
     }
 
     pub fn trigger_direct_execute(&mut self) {

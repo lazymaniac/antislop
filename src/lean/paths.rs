@@ -25,6 +25,23 @@ pub fn config_dir() -> Result<PathBuf> {
         })
 }
 
+/// A small file of the user, or nothing if it is missing or damaged.
+pub(in crate::lean) fn read_user_file<T: serde::de::DeserializeOwned>(file: &Path) -> Option<T> {
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// Replaces a small file of the user as a whole.
+pub(in crate::lean) fn write_user_file(file: &Path, content: &impl serde::Serialize) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = file.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let temporary = file.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(content)?)?;
+    std::fs::rename(&temporary, file)?;
+    Ok(())
+}
+
 /// The global runtime root; project state is always derived from stable identity.
 pub fn state_root() -> Result<PathBuf> {
     resolve_state_root(

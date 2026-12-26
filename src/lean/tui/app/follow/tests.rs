@@ -301,3 +301,42 @@ fn the_row_above_the_office_counts_who_matters_and_a_click_goes_there() {
         ("worker:t0", false)
     );
 }
+
+/// The row on screen of the card of the task `id`.
+fn on_screen(app: &App, id: &str) -> i32 {
+    let graph = app.graph_for_key();
+    let node = graph.node(&format!("worker:{id}")).unwrap();
+    i32::from(node.y) - i32::from(app.offset.1)
+}
+
+#[test]
+fn rooms_that_open_and_close_do_not_move_what_the_user_looks_at() {
+    let mut app = crew();
+    app.office_view = true;
+    for id in ["t0", "t1", "t2", "t3"] {
+        set(&mut app, id, "working");
+    }
+    later(&mut app);
+    app.select_node("worker:t3".into());
+    draw(&mut app);
+    let before = on_screen(&app, "t3");
+    // Three floors above are done: their rooms close.
+    for id in ["t0", "t1", "t2"] {
+        set(&mut app, id, "approved");
+    }
+    app.view.layout_revision += 1;
+    draw(&mut app);
+    assert_eq!(app.selected, "worker:t3");
+    assert_eq!(on_screen(&app, "t3"), before);
+    // Whoever is chosen next has an open room, all of it in view.
+    for id in ["t4", "t2", "t1", "t5"] {
+        app.select_node(format!("worker:{id}"));
+        draw(&mut app);
+        let graph = app.graph_for_key();
+        let node = graph.node(&format!("worker:{id}")).unwrap();
+        assert!(node.height > 4, "{id} is closed");
+        let (top, height) = (on_screen(&app, id), app.graph_viewport.unwrap().1);
+        let bottom = top + i32::from(node.height);
+        assert!(top >= 0 && bottom <= i32::from(height), "{id}: {top}");
+    }
+}

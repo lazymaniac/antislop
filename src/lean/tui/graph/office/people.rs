@@ -40,13 +40,15 @@ pub(super) enum Pose {
     Mop,
     Talk,
     Laugh,
+    /// Both arms up, for joy.
+    Cheer,
     Walk,
     Stand,
 }
 
 impl Pose {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 27] = [
+    pub(super) const ALL: [Self; 28] = [
         Self::Type,
         Self::Ball,
         Self::StandType,
@@ -72,6 +74,7 @@ impl Pose {
         Self::Mop,
         Self::Talk,
         Self::Laugh,
+        Self::Cheer,
         Self::Walk,
         Self::Stand,
     ];
@@ -99,7 +102,7 @@ impl Pose {
     }
 
     fn excited(self) -> bool {
-        matches!(self, Self::Wave | Self::Panic | Self::Laugh)
+        matches!(self, Self::Wave | Self::Panic | Self::Laugh | Self::Cheer)
     }
 }
 
@@ -114,7 +117,7 @@ pub(super) struct Person<'a> {
     /// Looks to the left.
     pub(super) flip: bool,
     pub(super) mug: Option<Rgb>,
-    /// The color of the book or box in their hands.
+    /// The color of the book, box or folder in their hands.
     pub(super) item: Option<Rgb>,
 }
 
@@ -203,7 +206,7 @@ impl<'a> Sketch<'a> {
         let hip = FEET - seat.unwrap_or(8);
         let bounces = match pose {
             Pose::Walk => (tick >> 1) % 2,
-            Pose::Panic | Pose::Laugh => (tick >> 1) % 2,
+            Pose::Panic | Pose::Laugh | Pose::Cheer => (tick >> 1) % 2,
             _ => 0,
         };
         let lean = match pose {
@@ -335,6 +338,10 @@ impl<'a> Sketch<'a> {
         let step = self.tick % 2;
         match self.person.pose {
             Pose::Panic => self.arm([(9, 2), (15, -1), (12, -9 - step)], true),
+            Pose::Cheer => {
+                let sway = (tick_of(self.tick) + 1) % 3;
+                self.arm([(9, 2), (15, -3), (15 + sway, -11)], true);
+            }
             Pose::Carry => self.arm([(8, 2), (11, 4), (16, 3)], true),
             pose if pose.types() => self.arm([(8, 2), (11, 5), (16, 5 - step)], true),
             _ => {}
@@ -403,6 +410,12 @@ impl<'a> Sketch<'a> {
                 self.art.rect(x + 9, y - 3, 3, 3, skin);
             }
             Pose::Panic => self.arm([(1, 2), (-5, -1), (-3, -9 - step)], false),
+            Pose::Cheer => self.arm([(1, 2), (-5, -3), (-6 - tick_of(tick) % 3, -11)], false),
+            Pose::Walk if let Some(color) = self.person.item => {
+                self.arm([(2, 2), (6, 6), (10, 5)], false);
+                folder(&mut self.art, (x + 11, y - 1), color);
+                self.art.rect(x + 11, y + 5, 3, 3, skin);
+            }
             Pose::Point => {
                 let up = (tick >> 3) % 2;
                 self.arm([(3, 2), (10, 0), (14, -6 - up)], false);
@@ -542,7 +555,7 @@ impl<'a> Sketch<'a> {
             && let Some((column, row)) = letters(b'm').next()
         {
             art.rect(x + column, top + row, 3, 2, 0x6a1a2c);
-            if matches!(pose, Pose::Laugh | Pose::Wave) {
+            if matches!(pose, Pose::Laugh | Pose::Wave | Pose::Cheer) {
                 art.rect(x + column, top + row, 3, 1, 0xffffff);
             }
         }
@@ -555,6 +568,21 @@ impl<'a> Sketch<'a> {
             art.rect(x + 1, top + 7, 1, 3, mix(color, 0xffffff, 0.5));
         }
     }
+}
+
+/// The pace of hands in the air.
+fn tick_of(tick: i32) -> i32 {
+    tick >> 1
+}
+
+/// A folder with marked pages in it, twelve pixels wide.
+pub(super) fn folder(art: &mut Art, (x, y): (i32, i32), color: Rgb) {
+    art.rect(x + 2, y - 2, 9, 3, 0xf8f4e8);
+    art.rect(x + 4, y - 1, 5, 1, 0xe0483c);
+    art.rect(x, y, 12, 8, color);
+    art.rect(x, y, 5, 1, lit(color, 0.35));
+    art.rect(x, y + 7, 12, 1, mix(color, 0x1a0f38, 0.4));
+    art.rect(x + 3, y + 3, 6, 1, 0xf8f4e8);
 }
 
 /// The color of a letter of a head.

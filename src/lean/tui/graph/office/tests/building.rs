@@ -1,6 +1,6 @@
 //! Where everything stands: rooms, tubes, the frame, bubbles and the view.
 
-use super::building::{STRIP, WALL};
+use super::building::{WALL, strip};
 use super::*;
 
 const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (240, 80)];
@@ -268,11 +268,14 @@ fn only_who_needs_the_user_has_a_lit_floor_and_who_rests_steps_back() {
         };
         ["office", "checks", "map", "docs"].map(|id| {
             let node = graph.node(&format!("worker:{id}")).unwrap();
-            let wall = (node.y..node.y + node.height - STRIP)
+            let wall = (node.y..node.y + node.height - strip(node.height))
                 .flat_map(|y| (0..20).map(move |x| (node.x + x, y)))
                 .map(|(x, y)| light(x, y))
                 .sum::<u32>();
-            (light(node.x, node.y + node.height - STRIP), wall)
+            (
+                light(node.x, node.y + node.height - strip(node.height)),
+                wall,
+            )
         })
     };
     let [asks, failed, done, waits] = shown(ORCHESTRATOR);
@@ -308,7 +311,8 @@ fn the_room_in_focus_is_marked_without_color_too() {
     open.render_with(&view, &mut canvas, relations, "worker:map", &office(), 0);
     for node in open.nodes.iter().filter(|node| node.visible) {
         if node.key != "worker:map" {
-            let at = canvas.cell(node.x, node.y + node.height - 2).unwrap();
+            let row = node.y + node.height - strip(node.height);
+            let at = canvas.cell(node.x, row).unwrap();
             assert_ne!(Canvas::glyph(at), pointer, "{}", node.key);
         }
     }
