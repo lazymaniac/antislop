@@ -6,11 +6,13 @@ use super::snapshots::{seal_index, with_scratch_index};
 use super::stage::{SOURCE, stage_readable};
 use super::*;
 use crate::require;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::ErrorKind;
 
 const NOT_STAGED: &str = "its current content was not staged";
+/// Files whose text is held at once while their lines are counted.
+const COUNTED: usize = 200;
 
 pub(in crate::lean) struct ReviewSnapshot {
     pub commit: String,
@@ -148,6 +150,32 @@ fn read_error(path: &Path) -> Option<String> {
     let error = opened.err()?;
     let gone = matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
     (!gone).then(|| error.to_string())
+}
+
+/// The paths of the regular files of `commit` below `dir`, relative to it.
+pub(in crate::lean) fn tree_regular_paths(dir: &Path, commit: &str) -> Result<HashSet<String>> {
+    let files = tree_files(dir, commit)?.into_iter();
+    let files = files.filter(TreeFile::is_file);
+    Ok(files.map(|file| file.path).collect())
+}
+
+/// The number of lines of each regular file of `commit` below `dir`, by its
+/// path relative to it. A file without lines, empty or binary, counts as one,
+/// so that it can still be named.
+pub(in crate::lean) fn tree_line_counts(
+    dir: &Path,
+    commit: &str,
+) -> Result<HashMap<String, usize>> {
+    let mut files = tree_files(dir, commit)?;
+    files.retain(TreeFile::is_file);
+    let mut counts = HashMap::new();
+    for batch in files.chunks(COUNTED) {
+        let ids: Vec<&str> = batch.iter().map(|file| file.id.as_str()).collect();
+        let texts = blob_texts(dir, &ids)?.into_iter();
+        let lines = texts.map(|text| text.map_or(1, |text| text.lines().count().max(1)));
+        counts.extend(batch.iter().map(|file| file.path.clone()).zip(lines));
+    }
+    Ok(counts)
 }
 
 /// One entry of a commit's tree, directories expanded.

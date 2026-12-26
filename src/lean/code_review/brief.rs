@@ -1,11 +1,12 @@
 //! What a check agent and a confirm agent are told. Prompts name files and
 //! line ranges; the agents read the contents in their checkout.
 
-use super::{Check, NewFinding, PartFile};
+use super::{Check, CheckResult, CheckStatus, NewFinding, PartFile};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_size::{self, Place, Report, Unmeasured};
 use crate::lean::{prompt_context, prompts, tasks};
 use serde::Serialize;
+use serde_json::json;
 
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,66 @@ pub fn check_prompt(brief: &Brief<'_>) -> String {
     )
 }
 
+/// A project command and what running it on the reviewed commit gave.
+#[derive(Clone, Debug)]
+pub struct CommandResult {
+    pub command: String,
+    pub result: CheckResult,
+}
+
+/// What a gate is told. `brief.files` are the files of the whole scope.
+pub(in crate::lean) fn gate_check_prompt(
+    brief: &Brief<'_>,
+    commands: &[CommandResult],
+    inputs: &mut TurnInputs,
+) -> String {
+    format!(
+        prompts::template!(GATE_AGENT_PROMPT),
+        dir = brief.dir,
+        read_only = tasks::READ_ONLY_REVIEW,
+        files = indexed_file_list(brief.files, inputs),
+        target = target_text(brief.target),
+        checks = check_list(brief.checks),
+        commands = command_list(commands),
+    )
+}
+
+/// Only a command that passed or failed has a result and need not run again.
+fn command_list(commands: &[CommandResult]) -> String {
+    if commands.is_empty() {
+        return prompts::NO_COMMANDS.to_owned();
+    }
+    let has_result = |ran: &&CommandResult| {
+        let status = ran.result.status;
+        matches!(status, CheckStatus::Passed | CheckStatus::Failed)
+    };
+    let (ran, unrun): (Vec<_>, Vec<_>) = commands.iter().partition(has_result);
+    let sections = [
+        command_section(prompts::COMMANDS_RAN, &ran),
+        command_section(prompts::COMMANDS_UNRUN, &unrun),
+    ];
+    let sections: Vec<String> = sections.into_iter().flatten().collect();
+    sections.join("\n\n")
+}
+
+fn command_section(lead: &str, commands: &[&CommandResult]) -> Option<String> {
+    if commands.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = commands.iter().map(|ran| command_line(ran)).collect();
+    let list = prompt_context::untrusted(prompts::COMMAND_RESULTS_LABEL, &lines.join("\n"));
+    Some(format!("{lead}\n{list}"))
+}
+
+fn command_line(ran: &CommandResult) -> String {
+    format!(
+        prompts::template!(GATE_COMMAND_RESULT),
+        command = ran.command,
+        status = json!(ran.result.status).as_str().unwrap_or_default(),
+        note = ran.result.note
+    )
+}
+
 pub(in crate::lean) fn confirm_prompt(
     brief: &Brief<'_>,
     candidates: &[Candidate],
@@ -70,7 +131,7 @@ pub(in crate::lean) fn confirm_prompt(
         prompts::template!(CONFIRM_AGENT_PROMPT),
         dir = brief.dir,
         read_only = tasks::READ_ONLY_REVIEW,
-        files = file_list(brief.files),
+        files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),
         size = size_text(brief),
@@ -81,6 +142,14 @@ pub(in crate::lean) fn confirm_prompt(
 fn file_list(files: &[PartFile]) -> String {
     let lines: Vec<String> = files.iter().map(PartFile::to_string).collect();
     lines.join("\n")
+}
+
+/// The list for an agent that can read it in pages, which it must when the
+/// scope is large.
+fn indexed_file_list(files: &[PartFile], inputs: &mut TurnInputs) -> String {
+    let list = file_list(files);
+    let indexed = inputs.offload(prompts::SCOPE_FILES_LABEL, &list, ReadFor::Reference);
+    indexed.unwrap_or(list)
 }
 
 fn check_list(checks: &[Check]) -> String {

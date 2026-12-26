@@ -21,7 +21,7 @@ fn places(findings: &[ReviewFinding]) -> Vec<(&str, &str, usize)> {
 }
 
 /// Size rules are measured and the command runs; every other check says why
-/// it was not reached: no agent starts, and gates are not connected yet.
+/// it was not reached: no agent starts.
 fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
     let checks = inventory(&project.config).unwrap();
     assert_eq!(review.inventory, checks);
@@ -35,7 +35,6 @@ fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
         let result = results.find(|result| result.check == check.id).unwrap();
         let (status, note) = match check.source {
             Source::Command => (CheckStatus::Passed, ""),
-            Source::Gate(_) => (CheckStatus::NotReached, "this check is not connected yet"),
             _ => (CheckStatus::NotReached, NO_AGENT),
         };
         assert_eq!(result.status, status, "{result:?}");
@@ -160,7 +159,7 @@ fn file_hashes(directory: &Path, found: &mut BTreeMap<PathBuf, String>) {
 }
 
 /// Status, HEAD, the index and every file.
-fn repository_state(root: &Path) -> (Vec<String>, BTreeMap<PathBuf, String>) {
+pub fn repository_state(root: &Path) -> (Vec<String>, BTreeMap<PathBuf, String>) {
     let status = run(root, &["status", "--porcelain"]);
     let head = run(root, &["rev-parse", "HEAD"]);
     let index = hash(fs::read(root.join(".git/index")).unwrap());

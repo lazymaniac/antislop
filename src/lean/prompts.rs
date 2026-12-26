@@ -710,10 +710,17 @@ pub(crate) const CHECK_TRAILING_SPACES: &str = "No line ends in spaces or tabs";
 pub(crate) const CHECK_STATUS_NOTE: &str =
     "Required for not_applicable: the reason, from the files.";
 
+pub(crate) const GATE_STATUS_NOTE: &str = "Required for not_applicable: the reason, from the files. Required for not_run: the error as the tool gave it.";
+
 // code_review/fix.rs
 pub(crate) const FIX_CODE_TASK_RULE: &str = "- each code task you write names at least one of them as a criterion id, until the user accepts a changed scope.\n";
 
 // code_review/brief.rs
+pub(crate) const SCOPE_FILES_LABEL: &str = "Files of the scope";
+pub(crate) const COMMAND_RESULTS_LABEL: &str = "Command results";
+pub(crate) const NO_COMMANDS: &str = "The project has no command.";
+pub(crate) const COMMANDS_RAN: &str = "Project commands that already ran on this commit; use these results and do not run these commands again.";
+pub(crate) const COMMANDS_UNRUN: &str = "Project commands that did not run to a result on this commit; nothing is known about them, so run any that your check needs.";
 pub(crate) const CANDIDATE_FINDINGS_LABEL: &str = "Candidate findings";
 pub(crate) const TARGET_EXISTING: &str = "Target: the existing code as it stands. A check worded for a change applies to the code as it is now, and existing violations count.";
 pub(crate) const NO_SIZE_PLACES: &str = "- no place over a limit";
@@ -1012,7 +1019,7 @@ macro_rules! template {
     (CANDIDATES_REJECTED) => { "The confirming agent rejected every finding of this check ({count})." };
     // core/code_review/command.rs
     (COMMAND_NOT_REACHED) => { "{status}; log: {log}\n{tail}" };
-    (COMMAND_PLACES) => { "{status}; places inside the scope: {inside}, outside: {outside}" };
+    (COMMAND_PLACES) => { "{status}; places inside the scope: {inside}, outside: {outside}; log: {log}" };
     (COMMAND_UNPLACED) => { "`{command}` failed with {status} and named no place in the project's files. Log: {log}" };
     // code_review/size.rs
     (SIZE_EVIDENCE) => { "Function `{name}`." };
@@ -1026,6 +1033,15 @@ macro_rules! template {
          Checks of this part, each needs a status. Where a check speaks of a worker or a report, judge the code itself.\n{checks}\n{size}\n\
          Status per check:\n- `failed`: the code violates the check; report at least one finding for it.\n- `passed`: you looked and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files, for example that a document contains no comparison of options.\n\
          Report findings only for failed checks, each with a path and lines of this part, the problem, the evidence you read or ran, and a suggestion.\n\
+         End with `report_findings`." };
+    (GATE_COMMAND_RESULT) => { "- `{command}`: {status}. {note}" };
+    (GATE_AGENT_PROMPT) => { "You are an independent quality gate in {dir}. Examine the whole scope below against your check and report the problems you find; a second agent tests your findings. Report only: do not repair, refactor or format anything. {read_only}\n\n\
+         You may build the project and run its tests and tools here; build output may stay in this checkout.\n\n\
+         Files of the scope (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\
+         Your check. Where it is worded as a change to make, judge whether the code meets it and leave the code as it is.\n{checks}\n\n\
+         {commands}\n\n\
+         Status of the check:\n- `failed`: the code violates it; report at least one finding.\n- `passed`: you examined it, with the tools it needs, and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files.\n- `not_run`: you could not run the tools the check needs; `note` gives the error as the tool gave it. Never report `passed` for what you could not run.\n\
+         A finding may name any file of the reviewed commit, also one outside the scope. Give its path relative to this directory, its lines, the problem, the evidence you read or ran, and a suggestion.\n\
          End with `report_findings`." };
     (CONFIRM_AGENT_PROMPT) => { "You are an independent code confirmer in {dir}. Another agent reported the candidate findings below. {read_only}\n\n\
          Files of this part (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\

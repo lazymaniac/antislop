@@ -4,8 +4,10 @@ use crate::common;
 use crate::project::Project;
 use antislop::config::{Config, WorkKind};
 use antislop::lean::Core;
-use antislop::lean::code_review::{CheckResult, CheckStatus, Origin};
-use antislop::lean::store::{CodeReview, FindingDetail, PartKind, PartState, ReviewPart};
+use antislop::lean::code_review::{CheckResult, CheckStatus, Origin, Scope, resolve};
+use antislop::lean::store::{
+    CodeReview, FindingDetail, PartKind, PartState, ReviewPart, ReviewState,
+};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs;
@@ -27,6 +29,11 @@ pub struct Mark {
     pub alive: usize,
     /// Whether the checkout had a change.
     pub dirty: bool,
+    /// The ignored build output that was in the checkout.
+    pub built: Vec<String>,
+    pub checkout: String,
+    /// The results of commands that the prompt names.
+    pub told: Vec<String>,
 }
 
 pub struct Agents {
@@ -42,13 +49,17 @@ pub fn big(planted: bool) -> String {
 
 impl Agents {
     pub fn new(files: &[(&str, String)], single_agent: bool) -> Self {
+        Self::configured(files, |config| config.policy.single_agent = single_agent)
+    }
+
+    pub fn configured(files: &[(&str, String)], adjust: impl FnOnce(&mut Config)) -> Self {
         let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
         let mut cli = PathBuf::new();
         let project = Project::holding(&files, |directory| {
             cli = directory.join("codex");
             common::install_probe_cli(&cli, include_str!("checker.py"));
             let mut config = config(&cli);
-            config.policy.single_agent = single_agent;
+            adjust(&mut config);
             config
         });
         Self { project, cli }
@@ -56,6 +67,18 @@ impl Agents {
 
     pub fn start(&self) -> String {
         self.project.start(&self.project.resolved()).unwrap()
+    }
+
+    /// Reviews `scope` to its end.
+    pub fn reviewed(&self, scope: &Scope) -> CodeReview {
+        let project = &self.project;
+        let resolved = resolve(&project.root, scope).unwrap();
+        let core = &project.core;
+        let started = core.start_code_review(&project.conversation, scope, &resolved);
+        started.unwrap();
+        let finished = self.finished();
+        assert_eq!(finished.state, ReviewState::Complete);
+        finished
     }
 
     /// Ends the daemon and starts it again on the same state.
@@ -138,11 +161,13 @@ impl Agents {
         parts.filter(|part| !open.contains(&part.state)).count()
     }
 
-    /// The findings of the agents with their whole texts.
+    /// The findings of the check agents, not of gates, with their whole texts.
     pub fn judged_findings(&self, review: &str) -> Vec<FindingDetail> {
         let store = &self.project.core.store;
         let findings = self.project.findings(review).into_iter();
-        let judged = findings.filter(|finding| finding.origin == Origin::Judged);
+        let judged = findings.filter(|finding| {
+            finding.origin == Origin::Judged && !finding.check.starts_with("gate:")
+        });
         judged
             .map(|finding| store.code_review_finding(review, &finding.id).unwrap())
             .collect()
@@ -157,8 +182,11 @@ fn running(command: &str) -> bool {
     String::from_utf8_lossy(&listed.unwrap().stdout).contains(command)
 }
 
+/// The starts of check and confirm agents; gates are left out.
 pub fn starts(marks: &[Mark]) -> Vec<Mark> {
-    let starts = marks.iter().filter(|mark| mark.event == "start");
+    let starts = marks
+        .iter()
+        .filter(|mark| mark.event == "start" && mark.lane != "gate");
     starts.cloned().collect()
 }
 

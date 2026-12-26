@@ -82,6 +82,19 @@ pub struct CodeReview {
     pub results: Vec<CheckResult>,
 }
 
+/// The files of the scope, each as a whole; the size part lists them all.
+pub(super) fn scope_files(parts: &[ReviewPart]) -> impl Iterator<Item = &PartFile> {
+    let size = parts.iter().filter(|part| part.kind == PartKind::Size);
+    size.flat_map(|part| &part.files)
+}
+
+impl CodeReview {
+    /// The files of the scope, each as a whole.
+    pub fn files_in_full(&self) -> impl Iterator<Item = &PartFile> {
+        scope_files(&self.parts)
+    }
+}
+
 /// What an announcement and a lookup by review id need.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewHead {

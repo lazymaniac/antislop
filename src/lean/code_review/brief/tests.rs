@@ -227,3 +227,28 @@ fn large_candidates_must_be_read_before_confirming() {
     );
     assert!(inputs.require_reads("confirm_findings").is_err());
 }
+
+#[test]
+fn a_command_without_a_result_is_not_given_as_run() {
+    let files = files();
+    let brief = Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files: &files,
+        checks: &[],
+        sizes: None,
+    };
+    let unrun = CommandResult {
+        command: "make test".into(),
+        result: CheckResult {
+            check: "cmd:test".into(),
+            status: CheckStatus::NotReached,
+            note: "the command was stopped".into(),
+        },
+    };
+    let prompt = gate_check_prompt(&brief, &[unrun], &mut TurnInputs::default());
+    assert!(prompt.contains(prompts::COMMANDS_UNRUN), "{prompt}");
+    assert!(prompt.contains("- `make test`: not_reached. the command was stopped"));
+    assert!(!prompt.contains(prompts::COMMANDS_RAN), "{prompt}");
+    assert!(!prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+}

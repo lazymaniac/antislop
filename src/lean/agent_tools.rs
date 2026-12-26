@@ -17,6 +17,7 @@ mod results;
 mod review_evidence;
 mod revision_patches;
 mod session_actions;
+mod session_pr;
 mod size_check;
 pub(crate) mod turn_inputs;
 

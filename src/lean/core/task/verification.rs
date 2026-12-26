@@ -167,18 +167,11 @@ impl Core {
         base: &str,
     ) -> Result<PathBuf> {
         let path = self.baseline_path();
-        let target = path.to_string_lossy();
         if path.exists() {
-            git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
-            // Ignored files, such as build output, stay.
-            git::ok(&path, &["clean", "--quiet", "--force", "-d"])?;
+            git::reset_to_commit(&path, base)?;
         } else {
             std::fs::create_dir_all(self.state.join("verification"))?;
-            git::ok(project, &["worktree", "prune"])?;
-            git::ok(
-                project,
-                &["worktree", "add", "--quiet", "--detach", &target, base],
-            )?;
+            git::add_detached(project, &path, base)?;
         }
         Ok(path)
     }

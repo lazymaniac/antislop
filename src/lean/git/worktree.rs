@@ -1,4 +1,4 @@
-use super::{stage::stage_source, *};
+use super::{registry, stage::stage_source, *};
 pub fn is_repository(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|output| output.status.success())
 }
@@ -58,7 +58,6 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let target = path.to_string_lossy();
     let reference = format!("refs/heads/{branch}");
     if git(project, &["show-ref", "--verify", "--quiet", &reference])?
         .status
@@ -66,14 +65,10 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
     {
         // Reattach a preserved branch at its current tip. `git worktree add`
         // enforces that the branch is not already checked out elsewhere.
-        ok(project, &["worktree", "add", "--quiet", &target, branch])?;
+        registry::add_branch_checkout(project, path, branch)
     } else {
-        ok(
-            project,
-            &["worktree", "add", "--quiet", "-b", branch, &target, base],
-        )?;
+        registry::add(project, &["-b", branch], path, base)
     }
-    Ok(())
 }
 
 pub fn remove_worktree(project: &Path, path: &Path, branch: &str) -> Result<()> {
@@ -101,6 +96,16 @@ pub(crate) fn remove_clean_view(project: &Path, path: &Path, branch: &str) -> Re
     ok(project, &["update-ref", &snapshot, &commit])?;
     ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
     delete_branch(project, branch)
+}
+
+/// Puts a detached checkout back to `commit`. Ignored files, such as build
+/// output, stay.
+pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
+    ok(
+        path,
+        &["checkout", "--quiet", "--force", "--detach", commit],
+    )?;
+    ok(path, &["clean", "--quiet", "--force", "-d"]).map(drop)
 }
 
 pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
@@ -164,11 +169,6 @@ pub fn worktree_project(path: &Path) -> Result<PathBuf> {
             path.display()
         ))),
     }
-}
-
-/// Forgets worktrees whose directories are gone.
-pub fn prune_worktrees(project: &Path) -> Result<()> {
-    ok(project, &["worktree", "prune"]).map(|_| ())
 }
 
 /// Whether a checkout has no uncommitted change, ignored files aside.

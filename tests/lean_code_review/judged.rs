@@ -1,11 +1,11 @@
 //! Check and confirm agents in a real review, played by a fixture CLI.
 
 #[path = "judged/fixture.rs"]
-mod fixture;
+pub mod fixture;
 
 use crate::common;
-use antislop::lean::code_review::{CheckStatus, FindingState, Origin, Severity};
-use antislop::lean::store::{CodeReview, FindingDetail, PartState, ReviewState};
+use antislop::lean::code_review::{CheckStatus, FindingState, Origin, Severity, role_position};
+use antislop::lean::store::{CodeReview, FindingDetail, PartKind, PartState, ReviewState};
 use fixture::{Agents, Mark, big, judged_parts, ran, result, starts, status};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,7 +81,9 @@ fn assert_independent_turns(agents: &Agents, review: &CodeReview) {
         .unwrap();
     let mut roles: Vec<String> = sessions.iter().map(|turn| turn.role.clone()).collect();
     roles.sort();
-    let parts = judged_parts(review).into_iter();
+    let agent_kinds = [PartKind::Judged, PartKind::Gate];
+    let parts = review.parts.iter();
+    let parts = parts.filter(|part| agent_kinds.contains(&part.kind));
     let mut expected: Vec<String> = parts
         .flat_map(|part| {
             ["code-check", "code-confirm"].map(|kind| format!("{kind}:{}", part.position))
@@ -210,7 +212,8 @@ fn lanes_run_side_by_side_and_their_parts_one_after_another() {
 
     assert_many_parts(&agents, &finished);
     let marks = agents.marks();
-    assert_eq!(most_alive(&marks), 2);
+    // The two lanes, and beside them the track of the gates.
+    assert!((2..=3).contains(&most_alive(&marks)), "{marks:?}");
     let overlapping = overlaps(&marks);
     assert!(!overlapping.is_empty());
     let within = overlapping.iter().filter(|(one, other)| one == other);
@@ -308,12 +311,16 @@ fn a_restart_starts_no_turn_for_what_is_done() {
     assert_only_confirm_runs_again(&agents, &review, before);
 }
 
-/// Turns that are registered and not ended, whether they run or wait.
-fn open_turns(agents: &Agents) -> usize {
+/// Turns of judged parts that are registered and not ended, whether they run
+/// or wait.
+fn open_judged_turns(agents: &Agents) -> usize {
     let project = &agents.project;
+    let review = agents.read();
+    let judged: Vec<u32> = judged_parts(&review).iter().map(|p| p.position).collect();
     let sessions = project.core.sessions(&project.conversation).unwrap();
     let open = sessions.iter().filter(|turn| turn.status == "running");
-    open.count()
+    let positions = open.filter_map(|turn| role_position(&turn.role));
+    positions.filter(|p| judged.contains(p)).count()
 }
 
 #[test]
@@ -322,7 +329,9 @@ fn continue_lifts_a_pause_that_only_the_reviews_own_agents_wait_for() {
     agents.set(".hold.code-check", "src/a.rs\n");
     let review = agents.start();
     agents.wait_for_starts("one check agent runs", |marks| marks.len() == 1);
-    common::wait_until("the other one is queued", || open_turns(&agents) == 2);
+    common::wait_until("the other one is queued", || {
+        open_judged_turns(&agents) == 2
+    });
     let project = &agents.project;
     project.core.pause(&project.conversation, true).unwrap();
 

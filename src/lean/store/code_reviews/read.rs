@@ -102,7 +102,7 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
     })
 }
 
-fn part_rows(db: &Connection, review: &str) -> Result<Vec<ReviewPart>> {
+pub(super) fn part_rows(db: &Connection, review: &str) -> Result<Vec<ReviewPart>> {
     let mut statement = db.prepare(
         "SELECT position,kind,files,checks,state,turn_id,reason,content_ref,revision,reviewer
          FROM code_review_parts WHERE review=?1 ORDER BY position",

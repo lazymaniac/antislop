@@ -4,7 +4,7 @@
 use super::job::Job;
 use crate::lean::code_review::{CheckResult, CheckStatus, PartFile, Resolved};
 use crate::lean::code_review::{ScopeFile, size_review};
-use crate::lean::store::{CodeReview, PartDone, PartKind, ReviewPart};
+use crate::lean::store::{CodeReview, PartDone, ReviewPart};
 use crate::lean::*;
 
 pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
@@ -25,9 +25,7 @@ pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
 /// The stored scope, as far as measuring reads it: the commit, what it is
 /// compared with and the paths, which the size part lists in full.
 pub(super) fn measured_scope(review: &CodeReview) -> Resolved {
-    let parts = review.parts.iter();
-    let sized = parts.filter(|part| part.kind == PartKind::Size);
-    let files: Vec<&PartFile> = sized.flat_map(|part| &part.files).collect();
+    let files: Vec<&PartFile> = review.files_in_full().collect();
     let file = |range: &PartFile| ScopeFile {
         path: range.path.clone(),
         bytes: 0,

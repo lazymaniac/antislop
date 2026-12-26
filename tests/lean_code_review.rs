@@ -4,12 +4,16 @@ mod common;
 
 #[path = "lean_code_review/commands.rs"]
 mod commands;
+#[path = "lean_code_review/complete.rs"]
+mod complete;
 #[path = "lean_code_review/fix_start.rs"]
 mod fix_start;
 #[path = "lean_code_review/freshness.rs"]
 mod freshness;
 #[path = "lean_code_review/freshness_token.rs"]
 mod freshness_token;
+#[path = "lean_code_review/gates.rs"]
+mod gates;
 #[path = "lean_code_review/judged.rs"]
 mod judged;
 #[path = "lean_code_review/project.rs"]

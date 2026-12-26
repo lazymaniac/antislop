@@ -1,3 +1,4 @@
+use super::registry;
 use super::*;
 
 use std::collections::BTreeSet;
@@ -187,17 +188,7 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
     if let Some(parent) = scratch.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    ok(
-        project,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            &scratch.to_string_lossy(),
-            ours,
-        ],
-    )?;
+    registry::add(project, &["--detach"], scratch, ours)?;
     let merge = git(scratch, &["merge", "--no-ff", "--no-commit", theirs])?;
     let files = unmerged(scratch)?;
     crate::require(

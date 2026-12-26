@@ -4,6 +4,7 @@
 mod command;
 mod fix;
 mod freshness;
+mod gate;
 mod job;
 mod judged;
 mod layout;

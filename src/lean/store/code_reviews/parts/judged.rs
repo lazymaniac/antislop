@@ -4,12 +4,14 @@
 
 use super::*;
 use crate::lean::code_review::brief::Candidate;
-use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding, Part};
+use crate::lean::code_review::{CheckResult, CheckStatus, FindingState, NewFinding, Part};
 use crate::lean::code_review::{finding_label, role_position};
 use crate::lean::prompts;
+use crate::lean::store::code_reviews::{read::part_rows, scope_files};
 use crate::lean::store::turn_results::keep_first_result;
 use crate::lean::tasks::{DETAIL_LIMIT, bound};
 use crate::lean::turn_result::{Decision, TurnResult};
+use std::collections::HashSet;
 
 /// The part that the agent of a turn works on.
 struct Address {
@@ -63,24 +65,31 @@ impl Store {
         part: &Finished<'_>,
         decisions: &[Decision],
     ) -> Result<()> {
+        let scope = scope_paths(tx, part.review)?;
         for decision in decisions {
-            self.decide(tx, part, decision)?;
+            self.decide(tx, part, decision, &scope)?;
         }
         conclude_checks(tx, part)
     }
 
     /// Makes a candidate a finding or a rejected one with the reason.
-    fn decide(&self, tx: &Transaction<'_>, part: &Finished<'_>, decision: &Decision) -> Result<()> {
+    fn decide(
+        &self,
+        tx: &Transaction<'_>,
+        part: &Finished<'_>,
+        decision: &Decision,
+        scope: &HashSet<String>,
+    ) -> Result<()> {
         let (state, reason) = match decision.holds {
-            true => ("open", ""),
-            false => ("rejected", decision.reason.as_str()),
+            true => (confirmed_state(tx, part, &decision.finding, scope)?, ""),
+            false => (FindingState::Rejected, decision.reason.as_str()),
         };
         let short = bound(reason, DETAIL_LIMIT);
         let long = (short != reason).then(|| self.write_reference(reason));
         let changed = tx.execute(
             "UPDATE code_review_findings SET state=?4,outcome_note=?5,outcome_note_ref=?6,revision=?7
              WHERE review=?1 AND part=?2 AND 'F'||number=?3 AND state='candidate'",
-            params![part.review, part.position, decision.finding, state, short, long.transpose()?, part.revision],
+            params![part.review, part.position, decision.finding, word(state)?, short, long.transpose()?, part.revision],
         )?;
         require(
             changed == 1,
@@ -88,22 +97,37 @@ impl Store {
         )
     }
 
-    /// The part a check or confirm agent of `role` is to work on.
+    /// The part a check or confirm agent of `role` is to work on and, for a
+    /// gate, the reviewed commit.
     pub(in crate::lean) fn judged_part(
         &self,
         conversation: &str,
         role: &str,
-    ) -> Result<Option<Part>> {
+    ) -> Result<Option<(Part, Option<String>)>> {
         let Some(position) = role_position(role) else {
             return Ok(None);
         };
         let db = self.db();
-        let Some((review, mut part)) = part_row(&db, conversation, position)? else {
+        let Some(mut found) = part_row(&db, conversation, position)? else {
             return Ok(None);
         };
-        let candidates = candidate_rows(&db, &review, position)?;
-        part.candidates = candidates.into_iter().map(|(_, id)| id).collect();
-        Ok(Some(part))
+        let candidates = candidate_rows(&db, &found.review, position)?;
+        found.part.candidates = candidates.into_iter().map(|(_, id)| id).collect();
+        Ok(Some((found.part, found.gate_commit)))
+    }
+
+    /// Why a gate said that it could not run.
+    pub(in crate::lean) fn judged_not_run(
+        &self,
+        review: &str,
+        position: u32,
+    ) -> Result<Option<String>> {
+        let found = self.db().query_row(
+            "SELECT note FROM code_review_results WHERE review=?1 AND part=?2 AND status=?3",
+            params![review, position, word(CheckStatus::NotReached)?],
+            |row| row.get(0),
+        );
+        Ok(found.optional()?)
     }
 
     /// Whether the check agent of a part has reported.
@@ -148,22 +172,55 @@ impl Store {
     }
 }
 
+struct PartRow {
+    review: String,
+    part: Part,
+    gate_commit: Option<String>,
+}
+
 /// The review of a session and what one of its parts is about.
-fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option<(String, Part)>> {
+fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option<PartRow>> {
     let found = db.query_row(
-        "SELECT p.review,p.checks,p.files FROM code_review_parts p
+        "SELECT p.review,p.checks,p.files,p.kind,r.snapshot FROM code_review_parts p
          JOIN code_reviews r ON r.id=p.review WHERE r.conversation_id=?1 AND p.position=?2",
         params![conversation, position],
         |row| {
-            let part = Part {
-                checks: json(row, 1)?,
-                files: json(row, 2)?,
-                candidates: Vec::new(),
-            };
-            Ok((row.get::<_, String>(0)?, part))
+            let gate = named::<PartKind>(row, 3)? == PartKind::Gate;
+            Ok(PartRow {
+                review: row.get(0)?,
+                part: Part {
+                    checks: json(row, 1)?,
+                    files: json(row, 2)?,
+                    ..Part::default()
+                },
+                gate_commit: gate.then(|| row.get(4)).transpose()?,
+            })
         },
     );
     Ok(found.optional()?)
+}
+
+fn scope_paths(tx: &Transaction<'_>, review: &str) -> Result<HashSet<String>> {
+    let parts = part_rows(tx, review)?;
+    Ok(scope_files(&parts).map(|file| file.path.clone()).collect())
+}
+
+/// The state a candidate takes when it holds.
+fn confirmed_state(
+    tx: &Transaction<'_>,
+    part: &Finished<'_>,
+    label: &str,
+    scope: &HashSet<String>,
+) -> Result<FindingState> {
+    let path: Option<Option<String>> = tx
+        .query_row(
+            "SELECT path FROM code_review_findings WHERE review=?1 AND part=?2 AND 'F'||number=?3",
+            params![part.review, part.position, label],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let inside = path.flatten().is_some_and(|path| scope.contains(&path));
+    Ok(FindingState::open_or_outside(inside))
 }
 
 fn address(tx: &Transaction<'_>, turn: &str) -> Result<Address> {

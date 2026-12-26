@@ -10,6 +10,7 @@ pub(crate) use recovery::repository_probe;
 mod artifact_update;
 mod artifacts;
 mod read;
+mod registry;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
@@ -23,7 +24,11 @@ mod worktree;
 pub(crate) use artifacts::{commit_artifacts, commit_artifacts_with_message};
 pub use changes::*;
 pub use integration::*;
-pub(in crate::lean) use review_snapshot::{TreeFile, review_snapshot, tree_files};
+pub use registry::prune_worktrees;
+pub(crate) use registry::{add_branch_checkout, add_detached};
+pub(in crate::lean) use review_snapshot::{
+    TreeFile, review_snapshot, tree_files, tree_line_counts, tree_regular_paths,
+};
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub use snapshots::*;
 pub use untracked::deliver_untracked;

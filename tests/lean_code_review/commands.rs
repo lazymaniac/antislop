@@ -51,6 +51,13 @@ fn states(findings: &[FindingDetail]) -> Vec<(&str, usize, FindingState)> {
         .collect()
 }
 
+/// The note of a failed command: its places, and the log with its output.
+fn assert_places(result: &CheckResult, counted: &str) {
+    let (told, log) = result.note.split_once("; log: ").unwrap();
+    assert_eq!(told, counted);
+    assert!(Path::new(log).is_file(), "{log}");
+}
+
 #[test]
 fn a_failure_that_is_also_at_head_lists_its_places_in_and_outside_the_scope() {
     let project = Project::with_commands(&[TWO_FILES.into()]);
@@ -63,10 +70,7 @@ fn a_failure_that_is_also_at_head_lists_its_places_in_and_outside_the_scope() {
     assert_eq!(states(&findings), expected);
     let result = result(&review, TWO_FILES);
     assert_eq!(result.status, CheckStatus::Failed);
-    assert_eq!(
-        result.note,
-        "exit 1; places inside the scope: 2, outside: 0"
-    );
+    assert_places(result, "exit 1; places inside the scope: 2, outside: 0");
     let text = &findings[1].text;
     assert_eq!(text.problem, "src/spaces.rs:1:4: bad");
     assert!(text.evidence.contains("Diff in /"), "{}", text.evidence);
@@ -84,8 +88,8 @@ fn a_review_of_one_file_runs_the_command_and_marks_the_other_place_as_outside() 
         ("src/spaces.rs", 1, FindingState::Outside),
     ];
     assert_eq!(states(&findings), expected);
-    let note = &result(&review, TWO_FILES).note;
-    assert_eq!(note, "exit 1; places inside the scope: 1, outside: 1");
+    let result = result(&review, TWO_FILES);
+    assert_places(result, "exit 1; places inside the scope: 1, outside: 1");
 }
 
 /// A program that is not there, one a signal ends, a failure without a place
