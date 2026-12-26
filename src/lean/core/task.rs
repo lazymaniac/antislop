@@ -1,4 +1,5 @@
 pub(in crate::lean) mod artifacts;
+pub(in crate::lean) mod changes;
 pub(in crate::lean) mod checks;
 pub(in crate::lean) mod execution;
 pub(in crate::lean) mod feedback_helpers;

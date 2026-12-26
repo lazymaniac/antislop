@@ -1,4 +1,5 @@
 use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::core::orchestration::RecoveredReply;
 use crate::lean::core::orchestration::planning_context::{plan_snapshot, planning_scope_context};
 use crate::lean::core::orchestration::prompt_helpers::format_messages;
 use crate::lean::core::plan::answer::PlanAnswer;
@@ -11,6 +12,8 @@ use super::comment_helpers::{CommentContext, comment_context};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
+    /// The parked turn of an earlier daemon whose answer this applies.
+    recovered: Option<&'a str>,
     upto: u64,
     config: Arc<Config>,
     project: PathBuf,
@@ -33,26 +36,44 @@ impl Core {
         upto: u64,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = self.planner_turn_context(conversation, upto)?;
+        let context = self.planner_turn_context(conversation, upto, None)?;
         let Some(answer) = self.run_planner_turn(&context, cancel)? else {
             return Ok(());
         };
-        self.handle_planner_answer(&context, &answer, cancel)
+        self.handle_planner_answer(&context, &answer, cancel)?;
+        self.store.finish_role_continuations(conversation, PLANNER)
+    }
+
+    pub(in crate::lean) fn recovered_planner_turn<'a>(
+        self: &Arc<Self>,
+        conversation: &'a str,
+        upto: u64,
+        turn: &'a str,
+    ) -> Result<RecoveredReply<'a>> {
+        let mut context = self.planner_turn_context(conversation, upto, Some(turn))?;
+        let core = self.clone();
+        Ok(Box::new(move |answer, cancel| {
+            context.config = core.config_snapshot();
+            core.handle_planner_answer(&context, answer, cancel)
+        }))
     }
 
     fn planner_turn_context<'a>(
         &self,
         conversation: &'a str,
         upto: u64,
+        recovered: Option<&'a str>,
     ) -> Result<PlannerTurnContext<'a>> {
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let answered = self.store.last_orchestration_answered(conversation)?;
-        let asked = self.asked_since(
-            conversation,
-            answered.max(self.session_delivered_floor(conversation)?),
-            upto,
-        )?;
+        let delivered = match recovered {
+            Some(turn) => self.store.delivered_before_turn(conversation, turn)?,
+            None => self
+                .store
+                .last_orchestration_answered(conversation)?
+                .max(self.session_delivered_floor(conversation)?),
+        };
+        let asked = self.asked_since(conversation, delivered, upto)?;
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;
@@ -102,6 +123,7 @@ impl Core {
         let comments = comment_context(self, conversation, &asked, plan_id.as_deref(), true)?;
         Ok(PlannerTurnContext {
             conversation,
+            recovered,
             upto,
             config,
             project,
@@ -211,9 +233,20 @@ impl Core {
                 addressed,
             } => {
                 let plan = self.submitted_graph(context.conversation, tasks, &keep);
-                record_planner_result(&self.store, context.conversation, plan.is_ok())?;
-                self.store
-                    .add_message(context.conversation, PLANNER_DRAFT, &document)?;
+                let drafted = match context.recovered {
+                    Some(turn) => {
+                        self.store
+                            .withdraw_unreviewed_drafts(context.conversation, turn)?;
+                        self.store
+                            .recorded_since_settling(turn, "message", Some(PLANNER_DRAFT))?
+                    }
+                    None => false,
+                };
+                if !drafted {
+                    record_planner_result(&self.store, context.conversation, plan.is_ok())?;
+                    self.store
+                        .add_message(context.conversation, PLANNER_DRAFT, &document)?;
+                }
                 self.handle_plan_answer(
                     PlanAnswer {
                         keep: &keep,
@@ -233,9 +266,9 @@ impl Core {
                     turn_result::TurnResult::Report { blocker: true, .. } => PLANNER_BLOCKER,
                     _ => PLANNER,
                 };
+                self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
                 self.store
                     .add_message(context.conversation, author, &other.text())?;
-                self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
                 Ok(())
             }
         }
@@ -558,7 +591,7 @@ mod tests {
             .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
             .unwrap();
         let context = core
-            .planner_turn_context(&conversation, request.seq)
+            .planner_turn_context(&conversation, request.seq, None)
             .unwrap();
         let result = core
             .agent_tool(
@@ -646,7 +679,7 @@ mod tests {
             "a queued comment must not consume reviewer findings"
         );
         assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
-        let context = core.planner_turn_context(&id, upto).unwrap();
+        let context = core.planner_turn_context(&id, upto, None).unwrap();
         let prompt = planner_prompt(&context, &mut Default::default());
         assert!(prompt.contains("The correction needs a user decision"));
         assert!(prompt.contains("task index") && prompt.contains("read_task_contract"));
@@ -750,7 +783,7 @@ mod tests {
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
-        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let context = core.planner_turn_context(&id, request.seq, None).unwrap();
         let turn = core
             .store
             .start_turn(&id, PLANNER, "fixture", request.seq, None)
@@ -845,7 +878,7 @@ mod tests {
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
-        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let context = core.planner_turn_context(&id, request.seq, None).unwrap();
         let submission = json!({
             "document": "# Settings screen\nOne contained task.",
             "team": "small-change",
@@ -977,7 +1010,7 @@ mod tests {
         // Three revise rounds: every answer is accepted and every re-consult
         // produces a fresh report; the loop has no retry budget.
         for round in 1..=3u32 {
-            let context = core.planner_turn_context(&id, upto).unwrap();
+            let context = core.planner_turn_context(&id, upto, None).unwrap();
             let turn = core
                 .store
                 .start_turn(&id, PLANNER, "fixture", upto, None)
@@ -1049,7 +1082,7 @@ mod tests {
                 )
                 .unwrap();
             upto = reply.seq;
-            let next = core.planner_turn_context(&id, upto).unwrap();
+            let next = core.planner_turn_context(&id, upto, None).unwrap();
             let prompt = planner_prompt(&next, &mut Default::default());
             assert!(
                 prompt.contains("move the action bar to the top"),

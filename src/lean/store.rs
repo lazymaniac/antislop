@@ -297,6 +297,10 @@ const SCHEMA: u32 = 17;
 mod approvals;
 #[path = "store/operations.rs"]
 mod operations;
+#[path = "store/parked_turns.rs"]
+pub(in crate::lean) mod parked_turns;
+#[path = "store/pauses.rs"]
+mod pauses;
 pub(in crate::lean) use approvals::{
     AUTOMATIC, AUTONOMOUS, ApprovalRequest, TeamGuidance, TeamOrigin,
 };
@@ -321,6 +325,7 @@ pub use review_risks::{ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest
 mod plan_history;
 #[path = "store/plan_tasks.rs"]
 mod plan_tasks;
+pub(in crate::lean) use plan_tasks::ChangeBasis;
 #[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
 #[path = "store/setup_and_conversations.rs"]

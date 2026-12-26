@@ -98,10 +98,9 @@ fn integrate_manual_snapshot(core: &Arc<Core>, work: &mut RecoveryWork) -> Resul
             completed.push(file.clone());
         }
     }
-    let current = git::snapshot(&work.project, git::CommitPurpose::WorkspaceSnapshot)?;
     require(
-        git::matching_paths(&work.project, &result, &current, &completed)?.len() == completed.len(),
-        "manual recovery files changed after review; review the current working tree again",
+        keeps_content(&work.project, &result, &completed)?,
+        CHANGED_AFTER_REVIEW,
     )?;
     let (notice, card) = if work.config.policy.local_commits && !consent.is_empty() {
         let commit = git::commit_paths(&work.project, consent, git::CommitPurpose::ManualRecovery)?;

@@ -70,7 +70,7 @@ impl Core {
         self.turn_inner(setup, cancel, prompt)
     }
 
-    fn review_outcome(
+    pub(super) fn review_outcome(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,

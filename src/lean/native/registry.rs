@@ -10,6 +10,7 @@ impl Registry {
                 .iter()
                 .filter(|(_, session)| {
                     Arc::strong_count(session) == 1
+                        && !session.protected()
                         && !session.executing.load(Ordering::SeqCst)
                         && session
                             .pi
@@ -90,6 +91,7 @@ impl Registry {
                 .collect::<Vec<_>>();
             for (_, session) in &matching {
                 if Arc::strong_count(session) != 1
+                    || session.protected()
                     || session.executing.load(Ordering::SeqCst)
                     || match session.terminal.try_lock() {
                         Ok(mut terminal) => terminal.attached(),
@@ -190,7 +192,10 @@ impl Registry {
         let key = (conversation.to_owned(), role.to_owned());
         if serial {
             let mut sessions = self.sessions.lock().map_err(invalid)?;
-            for (other, session) in sessions.iter().filter(|(other, _)| *other != &key) {
+            for (other, session) in sessions
+                .iter()
+                .filter(|(other, session)| *other != &key && !session.protected())
+            {
                 require(
                     !session.executing.load(Ordering::SeqCst),
                     &format!("single-agent execution: {} is still active", other.1),
@@ -198,7 +203,7 @@ impl Registry {
                 session.stop.store(true, Ordering::SeqCst);
                 session.terminal.lock().map_err(invalid)?.terminate()?;
             }
-            sessions.retain(|other, _| other == &key);
+            sessions.retain(|other, session| other == &key || session.protected());
         }
         let (existing, generation) = {
             let sessions = self.sessions.lock().map_err(invalid)?;
@@ -215,11 +220,18 @@ impl Registry {
             && (lists_tools || session.reframing)
             && session.signature == signature
             && !session.stop.load(Ordering::SeqCst)
-            && (spec.resume == session.identity() || !session.primed.load(Ordering::SeqCst))
+            && ((session.parked() && (spec.resume.is_none() || session.identity().is_none()))
+                || spec.resume == session.identity()
+                || !session.primed.load(Ordering::SeqCst))
             && session.check_alive().is_ok()
         {
             return Ok(session);
         }
+        require(
+            self.get(conversation, role)?
+                .is_none_or(|session| !session.protected() || session.exited()),
+            "this agent is parked on a provider limit in a session that cannot be replaced",
+        )?;
         if let Some(session) = self.get(conversation, role)?
             && session.spec.provider == crate::config::ProviderKind::Pi
             && session.signature == signature

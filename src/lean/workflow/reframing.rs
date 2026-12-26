@@ -270,7 +270,7 @@ impl Store {
         }
         if state == "claimed" {
             let (bound_turn, bound_session, abandoned): (String, String, bool) = tx.query_row(
-                "SELECT h.claimed_turn,h.claimed_session,t.status<>'running' FROM interview_reframings h JOIN turns t ON t.id=h.claimed_turn WHERE h.entry_seq=?1",
+                "SELECT h.claimed_turn,h.claimed_session,t.status NOT IN ('running','parked') FROM interview_reframings h JOIN turns t ON t.id=h.claimed_turn WHERE h.entry_seq=?1",
                 [entry_seq as i64],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;

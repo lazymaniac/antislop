@@ -123,6 +123,7 @@ impl<'a> TurnStart<'a> {
             inbox,
             history_mail,
             comments,
+            upto_message: self.upto_message,
             turn,
         }
     }

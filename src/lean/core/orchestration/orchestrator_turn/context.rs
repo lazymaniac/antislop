@@ -13,6 +13,8 @@ use super::super::comment_helpers::{CommentContext, comment_context};
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
+    /// The parked turn of an earlier daemon whose answer this applies.
+    recovered: Option<&'a str>,
     upto: u64,
     answered: u64,
     asked: Vec<store::Message>,
@@ -40,11 +42,12 @@ pub(super) fn prepare<'a>(
     core: &Core,
     conversation: &'a str,
     upto: u64,
+    recovered: Option<&'a str>,
 ) -> Result<OrchestrationContext<'a>> {
     let handoff = core
         .reframing_handoff(conversation)?
         .map(|record| record.payload);
-    let request = request_context(core, conversation, upto, handoff.as_ref())?;
+    let request = request_context(core, conversation, upto, handoff.as_ref(), recovered)?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
@@ -95,6 +98,7 @@ pub(super) fn prepare<'a>(
     }
     Ok(OrchestrationContext {
         conversation,
+        recovered,
         upto,
         answered: request.answered,
         asked: request.asked,
@@ -152,8 +156,12 @@ fn request_context(
     conversation: &str,
     upto: u64,
     handoff: Option<&serde_json::Value>,
+    recovered: Option<&str>,
 ) -> Result<RequestContext> {
-    let answered = core.store.last_orchestration_answered(conversation)?;
+    let answered = match recovered {
+        Some(turn) => core.store.delivered_before_turn(conversation, turn)?,
+        None => core.store.last_orchestration_answered(conversation)?,
+    };
     // A fresh handoff session saw nothing: the record covers everything up to
     // its boundary and every later message is pasted.
     if let Some(boundary) = handoff.and_then(|payload| payload["source_boundary"].as_u64()) {
@@ -164,11 +172,11 @@ fn request_context(
     }
     // A resumed orchestration session already saw everything its line of
     // turns delivered; pasting those messages again would duplicate history.
-    let asked = core.asked_since(
-        conversation,
-        answered.max(core.session_delivered_floor(conversation)?),
-        upto,
-    )?;
+    let delivered = match recovered {
+        Some(_) => answered,
+        None => answered.max(core.session_delivered_floor(conversation)?),
+    };
+    let asked = core.asked_since(conversation, delivered, upto)?;
     Ok(RequestContext { answered, asked })
 }
 

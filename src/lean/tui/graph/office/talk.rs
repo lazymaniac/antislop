@@ -6,40 +6,77 @@ use super::brief::Brief;
 use super::jobs::Job;
 use super::*;
 
-/// Columns and rows of a bubble's text.
+/// Columns of a bubble's text: of a few words, and of a whole story.
 pub(super) const COLUMNS: usize = 34;
-const ROWS: usize = 2;
+pub(super) const WIDE: usize = 56;
+/// Rows of a small bubble, and of the longest story.
+pub(super) const SMALL: usize = 3;
+pub(super) const TALL: usize = 14;
 /// Ticks until somebody at work says something else.
 const TICKS_PER_LINE: u64 = 400;
 
-/// Two rows of speech. One that is too long loses its end, not the bubble.
-type Speech = [String; ROWS];
+/// Two sentences, each on rows of its own; the second may be empty.
+type Speech = [String; 2];
 
 fn say(first: impl Into<String>, second: impl Into<String>) -> Speech {
     [first.into(), second.into()]
 }
 
-/// One sentence, over both rows when it needs them.
 fn tell(sentence: impl Into<String>) -> Speech {
     say(sentence, "")
 }
 
-/// What the person in the room has to say at `tick`, fitted to `columns`.
-pub(super) fn speech(brief: &Brief<'_>, theme: &Theme, tick: u64, columns: usize) -> Vec<String> {
-    let lines = topics(brief);
+/// Everything the person in the room has to say, each time sentence by
+/// sentence.
+pub(super) fn lines(brief: &Brief<'_>) -> Vec<Vec<String>> {
+    let said = |speech: Speech| {
+        let sentences = speech.iter().map(|sentence| clean_line(sentence));
+        sentences.filter(|sentence| !sentence.is_empty()).collect()
+    };
+    topics(brief).into_iter().map(said).collect()
+}
+
+/// What of it they say at `tick`.
+pub(super) fn speech(brief: &Brief<'_>, tick: u64) -> Vec<String> {
+    let mut lines = lines(brief);
     let salt = seed(&brief.unit.card);
     let turn = (tick + salt % TICKS_PER_LINE) / TICKS_PER_LINE + salt % 7;
-    let Some(speech) = lines.get(turn as usize % lines.len().max(1)) else {
+    if lines.is_empty() {
         return Vec::new();
-    };
-    let [first, second] = speech.each_ref().map(|row| clean_line(row));
-    if !second.is_empty() {
-        return vec![theme.fit(&first, columns), theme.fit(&second, columns)];
     }
-    let mut rows = crate::lean::tui::theme::wrap(&first, columns);
-    if rows.len() > ROWS {
-        let rest = rows.split_off(ROWS - 1).join(" ");
-        rows.push(theme.fit(&rest, columns));
+    lines.swap_remove(turn as usize % lines.len())
+}
+
+fn wrapped(speech: &[String], columns: usize) -> Vec<String> {
+    let rows = speech.iter();
+    rows.flat_map(|sentence| crate::lean::tui::theme::wrap(sentence, columns))
+        .collect()
+}
+
+/// The columns for `speech` where `widest` fit: a few words stay together.
+pub(super) fn columns(speech: &[String], widest: usize) -> usize {
+    let small = COLUMNS.min(widest);
+    if wrapped(speech, small).len() > SMALL {
+        WIDE.min(widest)
+    } else {
+        small
+    }
+}
+
+/// `speech` on at most `most` rows. One that is too long loses its end after
+/// a whole word, not the bubble.
+pub(super) fn rows(speech: &[String], columns: usize, most: usize) -> Vec<String> {
+    let mut rows = wrapped(speech, columns);
+    if rows.len() > most {
+        rows.truncate(most);
+        if let Some(last) = rows.last_mut() {
+            let kept = last.trim_end();
+            let kept = match kept.rsplit_once(' ') {
+                Some((kept, _)) if last.trim_end().width() == columns => kept,
+                _ => kept,
+            };
+            *last = truncate(&format!("{kept}…"), columns);
+        }
     }
     rows
 }
@@ -62,8 +99,7 @@ fn topics(brief: &Brief<'_>) -> Vec<Speech> {
 fn asking(brief: &Brief<'_>) -> Vec<Speech> {
     let approval = brief.unit.approvals_awaiting_user(brief.view).next();
     if let Some(approval) = approval {
-        let what = approval.summary.lines().next().unwrap_or_default();
-        return vec![say("I stop here until you decide:", what)];
+        return vec![say("I stop here until you decide:", &approval.summary)];
     }
     let question = brief.view.interview_question.as_ref();
     let question = question.map_or("", |(_, question)| question.question.trim());
@@ -258,6 +294,9 @@ fn waiting(brief: &Brief<'_>) -> Speech {
     if brief.is_held() {
         return tell("Press H and I go on.");
     }
+    if let Some(parked) = brief.parked() {
+        return say("My usage limit is reached,", format!("{parked}."));
+    }
     if let Some(task) = brief.task.filter(|task| task.status == status::WAITING) {
         return tell(task.reason.as_deref().unwrap_or("I have to wait."));
     }
@@ -278,8 +317,8 @@ fn waiting(brief: &Brief<'_>) -> Speech {
     }
 }
 
-/// What came of the work.
+/// What came of the work, in the words it was handed in with.
 fn done(brief: &Brief<'_>) -> Speech {
-    let effect = brief.task.and_then(|task| task.effect.as_deref());
-    tell(effect.unwrap_or("I am off to get a coffee."))
+    let result = brief.task.and_then(|task| brief.view.handed_in(task));
+    tell(result.unwrap_or("I am off to get a coffee."))
 }

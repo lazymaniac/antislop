@@ -1,6 +1,19 @@
 use super::*;
 use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
+
+pub fn park_reset_label(reset_at_ms: Option<i64>) -> String {
+    reset_at_ms
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .map_or_else(
+            || "reset time unknown — polling".into(),
+            |at| {
+                let at = at.to_zoned(TimeZone::system());
+                format!("resets at {}", at.strftime("%Y-%m-%d %H:%M %Z"))
+            },
+        )
+}
 
 /// A human name for a comment's target.
 pub fn target_name(target: &str) -> String {
@@ -146,6 +159,16 @@ pub fn duration(ms: u64) -> String {
         60..3600 => format!("{} min {} s", seconds / 60, seconds % 60),
         _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
     }
+}
+
+/// How much a change touches: its files, the lines added and those removed.
+pub fn change_words(stat: crate::lean::git::ChangeStat) -> [String; 3] {
+    let files = match stat.files {
+        1 => "1 file".into(),
+        files => format!("{} files", compact(files)),
+    };
+    let lines = |sign: &str, lines| format!("{sign}{}", compact(lines));
+    [files, lines("+", stat.added), lines("−", stat.removed)]
 }
 
 /// Agents' text may carry terminal escapes; keep it printable.

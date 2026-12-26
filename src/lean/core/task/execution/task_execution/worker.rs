@@ -34,7 +34,7 @@ pub(in crate::lean) fn writer_worktree(
         } else {
             git::add_worktree(project, &path, &branch, &start)?;
         }
-        task.base = Some(base);
+        task.base.get_or_insert(base);
         return Ok(Some(path));
     }
     let artifacts = if spec.delivery == Some(tasks::DeliveryMode::Untracked) {

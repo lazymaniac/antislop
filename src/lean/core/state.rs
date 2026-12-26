@@ -42,6 +42,16 @@ impl ConfigState {
     }
 }
 
+pub(in crate::lean::core) struct RecoveredResult {
+    pub(in crate::lean::core) plan: Option<String>,
+    pub(in crate::lean::core) generation: Option<i64>,
+    pub(in crate::lean::core) answer: Option<String>,
+    /// Set when the work the answer is kept for was cancelled: whoever takes
+    /// it gets no answer, and starts no turn instead.
+    pub(in crate::lean::core) cancel: Arc<AtomicBool>,
+    pub(in crate::lean::core) turn: String,
+}
+
 /// Work running per conversation and the flags that cancel it.
 #[derive(Default)]
 pub(in crate::lean) struct Activity {
@@ -54,10 +64,15 @@ pub(in crate::lean) struct Activity {
     /// Conversations with a code review the user asked for, and its flag.
     pub(in crate::lean::core) reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub(in crate::lean::core) agent_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Tasks whose manual snapshot review runs in this process, by the
+    /// operation that reviews them.
+    manual_reviews: Mutex<HashMap<String, String>>,
     /// Active task processes can be cancelled independently.
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
     pub(in crate::lean) finishing: Mutex<HashSet<String>>,
+    pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
+    pub(in crate::lean::core) recovered_results: Mutex<HashMap<(String, String), RecoveredResult>>,
     /// The blocked report last handed to each conversation's orchestrator,
     /// so that an unchanged block is told once.
     pub(in crate::lean::core) blocked_seen: Mutex<HashMap<String, String>>,
@@ -129,9 +144,25 @@ impl OperationLease<'_> {
             operation.task = Some(task.into());
         }
     }
+
+    /// Marks `task` as under manual review until this operation ends.
+    pub(in crate::lean) fn claim_review(&self, task: &str) {
+        self.core
+            .activity
+            .manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .insert(self.id.clone(), task.into());
+    }
 }
 impl Drop for OperationLease<'_> {
     fn drop(&mut self) {
+        self.core
+            .activity
+            .manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .remove(&self.id);
         self.core
             .activity
             .operations
@@ -283,6 +314,15 @@ impl Activity {
     /// Whether an agent review runs under `key`.
     pub(in crate::lean) fn agent_review_running(&self, key: &str) -> bool {
         has(&self.agent_reviews, key)
+    }
+
+    /// Whether task `task` is under a manual snapshot review.
+    pub(in crate::lean) fn manual_review_running(&self, task: &str) -> bool {
+        self.manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .values()
+            .any(|reviewed| reviewed == task)
     }
 
     /// Whether task `task` has a process running.

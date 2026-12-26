@@ -16,6 +16,7 @@ struct HistoryCursor {
     wait_ms: u64,
     queue: HashMap<String, usize>,
     doing: HashMap<String, crate::lean::native::Doing>,
+    changes: HashMap<String, crate::lean::git::ChangeStat>,
 }
 
 impl Poller {
@@ -47,6 +48,10 @@ impl Poller {
             .as_ref()
             .ok()
             .map(|reply| serde_json::from_value(reply["doing"].clone()).unwrap_or_default());
+        let changes: Option<HashMap<_, _>> = result
+            .as_ref()
+            .ok()
+            .map(|reply| serde_json::from_value(reply["changes"].clone()).unwrap_or_default());
         let previous_after = cursor.after;
         let update = self.make_update(result, cursor);
         if !self.publish(update) {
@@ -61,6 +66,16 @@ impl Poller {
                 conversation: self.conversation.clone(),
                 generation: self.generation,
                 roles,
+            }) {
+                return false;
+            }
+        }
+        if let Some(tasks) = changes.filter(|tasks| *tasks != cursor.changes) {
+            cursor.changes.clone_from(&tasks);
+            if !self.publish(Update::Changes {
+                conversation: self.conversation.clone(),
+                generation: self.generation,
+                tasks,
             }) {
                 return false;
             }

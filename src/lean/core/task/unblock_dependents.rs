@@ -1,3 +1,4 @@
+use crate::lean::mcp::CANCELLED;
 use crate::lean::*;
 
 impl Core {
@@ -53,15 +54,30 @@ impl Core {
         conversation: &str,
         plan_id: &str,
     ) -> Result<()> {
+        self.continue_plan_unless(conversation, plan_id, &AtomicBool::new(false))
+    }
+
+    /// Continues a plan unless `cancelled` is set before its start is itself
+    /// registered for cancellation.
+    pub(in crate::lean) fn continue_plan_unless(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan_id: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
         self.store.refresh_answer_waits(conversation)?;
         let tasks = self.store.plan(plan_id)?;
         let has_queued = tasks.iter().any(|t| t.status == status::QUEUED);
         let all_approved = !tasks.is_empty() && tasks.iter().all(|t| t.status == status::APPROVED);
+        if all_approved && self.park_recovering(conversation, AUDITOR) {
+            return Ok(());
+        }
         if has_queued || all_approved {
             let plans = self.activity.plans.lock().expect("plans mutex");
             if !plans.contains_key(conversation) {
                 drop(plans);
                 self.start_plan_with_scope_lock(conversation, plan_id, |store, _| {
+                    require(!cancelled.load(Ordering::SeqCst), CANCELLED)?;
                     store.active_plan_tasks(conversation, plan_id)
                 })?;
             }

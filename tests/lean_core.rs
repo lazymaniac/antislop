@@ -1,8 +1,11 @@
 mod common;
+#[path = "lean_core/park_restart.rs"]
+mod park_restart;
 use antislop::{
     config::Config,
     lean::{Core, store::TurnStatus},
 };
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn init_project(project: &std::path::Path) {
@@ -1516,6 +1519,19 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
     }
 }
 
+/// Kills the daemon serving `dir/state` outright, as a crash would.
+fn kill_daemon(dir: &Path) {
+    use antislop::lean::daemon::{Client, ControlRequest, Request};
+
+    let daemon = Client::at(&dir.join("state"))
+        .call(&Request::Control(ControlRequest::Identity))
+        .unwrap()["pid"]
+        .as_i64()
+        .unwrap() as libc::pid_t;
+    // SAFETY: kills the test's own daemon.
+    unsafe { libc::kill(daemon, libc::SIGKILL) };
+}
+
 #[test]
 fn a_frontend_outlives_a_daemon_killed_mid_turn() {
     let dir = common::tempdir();
@@ -1553,15 +1569,7 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
         assert!(Instant::now() < deadline, "the orchestrator never started");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let daemon = antislop::lean::daemon::Client::at(&dir.join("state"))
-        .call(&antislop::lean::daemon::Request::Control(
-            antislop::lean::daemon::ControlRequest::Identity,
-        ))
-        .unwrap()["pid"]
-        .as_i64()
-        .unwrap() as libc::pid_t;
-    // SAFETY: kills the test's own daemon, as a crash would.
-    unsafe { libc::kill(daemon, libc::SIGKILL) };
+    kill_daemon(dir);
 
     // The daemon the frontend restarts holds the interrupted turn paused, so
     // the configuration can change first; the frontend reports that and ends.

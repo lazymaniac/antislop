@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER};
+use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, tui::theme::Tone};
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -9,12 +9,20 @@ pub(super) fn on_agent_final(
     key: String,
     turn: &str,
 ) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    if let crate::lean::turn_result::TurnResult::Plan { document, .. } =
-        crate::lean::turn_result::TurnResult::decode(&text("text"))
-    {
-        view.plan_preview = Some(clean(&document));
+    use crate::lean::turn_result::TurnResult;
+    /// Several times the effect a card shows, and still a few sentences.
+    const HANDOVER_LIMIT: usize = 1_000;
+    let _ = (event, turn);
+    let result = TurnResult::decode(payload["text"].as_str().unwrap_or_default());
+    match (result, key.strip_prefix("worker:")) {
+        (TurnResult::Completed { summary, .. }, Some(task)) => {
+            let summary = crate::lean::tasks::bound(&clean_line(&summary), HANDOVER_LIMIT);
+            view.handovers.insert(task.to_owned(), summary);
+        }
+        (TurnResult::Plan { document, .. }, None) => {
+            view.plan_preview = Some(clean(&document));
+        }
+        _ => {}
     }
 }
 
@@ -44,6 +52,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     }
     let agent = view.agents.entry(key.clone()).or_default();
     agent.running = false;
+    agent.parked = None;
     agent.started_ms = None;
     agent.last_provider_progress_ms = None;
     agent.provider = payload["provider"].as_str().unwrap_or_default().to_owned();
@@ -60,6 +69,7 @@ fn queue_planning_attempt(view: &mut View, family: &str, role: &str, payload: &V
         role: role.to_owned(),
         started: false,
         started_ms: None,
+        parked: None,
         provider: payload["provider"].as_str().unwrap_or_default().to_owned(),
         model: None,
         effort: None,
@@ -291,6 +301,7 @@ fn record_agent_start(
     agent.model = payload["model"].as_str().map(str::to_owned);
     agent.effort = payload["effort"].as_str().map(str::to_owned);
     agent.running = true;
+    agent.parked = None;
     agent.started_ms = event["created_ms"].as_i64().filter(|ms| *ms > 0);
     agent.last_provider_progress_ms = None;
     agent.activity = "starting turn".into();
@@ -309,6 +320,7 @@ fn start_planning_attempt(
         role: payload["role"].as_str().unwrap_or_default().to_owned(),
         started: true,
         started_ms: event["created_ms"].as_i64().filter(|ms| *ms > 0),
+        parked: None,
         provider: provider.to_owned(),
         model: payload["model"].as_str().map(str::to_owned),
         effort: payload["effort"].as_str().map(str::to_owned),
@@ -325,10 +337,16 @@ fn sync_planning_agent(view: &mut View, family: &str, fallback_outcome: Option<S
         .map(|attempt| attempt.turn.clone());
     let state = view.planning_families.entry(family.to_owned()).or_default();
     let agent = view.agents.entry(family.to_owned()).or_default();
-    if let Some(active) = state.live.iter().rev().find(|attempt| attempt.started) {
+    let started = || state.live.iter().rev().filter(|attempt| attempt.started);
+    // An attempt at work stands for the family before one that is parked.
+    let active = started()
+        .find(|attempt| attempt.parked.is_none())
+        .or_else(|| started().next());
+    if let Some(active) = active {
         let changed = state.displayed_turn.as_deref() != Some(active.turn.as_str());
         state.displayed_turn = Some(active.turn.clone());
-        agent.running = true;
+        agent.running = active.parked.is_none();
+        agent.parked = active.parked.clone();
         agent.started_ms = active.started_ms;
         agent.provider = active.provider.clone();
         agent.model = active.model.clone();
@@ -342,6 +360,7 @@ fn sync_planning_agent(view: &mut View, family: &str, fallback_outcome: Option<S
     }
     state.displayed_turn = None;
     agent.running = false;
+    agent.parked = None;
     agent.started_ms = None;
     agent.last_provider_progress_ms = None;
     if let Some(queued) = state.live.last() {
@@ -354,6 +373,93 @@ fn sync_planning_agent(view: &mut View, family: &str, fallback_outcome: Option<S
     } else if let Some(outcome) = fallback_outcome {
         agent.activity = outcome;
     }
+}
+
+pub(super) fn on_turn_parked(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _: String,
+    turn: &str,
+) {
+    let label = format!(
+        "parked — {}",
+        park_reset_label(payload["reset_at_ms"].as_i64())
+    );
+    set_park_state(view, event, payload, turn, Some(label));
+}
+
+pub(super) fn on_turn_waking(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _: String,
+    turn: &str,
+) {
+    set_park_state(view, event, payload, turn, None);
+}
+
+fn set_park_state(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    turn: &str,
+    parked: Option<String>,
+) {
+    let key = view.agent_key(payload["role"].as_str().unwrap_or_default());
+    if key.is_empty() {
+        return;
+    }
+    let (activity, tone) = match &parked {
+        Some(label) => (label.clone(), Tone::Waiting),
+        None => ("resumed after provider limit".to_owned(), Tone::Active),
+    };
+    view.roles.insert(turn.to_owned(), key.clone());
+    if is_planning_family(&key) {
+        park_planning_attempt(view, &key, event, payload, turn, (parked, &activity));
+    } else {
+        let agent = view.agents.entry(key.clone()).or_default();
+        agent.running = parked.is_none();
+        agent.parked = parked;
+        agent.last_provider_progress_ms = None;
+        agent.activity = activity.clone();
+    }
+    let who = key.split(':').next().unwrap_or_default().to_owned();
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        view.activity = Some(format!("orchestrator {activity}"));
+    } else if let Some(row) = view.row_of(&key) {
+        row.activity = format!("{who} {activity}");
+    }
+    view.system_card(&who, format!("{key} {activity}"), tone);
+}
+
+/// A family runs several attempts at once, so each one parks for itself.
+fn park_planning_attempt(
+    view: &mut View,
+    family: &str,
+    event: &Value,
+    payload: &Value,
+    turn: &str,
+    (parked, activity): (Option<String>, &str),
+) {
+    let position = |view: &View| {
+        let state = view.planning_families.get(family)?;
+        state.live.iter().position(|attempt| attempt.turn == turn)
+    };
+    if position(view).is_none() {
+        let provider = view.agents.get(family).map(|agent| agent.provider.clone());
+        let provider = provider.unwrap_or_default();
+        start_planning_attempt(view, family, &provider, event, payload, turn);
+    }
+    if let Some(index) = position(view)
+        && let Some(state) = view.planning_families.get_mut(family)
+    {
+        let attempt = &mut state.live[index];
+        attempt.started = true;
+        attempt.parked = parked;
+        attempt.activity = activity.to_owned();
+    }
+    sync_planning_agent(view, family, None);
 }
 
 pub(super) fn on_turn_finished(
@@ -609,6 +715,7 @@ fn finish_agent_turn(view: &mut View, key: &str, event: &Value, payload: &Value,
         let outcome = turn_outcome(payload, failed);
         let agent = view.agents.entry(key.to_owned()).or_default();
         agent.running = false;
+        agent.parked = None;
         agent.turns += 1;
         record_usage_estimate(agent, payload);
         let ended = event["created_ms"].as_i64().filter(|ms| *ms > 0);

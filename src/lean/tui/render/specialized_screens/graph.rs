@@ -531,7 +531,17 @@ impl App {
         lines.push(Line::styled(theme.chrome("PTY · t"), theme.accent()));
         if has_diff {
             hits.push((lines.len(), InspectorAction::Diff(selected.clone())));
-            lines.push(Line::styled(theme.chrome("Changes · v"), theme.accent()));
+            // The room of the office says how much they are.
+            let much = task
+                .filter(|_| !theme.office_cards())
+                .and_then(|task| self.view.change_stat(task))
+                .map_or_else(String::new, |stat| {
+                    format!(" · {}", view::change_words(stat).join(" "))
+                });
+            lines.push(Line::styled(
+                theme.chrome(&format!("Changes · v{much}")),
+                theme.accent(),
+            ));
         }
         if has_recovery {
             hits.push((lines.len(), InspectorAction::Recovery(selected.clone())));
@@ -818,7 +828,7 @@ impl App {
         let rows = self.graph_viewport.map_or(0, |v| v.1);
         let menu = self.agent_menu.as_ref();
         let rows = rows - menu.map_or(0, |menu| menu.rows_over(rows));
-        let (y, height) = graph.shown_around(node, rows);
+        let (y, height) = graph.shown_around(&self.view, node, rows);
         reveal_tall_axis(top, y, height, rows);
     }
 

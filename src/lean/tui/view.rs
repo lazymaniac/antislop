@@ -25,12 +25,12 @@ pub use header::main_footer_hint;
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
-    is_planning_family, planning_family, planning_specialist, role_belongs_to,
+    change_words, is_planning_family, planning_family, planning_specialist, role_belongs_to,
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
-    session_action_words, status_label, target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, park_reset_label,
+    session_action_name, session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use projection::session_action_message;
 
@@ -477,6 +477,11 @@ pub struct View {
     pub task_check_events: HashMap<String, u64>,
     /// What the reviewer said about each check, by plan-local task id.
     pub review_checks: HashMap<String, ReviewChecks>,
+    /// The words the worker handed its latest result in with, by plan-local
+    /// task id. [`View::handed_in`] tells whether they still hold.
+    handovers: HashMap<String, String>,
+    /// How much each writer changed so far, by the database id of its task.
+    pub changes: HashMap<String, crate::lean::git::ChangeStat>,
     pub transcript: Vec<Entry>,
     pub tasks: Vec<TaskRow>,
     /// The plan the task rows show.
@@ -754,6 +759,24 @@ impl View {
             .unwrap_or("orchestrator deciding")
     }
 
+    /// How much the writer of `task` changed so far; nothing is not worth a
+    /// word.
+    pub fn change_stat(&self, task: &TaskRow) -> Option<crate::lean::git::ChangeStat> {
+        let stat = self.changes.get(task.uuid.as_deref()?)?;
+        (stat.files > 0).then_some(*stat)
+    }
+
+    /// What the latest result of `task` was handed in with. The daemon cuts
+    /// it for its cards; the worker's own words go on where they are known
+    /// and still those of this result.
+    pub fn handed_in<'a>(&'a self, task: &'a TaskRow) -> Option<&'a str> {
+        let effect = task.effect.as_deref()?;
+        let kept = effect.trim_end_matches(crate::lean::tasks::CUT_MARK);
+        let whole = self.handovers.get(&task.id);
+        let whole = whole.filter(|whole| whole.starts_with(kept));
+        Some(whole.map_or(effect, String::as_str))
+    }
+
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {
         super::flow_editor::downstream_unfinished_dependents(self, task_id)
     }
@@ -819,14 +842,7 @@ impl View {
         if is_planning_family(key) {
             return self.latest_family_round(key);
         }
-        self.agents.get(key).map_or(0, |agent| {
-            let turns = u64::from(agent.turns);
-            if agent.running {
-                turns
-            } else {
-                turns.saturating_sub(1)
-            }
-        })
+        self.agents.get(key).map_or(0, Agent::latest_round)
     }
 
     pub fn agent_live_clock(&self, key: &str, ascii: bool) -> Option<String> {

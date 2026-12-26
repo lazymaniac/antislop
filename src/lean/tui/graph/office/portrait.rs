@@ -44,7 +44,7 @@ pub(in crate::lean::tui) fn resident(
         model: brief.model(),
         state: format!("{sign} {state}"),
         progress: progress.join(" · "),
-        speech: talk::speech(&brief, theme, tick, 60),
+        speech: talk::speech(&brief, tick),
         signal: color(colors::signal(brief.attention())),
         condition: brief.state,
         attention: brief.attention(),

@@ -476,7 +476,7 @@ fn stopped_tasks(scope: &Scope<'_>, plan: &str) -> Result<Vec<StoppedTask>> {
 fn attention_tasks(scope: &Scope<'_>, plan: &str, items: &mut Vec<AttentionItem>) -> Result<()> {
     // A coordination wait is normal while other work of the session runs.
     let working: bool = scope.db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))
              OR EXISTS(SELECT 1 FROM tasks WHERE conversation_id=?1 AND plan_id=?2
                        AND status IN ('working','reviewing'))",
         params![scope.conversation.id, plan],

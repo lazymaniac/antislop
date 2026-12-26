@@ -280,6 +280,22 @@ impl PiLaunchState {
         Ok(None)
     }
 
+    /// Whether the adapter has observed a later agent generation for this
+    /// exact submitted prompt.  This is positive provider evidence, unlike a
+    /// missing MCP call or terminal silence.
+    pub(crate) fn submission_acknowledged(&self) -> Result<bool> {
+        let Some(status) = self.status()? else {
+            return Ok(false);
+        };
+        let submitted = self.submitted.lock().map_err(invalid)?;
+        let Some((_, generation)) = submitted.as_ref() else {
+            return Ok(false);
+        };
+        Ok(status["generation"]
+            .as_u64()
+            .is_some_and(|current| current > *generation))
+    }
+
     pub(crate) fn track_submission(&self, turn: &str) -> Result<()> {
         let status = self
             .status()?
@@ -343,6 +359,23 @@ impl PiLaunchState {
             }
         }
         Ok(())
+    }
+
+    /// A provider-confirmed startup boundary from the adapter's own validated
+    /// status.  Generation zero and idle are important: a later agent turn's
+    /// readiness must not be mistaken for completion of startup history.
+    pub(crate) fn startup_boundary(&self) -> Result<Option<String>> {
+        let Some(status) = self.status()? else {
+            return Ok(None);
+        };
+        if status["generation"].as_u64() == Some(0) && status["idle"] == true {
+            Ok(Some(format!(
+                "state=ready generation=0 idle=true session={}",
+                status["actual"]["session_id"].as_str().unwrap_or("unbound")
+            )))
+        } else {
+            Ok(None)
+        }
     }
 
     /// False means the extension has not published its first status yet.
