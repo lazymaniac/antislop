@@ -225,22 +225,24 @@ Without a `fallback` list nothing changes.
 
 **What causes a switch:**
 
-- the usage quota is used up;
-- the CLI is logged out or asks you to log in;
+- the usage quota or a spend limit is used up, or the credit balance is empty;
+- the CLI is logged out, its login has expired or is invalid, or it asks you to
+  log in;
 - the CLI's executable is missing, or the CLI fails to start (after one restart);
-- the provider is overloaded or failing, and the CLI has stopped retrying. Only
-  these messages count:
-  - Claude: a 529 overloaded or 500 server error, or server-side throttling;
-  - Codex: the model is at capacity, a high-demand or 503 error, or 429 or 503
-    after its retries;
-  - Agy: high traffic;
-  - Gemini: high demand;
+- the provider is overloaded, failing or unreachable, and the CLI has stopped
+  retrying. Only these messages count:
+  - Claude: a 529 overloaded or other 5xx server error, server-side throttling,
+    `Request rejected (429)`, or a network failure (no connection, DNS, route or
+    proxy, a dropped connection, a timeout or no response);
+  - Codex: the model is at capacity, a high-demand or 503 error, 429 or 503
+    after its retries, or a lost or timed-out response stream;
+  - Agy: high traffic, or a network issue connecting to the server;
+  - Gemini: high demand, or `fetch failed`;
+  - OpenCode: `Cannot connect to API` (refused or dropped connection);
 - with Pi, after it stops retrying: a lost connection to the model server, a busy
   or unloading model, or a local model running out of memory.
 
-OpenCode and Pi have no overload or server-error message that switches. The
-screen layouts of Claude Code and Codex were recorded; those of Agy and Gemini
-are not verified.
+OpenCode and Pi have no overload or server-error message that switches.
 
 An agent whose one-time setup is missing (`antislop setup agy`,
 `sudo antislop setup gemini`) is replaced by its fallback too. The setup is
@@ -257,12 +259,24 @@ session. Edits in the worktree stay, and the fallback is told to inspect them
 before going on. Pending messages and comments move to it. The transcript shows
 the switch.
 
-**Blocked profiles are remembered** per project: until the reset time the
-provider announced, when antislop can read it (a clock time in your local zone),
-otherwise for 5 minutes. Meanwhile new turns start with a fallback that is not
-blocked. When every profile is blocked, the turn fails with
-`[all_profiles_blocked]` and each profile's reason, and a task waits for you.
-Retrying tries the providers again.
+**Blocked profiles are remembered** for the whole project. Every conversation and
+role whose profile has the same name, provider, binary, arguments, model and
+effort passes it over and starts with a fallback that is not blocked. A role
+routed to a profile without a `fallback` list tries it anyway. The block lasts
+until the reset time the provider announced, when antislop can read it (a clock
+time in your local zone, up to about a day away), otherwise 5 minutes.
+Restarting the daemon keeps it. When every profile is blocked, each is tried
+again; if all are refused, the turn fails with `[all_profiles_blocked]` and each
+profile's reason, and a task waits for you. Retrying tries the providers again.
+
+To use a blocked profile's provider sooner, for example after buying more usage,
+do one of these in the configuration editor and save with `Ctrl+S`:
+
+- change the profile's `model` or `effort`;
+- route the role to another profile (a copy under another name is enough);
+- if the blocked profile is the one the role is routed to, remove its
+  `fallback` list. The role's next turn runs it, and a successful turn forgets
+  the block, so you can then put the list back.
 
 A fallback on the same provider is allowed, but it may share the same quota or
 login, so it can be blocked too.
@@ -279,16 +293,31 @@ in or have quota left.
 
 **Limits:**
 
-- Switching depends on recognising the provider's message. Only part of them
-  come from real recordings: some Claude usage-limit lines, the Agy and Gemini
-  sign-in screens, and Pi's connection, model and memory errors. The rest are
-  taken from CLI documentation, source or binaries, or are synthetic, and may
-  look different on screen.
-- An unrecognised message does not switch; the error is reported raw.
+- Switching depends on recognising the provider's message. Only part of the
+  messages come from real recordings: many of Claude's limit, login, server and
+  network errors, Codex's overload, server and lost-connection errors, the Agy
+  and Gemini sign-in screens, the network errors of Agy, Gemini and OpenCode, and
+  Pi's connection, model and memory errors. The screen recordings of server and
+  network errors come from a fake or broken server, so they show how a CLI
+  renders an error, not what a provider sends. The rest are taken from CLI
+  documentation, source or binaries, or are synthetic, and may look different on
+  screen.
+- An unrecognised message never switches. With a fallback, a Claude or Codex turn
+  ends with the raw error when the CLI is idle and an error it marks as its own
+  is its last output.
+- Without a fallback nothing changes, so such a turn can stay running until you
+  cancel it. For Agy, Gemini, OpenCode and Pi it can stay running even with a
+  fallback.
+- Codex has no recognised message for a server it cannot reach: it keeps waiting
+  for the network. For Agy, Gemini and OpenCode only a refused and a dropped
+  connection were recorded, so other network failures may not be recognised.
+- Some documented Claude limit messages stay unrecognised, such as
+  `Usage credits required for 1M context`; see
+  [Known limits](docs/provider-blocks.md#known-limits).
 - OpenCode's login errors are not recognised.
 - Output that repeats a whole message can be mistaken for the CLI's own: with its
-  leading mark (such as `⎿` or `■`) for Claude and Codex, or alone on its line
-  for Agy, Gemini, OpenCode and the login screens.
+  leading mark (such as `⎿` or `■`), or alone on its line for messages that have
+  none.
 - Older antislop versions reject a configuration file that uses `fallback`.
 
 [docs/provider-blocks.md](docs/provider-blocks.md) lists every recognised message

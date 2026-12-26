@@ -135,7 +135,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | Claude | the same messages as Claude Code 2.1.358 draws them: the raise page may be `clau.de/usage-credits`, and a second row may follow: `Your … limit resets …`, `/upgrade to increase your usage limit.`, `Your admin can enable extra usage at ….`, `/usage-credits to adjust your monthly spend limit.` or `/usage-credits to request more usage from your admin.` | May switch; reset time read when stated | real: `claude/quota-real-spend-limit-screen.txt`, `claude/quota-real-org-spend-limit-screen.txt`, `claude/quota-real-org-spend-limit-reset-screen.txt`, `claude/quota-real-channel-spend-limit-screen.txt` (the `429` and its limit headers came from a local fake API, with a fake OAuth token and, for all but the reset screen, a made-up plan in a fake credentials file; the message and the screen are Claude's own). The two `/usage-credits` rows were not observed; their text is from the Claude Code binary |
 | quota | Claude | `⎿` or `∷`, then `Credit balance is too low` or `Credit balance too low · Add funds: https://platform.claude.com/settings/billing` | May switch; no reset time | documented: `claude/quota-documented-credit-balance.txt`, `claude/quota-documented-credit-balance-add-funds.txt` (source: errors page, "Credit balance is too low"; it shows no mark) |
 | quota | Claude | `⎿ Credit balance too low · Add funds: https://platform.claude.com/spending/billing`, the page Claude Code 2.1.358 names on screen | May switch; no reset time | real: `claude/quota-real-credit-balance-screen.txt` (a local fake API answered `400` to a fake API key; the message and the screen are Claude's own) |
-| quota | Codex | `■ You've hit your usage limit.` with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
+| quota | Codex | `■ You've hit your usage limit.`, alone or with `Try again at …` or `Try again later.`; or with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
 | quota | Codex | `■ You've hit your usage limit for …. Switch to another model now, or try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-model-limit.txt` (source: codex-cli binary) |
 | quota | Agy | `You've reached your quota limit.`, optionally `Resets ….` | May switch; reset time read when it is a clock time | documented: `agy/quota-documented-limit.txt` (source: agy binary) |
 | quota | Gemini | `Usage limit reached for ….` (a model name, or `all Pro models`) together with `/model to switch models.` | May switch; no reset time (the dialog states it on another line) | documented: `gemini/quota-documented-dialog.txt` (source: gemini-cli bundle) |
@@ -204,11 +204,11 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 | --- | --- |
 | Failed or rejected task result | It is not a provider message; no shape matches it |
 | Approval dialog | No shape matches a dialog; checked against every recorded one in `tests/fixtures/approvals/` |
-| CLI still working or retrying | `esc to interrupt` in the footer, a work signal right above the input box or a retry status line; recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt`, `claude/none-real-retrying-refused-screen.txt` (closed local port), `claude/none-real-retrying-rate-limit-screen.txt` (the retry line is Claude's own, the `429` came from a local fake API), `claude/none-real-retrying-bad-gateway-screen.txt` (the `502` came from a local fake API), `claude/none-real-retrying-timed-out-screen.txt` (a local server never answered, with `API_TIMEOUT_MS=4000`) and `codex/none-real-reconnecting-screen.txt` |
+| CLI still working or retrying | `esc to interrupt` in the footer or a work signal right above the input box; a retry status line also keeps out an `unavailable` block, though not a `quota` one (OpenCode's free-usage line is a retry line and switches). Recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt`, `claude/none-real-retrying-refused-screen.txt` (closed local port), `claude/none-real-retrying-rate-limit-screen.txt` (the retry line is Claude's own, the `429` came from a local fake API), `claude/none-real-retrying-bad-gateway-screen.txt` (the `502` came from a local fake API), `claude/none-real-retrying-timed-out-screen.txt` (a local server never answered, with `API_TIMEOUT_MS=4000`) and `codex/none-real-reconnecting-screen.txt` |
 | Codex waiting for a network | No shape matches `Reconnecting... waiting for network`; recorded against a closed local port in `codex/none-real-waiting-for-network-screen.txt` |
 | User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
 | Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
-| Agent text or code mentioning quota or login | Only complete messages with their mark match; for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
+| Agent text or code mentioning quota or login | Only complete messages match, with their mark where they have one (see [Known limits](#known-limits)); for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
 | Old limit message replayed by a resumed session | The caller passes only lines printed since the prompt, as `stops.rs` counts them |
 | Pi MCP `needs sign-in` | It reports the antislop gateway, not a provider login; no shape matches it |
 
@@ -227,7 +227,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 
 ## Known limits
 
-- A single profile's turn that shows an unrecognised error keeps running.
+- A single profile's turn that shows an unrecognised error can keep running
+  until you cancel it.
 - An unrecognised error of Agy, Gemini, OpenCode or Pi ends no turn by itself.
 - An unrecognised error that holds a blank line, or in Claude Code wraps to an
   unindented row, does not end the turn: the rows after it count as more output.
