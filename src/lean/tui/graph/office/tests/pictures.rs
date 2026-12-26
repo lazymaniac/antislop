@@ -17,8 +17,12 @@ fn scene(suite: Suite, state: State, act: Act) -> Scene {
             tasks: (3, 7),
         },
         seed: 77,
+        width: rooms::WIDTH,
         height: 40,
         quiet: false,
+        sign: 0,
+        festive: false,
+        moment: None,
     }
 }
 
@@ -48,6 +52,80 @@ fn no_two_rooms_look_alike_and_every_one_is_alive() {
         let moves = (1..12).filter(|frame| pixels(&scene.paint(frame * 4).art) != still);
         assert!(moves.count() > 5, "{suite:?} stands still");
         assert!(seen.insert(still), "{suite:?} looks like another room");
+    }
+}
+
+#[test]
+fn closed_windows_tell_who_waits_from_what_is_done() {
+    let closed = |state, seed, width| Scene {
+        seed,
+        width,
+        height: 12,
+        ..scene(Suite::Focus, state, Act::Edit)
+    };
+    let states = [State::Done, State::Waiting, State::Planned, State::Working];
+    for seed in 0..40 {
+        for width in [100, 111, 120] {
+            let mut seen = std::collections::HashSet::new();
+            for state in states {
+                let scene = closed(state, seed, width);
+                let art = scene.paint(0).art;
+                let shown: Vec<_> = (0..12)
+                    .flat_map(|y| (0..width).map(move |x| (x, y)))
+                    .map(|(x, y)| art.get(x, y))
+                    .collect();
+                assert!(shown.iter().all(Option::is_some), "{state:?} {seed}");
+                assert!(seen.insert(shown), "{state:?} {seed} {width}");
+            }
+        }
+    }
+    // Behind the sign with the changes there is only wall.
+    let signed = Scene {
+        sign: 44,
+        ..closed(State::Done, 3, 120)
+    };
+    let art = signed.paint(0).art;
+    let wall = |x: i32| (0..12).map(|y| art.get(x, y)).collect::<Vec<_>>();
+    let bricks: std::collections::HashSet<_> = (120 - 44..120).map(wall).collect();
+    assert!(bricks.len() <= 4, "{}", bricks.len());
+    // Whoever waits walks from one window to the next.
+    let waits = closed(State::Waiting, 5, 120);
+    let places: std::collections::HashSet<_> = (0..12)
+        .map(|turn| pixels(&waits.paint(turn * 90).art))
+        .collect();
+    assert!(places.len() > 2);
+}
+
+#[test]
+fn approvals_and_returned_work_are_scenes_of_their_own() {
+    for suite in jobs::OFFICES.iter().map(|(suite, _)| *suite) {
+        for (state, moment) in [
+            (State::Done, Moment::Approved),
+            (State::Working, Moment::SentBack),
+        ] {
+            let at = |since: Option<i32>| {
+                let moment = since.map(|since| (moment, since));
+                let scene = Scene {
+                    moment,
+                    width: 100,
+                    ..scene(suite, state, Act::Edit)
+                };
+                pixels(&scene.paint(8).art)
+            };
+            let usual = at(None);
+            let last = (Moment::LASTS_MS / 100) as i32;
+            for since in (12..last - 8).step_by(6) {
+                assert!(at(Some(since)) != usual, "{suite:?} {moment:?} {since}");
+            }
+        }
+        // It is bright where somebody cheers, and dark when they are gone.
+        let cheers = Scene {
+            festive: true,
+            ..scene(suite, State::Done, Act::Edit)
+        };
+        let evening = scene(suite, State::Done, Act::Edit);
+        let light = |scene: &Scene| light(&pixels(&scene.paint(8).art));
+        assert!(light(&cheers) > light(&evening) * 1.2, "{suite:?}");
     }
 }
 
@@ -258,7 +336,7 @@ fn states_differ_without_color_and_for_color_blind_eyes() {
     // In words and signs.
     let mut asking = team();
     ask(&mut asking);
-    let shown = text(&asking, (170, 60), 0) + &text(&team(), (170, 60), 0);
+    let shown = open_text(&asking, (170, 60)) + &open_text(&team(), (170, 60));
     let theme = office();
     let states = [
         ("!", "needs your decision"),

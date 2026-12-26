@@ -14,7 +14,7 @@ mod render;
 use build::{layers, measure, member_keys, rows, shown_members, units};
 use links::{buses, crossed, gap_lines, lane_reserve, links, place_lanes};
 use model::{Bus, Lane, Link, Placed, Side, Tops, Unit};
-use placement::{admin_height, admin_rows, admin_width, center_rows, row_tops};
+use placement::{admin_height, admin_row_height, admin_rows, admin_width, center_rows, row_tops};
 use render::{Wiring, entry_columns, push_admin, push_hidden, push_links, push_unit};
 
 fn shares_expanded_frame(builder: &Builder<'_>, unit: &Unit) -> bool {

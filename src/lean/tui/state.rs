@@ -228,6 +228,11 @@ pub struct App {
     /// The card last scrolled into view; the graph follows the selection
     /// only when it changes, so the user can scroll away from it.
     pub graph_revealed: Option<String>,
+    /// The card in focus goes to the middle of the view once it is laid out.
+    pub(super) graph_centers: bool,
+    /// Cards of the last frame and the rows they stood on, the best one to
+    /// keep in place first.
+    pub(super) graph_landmarks: Vec<(String, u16)>,
     /// Whom the graph follows on its own.
     pub(super) graph_follow: Follow,
     /// The graph's views in earlier viewports, to return to.
@@ -236,6 +241,9 @@ pub struct App {
     pub graph_grouping: graph::GroupingMode,
     /// Graph cards show their agents as pixel-art office workers.
     pub office_view: bool,
+    /// Where the look is kept for the next start. Without it a choice holds
+    /// only until the end.
+    pub(super) preferences: Option<crate::lean::preferences::Kept>,
     /// The theme the graph was last painted with.
     pub(in crate::lean::tui) graph_theme: Option<super::theme::Theme>,
     /// When the event loop started; unset while nothing animates.
@@ -438,11 +446,14 @@ macro_rules! initial_app {
             graph_scope: graph::Scope::default(),
             graph_visibility_exception: None,
             graph_revealed: None,
+            graph_centers: false,
+            graph_landmarks: Vec::new(),
             graph_follow: Follow::default(),
             graph_resize_anchors: ResizeAnchors::default(),
             graph_collapsed: HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            preferences: None,
             graph_theme: None,
             scene_clock: None,
             graph_expanded: None,

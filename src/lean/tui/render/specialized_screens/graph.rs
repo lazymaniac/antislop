@@ -23,22 +23,9 @@ impl App {
             // The card moves while it grows: keep it in view each frame.
             self.graph_revealed = None;
         }
-        let (expanded, step) = self.graph_expansion();
-        let mut scope = self.graph_scope_with_exception();
-        scope.office = theme.office_cards();
-        let graph = self.graph_layout_cache.get_with_expanded(
-            &self.view,
-            &scope,
-            &self.graph_collapsed,
-            self.graph_grouping,
-            self.graph_viewport,
-            graph::LayoutIdentity {
-                generation: self.generation,
-                expanded,
-                tab: self.graph_tab,
-                step,
-            },
-        );
+        let expansion = self.graph_expansion();
+        let step = expansion.1;
+        let mut graph = self.lay_out_graph(&expansion);
         self.replace_selection(graph.work.card_key(&self.selected));
         self.now_click_targets = progress
             .iter()
@@ -52,7 +39,12 @@ impl App {
                 })
             })
             .collect();
+        let focus = self.selected.clone();
         self.follow_work(&graph);
+        if self.selected != focus {
+            // Another room is open now.
+            graph = self.lay_out_graph(&expansion);
+        }
         self.keep_graph_selection_visible(&graph);
         if step < graph::FULL_STEP {
             self.center_animated_card(&graph, step);
@@ -98,6 +90,22 @@ impl App {
         self.draw_progress(frame, now_area, &progress, theme);
         self.draw_agent_menu(frame, inner, theme);
         told
+    }
+
+    fn lay_out_graph(&mut self, (expanded, step): &(Option<String>, u8)) -> std::rc::Rc<Graph> {
+        self.graph_layout_cache.get_with_expanded(
+            &self.view,
+            &self.graph_scope_with_exception(),
+            &self.graph_collapsed,
+            self.graph_grouping,
+            self.graph_viewport,
+            graph::LayoutIdentity {
+                generation: self.generation,
+                expanded: expanded.clone(),
+                tab: self.graph_tab,
+                step: *step,
+            },
+        )
     }
 
     /// Restore incoming arrows after the expanded title has painted its row.
@@ -598,8 +606,14 @@ impl App {
             }
         }
         let title = task.map_or(unit.title.as_str(), |task| task.title.as_str());
+        // The room in the picture beside it bears the same name.
+        let on_screen = self
+            .graph_landmarks
+            .iter()
+            .any(|(key, _)| *key == unit.card);
+        let named = on_screen && graph::names(graph, &self.view, unit, title, theme);
         let mut body: Vec<_> = crate::lean::tui::theme::wrapped_rows(
-            [title],
+            (!named).then_some(title),
             width,
             crate::lean::tui::theme::Paragraphs::Lines,
         )
@@ -651,7 +665,9 @@ impl App {
                 );
             }
             self.inspector_preview_more = more;
+            let gap = !preview.is_empty() && preview.len() < preview_height;
             body.extend(preview);
+            body.extend(gap.then(Line::default));
         }
         let footer_row = body.len();
         self.inspector_hits.extend(
@@ -737,6 +753,7 @@ impl App {
             .change_views((from, self.offset), to);
         self.offset = earlier.unwrap_or(self.offset);
         self.graph_revealed = None;
+        self.graph_landmarks.clear();
     }
 
     fn follow_resize_anchors(&mut self) {
@@ -750,13 +767,45 @@ impl App {
         // Every frame, so that returning to a card or layout later does not
         // bring back a scroll from before it was left.
         self.follow_resize_anchors();
+        self.stay_at_landmark(graph);
         self.fit_graph_offset(graph);
         // The view follows the selection only when it moves, so the user
         // can scroll away from it.
         if self.graph_revealed.as_deref() != Some(self.selected.as_str()) {
+            if std::mem::take(&mut self.graph_centers)
+                && let (Some(node), Some((_, height))) =
+                    (graph.node(&self.selected), self.graph_viewport)
+            {
+                self.offset.1 = node.mid_y().saturating_sub(height / 2);
+                self.fit_graph_offset(graph);
+            }
             self.reveal_selected_node(graph);
             self.graph_revealed = Some(self.selected.clone());
         }
+        self.remember_landmarks(graph);
+    }
+
+    /// Rooms of the office open and close while the user looks at another
+    /// one: what was on screen stays where it was.
+    fn stay_at_landmark(&mut self, graph: &Graph) {
+        let same_focus = self.graph_revealed.as_deref() == Some(self.selected.as_str());
+        let mut landmarks = self.graph_landmarks.iter();
+        let landmark = landmarks.find(|(key, _)| same_focus || *key != self.selected);
+        let Some((node, was)) = landmark.and_then(|(key, was)| Some((graph.node(key)?, *was)))
+        else {
+            return;
+        };
+        if node.visible {
+            let moved = i32::from(node.y) - i32::from(was);
+            self.offset.1 = (i32::from(self.offset.1) + moved).max(0) as u16;
+        }
+    }
+
+    /// The card in focus, if it is on screen, and the uppermost one that is.
+    fn remember_landmarks(&mut self, graph: &Graph) {
+        let rows = self.graph_viewport.map_or(0, |(_, height)| height);
+        let rows = self.offset.1..self.offset.1.saturating_add(rows);
+        self.graph_landmarks = graph.landmarks(&self.selected, rows);
     }
 
     fn repair_graph_selection(&mut self, graph: &Graph) {

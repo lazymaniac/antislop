@@ -83,6 +83,9 @@ fn initialize(options: &Options, client: &Client) -> Result<(App, super::UpdateR
     app.notice = client.notice.clone();
     app.terminal_area = Rect::default();
     app.load_history(&options.state);
+    if let Ok(kept) = crate::lean::preferences::Kept::from_env() {
+        app.keep_preferences(kept);
+    }
     app.register_project(workspace::ProjectConn::new(
         options.project.clone(),
         client.clone(),

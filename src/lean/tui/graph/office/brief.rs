@@ -4,7 +4,7 @@
 use super::jobs::Job;
 use super::props::{Board, Note};
 use super::*;
-use crate::lean::tui::view::ReviewChecks;
+use crate::lean::tui::view::{ReviewChecks, Story};
 use crate::lean::tui::{taskinfo, unblock};
 
 /// Why a unit in trouble stopped, the most urgent first.
@@ -90,6 +90,8 @@ pub(super) struct Brief<'a> {
     pub(super) act: Act,
     /// The task of that stage.
     pub(super) task: Option<&'a TaskRow>,
+    /// What just happened to the unit, and how many milliseconds ago.
+    pub(super) moment: Option<(Moment, i64)>,
 }
 
 impl<'a> Brief<'a> {
@@ -105,11 +107,58 @@ impl<'a> Brief<'a> {
             state: state(view, unit, stage, task),
             act: act(view, stage, job, task),
             task,
+            moment: unit.task.as_deref().and_then(|task| view.moment(task)),
         }
     }
 
     pub(super) fn is_held(&self) -> bool {
         held(self.view, self.unit)
+    }
+
+    /// Whether nothing goes on here, so that the room may be closed. `None`
+    /// for one that never is.
+    pub(super) fn rests(&self) -> Option<bool> {
+        use crate::lean::tui::work_units::WorkUnitId;
+        if self.unit.id == WorkUnitId::Orchestration || self.state == State::Asking {
+            return None;
+        }
+        let rests = match self.state {
+            State::Failed => return None,
+            State::Done | State::Planned => true,
+            State::Waiting => self.is_held() || self.unit.health(self.view) == Health::Idle,
+            _ => false,
+        };
+        Some(rests && self.moment.is_none())
+    }
+
+    /// How the room looks. Nobody waits where there is nothing left to do.
+    pub(super) fn scenery(&self) -> State {
+        match self.state {
+            State::Waiting if self.is_off() => State::Done,
+            state => state,
+        }
+    }
+
+    /// Whether the task is not done and will not be.
+    pub(super) fn is_off(&self) -> bool {
+        let off = [status::SKIPPED, status::CANCELLED, status::REVISED];
+        self.task
+            .is_some_and(|task| off.contains(&task.status.as_str()))
+    }
+
+    /// What stands beside the title of a closed room: the result, or what
+    /// has to happen first.
+    pub(super) fn outcome(&self, theme: &Theme) -> String {
+        if self.state != State::Waiting {
+            return self.result();
+        }
+        match self.waiting_on()[..] {
+            [first, ref others @ ..] if !self.is_held() && !self.is_off() => match others.len() {
+                0 => format!("after {first}"),
+                more => format!("after {first} +{more}"),
+            },
+            _ => self.standing(theme).1.to_owned(),
+        }
     }
 
     /// When the provider limit that parked the agent resets.
@@ -132,6 +181,10 @@ impl<'a> Brief<'a> {
 
     pub(super) fn checks(&self) -> Option<&'a ReviewChecks> {
         self.view.review_checks.get(&self.subject()?.id)
+    }
+
+    pub(super) fn story(&self) -> Option<&'a Story> {
+        self.view.stories.get(&self.subject()?.id)
     }
 
     /// How many checks held and how many there are, as far as is known.
