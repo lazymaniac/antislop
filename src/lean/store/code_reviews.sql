@@ -78,3 +78,21 @@ CREATE TABLE IF NOT EXISTS code_review_fixes(
 CREATE INDEX IF NOT EXISTS code_review_fixes_by_finding ON code_review_fixes(finding);
 CREATE INDEX IF NOT EXISTS code_review_fixes_by_conversation
     ON code_review_fixes(conversation_id);
+-- Whether a repository was offered a review of the whole project, and the
+-- answer. A row decides it for good.
+CREATE TABLE IF NOT EXISTS review_offers(
+    identity TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('open','accepted','declined','not_offered')),
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    files INTEGER,
+    lines INTEGER,
+    created_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL);
+-- Deleting the session of an unanswered offer declines it.
+CREATE TRIGGER IF NOT EXISTS review_offer_declined_with_its_session
+    BEFORE DELETE ON conversations
+BEGIN
+    UPDATE review_offers
+    SET state='declined',updated_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
+    WHERE conversation_id=OLD.id AND state='open';
+END;

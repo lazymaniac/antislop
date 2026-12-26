@@ -16,6 +16,8 @@ mod freshness_token;
 mod gates;
 #[path = "lean_code_review/judged.rs"]
 mod judged;
+#[path = "lean_code_review/offer.rs"]
+mod offer;
 #[path = "lean_code_review/project.rs"]
 mod project;
 #[path = "lean_code_review/runner.rs"]

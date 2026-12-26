@@ -61,6 +61,11 @@ impl ConversationRequest {
                 operation_id,
                 ..
             } => (conversation, operation_id, "revise_plan"),
+            Self::AnswerReviewOffer {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "answer_review_offer"),
             _ => return None,
         })
     }

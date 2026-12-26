@@ -81,7 +81,7 @@ impl Project {
 pub const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
 
 /// Short functions only.
-fn config(commands: &[String]) -> Config {
+pub fn config(commands: &[String]) -> Config {
     let example = include_str!("../../examples/antislop.toml")
         .replace("provider = \"agy\"", "provider = \"codex\"")
         .replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));

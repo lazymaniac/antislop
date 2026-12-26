@@ -47,6 +47,7 @@ impl Core {
         let project = project.canonicalize()?;
         Self::validate_session_project(&project)?;
         let identity = paths::project_identity(&project)?;
+        let size = self.review_offer_size(&project, &identity);
         let _lifecycle = self
             .locks
             .session_lifecycle
@@ -55,7 +56,8 @@ impl Core {
         self.require_accepting()?;
         self.store
             .record_project_identity(&project.to_string_lossy(), &identity)?;
-        self.store.create_conversation(&project.to_string_lossy())
+        self.store
+            .start_conversation(&project.to_string_lossy(), &identity, size)
     }
 
     /// Sends an addressed or broadcast message after validating recipient, plan, and delivery.
