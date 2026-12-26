@@ -1,3 +1,5 @@
+use super::super::super::app::jump_guard::move_hint;
+use super::super::super::input_owner::InputOwner;
 use super::super::super::*;
 
 pub(super) fn draw_editor(
@@ -50,7 +52,14 @@ pub(super) fn draw_editor(
     let box_area = Rect::new(area.x, area.bottom() - 1 - height, area.width, height);
     frame.render_widget(Clear, box_area);
     frame.render_widget(
-        editor_box(editor, &comments, &lines[shown..end], theme),
+        editor_box(
+            editor,
+            &comments,
+            &lines[shown..end],
+            theme,
+            app.is_held(InputOwner::Editor)
+                .then(|| move_hint(theme, usize::from(area.width.saturating_sub(3)), true)),
+        ),
         box_area,
     );
     draw_editor_cursor(
@@ -69,6 +78,7 @@ fn editor_box(
     comments: &[String],
     lines: &[String],
     theme: &Theme,
+    held: Option<String>,
 ) -> Paragraph<'static> {
     let rows = comments
         .iter()
@@ -82,7 +92,10 @@ fn editor_box(
             .borders(Borders::ALL)
             .border_style(theme.separator(true))
             .border_set(theme.borders())
-            .title(editor_title(&editor.target, theme)),
+            .title(match held {
+                Some(hint) => held_title(&editor.target, theme, &hint),
+                None => editor_title(&editor.target, theme),
+            }),
     )
 }
 
@@ -107,6 +120,19 @@ fn editor_title(target: &str, theme: &Theme) -> String {
             target_name(target)
         )
     }
+}
+
+/// The move comes first, so that a narrow box cuts the subject instead.
+fn held_title(target: &str, theme: &Theme, hint: &str) -> String {
+    let separator = theme.chrome("·");
+    let subject = if let Some(rest) = target.strip_prefix("unblock:") {
+        rest.split(':').next().unwrap_or_default().replace('_', " ")
+    } else if let Some(plan) = target.strip_prefix("reject:") {
+        format!("reject plan {plan}")
+    } else {
+        format!("comment on {}", target_name(target))
+    };
+    format!(" {hint} {separator} {subject} ")
 }
 
 fn editor_prompt(target: &str) -> String {

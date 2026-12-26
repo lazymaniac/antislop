@@ -25,7 +25,9 @@ struct ReviewTurn<'a> {
     spec: &'a TaskContract,
     report: tasks::ReviewReport<'a>,
     changes: Option<&'a str>,
-    round: u32,
+    /// A new round states the whole contract and the review rules again, even
+    /// in a session that continues: the CLI may have compacted its history.
+    new_round: bool,
     upstream: &'a str,
     findings: &'a [serde_json::Value],
     user_checks: String,
@@ -94,6 +96,10 @@ fn request_review(
     let checks = input
         .core
         .check_comments(input.conversation, &input.task.plan_id, &input.spec.id);
+    let new_round = input.round == 1
+        || !input
+            .core
+            .has_round_turn(input.conversation, input.reviewer, input.task)?;
     run_review_turn(ReviewTurn {
         core: input.core,
         cancel: input.cancel,
@@ -107,7 +113,7 @@ fn request_review(
             input.report,
         ),
         changes: input.changes,
-        round: input.round,
+        new_round,
         upstream: input.upstream,
         findings: input.findings,
         user_checks: checks,
@@ -125,7 +131,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
                 input.spec,
                 input.report.clone(),
                 input.changes,
-                first || input.round == 1,
+                first || input.new_round,
                 input.upstream,
                 input.findings,
                 &input.user_checks,
@@ -135,7 +141,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
         })
 }
 
-fn parse_verdict(
+pub(super) fn parse_verdict(
     core: &Core,
     conversation: &str,
     task: &mut Task,

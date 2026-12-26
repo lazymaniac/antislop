@@ -16,7 +16,7 @@ mod unrecognised;
 const BUSY_LIMIT: Duration = Duration::from_secs(2);
 
 impl Session {
-    fn detects_blocks(&self) -> bool {
+    pub(super) fn detects_blocks(&self) -> bool {
         self.fallback_available.load(Ordering::SeqCst)
     }
 
@@ -134,7 +134,7 @@ impl Session {
         blocks::classify_pi(&error.replace(self.gateway.token(), "[REDACTED]"))
     }
 
-    fn store_block(&self, block: ProviderBlock) {
+    pub(super) fn store_block(&self, block: ProviderBlock) {
         if let Ok(mut stored) = self.block.lock() {
             *stored = Some(block.with_reset_as_of(store::now_ms()));
         }
@@ -281,12 +281,6 @@ impl Session {
             }
             thread::sleep(Duration::from_millis(50));
         }
-    }
-
-    fn exited(&self) -> bool {
-        self.terminal
-            .lock()
-            .is_ok_and(|mut terminal| terminal.exited().is_some())
     }
 }
 

@@ -188,17 +188,17 @@ fn panic_after_cli_autostart_stops_the_detached_daemon_before_fixture_cleanup() 
 }
 
 #[test]
-fn missing_endpoint_with_live_daemon_retains_state_and_reports_lock() {
+fn stop_reaches_a_live_daemon_whose_endpoint_is_missing() {
     use antislop::lean::daemon::{Client, ControlRequest, Request};
     let root = common::tempdir();
-    let path = root.path().to_path_buf();
-    let project = path.join("project");
+    let project = root.path().join("project");
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
-    let config = path.join("config.toml");
+    let config = root.path().join("config.toml");
     std::fs::write(&config, include_str!("../examples/antislop.toml")).unwrap();
-    let state = path.join("s");
+    let state = root.path().join("s");
     antislop::lean::daemon::private_directory(&state).unwrap();
+    let _daemon = common::DaemonStateGuard(state.clone());
     let client = Client::connect(
         &project,
         &config,
@@ -211,20 +211,39 @@ fn missing_endpoint_with_live_daemon_retains_state_and_reports_lock() {
         .unwrap()["pid"]
         .as_i64()
         .unwrap() as libc::pid_t;
-    let socket = antislop::lean::daemon::socket(&state);
-    let hidden = state.join("hidden.sock");
-    std::fs::rename(&socket, &hidden).unwrap();
-    assert!(!Client::stop(&state, true).unwrap());
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _root = root;
-        let _daemon = common::DaemonStateGuard(state.clone());
-    }));
-    // Restore our endpoint before assertions so even a failed regression stops its daemon.
-    std::fs::rename(&hidden, &socket).unwrap();
-    common::stop_daemon(&client);
+    // The daemon restores a removed endpoint; until then only its lock shows it.
+    std::fs::remove_file(antislop::lean::daemon::socket(&state)).unwrap();
+    assert!(Client::stop(&state, true).unwrap());
     let mut status = 0;
     // SAFETY: reap the direct daemon child started above.
     assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert!(common::daemon_lock_released(&state).is_ok());
+}
+
+#[test]
+fn a_state_still_locked_after_the_stop_is_retained_and_reported() {
+    use antislop::lean::daemon::{Client, socket};
+    use std::os::fd::AsRawFd;
+    let root = common::tempdir();
+    let path = root.path().to_path_buf();
+    let state = path.join("s");
+    antislop::lean::daemon::private_directory(&state).unwrap();
+    let lock = std::fs::File::create(state.join("core.lock")).unwrap();
+    // SAFETY: flock on a descriptor owned by this fixture.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let endpoint = UnixListener::bind(socket(&state)).unwrap();
+    let refusal = std::thread::spawn(move || {
+        let (mut stream, _) = endpoint.accept().unwrap();
+        let _: Option<serde_json::Value> =
+            antislop::transport::read(&mut std::io::BufReader::new(&stream)).unwrap();
+        antislop::transport::write(&mut stream, &serde_json::json!({"error": "still busy"}))
+            .unwrap();
+    });
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _root = root;
+        common::stop_daemon_within(&Client::at(&state), std::time::Duration::from_millis(100));
+    }));
+    refusal.join().unwrap();
     assert!(result.is_err());
     assert!(state.join("core.lock").exists(), "active state was deleted");
     let diagnostic =
@@ -232,7 +251,7 @@ fn missing_endpoint_with_live_daemon_retains_state_and_reports_lock() {
             .join(path.file_name().unwrap())
             .join("retain-resources.log");
     let message = std::fs::read_to_string(diagnostic).unwrap();
-    assert!(message.contains("daemon lock not released"), "{message}");
+    assert!(message.contains("still busy"), "{message}");
     // Release only this regression's retained data after confirmed shutdown.
     std::fs::remove_dir_all(&path).unwrap();
     let marker = std::path::PathBuf::from(std::env::var_os("ANTISLOP_TEST_ROOT").unwrap())

@@ -17,6 +17,9 @@ pub(in crate::lean) mod activation;
 mod client;
 mod config_write;
 pub use client::Client;
+
+/// How a refused deletion starts when it would lose work.
+pub(in crate::lean) const UNSAVED_WORK: &str = "work of this session is saved nowhere else";
 mod dispatch;
 mod lease;
 mod lifecycle;

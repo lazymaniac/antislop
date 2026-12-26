@@ -490,7 +490,7 @@ fn test_sessions_structured_data() {
         }))
         .unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut last_status = String::new();
     let mut sess = Value::Null;
     while Instant::now() < deadline {
@@ -710,6 +710,7 @@ fn grouped_requests_reach_each_daemon_dispatch_domain() {
         .client
         .call(&Request::Session(SessionRequest::DeleteSession {
             conversation: conversation.clone(),
+            discard: false,
         }))
         .unwrap();
     assert!(

@@ -47,7 +47,7 @@ pub(super) fn draw(
     } else {
         health.name()
     };
-    let glyph = if health == Health::Waiting && view.execution_queue.contains_key(&stage.id.0) {
+    let glyph = if health == Health::Waiting && view.queued_position(&stage.id.0).is_some() {
         health::stage_glyph(view, &stage.id.0, theme)
     } else {
         theme.status_glyph(health.name()).into()

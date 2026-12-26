@@ -4,10 +4,12 @@
 
 #[path = "git/recovery.rs"]
 mod recovery;
+pub(in crate::lean) use read::{blob_texts, check_text, output_text};
 pub use recovery::recovery_fingerprint;
 pub(crate) use recovery::repository_probe;
 mod artifact_update;
 mod artifacts;
+mod read;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
@@ -28,6 +30,7 @@ pub(crate) use untracked::require_added_files;
 pub use worktree::*;
 
 use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -850,6 +853,34 @@ mod tests {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+
+    #[test]
+    fn a_change_counts_new_files_like_the_commit_it_becomes() {
+        let project = repo();
+        let path = project.path();
+        let base = head(path).unwrap();
+        let stat = |rev: Option<&str>| {
+            let stat = change_stat(path, &base, rev).unwrap();
+            (stat.files, stat.added, stat.removed)
+        };
+        assert_eq!(stat(None), (0, 0, 0));
+        std::fs::write(path.join("a.txt"), "a\nmore\n").unwrap();
+        std::fs::remove_file(path.join("b.txt")).unwrap();
+        assert_eq!(stat(None), (2, 1, 1));
+        std::fs::write(path.join("zażółć new.txt"), "1\n2\nno end").unwrap();
+        std::fs::write(path.join("picture.bin"), b"\x89PNG\0\n\n\n").unwrap();
+        std::fs::write(path.join("empty.txt"), "").unwrap();
+        std::os::unix::fs::symlink("a.txt", path.join("link")).unwrap();
+        std::fs::create_dir(path.join("target")).unwrap();
+        std::fs::write(path.join("target/built.txt"), "ignored\n").unwrap();
+        let growing = stat(None);
+        assert_eq!(growing.0, 6, "{growing:?}");
+        let result = commit_all(path, CommitPurpose::TestFixture).unwrap();
+        // A link is one line to git; its target is none of the change.
+        let (files, added, removed) = stat(Some(&result));
+        assert_eq!((files, added - 1, removed), growing);
+        assert_eq!(growing, (6, 4, 1));
+    }
 
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

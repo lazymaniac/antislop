@@ -1,4 +1,6 @@
-use super::super::tui::view::{AgentSwitch, REFRAMING_HEADING, clean, reframing_text};
+use super::super::tui::view::{
+    AgentSwitch, REFRAMING_HEADING, clean, park_reset_label, reframing_text,
+};
 use serde_json::Value;
 use std::io::Write;
 
@@ -42,9 +44,19 @@ pub fn describe(event: &Value) -> Option<String> {
             "{} is waiting for execution",
             value(payload, "role")
         )),
+        "turn_parked" => Some(format!(
+            "⏸ {} parked — {}",
+            role_without_task_id(payload),
+            park_reset_label(payload["reset_at_ms"].as_i64())
+        )),
+        "turn_waking" => Some(format!(
+            "▶ {} waking after provider limit ({})",
+            role_without_task_id(payload),
+            park_reset_label(payload["reset_at_ms"].as_i64())
+        )),
         "turn_started" => Some(format!(
             "· {} ({}) is working…",
-            value(payload, "role").split(':').next().unwrap_or_default(),
+            role_without_task_id(payload),
             value(payload, "provider")
         )),
         "interview_reframing" => {
@@ -67,6 +79,11 @@ pub fn describe(event: &Value) -> Option<String> {
         }
         _ => describe_status(kind, payload),
     }
+}
+
+fn role_without_task_id(payload: &Value) -> &str {
+    let role = payload["role"].as_str().unwrap_or_default();
+    role.split(':').next().unwrap_or_default()
 }
 
 fn describe_status(kind: &str, payload: &Value) -> Option<String> {
@@ -399,6 +416,33 @@ mod tests {
         assert_eq!(
             describe(&json!({"kind":"interview_reframing","payload":{}})),
             None
+        );
+    }
+
+    #[test]
+    fn park_and_wake_lines_name_the_role_and_reset_state() {
+        let line = |kind: &str, reset: Option<i64>| {
+            describe(&json!({"kind":kind,"payload":{"role":"worker:abc","reset_at_ms":reset}}))
+                .unwrap()
+        };
+        let reset = Some(1_800_000_000_000);
+        let at = park_reset_label(reset);
+        assert!(at.starts_with("resets at 2027-01-"), "{at}");
+        assert_eq!(
+            line("turn_parked", reset),
+            format!("⏸ worker parked — {at}")
+        );
+        assert_eq!(
+            line("turn_parked", None),
+            "⏸ worker parked — reset time unknown — polling"
+        );
+        assert_eq!(
+            line("turn_waking", reset),
+            format!("▶ worker waking after provider limit ({at})")
+        );
+        assert_eq!(
+            line("turn_waking", None),
+            "▶ worker waking after provider limit (reset time unknown — polling)"
         );
     }
 

@@ -124,6 +124,7 @@ impl<'a> TurnStart<'a> {
             history_mail,
             comments,
             blocked: Vec::new(),
+            upto_message: self.upto_message,
             turn,
         }
     }

@@ -2,6 +2,8 @@
 use super::{InputBuffer, Theme, sanitize_paste};
 use crate::lean::interview::Question;
 
+const EMPTY_ANSWER: &str = "Enter your answer first.";
+
 #[derive(Debug, Clone, PartialEq, Default)]
 struct ScopeCache {
     key: Option<ScopeCacheKey>,
@@ -48,9 +50,12 @@ pub struct Form {
     pub selected: usize,
     pub input: InputBuffer,
     pub visible: bool,
+    pub(in crate::lean::tui) summoned: bool,
     pub sending: bool,
     pub sent: bool,
+    pub(in crate::lean::tui) resolved: bool,
     pub error: Option<String>,
+    pub(in crate::lean::tui) history_wait: Option<u64>,
     pub(in crate::lean::tui) choice_areas: Vec<(ratatui::layout::Rect, usize)>,
     /// How far this body is scrolled down. `Form` moves it itself, and the
     /// decision queue pages it through [`Form::scroll_question_rows`] while its
@@ -73,9 +78,12 @@ impl Form {
             selected: 0,
             input: InputBuffer::new(),
             visible: true,
+            summoned: false,
             sending: false,
             sent: false,
+            resolved: false,
             error: None,
+            history_wait: None,
             choice_areas: Vec::new(),
             scroll: 0,
             scroll_step: 1,
@@ -98,6 +106,11 @@ impl Form {
         }
     }
 
+    pub(in crate::lean::tui) fn wait_for_history(&mut self, generation: u64) {
+        self.history_wait = Some(generation);
+        self.error.take_if(|error| error == EMPTY_ANSWER);
+    }
+
     pub fn set_scope_summary(&mut self, summary: Option<&str>) {
         if self.scope_summary.as_deref() != summary {
             self.scope_summary = summary.map(str::to_owned);
@@ -106,6 +119,11 @@ impl Form {
             self.scroll = 0;
             self.manual_scroll = summary.is_some();
         }
+    }
+
+    pub(in crate::lean::tui) fn summon(&mut self) {
+        self.visible = true;
+        self.summoned = true;
     }
 
     pub(super) fn sync_scope_summary(&mut self, summary: Option<&str>, source_revision: u64) {

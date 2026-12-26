@@ -113,7 +113,7 @@ fn append_untracked(project: &Path, paths: &[String], observed: &mut Vec<String>
     Ok(())
 }
 
-fn raw_git(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn raw_git(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = git(project, args)?;
     if !output.status.success() {
         return Err(Error::Invalid(format!(

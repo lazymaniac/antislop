@@ -179,6 +179,13 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    pub(in crate::lean) fn conversation_ids(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT id FROM conversations")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The latest recorded work goal, falling back to the first user request.
     pub fn conversation_goal(&self, conversation: &str) -> Result<String> {
         let db = self.db();
@@ -219,7 +226,7 @@ impl Store {
         )?;
         crate::require(exists, "session does not exist")?;
         let running: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')",
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))",
             [conversation],
             |row| row.get(0),
         )?;
@@ -526,7 +533,7 @@ fn restart_completed_workflow(tx: &rusqlite::Transaction<'_>, conversation: &str
          WHERE conversation_id=?1 AND phase='implementation'
          AND EXISTS(SELECT 1 FROM tasks WHERE plan_id=(SELECT id FROM latest))
          AND NOT EXISTS(SELECT 1 FROM tasks WHERE plan_id=(SELECT id FROM latest) AND status<>'approved')
-         AND NOT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')
+         AND NOT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))
          AND COALESCE((SELECT json_extract(payload,'$.approved') FROM events
              WHERE conversation_id=?1 AND kind='audit' AND plan_id=(SELECT id FROM latest)
              ORDER BY seq DESC LIMIT 1),1)=1",

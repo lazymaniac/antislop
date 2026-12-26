@@ -365,6 +365,13 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
+            request: Request::Control(ControlRequest::Attention),
+            expected: json!({"op":"attention"}),
+            defaults: json!({}),
+            optional: &[],
+            omitted: &[],
+        },
+        Fixture {
             request: Request::Control(ControlRequest::StartIn {
                 project: "optional".into(),
             }),
@@ -646,9 +653,10 @@ pub(super) fn fixtures() -> Vec<Fixture> {
         Fixture {
             request: Request::Session(SessionRequest::DeleteSession {
                 conversation: "c".into(),
+                discard: true,
             }),
-            expected: json!({"op":"delete_session","conversation":"c"}),
-            defaults: json!({}),
+            expected: json!({"op":"delete_session","conversation":"c","discard":true}),
+            defaults: json!({"discard":false}),
             optional: &[],
             omitted: &[],
         },

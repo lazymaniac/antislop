@@ -69,6 +69,7 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     assert!(prompt.contains("distinct outcomes have independently checkable owners"));
     assert!(prompt.contains("reject with a high finding naming the missing input"));
     assert!(prompt.contains("Intermediate code states"));
+    assert!(prompt.contains("Task size: reject a code task that combines outcomes"));
     // The dedicated evidence contract closes the prompt.
     assert!(prompt.contains("End with `review`"));
     assert!(prompt.trim_end().ends_with("Return `[]` when approved."));
@@ -179,6 +180,7 @@ fn selected_code_review_plan_review_reinforces_scope_and_no_write_graph() {
     assert!(initial.contains("Missing inputs: you cannot ask the user directly"));
     // A read-only graph never triggers the code-transition check.
     assert!(!initial.contains("Intermediate code states"));
+    assert!(!initial.contains("Task size:"));
     assert!(
         !plan_review_prompt(
             "/p",

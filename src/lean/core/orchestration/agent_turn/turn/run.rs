@@ -2,11 +2,10 @@
 //! took the prompt.
 
 use super::super::*;
-use super::PreparedAgent;
-use crate::config::ProviderKind;
-use crate::lean::core::orchestration::approvals::approver;
+use super::park::{ParkedRun, Send};
+use super::{PreparedAgent, refused_resume};
 use crate::lean::launch;
-use crate::lean::mcp::{Handler, ProtocolObserver};
+use crate::lean::mcp::ProtocolObserver;
 use crate::lean::native::blocks::ProviderBlock;
 use crate::lean::native::session::fallback;
 use std::thread;
@@ -25,22 +24,65 @@ impl From<Error> for FailedRun {
 }
 
 pub(super) fn run_cli(
-    core: &Core,
-    state: &TurnState<'_>,
+    turn: &ParkedRun<'_>,
     prepared: &mut PreparedAgent,
-    text: &str,
-    handler: &Arc<Handler>,
-    cancel: &AtomicBool,
-    events: &TurnEvents<'_>,
 ) -> std::result::Result<agent::Outcome, FailedRun> {
-    connect_native(core, state, prepared, handler)?;
+    turn.core
+        .store
+        .prepare_submission(&turn.state.turn.id, turn.prompt)?;
+    turn.attach(prepared)?;
+    drive(turn, prepared, Send::original(turn.prompt))
+}
+
+/// Types `send` into the attached session and sees the turn through to its
+/// result. A provider limit ends the run of a profile with a fallback; any
+/// other parks and wakes as often as the provider requires.
+pub(super) fn drive(
+    turn: &ParkedRun<'_>,
+    prepared: &mut PreparedAgent,
+    mut send: Send,
+) -> std::result::Result<agent::Outcome, FailedRun> {
+    let ParkedRun {
+        core,
+        state,
+        cancel,
+        events,
+        ..
+    } = *turn;
     let mut attempts: u32 = 0;
     loop {
-        let result = prepared
+        prepared
             .native
-            .run(&core.native, &state.turn.id, text, cancel);
+            .set_next_submission(send.origin, send.attempt)?;
+        // A woken turn, including one whose relaunch failed at startup and
+        // was retried, honours a pause right up to typing.
+        prepared
+            .native
+            .set_hold_on_pause(events.park_claim.borrow().is_some());
+        let result = match prepared
+            .native
+            .run(&core.native, &state.turn.id, &send.text, cancel)
+        {
+            Ok(agent::RunOutcome::Completed(outcome)) => Ok(outcome),
+            Ok(agent::RunOutcome::Parked(block)) => match turn.park_and_wake(prepared, &block) {
+                Ok(next) => {
+                    send = next;
+                    attempts = 0;
+                    continue;
+                }
+                Err(error) => {
+                    // Nothing wakes this session any more.
+                    core.native.retire_role(state.conversation, &state.role)?;
+                    return Err(error.into());
+                }
+            },
+            Err(error) => Err(error),
+        };
         if let Err(error) = &result {
-            record_session_of_failure(core, state, prepared, error)?;
+            record_session_of_failure(turn, prepared, error)?;
+            if refused_resume(state, prepared, error, events, cancel) {
+                return result.map_err(FailedRun::from);
+            }
         }
         if !should_retry(state, &prepared.native, &result, attempts, cancel) {
             return finish_run(core, state, &prepared.native, result, cancel);
@@ -50,7 +92,13 @@ pub(super) fn run_cli(
         if !wait_to_restart(attempts, cancel) {
             return result.map_err(FailedRun::from);
         }
-        restart_native(core, state, prepared, handler, cancel)?;
+        restart_native(turn, prepared).map_err(|error| {
+            let spec = &prepared.spec;
+            let switches = state.has_fallback() && !cancel.load(Ordering::SeqCst);
+            let block =
+                switches.then(|| fallback::restart_block(spec.provider, &spec.binary, &error));
+            FailedRun { error, block }
+        })?;
     }
 }
 
@@ -62,9 +110,8 @@ fn finish_run(
     cancel: &AtomicBool,
 ) -> std::result::Result<agent::Outcome, FailedRun> {
     // The result is recorded, so the CLI would only keep generating
-    // a closing message. Workers and reviewers start each round on a
-    // fresh conversation, so end the process now; the provider
-    // session stays recorded for a same-round resume.
+    // a closing message. End the process now; the provider session
+    // stays recorded, and the role's next turn resumes it.
     if result.is_ok() && !ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
         core.native.retire_role(state.conversation, &state.role)?;
     }
@@ -85,20 +132,26 @@ fn wait_to_restart(attempts: u32, cancel: &AtomicBool) -> bool {
 }
 
 fn record_session_of_failure(
-    core: &Core,
-    state: &TurnState<'_>,
+    turn: &ParkedRun<'_>,
     prepared: &PreparedAgent,
     error: &Error,
 ) -> Result<()> {
+    let ParkedRun {
+        core,
+        state,
+        events,
+        ..
+    } = *turn;
     if !ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
         return Ok(());
     }
-    if is_rejected_session(error, state.resume.as_deref()) {
+    // A turn that parked keeps its session: it cannot take another.
+    let parked_before = events.park_claim.borrow().is_some();
+    if !parked_before && is_rejected_session(error, state.resume.as_deref()) {
         let reason = agent::persisted_error(&error.to_string());
         return core.store.retire_session(&state.turn.id, &reason);
     }
-    if (prepared.spec.provider != ProviderKind::Pi || !prepared.native.failed_before_start())
-        && let Some(identity) = prepared.native.identity()
+    if let Some(identity) = prepared.native.verified_identity()
         && state
             .resume
             .as_deref()
@@ -123,7 +176,7 @@ fn block_of_failure(
         .or_else(|| native.start_failure(error, cancel))
 }
 
-fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
+pub(super) fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
     if resumed.is_none() {
         return false;
     }
@@ -137,6 +190,7 @@ fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
             "session has expired",
             "cannot resume session",
             "unable to resume thread",
+            "no conversation found",
         ]
         .iter()
         .any(|marker| diagnostic.contains(marker))
@@ -175,55 +229,18 @@ fn announce_startup_retry(events: &TurnEvents<'_>, attempts: u32) {
     events.announce("planning_progress", json!({"text":format!("The agent CLI failed while starting; starting it again (attempt {attempts})")}));
 }
 
-fn restart_native(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &mut PreparedAgent,
-    handler: &Arc<Handler>,
-    cancel: &AtomicBool,
-) -> std::result::Result<(), FailedRun> {
-    let restarted = core
-        .native
-        .prepare_scoped(
-            core,
-            state.conversation,
-            &state.role,
-            &prepared.spec,
-            &prepared.scope,
-        )
-        .and_then(|native| {
-            prepared.native = native;
-            connect_native(core, state, prepared, handler)
-        });
-    restarted.map_err(|error| {
-        let spec = &prepared.spec;
-        let switches = state.has_fallback() && !cancel.load(Ordering::SeqCst);
-        let block = switches.then(|| fallback::restart_block(spec.provider, &spec.binary, &error));
-        FailedRun { error, block }
-    })
-}
-
-fn connect_native(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &PreparedAgent,
-    handler: &Arc<Handler>,
-) -> Result<()> {
-    prepared.native.set_fallback_available(state.has_fallback());
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared.native.set_approver(approver(
-        core,
-        state.conversation,
-        &state.role,
-        &state.turn.id,
+pub(super) fn restart_native(turn: &ParkedRun<'_>, prepared: &mut PreparedAgent) -> Result<()> {
+    prepared.native = turn.core.native.prepare_scoped(
+        turn.core,
+        turn.state.conversation,
+        &turn.state.role,
         &prepared.spec,
-    ))
+        &prepared.scope,
+    )?;
+    turn.attach(prepared)
 }
 
-fn protocol_observer(core: &Core, state: &TurnState<'_>) -> Arc<ProtocolObserver> {
+pub(super) fn protocol_observer(core: &Core, state: &TurnState<'_>) -> Arc<ProtocolObserver> {
     let weak = core.weak.get().expect("core weak reference").clone();
     let conversation = state.conversation.to_owned();
     let turn = state.turn.id.clone();

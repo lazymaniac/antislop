@@ -1,4 +1,5 @@
 //! Shared spacing and flat surfaces from the approved Canvas/Workbench references.
+use super::super::input_owner::Mode;
 use super::super::*;
 use unicode_width::UnicodeWidthStr;
 
@@ -13,9 +14,109 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
     ))
 }
 
-pub(super) fn brand(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Option<Rect> {
+/// The count of what needs the user, or that it is not known, always shown and
+/// always clickable.
+fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
+    let queue = app.attention_queue();
+    let label = if area.width >= 60 {
+        format!("[F9 Attention: {}]", queue.mark(true))
+    } else {
+        format!("F9 Attn:{}", queue.mark(false))
+    };
+    let style = if queue.uncertain() {
+        theme.warning()
+    } else if queue.count() > 0 {
+        theme.decision()
+    } else {
+        theme.dim()
+    };
+    let label = theme.fit(&label, usize::from(area.width));
+    let width = label.width() as u16;
+    let hit = Rect::new(area.right() - width, area.y, width, 1);
+    frame.render_widget(Paragraph::new(label).style(style), hit);
+    app.brand_actions.push((hit, Command::Attention));
+    hit
+}
+
+/// Terminals too short for the header keep the count in a corner without
+/// hiding compact titles on minimum-width terminals.
+pub(super) fn compact_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
+    if !app.brand_actions.iter().any(shown) {
+        overlay_attention_badge(frame, app, theme);
+    }
+}
+
+/// The dock's prompt can share the badge's row at minimum width. A badge that
+/// reports a problem is painted over it, so its mark and warning stay whole.
+pub(super) fn keep_attention_mark(frame: &mut Frame, app: &mut App, dock: Rect, theme: &Theme) {
+    let shared = app
+        .brand_actions
+        .iter()
+        .any(|(hit, command)| *command == Command::Attention && hit.intersects(dock));
+    if shared && app.attention_queue().uncertain() {
+        overlay_attention_badge(frame, app, theme);
+    }
+}
+
+/// The settings paint over the header, so the badge returns on top of them.
+/// The narrowest layout needs every row for the settings themselves: there it
+/// takes the `shared` row, and only while it has something to report.
+pub(super) fn settings_attention_badge(
+    frame: &mut Frame,
+    app: &mut App,
+    shared: Option<u16>,
+    theme: &Theme,
+) {
+    app.brand_actions
+        .retain(|(_, command)| *command != Command::Attention);
+    let screen = frame.area();
+    if screen.is_empty() {
+        return;
+    }
+    let shared = shared.filter(|_| screen.width < 24);
+    let queue = app.attention_queue();
+    if shared.is_some() && queue.count() == 0 && !queue.uncertain() {
+        return;
+    }
+    let row = Rect::new(screen.x, shared.unwrap_or(screen.y), screen.width, 1);
+    attention_badge(frame, row, app, theme);
+}
+
+/// Keeps the badge in a corner without hiding compact titles on minimum-width
+/// terminals.
+pub(super) fn overlay_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    app.brand_actions
+        .retain(|(_, command)| *command != Command::Attention);
+    let screen = frame.area();
+    if screen.is_empty() {
+        return;
+    }
+    let y = if screen.width < 24 && screen.height >= 4 {
+        screen.bottom() - 2
+    } else {
+        screen.y
+    };
+    attention_badge(frame, Rect::new(screen.x, y, screen.width, 1), app, theme);
+}
+
+pub(super) fn brand(
+    frame: &mut Frame,
+    mut area: Rect,
+    app: &mut App,
+    theme: &Theme,
+) -> Option<Rect> {
     if area.is_empty() {
         return None;
+    }
+    // A narrow header has a third row free; a wide one has room beside the
+    // session's status.
+    if area.height > 2 {
+        let row = Rect::new(area.x, area.y + 2, area.width, 1);
+        attention_badge(frame, row, app, theme);
+    } else {
+        let badge = attention_badge(frame, area, app, theme);
+        area.width = badge.x.saturating_sub(area.x + 2);
     }
     let active_project = app.projects.get(app.active_project);
     let project = view::clean_line(active_project.map_or(app.project.as_str(), |p| &p.name));
@@ -58,7 +159,7 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme)
     let session = theme.clean(&app.session_subject(theme.glyphs().dot));
     let rigor = theme.chrome(app.view.rigor_label());
     let labels_width = rigor.width() + session.width() + 2;
-    let inline_width = usize::from(left_width.saturating_sub(36));
+    let inline_width = usize::from(left_width.saturating_sub(48));
     let labels_area = if area.height > 2 {
         let reserved = if app.decisions_waiting() > 0 && area.width >= 60 {
             22
@@ -195,7 +296,7 @@ pub(super) fn direction(
     );
     if width >= 24 {
         frame.render_widget(
-            Paragraph::new("ctrl k").style(theme.text()),
+            Paragraph::new("i type").style(theme.text()),
             Rect::new(area.right().saturating_sub(padding + 6), y, 6, 1),
         );
     }
@@ -208,18 +309,37 @@ pub(super) fn keybar(
     keys: &[(&str, KeyCode, KeyModifiers)],
     theme: &Theme,
 ) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let mut x = area.x;
     for (label, code, modifiers) in keys {
-        let label = theme.chrome(label);
+        let mut label = theme.chrome(label);
+        if x == area.x && label.width() > usize::from(area.width) {
+            label = theme.fit(&label, usize::from(area.width));
+        }
         let width = label.width() as u16;
         if x.saturating_add(width) > area.right() {
             break;
         }
         let hit = Rect::new(x, area.y, width, 1);
         frame.render_widget(Paragraph::new(label).style(theme.dim()), hit);
-        app.chrome_keys.push((hit, *code, *modifiers));
+        let prints = matches!(code, KeyCode::Char(_))
+            && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if !prints || app.mode() == Mode::Navigation {
+            app.chrome_keys.push((hit, *code, *modifiers));
+        }
         x = x.saturating_add(width + 4);
     }
+}
+
+pub(super) fn notice_row(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
+    let (area, row) = super::direction::reserve_head_row(area, app.notice.is_some());
+    if let Some(notice) = &app.notice {
+        frame.render_widget(
+            Paragraph::new(theme.chrome(&theme.clean(notice))).style(theme.warning()),
+            row,
+        );
+    }
+    area
 }
 
 /// Keep live and historical plans in the same application shell as Canvas.

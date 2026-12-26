@@ -226,7 +226,7 @@ fn an_approval_dialog_below_an_unrecognised_error_keeps_the_turn_running() {
         .unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let watcher = cancel_once_drawn(session.clone(), &screen, cancel.clone(), WATCH);
-    let result = session.run(&core.native, "turn-1", "Report", &cancel);
+    let result = session.run_completed(&core.native, "turn-1", "Report", &cancel);
     watcher.join().unwrap();
     let ended = retire_double(&core, "dialog", &session, result, 0);
     assert!(
@@ -250,7 +250,7 @@ fn an_unrecognised_error_that_is_gone_in_time_keeps_the_turn_running() {
     fs::write(path, format!("\x1b[2J\x1b[H{redrawn}\n")).unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let watcher = cancel_once_drawn(session.clone(), &redrawn, cancel.clone(), WATCH);
-    let result = session.run(&core.native, "turn-1", "Report", &cancel);
+    let result = session.run_completed(&core.native, "turn-1", "Report", &cancel);
     watcher.join().unwrap();
     let ended = retire_double(&core, "gone", &session, result, 0);
     assert_eq!(ended.error(), mcp::CANCELLED);

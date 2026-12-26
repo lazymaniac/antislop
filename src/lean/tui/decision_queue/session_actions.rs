@@ -1,7 +1,7 @@
 //! Completion action submission and acknowledgement across event replay.
 
 use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-use crate::lean::tui::{App, Update, decision_queue::QueueId, view};
+use crate::lean::tui::{App, ConversationKey, Update, decision_queue::QueueId, view};
 use serde_json::Value;
 
 /// A completion action's local state, retained while history is replayed.
@@ -25,6 +25,7 @@ impl SessionActionSubmission {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub(in crate::lean::tui) struct SessionActionReceipt {
     completion: u64,
     operation_id: String,
@@ -36,16 +37,17 @@ impl App {
             return &[];
         };
         self.session_action_submissions
-            .get(&self.conversation)
+            .get(&self.active_conversation_key())
             .and_then(|cards| cards.get(completion))
             .map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn arm_completion_retry(&mut self, id: &QueueId, action: SessionActionKind) {
+        let active = self.active_conversation_key();
         if let QueueId::Completion(completion) = id
             && let Some(submission) = self
                 .session_action_submissions
-                .get_mut(&self.conversation)
+                .get_mut(&active)
                 .and_then(|cards| cards.get_mut(completion))
                 .and_then(|items| items.iter_mut().find(|item| item.action == action))
         {
@@ -117,7 +119,7 @@ impl App {
         let queued_in_view = actions
             .iter()
             .any(|entry| matches!(entry.result, Some(SessionActionResult::Queued { .. })));
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let submissions = self
             .session_action_submissions
             .entry(conversation.clone())
@@ -171,7 +173,7 @@ impl App {
         let updates = self.updates.clone();
         std::thread::spawn(move || {
             let (result, delivery_uncertain) =
-                client.submit_session_action(conversation.clone(), action);
+                client.submit_session_action(conversation.conversation.clone(), action);
             let _ = updates.send(Update::SessionAction {
                 conversation,
                 completion,
@@ -246,7 +248,7 @@ impl App {
         if let Some(settlement) = observed {
             self.retire_session_action(&conversation, settlement);
         }
-        if conversation == self.conversation {
+        if conversation == self.active_conversation_key() {
             if observed.is_none() && after <= self.view.after {
                 self.view.set_local_session_action_result(
                     completion,
@@ -285,9 +287,10 @@ impl App {
     ) -> view::ActionMessageOrigin {
         use view::ActionMessageOrigin;
 
+        let active = self.active_conversation_key();
         if let Some(receipt) = self
             .session_action_acknowledgements
-            .get(&self.conversation)
+            .get(&active)
             .and_then(|receipts| receipts.get(&message))
         {
             return ActionMessageOrigin::Completion(receipt.completion);
@@ -296,7 +299,7 @@ impl App {
         // another client. Poll boundaries and refusals supply no message ID.
         let earlier_attempt_could_match = self
             .session_action_submissions
-            .get(&self.conversation)
+            .get(&active)
             .into_iter()
             .flatten()
             .filter(|&(&completion, _)| Some(completion) != latest)
@@ -313,7 +316,7 @@ impl App {
         use view::ActionMessageOrigin;
 
         let mut deferred: Vec<_> = self.view.deferred_action_messages().collect();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         deferred.sort_unstable_by_key(|(message, _, _, _)| *message);
         for (message, action, at, latest) in deferred {
             let completion = match self.session_action_message_origin(action, message, at, latest) {
@@ -333,7 +336,8 @@ impl App {
 
     /// Restore local results once replay reaches the history seen at dispatch.
     pub(in crate::lean::tui) fn restore_session_action_status(&mut self) {
-        let Some(completions) = self.session_action_submissions.get(&self.conversation) else {
+        let active = self.active_conversation_key();
+        let Some(completions) = self.session_action_submissions.get(&active) else {
             return;
         };
         for (completion, submissions) in completions {
@@ -358,7 +362,7 @@ impl App {
     /// acknowledgement can distinguish independent requests with the same text.
     pub(in crate::lean::tui) fn retire_session_action(
         &mut self,
-        conversation: &str,
+        conversation: &ConversationKey,
         settlement: view::SessionActionSettlement,
     ) {
         use std::collections::hash_map::Entry;

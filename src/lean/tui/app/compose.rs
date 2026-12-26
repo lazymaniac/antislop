@@ -6,24 +6,23 @@ use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_r
 impl App {
     pub fn submit(&mut self) {
         if self.reject_duplicate_send()
-            || (self.input.text.trim().is_empty()
-                && self
-                    .image_drafts
-                    .get(&self.conversation)
-                    .is_none_or(Vec::is_empty))
+            || (self.input.text.trim().is_empty() && !self.has_pending_images())
         {
             return;
         }
         if self.navigation.session_delivery != crate::lean::store::Delivery::Queue
-            && self
-                .image_drafts
-                .get(&self.conversation)
-                .is_some_and(|images| !images.is_empty())
+            && self.has_pending_images()
         {
             self.notice = Some("Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.".into());
             return;
         }
         self.begin_chat_send();
+    }
+
+    pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
+        self.image_drafts
+            .get(&self.active_conversation_key())
+            .is_some_and(|images| !images.is_empty())
     }
 
     fn reject_duplicate_send(&mut self) -> bool {
@@ -41,20 +40,17 @@ impl App {
     }
 
     fn begin_chat_send(&mut self) {
+        let active = self.active_conversation_key();
         self.send_request_id += 1;
         let request_id = self.send_request_id;
         self.send_navigation.insert(
-            (self.conversation.clone(), request_id),
+            (active.clone(), request_id),
             (self.generation, self.navigation_revision),
         );
         let text = self.input.text.clone();
         self.record_history(&text);
         let sent_text = std::mem::take(&mut self.input.text);
-        let images = self
-            .image_drafts
-            .get(&self.conversation)
-            .cloned()
-            .unwrap_or_default();
+        let images = self.image_drafts.get(&active).cloned().unwrap_or_default();
         self.reset_input_cursor();
         self.scroll = 0;
         self.sending = true;
@@ -74,13 +70,13 @@ impl App {
         };
         let operation_id = self
             .send_operations
-            .entry((self.conversation.clone(), operation_key.clone()))
+            .entry((active.clone(), operation_key.clone()))
             .or_insert_with(crate::id)
             .clone();
         self.send_operation_keys
-            .insert((self.conversation.clone(), request_id), operation_key);
+            .insert((active.clone(), request_id), operation_key);
         self.send_images
-            .insert((self.conversation.clone(), request_id), images.clone());
+            .insert((active, request_id), images.clone());
         self.launch_chat_send(request_id, sent_text, operation_id, images);
     }
 
@@ -93,12 +89,12 @@ impl App {
     ) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let delivery = self.navigation.session_delivery;
         let directed = send::addressed_deliveries(
             &self.view,
-            &conversation,
+            &conversation.conversation,
             &operation_id,
             &sent_text,
             delivery,
@@ -112,7 +108,7 @@ impl App {
                 client
                     .call(&Request::Conversation(
                         crate::lean::daemon::ConversationRequest::Send {
-                            conversation: conversation.clone(),
+                            conversation: conversation.conversation.clone(),
                             operation_id: Some(operation_id),
                             text: sent_text.clone(),
                             to: None,
@@ -137,6 +133,12 @@ impl App {
 
     pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
         let Some(target) = self.agent_message_target() else {
+            match self.details.as_ref().map(|details| details.key.clone()) {
+                Some(key) if view::planning_specialist(&key).is_some() => {
+                    self.notify_unaddressable(&key)
+                }
+                _ => self.report_unloaded_task(),
+            }
             return;
         };
         let Some(send) = self.prepare_agent_message(target) else {
@@ -145,28 +147,59 @@ impl App {
         send.spawn();
     }
 
-    fn agent_message_target(&self) -> Option<AgentMessageTarget> {
-        let details = self
+    fn report_unloaded_task(&mut self) {
+        let Some(details) = self
             .details
             .as_ref()
-            .filter(|details| details.selected_round.is_none())?;
+            .filter(|details| details.selected_round.is_none())
+        else {
+            return;
+        };
+        let written = details
+            .drafts
+            .borrow()
+            .get(&details.composer_key())
+            .is_some_and(|composer| !composer.input.text.trim().is_empty());
+        if !written {
+            return;
+        }
+        let reason = details
+            .fetch_error
+            .as_deref()
+            .unwrap_or("the task is still loading");
+        self.notice = Some(format!("✗ {reason}; the message is kept"));
+    }
+
+    fn agent_message_target(&self) -> Option<AgentMessageTarget> {
+        let details = self.details.as_ref()?;
+        let specialist = view::planning_specialist(&details.key).is_some();
+        if details.selected_round.is_some() && !specialist {
+            return None;
+        }
         let (conversation, recipient) = details.composer_key();
         let task = details.task.as_ref();
-        let addressed = if let Some((role, _)) = recipient.split_once(':') {
+        let addressed = if specialist {
+            self.runtime_role(&details.key)?
+        } else if let Some((role, _)) = recipient.split_once(':') {
             let uuid = task.and_then(|task| task["id"].as_str())?;
             format!("{role}:{uuid}")
         } else {
             recipient.clone()
+        };
+        let expected_run = if specialist {
+            self.specialist_turn(&addressed)
+        } else {
+            task.and_then(|task| task["_latest_run"].as_str())
+                .map(str::to_owned)
         };
         Some(AgentMessageTarget {
             conversation,
             recipient,
             addressed,
             plan: self.view.plan.clone(),
-            expected_run: task
-                .and_then(|task| task["_latest_run"].as_str())
-                .map(str::to_owned),
+            expected_run,
             expected_round: task
+                .filter(|_| !specialist)
                 .and_then(|task| task["round"].as_u64())
                 .map(|round| round as u32),
             delivery: details
@@ -190,7 +223,7 @@ impl App {
             drop(drafts);
             match send::addressed_deliveries(
                 &self.view,
-                &target.conversation,
+                &target.conversation.conversation,
                 "broadcast",
                 &format!("@all {text}"),
                 target.delivery,
@@ -216,7 +249,12 @@ impl App {
             return None;
         }
         let text = composer.input.text.clone();
-        if composer.sent_text.as_ref() != Some(&text) {
+        if composer.sent_text.as_ref() != Some(&text)
+            || composer
+                .address
+                .as_ref()
+                .is_some_and(|address| *address != target.addressed)
+        {
             composer.operation = None;
         }
         composer.sent_text = Some(text.clone());
@@ -285,7 +323,7 @@ impl App {
 
     fn comment_operation_id(&mut self, editor: &Editor) -> String {
         let key = (
-            self.conversation.clone(),
+            self.active_conversation_key(),
             Self::comment_key(
                 &self.conversation,
                 self.view.plan.as_deref(),
@@ -311,7 +349,7 @@ impl App {
         CommentSend {
             client: self.client.clone(),
             updates: self.updates.clone(),
-            conversation: self.conversation.clone(),
+            conversation: self.active_conversation_key(),
             operation_id,
             plan,
             generation: self.generation,
@@ -354,7 +392,9 @@ impl App {
         let round = self
             .details
             .as_ref()
-            .filter(|details| details.task_id().is_some())
+            .filter(|details| {
+                details.task_id().is_some() && view::planning_specialist(target).is_none()
+            })
             .and_then(|details| {
                 details.selected_round.or_else(|| {
                     details
@@ -367,7 +407,9 @@ impl App {
         let run_task = self
             .details
             .as_ref()
-            .filter(|details| details.task_id().is_none())
+            .filter(|details| {
+                details.task_id().is_none() && details.displayed_run_role() == Some(target)
+            })
             .and_then(|details| details.task.as_ref());
         let run = run_task
             .and_then(|task| task["_run"].as_str())
@@ -393,8 +435,37 @@ impl App {
 
     pub fn apply_update(&mut self, update: Update) {
         self.apply_update_inner(update);
+        self.settle_attention_landing();
 
         self.text_selection
             .invalidate_context(&self.selection_context());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_comment_keeps_its_operation_id_for_the_same_attempt_only() {
+        let mut app = App::test_app();
+        let editor = |attempt: &str| Editor {
+            target: format!("planning-analysis:{attempt}"),
+            input: InputBuffer::with_text("same text"),
+            diff_anchor: None,
+        };
+        let first = app.comment_operation_id(&editor("a"));
+        app.sending_comment = true;
+        app.apply_update(Update::CommentResult {
+            conversation: app.active_conversation_key(),
+            plan: None,
+            operation_id: first.clone(),
+            generation: app.generation,
+            request_id: app.comment_request_id,
+            editor: editor("a"),
+            result: Err("connection interrupted".into()),
+        });
+        assert_ne!(app.comment_operation_id(&editor("b")), first);
+        assert_eq!(app.comment_operation_id(&editor("a")), first);
     }
 }

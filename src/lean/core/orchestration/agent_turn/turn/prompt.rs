@@ -7,7 +7,7 @@ pub(super) fn prepare_prompt(
     state: &TurnState<'_>,
     spec: &agent::Spec,
     switched: bool,
-    prompt: impl Fn(
+    prompt: &mut impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> Result<String>,
@@ -417,6 +417,7 @@ mod tests {
                             history_mail: Default::default(),
                             comments: vec![],
                             blocked: vec![],
+                            upto_message: 0,
                             turn,
                         };
                         let spec = agent::Spec {
@@ -447,7 +448,7 @@ mod tests {
                             &state,
                             &spec,
                             false,
-                            |session, _| {
+                            &mut |session, _| {
                                 assert_eq!(session.start, start);
                                 Ok(if reviewer {
                                     tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
@@ -624,6 +625,7 @@ mod tests {
                     history_mail: Default::default(),
                     comments: vec![],
                     blocked: vec![],
+                    upto_message: 0,
                     turn,
                 };
                 // The reviewing roles carry their boundary the way production
@@ -636,7 +638,7 @@ mod tests {
                     &state,
                     &spec,
                     false,
-                    |_, _| {
+                    &mut |_, _| {
                         Ok(match role.as_str() {
                             AUDITOR => tasks::audit_prompt("project", "request", "results"),
                             _ if role.starts_with("code-review:") => tasks::code_review_prompt(
@@ -777,6 +779,7 @@ mod tests {
                 history_mail: Default::default(),
                 comments: vec![],
                 blocked: vec![],
+                upto_message: 0,
                 turn,
             };
             let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
@@ -785,7 +788,7 @@ mod tests {
                 &state,
                 &spec,
                 false,
-                |_, _| Ok("ASSIGNMENT".into()),
+                &mut |_, _| Ok("ASSIGNMENT".into()),
                 &mut TurnInputs::default(),
             )
             .unwrap();
@@ -846,6 +849,7 @@ mod tests {
             history_mail: Default::default(),
             comments: vec![],
             blocked: vec![],
+            upto_message: 0,
             turn,
         };
         let mut spec = spec_at(&project);
@@ -856,7 +860,7 @@ mod tests {
             &state,
             &spec,
             false,
-            |session, _| {
+            &mut |session, _| {
                 assert!(session.restarted);
                 assert!(!session.introduce());
                 Ok("ASSIGNMENT".into())
@@ -897,6 +901,7 @@ mod tests {
             history_mail: Default::default(),
             comments: vec![],
             blocked: vec![],
+            upto_message: 0,
             turn,
         }
     }
@@ -954,13 +959,13 @@ mod tests {
             ),
             (ORCHESTRATOR.into(), &orchestrator, "LAST_MESSAGE_SENTINEL"),
         ];
-        for (role, prompt, marker) in roles {
+        for (role, mut prompt, marker) in roles {
             let state = state_for(&core, &conversation, &role, &project);
-            let build = || {
+            let mut build = || {
                 let mut inputs = TurnInputs::default();
                 let spec = spec_at(&project);
                 let text =
-                    prepare_prompt(&core, &state, &spec, false, prompt, &mut inputs).unwrap();
+                    prepare_prompt(&core, &state, &spec, false, &mut prompt, &mut inputs).unwrap();
                 let index = inputs.read("turn", &json!({})).unwrap();
                 let first = inputs.read("turn", &json!({"input":"input-1"})).unwrap();
                 (text, index, first)
@@ -990,7 +995,7 @@ mod tests {
                 &state,
                 &spec,
                 switched,
-                |session, _| {
+                &mut |session, _| {
                     assert_eq!(session.switched, switched);
                     Ok("ASSIGNMENT".into())
                 },

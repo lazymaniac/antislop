@@ -16,7 +16,7 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl Fn(
+        prompt: impl FnMut(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
@@ -33,7 +33,7 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl Fn(
+        mut prompt: impl FnMut(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
@@ -62,7 +62,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl Fn(
+        prompt: impl FnMut(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> Result<String>,
@@ -70,7 +70,7 @@ impl Core {
         self.turn_inner(setup, cancel, prompt)
     }
 
-    fn review_outcome(
+    pub(super) fn review_outcome(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,

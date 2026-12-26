@@ -3,6 +3,8 @@ use super::*;
 
 impl App {
     pub fn paste(&mut self, text: &str) {
+        self.jump_guard = None;
+        self.take_paste();
         self.sync_interview();
         if self.paste_native_or_overlay(text) {
             return;
@@ -59,10 +61,8 @@ impl App {
         })();
         match result {
             Ok(()) => {
-                let pending = self
-                    .image_drafts
-                    .entry(self.conversation.clone())
-                    .or_default();
+                let active = self.active_conversation_key();
+                let pending = self.image_drafts.entry(active).or_default();
                 if !pending.contains(&path) {
                     pending.push(path.clone());
                 }
@@ -87,13 +87,20 @@ impl App {
             return true;
         }
         match self.input_owner(InputKind::Paste) {
-            InputOwner::History
+            InputOwner::Confirm
+            | InputOwner::History
             | InputOwner::Help
-            | InputOwner::Flow
+            | InputOwner::Attention
             | InputOwner::Filters
             | InputOwner::Consent
             | InputOwner::Recovery
             | InputOwner::Decision => true,
+            InputOwner::Flow => {
+                if let Some(editor) = self.flow_editor.as_mut() {
+                    editor.paste(text);
+                }
+                true
+            }
             InputOwner::Config => {
                 if let Some(editor) = self.config_editor.as_mut() {
                     editor.paste(text);
@@ -108,7 +115,8 @@ impl App {
         if self.input_owner(InputKind::Paste) != InputOwner::Interview {
             return false;
         }
-        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        let active = self.active_conversation_key();
+        if let Some(form) = self.interview_forms.get_mut(&active) {
             form.paste(text);
         }
         true

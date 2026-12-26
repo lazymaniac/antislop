@@ -758,6 +758,8 @@ mod blockers;
 
 mod result_evidence;
 
+mod size_check;
+
 #[test]
 fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller() {
     let (_directory, core, conversation) = core();

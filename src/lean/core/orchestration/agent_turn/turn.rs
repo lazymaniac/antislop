@@ -1,4 +1,7 @@
 use super::*;
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::prompt_context::SessionContext;
+use std::cell::{Cell, RefCell};
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -29,6 +32,7 @@ pub(super) struct TurnState<'a> {
     /// The profiles of the chain that their providers already refused, in the
     /// order tried; `profile` starts with the one trying now.
     pub(super) blocked: Vec<switch::BlockedProfile>,
+    pub(super) upto_message: u64,
     pub(super) turn: store::Turn,
 }
 
@@ -56,10 +60,12 @@ pub(super) struct TurnEvents<'a> {
     conversation: String,
     turn: store::Turn,
     inbox: Vec<store::Mail>,
-    pub(super) persistence_error: std::cell::RefCell<Option<Error>>,
+    pub(super) persistence_error: RefCell<Option<Error>>,
     /// Size of the prompt sent, once it was built: frontends estimate cost
     /// from it when the CLI reports none.
-    pub(super) prompt_bytes: std::cell::Cell<Option<usize>>,
+    pub(super) prompt_bytes: Cell<Option<usize>>,
+    /// Set once the turn parked: its park settles it, under this claim.
+    pub(super) park_claim: RefCell<Option<Option<String>>>,
 }
 
 impl<'a> TurnEvents<'a> {
@@ -69,8 +75,9 @@ impl<'a> TurnEvents<'a> {
             conversation: state.conversation.into(),
             turn: state.turn.clone(),
             inbox: state.inbox.clone(),
-            persistence_error: std::cell::RefCell::new(None),
-            prompt_bytes: std::cell::Cell::new(None),
+            persistence_error: RefCell::new(None),
+            prompt_bytes: Cell::new(None),
+            park_claim: RefCell::new(None),
         }
     }
 
@@ -92,20 +99,36 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl Fn(
-            crate::lean::prompt_context::SessionContext,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> Result<String>,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     ) -> Result<Option<String>> {
+        self.turn_as(TurnCaller::Role, setup, cancel, prompt)
+    }
+
+    pub(in crate::lean) fn turn_as(
+        &self,
+        caller: TurnCaller,
+        setup: TurnSetup<'_>,
+        cancel: &AtomicBool,
+        mut prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
+    ) -> Result<Option<String>> {
+        if let Some(answer) = self.take_recovered_result(&setup)? {
+            return Ok(answer);
+        }
         let lock = self.turn_lock(setup.conversation, &setup.role);
         let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
             return Ok(None);
         };
+        require(
+            self.store
+                .park_owner(setup.conversation, &setup.role)?
+                .is_none(),
+            "this agent has a turn parked on a provider limit; cancel it before starting another",
+        )?;
         let Some(mut state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
         let first = state.turn.id.clone();
-        loop {
+        let answer = loop {
             // A successor takes over the blocked turn's mail and comments.
             let taken_over = if state.turn.id != first {
                 setup::take_over_pending(self, &mut state)
@@ -114,10 +137,10 @@ impl Core {
             };
             let events = TurnEvents::new(self, &state);
             if let Err(error) = taken_over {
-                return finish::finish(self, Err(error), events, cancel);
+                break finish::finish(self, Err(error), events, cancel)?;
             }
             announce_queued(&state, &events);
-            let attempt = execute::execute(self, &state, cancel, &prompt, &events);
+            let attempt = execute::execute(self, &mut state, cancel, &mut prompt, &events, caller);
             let started_ms = attempt.started_ms;
             match switch::settle(self, &mut state, attempt, &events, cancel) {
                 switch::Next::Attempt => {}
@@ -126,13 +149,17 @@ impl Core {
                     if answer.is_some() {
                         switch::clear_block_of(self, &state, started_ms);
                     }
-                    return Ok(answer);
+                    break answer;
                 }
                 switch::Next::AllBlocked(error) => {
-                    return finish::fail(self, &error, events, cancel);
+                    break finish::fail(self, &error, events, cancel)?;
                 }
             }
+        };
+        if answer.is_none() || !reply_owed_until_stored(&state.role) {
+            self.store.finish_continuation(&state.turn.id)?;
         }
+        Ok(answer)
     }
 }
 
@@ -152,6 +179,12 @@ fn announce_queued(state: &TurnState<'_>, events: &TurnEvents<'_>) {
         "turn_queued",
         json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
     );
+}
+
+/// Orchestration callers store the reply themselves; every other caller runs
+/// its turn again when the daemon stops first.
+fn reply_owed_until_stored(role: &str) -> bool {
+    matches!(role, ORCHESTRATOR | PLANNER)
 }
 
 fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) -> Result<()> {

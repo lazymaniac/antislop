@@ -43,32 +43,33 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::SwitchConversation),
             Action::Run(Command::NewConversation),
             Action::Run(Command::ToggleOfficeView),
+            Action::Run(Command::Attention),
         ]
     );
-    assert_eq!(COMMANDS.len(), 9);
+    assert_eq!(COMMANDS.len(), 10);
     assert!(
         Help::Chat
             .lines_for_width(100)
             .iter()
-            .any(|line| line.contains("Ctrl+T") && line.contains("session Workbench"))
+            .any(|line| line.starts_with("w ") && line.contains("Workbench"))
     );
-    // The queue takes Enter, so the help has to name both ways a draft gets
-    // sent behind a waiting head: the chord and the one a terminal without
-    // enhanced keyboard reporting can still tell from a plain Enter.
+    // The help names both send chords beside plain Enter: Ctrl+Enter, and
+    // the one a terminal without enhanced keyboard reporting can still tell
+    // from Enter.
     for chord in ["Ctrl+Enter", "Ctrl+S"] {
         assert!(
             Help::Chat
                 .lines_for_width(100)
                 .iter()
                 .any(|line| line.starts_with(chord) && line.contains("send")),
-            "chat help named no {chord} send for a decision that holds Enter"
+            "chat help named no {chord} send"
         );
     }
     assert!(
         Help::Graph
             .lines_for_width(100)
             .iter()
-            .any(|line| line.contains("Ctrl+T") && line.contains("session Workbench"))
+            .any(|line| line.starts_with("w ") && line.contains("Workbench"))
     );
 }
 
@@ -90,14 +91,6 @@ fn small_change_picker_labels_share_the_options_summary() {
             label == &format!("small-change · light ceremony · {expected}")
         })
     );
-
-    let slash_commands = Picker::new(Kind::SlashCommands);
-    assert!(
-        slash_commands
-            .items(&view)
-            .iter()
-            .any(|(label, _)| { label == &format!("/small-change · light rigor ({expected})") })
-    );
 }
 
 #[test]
@@ -116,12 +109,6 @@ fn code_review_is_visible_and_selected_in_every_rigor_surface() {
     assert!(commands.items(&view).iter().any(|(label, item)| {
         label == "Rigor: code-review · code review without generated quality gates"
             && *item == action
-    }));
-
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "code-review".into();
-    assert!(slash.items(&view).iter().any(|(label, item)| {
-        label == "/code-review · code review without generated quality gates" && *item == action
     }));
 
     view.apply(
@@ -152,11 +139,6 @@ fn no_quality_gates_is_visible_and_selected_in_every_rigor_surface() {
         label == "Rigor: no-quality-gates · requested work + final integration only"
             && *item == action
     }));
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "no-quality-gates".into();
-    assert!(slash.items(&view).iter().any(|(label, item)| {
-        label == "/no-quality-gates · requested work + final integration only" && *item == action
-    }));
     view.apply(
         &serde_json::json!({"seq": 1, "kind": "team_selected", "payload": {
             "team":"no-quality-gates", "reason":"No gates", "origin":"user"
@@ -166,7 +148,7 @@ fn no_quality_gates_is_visible_and_selected_in_every_rigor_surface() {
 }
 
 #[test]
-fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
+fn direct_rigors_and_former_slash_commands_are_selectable_from_the_palette() {
     use crate::lean::tasks::Team;
 
     let view = View::default();
@@ -182,28 +164,18 @@ fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
     ];
     for (name, team) in rigors {
         let action = Action::Run(Command::SelectTeam(team));
-        for kind in [Kind::SlashCommands, Kind::Commands] {
-            let mut picker = Picker::new(kind);
-            picker.query = name.into();
-            assert!(
-                picker
-                    .items(&view)
-                    .iter()
-                    .any(|(_, candidate)| *candidate == action),
-                "{name} is available from {kind:?}"
-            );
-        }
+        let mut picker = Picker::new(Kind::Commands);
+        picker.query = name.into();
+        assert!(
+            picker
+                .items(&view)
+                .iter()
+                .any(|(_, candidate)| *candidate == action),
+            "{name} is available from the palette"
+        );
     }
 
     let direct = Action::Run(Command::DirectExecute);
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "direct".into();
-    assert!(
-        slash
-            .items(&view)
-            .iter()
-            .any(|(_, action)| *action == direct)
-    );
     let mut palette = Picker::new(Kind::Commands);
     palette.query = "direct".into();
     assert!(
@@ -212,6 +184,32 @@ fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
             .iter()
             .any(|(_, action)| *action == direct)
     );
+
+    for (query, command) in [
+        ("rigor", Command::OpenRigorPicker),
+        ("edit", Command::EditTask),
+        ("add dependent", Command::AddDependentTask),
+        ("split", Command::SplitTask),
+        ("hold", Command::HoldTask),
+        ("retire", Command::RetireTask),
+        ("link", Command::LinkTask),
+        ("steer", Command::SteerAgent),
+        ("plan document", Command::Plan),
+        ("plan history", Command::Plans),
+        ("accept", Command::AcceptPlan),
+        ("reject", Command::Reject),
+        ("unblock", Command::TaskActions),
+        ("pause", Command::PauseOrContinue),
+    ] {
+        palette.query = query.into();
+        assert!(
+            palette
+                .items(&view)
+                .iter()
+                .any(|(_, action)| *action == Action::Run(command)),
+            "{command:?} is not reachable by typing {query}"
+        );
+    }
 }
 
 #[test]
@@ -519,7 +517,7 @@ fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
     let theme = crate::lean::tui::theme::Theme::new(true, false);
     let mut picker = Picker::new(Kind::Commands);
     let items = picker.items(&view);
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 10);
     picker.selected = items.len() - 1;
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal
@@ -774,8 +772,8 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
     assert!(rendered2.contains("delete to start / end"));
     assert!(rendered2.contains("attach an image from the system clipboard"));
     assert!(rendered2.contains("remove the latest pending image"));
-    assert!(rendered2.contains("cancel running work"));
-    assert!(rendered2.contains("pause / continue outside editors"));
+    assert!(rendered2.contains("cancel work"));
+    assert!(rendered2.contains("pause / continue"));
     assert!(rendered2.contains("always sent as chat"));
     assert!(rendered2.contains("search conversation"));
     assert!(rendered2.contains("command palette"));
@@ -823,16 +821,17 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
     for entry in [
         "Shift+Left/Right",
         "Tab/Shift+Tab",
-        "Ctrl+B",
+        "show / hide task and agent list",
         "Alt+Up/Down",
-        "pin / unpin",
+        "pin terminal owner",
         "Alt+Left/Right",
         "Ctrl+]",
-        "F1",
-        "Ctrl+N / Ctrl+O",
-        "Ctrl+G / Ctrl+L",
-        "F3 / F4 / F5",
-        "F6 / F7 / F8",
+        "command palette",
+        "switch session",
+        "open projects",
+        "plan history",
+        "pause / continue",
+        "reject proposed plan",
         "Ctrl+Y",
         "Ctrl+C",
     ] {
@@ -859,8 +858,8 @@ fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("F1") && line.contains("help")),
-            "F1 help missing at width {inner}: {lines:?}"
+                .any(|line| line.contains('?') && line.contains("help")),
+            "the help key is missing at width {inner}: {lines:?}"
         );
     }
     let help = Help::Config.lines_for_width(100).join("\n");
@@ -868,15 +867,15 @@ fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
         assert!(help.contains(entry), "missing {entry}");
     }
     // Ctrl+R is an explicit reload that discards a dirty draft on success;
-    // F8 reopening is the draft-preserving refresh. The help must not
+    // Reopening is the draft-preserving refresh. The help must not
     // conflate them.
     assert!(
         help.contains("Ctrl+R") && help.contains("discards a dirty draft on success"),
         "Ctrl+R reload semantics missing: {help}"
     );
     assert!(
-        help.contains("F8") && help.contains("preserves a dirty draft"),
-        "F8 draft-preserving refresh missing: {help}"
+        help.contains("Reopen") && help.contains("preserves a dirty draft"),
+        "draft-preserving refresh missing: {help}"
     );
     assert!(
         help.contains("failed reload keeps the draft"),

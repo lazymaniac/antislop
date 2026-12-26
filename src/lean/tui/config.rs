@@ -224,21 +224,21 @@ fn validate_config_envelope(
 }
 
 const CONFLICT_PREFIX: &str = "Conflict: ";
+const RELOAD_HINT: &str = "Ctrl+R: reload and discard this draft";
 
 /// Compose the external-edit recovery surface without adding another public
 /// editor API. Child config modules use this helper for rendering and draft
 /// emission; the state module reuses `source()` to apply the same rule. The
 /// prefix marks a latched diagnostic in `status`, avoiding another editor field.
 pub(super) fn conflict_status(editor: &ConfigEditor) -> String {
-    const GUIDANCE: &str =
-        "Configuration changed externally. Ctrl+R: reload and discard this draft.";
+    let guidance = format!("Configuration changed externally. {RELOAD_HINT}.");
     let diagnostic = editor.status.as_str();
     if diagnostic.is_empty() {
-        GUIDANCE.into()
-    } else if diagnostic.contains(GUIDANCE) {
+        guidance
+    } else if diagnostic.contains(&guidance) {
         diagnostic.into()
     } else {
-        format!("{diagnostic} | {GUIDANCE}")
+        format!("{diagnostic} | {guidance}")
     }
 }
 

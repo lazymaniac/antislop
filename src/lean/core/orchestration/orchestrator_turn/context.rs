@@ -15,6 +15,8 @@ use super::super::comment_helpers::{CommentContext, comment_context};
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
+    /// The parked turn of an earlier daemon whose answer this applies.
+    recovered: Option<&'a str>,
     upto: u64,
     answered: u64,
     asked: Vec<store::Message>,
@@ -43,14 +45,16 @@ pub(super) fn prepare<'a>(
     core: &Core,
     conversation: &'a str,
     upto: u64,
+    recovered: Option<&'a str>,
 ) -> Result<OrchestrationContext<'a>> {
-    prepare_for(core, conversation, upto, false)
+    prepare_for(core, conversation, upto, recovered, false)
 }
 
 fn prepare_for<'a>(
     core: &Core,
     conversation: &'a str,
     upto: u64,
+    recovered: Option<&'a str>,
     lacks_history: bool,
 ) -> Result<OrchestrationContext<'a>> {
     let reframing = if lacks_history {
@@ -58,7 +62,14 @@ fn prepare_for<'a>(
     } else {
         core.reframing_handoff(conversation)?
     };
-    let request = request_context(core, conversation, upto, reframing.as_ref(), lacks_history)?;
+    let request = request_context(
+        core,
+        conversation,
+        upto,
+        reframing.as_ref(),
+        recovered,
+        lacks_history,
+    )?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
@@ -109,6 +120,7 @@ fn prepare_for<'a>(
     }
     Ok(OrchestrationContext {
         conversation,
+        recovered,
         upto,
         answered: request.answered,
         asked: request.asked,
@@ -168,9 +180,13 @@ fn request_context(
     conversation: &str,
     upto: u64,
     reframing: Option<&InterviewReframingRecord>,
+    recovered: Option<&str>,
     lacks_history: bool,
 ) -> Result<RequestContext> {
-    let answered = core.store.last_orchestration_answered(conversation)?;
+    let answered = match recovered {
+        Some(turn) => core.store.delivered_before_turn(conversation, turn)?,
+        None => core.store.last_orchestration_answered(conversation)?,
+    };
     // A fresh handoff session saw nothing: the record covers everything up to
     // its boundary and every later message is pasted.
     if let Some(record) = reframing
@@ -190,11 +206,11 @@ fn request_context(
     }
     // A resumed orchestration session already saw everything its line of
     // turns delivered; pasting those messages again would duplicate history.
-    let asked = core.asked_since(
-        conversation,
-        core.paste_floor(conversation, lacks_history)?,
-        upto,
-    )?;
+    let delivered = match recovered {
+        Some(_) => answered,
+        None => core.paste_floor(conversation, lacks_history)?,
+    };
+    let asked = core.asked_since(conversation, delivered, upto)?;
     Ok(RequestContext {
         answered,
         asked,
@@ -270,7 +286,7 @@ pub(super) fn ask(
     core.turn(setup, cancel, |session, inputs| {
         let lacks_history = core.has_no_earlier_context(conversation, ORCHESTRATOR, session)?;
         if lacks_history {
-            *answering.borrow_mut() = prepare_for(core, conversation, upto, true)?;
+            *answering.borrow_mut() = prepare_for(core, conversation, upto, None, true)?;
         }
         // A read failure leaves the ordinary instructions; dispatch still
         // enforces the gate and reports the error.

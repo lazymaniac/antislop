@@ -54,7 +54,9 @@ pub(super) fn arrival_seq(view: &View, event: &Value) -> u64 {
 }
 
 fn event_is_visible(kind: &str, payload: &Value, key: &str) -> bool {
-    (kind != "agent_final" || matches!(key, crate::lean::PLANNER | ORCHESTRATOR))
+    (kind != "agent_final"
+        || matches!(key, crate::lean::PLANNER | ORCHESTRATOR)
+        || key.starts_with("worker:"))
         && kind != "agent_tool_rejected"
         && (kind != "mail" || payload["kind"] != "copy")
 }
@@ -84,6 +86,8 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("turn_queued", agents::on_turn_queued),
     ("turn_finished", agents::on_turn_finished),
     ("agent_switched", agents::on_agent_switched),
+    ("turn_parked", agents::on_turn_parked),
+    ("turn_waking", agents::on_turn_waking),
     ("provider_activity", agents::on_provider_activity),
     ("graph_task", graph_task),
     (
@@ -106,6 +110,7 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("notice", reviews::on_notice),
     ("runtime_activation", reviews::on_notice),
     ("check", tasks::on_check),
+    ("project_check", project_check),
     ("integration", integration),
     ("task_recovery", task_recovery),
     ("mail", mail_message),
@@ -131,6 +136,14 @@ fn task(view: &mut View, event: &Value, payload: &Value, _: String, _: &str) {
     }
     tasks::on_task(view, payload);
 }
+fn project_check(view: &mut View, event: &Value, payload: &Value, _: String, _: &str) {
+    if event["plan_id"]
+        .as_str()
+        .is_none_or(|plan| Some(plan) == view.plan.as_deref())
+    {
+        tasks::on_project_check(view, event, payload);
+    }
+}
 fn integration(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
     tasks::on_integration(view, payload);
 }
@@ -146,3 +159,6 @@ fn mail_rejected(view: &mut View, _: &Value, payload: &Value, _: String, _: &str
 fn comment(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
     mail::on_comment(view, payload);
 }
+
+#[cfg(test)]
+mod check_tests;

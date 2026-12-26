@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 mod resources;
 #[allow(unused_imports)]
 pub use resources::{
-    ChildGuard, TestDir, cleanup_failure, daemon_lock_released_file, retain_resources, tempdir,
+    ChildGuard, TestDir, cleanup_failure, daemon_lock_released, daemon_lock_released_file,
+    retain_resources, tempdir,
 };
 
 pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
@@ -67,9 +68,24 @@ impl Drop for DaemonStateGuard {
 }
 
 pub fn stop_daemon(client: &antislop::lean::daemon::Client) {
+    stop_daemon_within(client, std::time::Duration::from_secs(120));
+}
+
+/// `release` bounds the wait for the state lock after the stop.
+pub fn stop_daemon_within(client: &antislop::lean::daemon::Client, release: std::time::Duration) {
     use std::os::unix::fs::FileTypeExt;
     let stopped = antislop::lean::daemon::Client::stop(client.state_dir(), true);
-    let released = resources::daemon_lock_released(client.state_dir());
+    // A process forked just before the stop can hold a copy of the lock for a
+    // moment longer.
+    let deadline = std::time::Instant::now() + release;
+    let released = loop {
+        match resources::daemon_lock_released(client.state_dir()) {
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            released => break released,
+        }
+    };
     if let Err(error) = stopped.map(|_| ()).map_err(|e| e.to_string()).and(released) {
         let message = format!(
             "stop owned daemon {}: {error}",

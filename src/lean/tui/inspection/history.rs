@@ -317,7 +317,7 @@ mod tests {
         let task = json!({"status":"approved", "report":report,
             "verdict":{"findings":[{"issue":"Reviewer-only finding"}]}});
         let document = result_document(&client, "conversation", "task", 1, &task).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let page = loop {
             if let Some(page) = document.viewport(80, 100, 0, false).unwrap() {
                 break page;

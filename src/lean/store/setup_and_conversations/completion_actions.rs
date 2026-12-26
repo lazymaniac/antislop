@@ -90,7 +90,7 @@ impl Store {
         Ok(CompletionActionReceipt { message })
     }
 
-    fn require_active_completion(
+    pub(in crate::lean::store) fn require_active_completion(
         &self,
         tx: &Transaction<'_>,
         conversation: &str,

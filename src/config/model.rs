@@ -1,5 +1,6 @@
 //! Configuration types shared by routing and runtime setup.
 
+use crate::lean::code_size::Limits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -162,6 +163,21 @@ pub struct Policy {
     pub single_agent: bool,
 }
 
+/// Checks the runtime runs on every committed code result before its review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verification {
+    /// Shell commands, run in order from the root of the task's checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+}
+
+impl Verification {
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RiskCheck {
@@ -179,8 +195,13 @@ pub struct Config {
     pub orchestrator: OrchestratorConfig,
     pub routing: BTreeMap<WorkKind, RoleRouting>,
     pub policy: Policy,
+    #[serde(default, skip_serializing_if = "Verification::is_empty")]
+    pub verification: Verification,
     /// Whole-list overrides keyed by work kind. An omitted key inherits the
     /// shipped catalog; an explicitly empty vector disables that kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub review_risks: BTreeMap<WorkKind, Vec<RiskCheck>>,
+    /// How large the code a task writes may get before it is sent back.
+    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    pub code_size: Limits,
 }

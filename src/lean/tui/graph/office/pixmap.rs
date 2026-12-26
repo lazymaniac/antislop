@@ -47,84 +47,12 @@ impl Pixels {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(in crate::lean::tui::graph) struct Pixmap {
-    width: usize,
-    height: usize,
-    pixels: Vec<Option<Rgb>>,
-}
-
 /// One painted cell: `glyph` in `fg` over `bg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::lean::tui::graph) struct Dot {
     pub(in crate::lean::tui::graph) glyph: char,
     pub(in crate::lean::tui::graph) fg: Rgb,
     pub(in crate::lean::tui::graph) bg: Rgb,
-}
-
-impl Pixmap {
-    /// A transparent picture of `columns` x `rows` terminal cells.
-    pub(in crate::lean::tui::graph) fn new(columns: usize, rows: usize) -> Self {
-        let (width, height) = (columns * CELL_W, rows * CELL_H);
-        Self {
-            width,
-            height,
-            pixels: vec![None; width * height],
-        }
-    }
-
-    pub(super) fn get(&self, x: usize, y: usize) -> Option<Rgb> {
-        (x < self.width && y < self.height)
-            .then(|| self.pixels[y * self.width + x])
-            .flatten()
-    }
-
-    /// Pixels outside the picture are dropped, so art may hang over its edge.
-    pub(super) fn set(&mut self, x: i32, y: i32, color: Rgb) {
-        if let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y))
-            && x < self.width
-            && y < self.height
-        {
-            self.pixels[y * self.width + x] = Some(color);
-        }
-    }
-
-    pub(super) fn rect(&mut self, (x, y): (i32, i32), (w, h): (i32, i32), color: Rgb) {
-        for row in y..y + h {
-            for column in x..x + w {
-                self.set(column, row, color);
-            }
-        }
-    }
-
-    /// Paints `art` with its top-left corner at `(x, y)`; `ink` maps each
-    /// letter to a color, and a letter without one stays as it was.
-    pub(super) fn stamp(
-        &mut self,
-        (x, y): (i32, i32),
-        art: &[&str],
-        ink: impl Fn(u8) -> Option<Rgb>,
-    ) {
-        for (row, line) in art.iter().enumerate() {
-            for (column, letter) in line.bytes().enumerate() {
-                if let Some(color) = ink(letter) {
-                    self.set(x + column as i32, y + row as i32, color);
-                }
-            }
-        }
-    }
-
-    /// Paints rectangles relative to `(x, y)`, the first one at the back.
-    pub(super) fn blocks(&mut self, (x, y): (i32, i32), blocks: &[(i32, i32, i32, i32, Rgb)]) {
-        for &(left, top, width, height, color) in blocks {
-            self.rect((x + left, y + top), (width, height), color);
-        }
-    }
-
-    /// Whether anything stands in the cell at `(column, row)`.
-    pub(super) fn is_painted(&self, (column, row): (usize, usize)) -> bool {
-        pixels_of((column, row)).any(|(x, y)| self.get(x, y).is_some())
-    }
 }
 
 /// The pixels of a cell, row by row.
@@ -212,18 +140,21 @@ mod tests {
 
     #[test]
     fn octants_light_single_pixels_and_quadrants_fall_back_to_blocks() {
-        let mut picture = Pixmap::new(1, 1);
-        assert!(!picture.is_painted((0, 0)));
-        let shown =
-            |picture: &Pixmap, pixels| dot((0, 0), pixels, |x, y| picture.get(x, y).unwrap_or(0));
-        assert_eq!(shown(&picture, Pixels::Octant).glyph, ' ');
-        picture.set(0, 0, 0xffffff);
-        assert!(picture.is_painted((0, 0)));
-        let dot = shown(&picture, Pixels::Octant);
+        // Rows of a cell, its lit pixels marked.
+        let shown = |cell: [&str; 4], pixels| {
+            dot((0, 0), pixels, |x, y| {
+                if cell[y].as_bytes()[x] == b'#' {
+                    0xffffff
+                } else {
+                    0
+                }
+            })
+        };
+        assert_eq!(shown(["..", "..", "..", ".."], Pixels::Octant).glyph, ' ');
+        let dot = shown(["#.", "..", "..", ".."], Pixels::Octant);
         assert_eq!((dot.fg, dot.bg), (0, 0xffffff));
         assert_eq!(dot.glyph, OCTANTS[0b1111_1110]);
-        picture.set(0, 1, 0xffffff);
-        let dot = shown(&picture, Pixels::Quadrant);
+        let dot = shown(["#.", "#.", "..", ".."], Pixels::Quadrant);
         assert!("▘▟".contains(dot.glyph), "{dot:?}");
     }
 

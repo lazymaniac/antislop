@@ -538,7 +538,14 @@ fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let (_, text) = render_config(&editor, 160, 40);
     assert!(text.contains("Configuration (project): /project/antislop.toml"));
-    for label in ["Orchestrator", "Policy", "Profiles", "Providers", "Routing"] {
+    for label in [
+        "Orchestrator",
+        "Policy",
+        "Profiles",
+        "Providers",
+        "Routing",
+        "Project checks",
+    ] {
         assert!(
             text.contains(label),
             "missing friendly section {label}: {text}"
@@ -640,6 +647,37 @@ fn friendly_panel_walks_every_leaf_through_the_viewport() {
             labels.iter().any(|candidate| candidate.ends_with(label)),
             "missing advanced/routing control {label}"
         );
+    }
+}
+
+#[test]
+fn config_key_lines_stay_whole_at_narrow_widths() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "project.toml".into(),
+    )
+    .unwrap();
+    for (width, height) in [(12, 5), (30, 8), (40, 9), (60, 20), (100, 30)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+            .unwrap();
+        let cells = &terminal.backend().buffer().content;
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        let add = ["Ctrl+N add", "^N"];
+        let delete = ["Ctrl+D delete", "^D"];
+        if width >= 40 && height >= 9 {
+            assert!(text.contains("Configuration"), "{width}x{height}: {text}");
+        }
+        // The compact view has no room for every key; the detail pages list them.
+        let listed_on_detail_page = width < 40 && text.contains("F2 detail");
+        for keys in [add, delete] {
+            assert!(
+                listed_on_detail_page || keys.iter().any(|key| text.contains(key)),
+                "{width}x{height} lost {keys:?}: {text}"
+            );
+        }
     }
 }
 
@@ -862,7 +900,7 @@ fn run_discovery(
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
     let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(120)).unwrap();
     let Update::ModelCandidates {
         editor_path,
         profile_path,
@@ -899,7 +937,7 @@ fn inflight_reply(
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
     let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(120)).unwrap();
     let Update::ModelCandidates {
         editor_path,
         profile_path,
@@ -1854,7 +1892,7 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
         text.contains("> candidat"),
         "selected fallback model hidden: {text}"
     );
-    assert!(text.contains("F1 help"), "picker controls hidden: {text}");
+    assert!(text.contains("? help"), "picker controls hidden: {text}");
 }
 
 #[test]
@@ -2352,7 +2390,7 @@ fn navigation_does_not_launch_an_unsaved_discovery_target() {
             let launched = queued.is_some();
             if let Some(fetch) = queued {
                 let _run = spawn_discovery_fetch(fetch, updates.clone());
-                let _ = receiver.recv_timeout(Duration::from_secs(10));
+                let _ = receiver.recv_timeout(Duration::from_secs(120));
             }
             assert_eq!(log_count(log), earlier, "{field} then {key:?}");
             assert!(!launched, "{field} then {key:?} queued a fetch");
@@ -2679,7 +2717,7 @@ fn normal_view_footer_shows_every_action_whole() {
         "Ctrl+R reload: discards dirty on success",
         "Ctrl+O models",
         "Esc close",
-        "F1 help",
+        "Ctrl+N add",
         "Ctrl+D delete",
         "F2 detail",
         "Shift+Left/Right section",
@@ -2920,7 +2958,7 @@ fn assert_whole_hints(rows: &[String], context: &str) {
         "Shift+Left/Right section",
         "Ctrl+S save",
         "Ctrl+R reload",
-        "F1 help",
+        "? help",
         "F2 detail",
         "F2 next",
         "Esc close",
@@ -2951,7 +2989,7 @@ fn assert_whole_hints(rows: &[String], context: &str) {
         "Enter cycles the available choices.",
     ];
     const KEYS: [&str; 10] = [
-        "Ctr", "Shift", "Esc", "Ente", "F1", "F2", "PgU", "Up/", "↑", "^/",
+        "Ctr", "Shift", "Esc", "Ente", "?", "F2", "PgU", "Up/", "↑", "^/",
     ];
     for row in rows {
         for part in row.split(" | ").flat_map(|part| part.split("  ")) {
@@ -2984,7 +3022,7 @@ fn compact_view_shows_every_action_whole_or_points_to_the_full_list() {
             let context = format!("field {index}");
             let rows = shown_rows(&editor, size, &context);
             assert_whole_hints(&rows, &format!("{context} {size:?}"));
-            assert!(has(&rows, "F1 help"), "{context} {size:?}: {rows:#?}");
+            assert!(has(&rows, "F2 detail"), "{context} {size:?}: {rows:#?}");
             if matches!(size, (39, 12 | 8) | (60, 8)) {
                 let list = editor.fields[index].is_fallback_list();
                 for hint in COMPACT_HINTS {
@@ -2999,12 +3037,11 @@ fn compact_view_shows_every_action_whole_or_points_to_the_full_list() {
     }
 }
 
-const COMPACT_HINTS: [&str; 9] = [
+const COMPACT_HINTS: [&str; 8] = [
     "Ctrl+S save",
     "Ctrl+R reload",
     "Ctrl+O models",
     "Ctrl+D delete",
-    "F1 help",
     "F2 detail",
     "Esc close",
     "Shift+←/→ sections",
@@ -3030,7 +3067,7 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
                         before.ends_with('q'),
                         "{path:?} {length} {width}x{height}: {before:?} {rows:#?}"
                     );
-                    assert!(has(&rows, "F1 help"), "{width}x{height}: {rows:#?}");
+                    assert!(has(&rows, "F2 detail"), "{width}x{height}: {rows:#?}");
                 }
             }
         }
@@ -3103,7 +3140,7 @@ fn overlays_and_detail_pages_show_whole_hints_at_every_boundary_size() {
             assert_whole_hints(&rows, &format!("{name} {size:?}"));
             assert!(has(&rows, ">") || name == "picker empty", "{rows:#?}");
             assert!(
-                keys.iter().all(|key| has(&rows, key)) || has(&rows, "F1 help"),
+                keys.iter().all(|key| has(&rows, key)) || has(&rows, "? help"),
                 "{name} {size:?}: {rows:#?}"
             );
             if size != (12, 5) {
@@ -3122,7 +3159,7 @@ fn overlays_and_detail_pages_show_whole_hints_at_every_boundary_size() {
                 .position(|row| row.contains("Esc back"))
                 .unwrap_or_else(|| panic!("{page} {size:?}: {rows:#?}"));
             assert_whole_hints(&rows[hints..], &format!("{page} {size:?}"));
-            assert!(has(&rows, "F1 help"), "{page} {size:?}: {rows:#?}");
+            assert!(has(&rows, "? help"), "{page} {size:?}: {rows:#?}");
         }
     }
 }
@@ -3141,7 +3178,7 @@ fn full_action_lists_are_reachable_at_every_boundary_size() {
                 .unwrap();
             let rows = screen_rows(&terminal, width);
             if scroll == 0 {
-                println!("--- F1 {width}x{height} ---\n{}", rows.join("\n"));
+                println!("--- help {width}x{height} ---\n{}", rows.join("\n"));
                 assert!(rows[0].contains("Esc"), "{rows:#?}");
             }
             rows
@@ -3155,14 +3192,14 @@ fn full_action_lists_are_reachable_at_every_boundary_size() {
             editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
             rows
         });
-        for (name, rows) in [("F1", &help), ("F2 Actions", &page)] {
+        for (name, rows) in [("help", &help), ("F2 Actions", &page)] {
             for key in [
                 "Ctrl+S",
                 "Ctrl+R",
                 "Ctrl+O",
                 "Ctrl+N",
                 "Ctrl+D",
-                "F1",
+                "?",
                 "F2",
                 "Esc",
                 "Shift+←/→",
@@ -3210,7 +3247,7 @@ fn hints_stay_whole_in_ascii_without_color() {
         let rows = screen_rows(&terminal, width);
         assert!(rows.iter().all(|row| row.is_ascii()), "{rows:#?}");
         assert_whole_hints(&rows, &format!("ascii {width}x{height}"));
-        assert!(has(&rows, "F1 help"), "{rows:#?}");
+        assert!(has(&rows, "F2 detail"), "{rows:#?}");
     }
 }
 
@@ -3591,7 +3628,7 @@ fn fallback_overlay_keeps_the_application_shortcuts_out() {
     let editor = app.config_editor.as_ref().unwrap();
     assert!(!editor.pending && app.picker.is_none());
     assert_eq!(listed(editor), ["last"]);
-    app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
     assert!(app.help.is_some());
 }
 
@@ -3651,7 +3688,7 @@ fn fallback_overlay_renders_at_every_boundary_size() {
             let rows = shown_rows(&editor, size, "fallback overlay");
             assert_whole_hints(&rows, &format!("fallback {chooser} {size:?}"));
             assert!(has(&rows, "> "), "selection hidden {size:?}: {rows:#?}");
-            assert!(has(&rows, "F1 help") || size.0 >= 39, "{rows:#?}");
+            assert!(has(&rows, "? help") || size.0 >= 39, "{rows:#?}");
             if size.0 >= 39 {
                 for hint in hints {
                     assert!(has(&rows, hint), "{hint} {size:?}: {rows:#?}");

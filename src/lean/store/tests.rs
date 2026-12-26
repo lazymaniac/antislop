@@ -21,6 +21,8 @@ mod plan_history;
 mod plan_revision;
 #[path = "tests/provider_blocks.rs"]
 mod provider_blocks;
+#[path = "tests/restart_hold.rs"]
+mod restart_hold;
 #[path = "tests/review_risks.rs"]
 mod review_risks;
 #[path = "tests/switch_reads.rs"]

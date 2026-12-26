@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::taskinfo;
 use serde_json::Value;
 
 impl View {
@@ -26,7 +27,7 @@ impl View {
             .rev()
             .filter(|comment| comment.status != "deleted")
             .filter(|comment| {
-                comment.target == key
+                role_belongs_to(&comment.target, key)
                     || reviewer
                         .as_ref()
                         .is_some_and(|target| comment.target == *target)
@@ -126,7 +127,9 @@ fn task_progress(tasks: &[TaskRow], limit: usize) -> impl Iterator<Item = Progre
         .iter()
         .filter_map(|task| match task.status.as_str() {
             "working" | "reviewing" => {
-                let activity = if task.activity.is_empty() {
+                let activity = if let Some(check) = taskinfo::check_activity(task) {
+                    check
+                } else if task.activity.is_empty() {
                     "…".into()
                 } else {
                     clean(&task.activity)
@@ -137,7 +140,7 @@ fn task_progress(tasks: &[TaskRow], limit: usize) -> impl Iterator<Item = Progre
                     "worker"
                 };
                 Some(ProgressEntry {
-                    text: format!("{} {}: {activity}", task.id, status_label(&task.status)),
+                    text: format!("{} {}: {activity}", task.id, taskinfo::state_label(task)),
                     agent: Some(format!("{role}:{}", task.id)),
                 })
             }
@@ -155,8 +158,7 @@ fn agent_progress(view: &View, limit: usize) -> impl Iterator<Item = ProgressEnt
         .into_iter()
         .filter_map(|key| {
             view.agents.get(key).filter(|agent| agent.running).map(|_| {
-                let doing =
-                    crate::lean::tui::taskinfo::doing(view, key).unwrap_or_else(|| "…".to_owned());
+                let doing = taskinfo::doing(view, key).unwrap_or_else(|| "…".to_owned());
                 ProgressEntry {
                     text: format!("{}: {doing}", agent_name(key)),
                     agent: Some((*key).into()),

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum TurnStatus {
     Running,
+    /// Waiting on a provider limit; a park record owns the turn.
+    Parked,
     Done,
     Failed,
     Cancelled,
@@ -15,6 +17,7 @@ impl TurnStatus {
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Running => "running",
+            Self::Parked => "parked",
             Self::Done => "done",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -25,6 +28,7 @@ impl TurnStatus {
     pub(super) fn parse(text: &str) -> Result<Self> {
         match text {
             "running" => Ok(Self::Running),
+            "parked" => Ok(Self::Parked),
             "done" => Ok(Self::Done),
             "failed" => Ok(Self::Failed),
             "cancelled" => Ok(Self::Cancelled),

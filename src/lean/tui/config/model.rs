@@ -38,6 +38,8 @@ pub struct ConfigEditor {
     /// only routing/profile/provider/policy fields. Its TOML is patched only
     /// by an explicit TOML edit, never by an unrelated field save.
     pub review_risks: BTreeMap<WorkKind, Vec<crate::config::RiskCheck>>,
+    /// Edited as TOML like `review_risks`.
+    pub code_size: crate::lean::code_size::Limits,
     /// The exact TOML submitted for the in-flight save, stored when the save
     /// is issued so the reply can be verified against it without
     /// re-emitting (or mutating diagnostics on) the draft.
@@ -54,6 +56,7 @@ pub struct ConfigEditor {
     /// Section and entry diagnostics have no leaf to own them (for example a
     /// deleted route or an empty Providers card).
     pub(in crate::lean::tui) section_errors: BTreeMap<Vec<String>, String>,
+    pub(in crate::lean::tui) held: bool,
     pub(super) adding: Option<(String, Vec<String>, usize)>,
     /// Latest model-discovery fetch for one profile entry. Deliberately
     /// independent of the `pending` latch: fields stay editable while a
@@ -217,12 +220,12 @@ impl Field {
 fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
     let key = path.last().ok_or("Missing field path")?.as_str();
     let value = match key {
-        "args" | "command" | "fallback" if !text.is_empty() => {
+        "args" | "command" | "commands" | "fallback" if !text.is_empty() => {
             serde_json::from_str::<Vec<String>>(text)
                 .map(|v| serde_json::json!(v))
                 .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?
         }
-        "args" | "fallback" => serde_json::json!([]),
+        "args" | "commands" | "fallback" => serde_json::json!([]),
         "local_commits" | "single_agent" => text
             .parse::<bool>()
             .map(Value::Bool)
@@ -299,6 +302,7 @@ impl ConfigEditor {
     pub fn new(source: &str, path: String) -> crate::Result<Self> {
         let config = Config::from_toml(source)?;
         let review_risks = config.review_risks.clone();
+        let code_size = config.code_size.clone();
         let mut value = serde_json::to_value(config)?;
         for section in ["providers", "profiles"] {
             for entry in value[section].as_object_mut().unwrap().values_mut() {
@@ -310,6 +314,9 @@ impl ConfigEditor {
                     table.entry("fallback").or_insert(serde_json::json!([]));
                 }
             }
+        }
+        if value["verification"].is_null() {
+            value["verification"] = serde_json::json!({"commands": []});
         }
         let mut editor = Self {
             fields: vec![],
@@ -326,9 +333,11 @@ impl ConfigEditor {
             pending_source: None,
             diagnostic_history: std::collections::VecDeque::new(),
             review_risks,
+            code_size,
             baseline: BTreeMap::new(),
             issues: vec![],
             section_errors: BTreeMap::new(),
+            held: false,
             adding: None,
             discovery: None,
             model_picker: None,
@@ -379,7 +388,7 @@ impl ConfigEditor {
     pub(super) fn flatten(&mut self, path: Vec<String>, value: &Value) -> Result<(), String> {
         // The catalog is edited as TOML, not as generic scalar fields. Keep
         // its typed value for validation and leave its source untouched.
-        if path == ["review_risks"] {
+        if path == ["review_risks"] || path == ["code_size"] {
             return Ok(());
         }
         if let Some(table) = value.as_object() {
@@ -555,6 +564,7 @@ impl ConfigEditor {
     pub fn applied(&mut self, source: &str) {
         if let Ok(config) = Config::from_toml(source) {
             self.review_risks = config.review_risks;
+            self.code_size = config.code_size;
         }
         self.base_source = source.into();
         self.baseline = self.inputs();
@@ -641,6 +651,9 @@ impl ConfigEditor {
                     error.to_string(),
                 )),
             }
+        }
+        if !self.code_size.is_default() {
+            root["code_size"] = serde_json::json!(self.code_size);
         }
         self.issues = issues;
         Some(root)

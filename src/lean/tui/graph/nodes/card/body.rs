@@ -116,7 +116,7 @@ impl Card<'_> {
                     });
                 }
             }
-            2 => rows.push("Diff: press d to inspect and comment on changes".into()),
+            2 => rows.push("Diff: press v to inspect and comment on changes".into()),
             _ => rows.push("Choose Details, Results, or Diff".into()),
         }
         for (index, row) in rows.iter().enumerate() {
@@ -164,13 +164,10 @@ impl Card<'_> {
             self.canvas.text(x, y, &truncate(&label, room), style);
             x = x.saturating_add(label.width() as u16 + 1);
         }
-        let hint = match (tab == 1, self.theme.ascii) {
-            (true, false) => "←/→ tab · ↑/↓ PgUp/PgDn scroll · i type · Ctrl+] stop typing",
-            (true, true) => {
-                "Left/Right tab - Up/Down PgUp/PgDn scroll - i type - Ctrl+] stop typing"
-            }
-            (false, false) => "←/→ tab · ↑/↓ PgUp/PgDn scroll",
-            (false, true) => "Left/Right tab - Up/Down PgUp/PgDn scroll",
+        let hint = if self.theme.ascii {
+            "Left/Right tab - Up/Down PgUp/PgDn scroll"
+        } else {
+            "←/→ tab · ↑/↓ PgUp/PgDn scroll"
         };
         let room = usize::from(right.saturating_sub(x + 1));
         if room > 8 {

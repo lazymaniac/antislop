@@ -67,6 +67,14 @@ fn now_lines(
         ),
         state,
     ])];
+    if let Some(notice) = taskinfo::terminal_notice(view, key) {
+        lines.extend(
+            wrap(&theme.clean(&notice), width.saturating_sub(4).max(1))
+                .into_iter()
+                .map(|line| Line::styled(format!("    {line}"), theme.text())),
+        );
+        return lines;
+    }
     if let Some(doing) = taskinfo::doing(view, key)
         .or_else(|| (!agent.activity.is_empty()).then(|| clean(&agent.activity)))
     {

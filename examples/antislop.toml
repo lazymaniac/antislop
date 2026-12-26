@@ -14,6 +14,12 @@ local_commits = true
 # Run separate agent roles sequentially for local LLM backends.
 single_agent = false
 
+# Project checks the runtime runs itself on every committed code result, in
+# order, from the root of the task's checkout. Failures return to the worker
+# before review; a command that already fails on the task's base does not.
+# [verification]
+# commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+
 [providers.agy]
 binary = "agy"
 
@@ -143,7 +149,7 @@ reviewer = "agent"
 executor = "agent"
 reviewer = "agent"
 
-# Reviewer risk catalog overrides (optional). The binary ships 92 checks
+# Reviewer risk catalog overrides (optional). The binary ships 93 checks
 # across the work kinds; omit a kind here and it inherits its shipped
 # checks. Naming a kind replaces that kind's whole list with exactly the
 # entries below, so copy any shipped entries you want to keep. An explicit
@@ -166,3 +172,14 @@ reviewer = "agent"
 # id = "R900"
 # problem = "A new failure mode to rule out for implementation tasks."
 # detect = "How the reviewer should check for it."
+
+# Largest values accepted in the code a task writes. A task that goes over
+# one is sent back before review. These are the defaults.
+#
+# [code_size]
+# enabled = true
+# max_function_lines = 29
+# max_file_lines = 299
+# max_nesting = 3
+# max_parameters = 5
+# exclude = ["vendor/**"]

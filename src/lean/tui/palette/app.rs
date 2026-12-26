@@ -1,15 +1,18 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
-use crate::lean::tui::{InputBuffer, NavigationFocus};
+use crate::lean::tui::{ConversationKey, InputBuffer, NavigationFocus, Screen, WorkbenchTab};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use std::path::PathBuf;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     pub(in crate::lean::tui) fn help_here(&self) -> Help {
-        if self.picker.is_some() {
-            Help::Picker
-        } else if self.editor.is_some() {
+        if self.editor.is_some() {
             Help::Comment
+        } else if self.plan_history.is_some() {
+            Help::History
+        } else if self.plan_view.is_some() {
+            Help::Plan
         } else if self.diff.is_some() {
             Help::Diff
         } else if self.details.is_some() {
@@ -38,15 +41,9 @@ impl App {
             }
             KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(5),
             KeyCode::PageDown => self.help_scroll = (self.help_scroll + 5).min(max_scroll),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = self.help_scroll.saturating_sub(3)
-            }
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = (self.help_scroll + 3).min(max_scroll)
-            }
             KeyCode::Home => self.help_scroll = 0,
             KeyCode::End => self.help_scroll = max_scroll,
-            KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('?') => {
+            KeyCode::Esc | KeyCode::Char('?') => {
                 self.help = None;
                 self.help_scroll = 0;
                 return true;
@@ -66,6 +63,7 @@ impl App {
                 KeyCode::Char('y') => return self.delete_selected_conversation(),
                 KeyCode::Char('n') | KeyCode::Esc => {
                     picker.confirm_delete = false;
+                    picker.discard_work = false;
                     picker.delete_target = None;
                 }
                 _ => {}
@@ -74,7 +72,7 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.picker = None,
-            KeyCode::Char('x') if picker.kind == Kind::Conversations => {
+            KeyCode::Delete if picker.kind == Kind::Conversations => {
                 picker.delete_target =
                     picker
                         .items(&self.view)
@@ -88,6 +86,7 @@ impl App {
                             _ => None,
                         });
                 picker.confirm_delete = picker.delete_target.is_some();
+                picker.discard_work = false;
             }
             KeyCode::Up => picker.move_selection(&self.view, false, 1),
             KeyCode::Down => picker.move_selection(&self.view, true, 1),
@@ -144,14 +143,6 @@ impl App {
         let Some(selected) = selected else {
             return true;
         };
-        if selected.id == self.conversation {
-            self.notice =
-                Some("Stop this session and switch to another session before deleting it.".into());
-            if let Some(picker) = &mut self.picker {
-                picker.confirm_delete = false;
-            }
-            return true;
-        }
         let Some(client) = self
             .projects
             .iter()
@@ -169,12 +160,22 @@ impl App {
             }
             return true;
         };
-        if !self
-            .conversation_deletions
-            .insert((selected.project.clone(), selected.id.clone()))
-        {
+        let target_key = ConversationKey::new(client.state_dir(), &selected.id);
+        if target_key == self.active_conversation_key() {
+            self.notice =
+                Some("Stop this session and switch to another session before deleting it.".into());
+            if let Some(picker) = &mut self.picker {
+                picker.confirm_delete = false;
+            }
             return true;
         }
+        if !self.conversation_deletions.insert(target_key.clone()) {
+            return true;
+        }
+        let discard = self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.discard_work);
         if let Some(picker) = &mut self.picker {
             picker.status = Some("Deleting session...".into());
             picker.invalidate_drawn();
@@ -187,12 +188,13 @@ impl App {
                 .call(&crate::lean::daemon::Request::Session(
                     crate::lean::daemon::SessionRequest::DeleteSession {
                         conversation: selected.id.clone(),
+                        discard,
                     },
                 ))
                 .map_err(|error| error.to_string());
             let _ = updates.send(crate::lean::tui::Update::ConversationDeleted {
+                conversation: target_key,
                 project: selected.project,
-                id: selected.id,
                 result,
             });
         });
@@ -201,15 +203,14 @@ impl App {
 
     pub(in crate::lean::tui) fn apply_conversation_deleted(
         &mut self,
+        conversation: ConversationKey,
         project: String,
-        id: String,
         result: Result<serde_json::Value, String>,
     ) {
-        self.conversation_deletions
-            .remove(&(project.clone(), id.clone()));
+        self.conversation_deletions.remove(&conversation);
         let selected = super::ConversationItem {
             project,
-            id,
+            id: conversation.conversation.clone(),
             title: String::new(),
         };
         if let Some(picker) = &mut self.picker
@@ -218,13 +219,24 @@ impl App {
                 target.id == selected.id && target.project == selected.project
             })
         {
-            picker.confirm_delete = false;
-            picker.delete_target = None;
+            let unsaved = result
+                .as_ref()
+                .is_err_and(|error| error.contains(crate::lean::daemon::UNSAVED_WORK));
+            picker.confirm_delete = unsaved;
+            picker.discard_work = unsaved;
+            if !unsaved {
+                picker.delete_target = None;
+            }
             picker.status = result.as_ref().err().cloned();
             picker.invalidate_drawn();
         }
         match result {
-            Ok(_) => {
+            Ok(reply) => {
+                let kept = reply["kept_branch"]
+                    .as_str()
+                    .map_or(String::new(), |branch| {
+                        format!(" Branch {branch} is kept: main does not contain it.")
+                    });
                 if let Some(picker) = &mut self.picker
                     && picker.kind == Kind::Conversations
                 {
@@ -236,21 +248,36 @@ impl App {
                         .collect();
                     picker.set_conversations(items, &self.view);
                 }
-                self.conversation_states.remove(&selected.id);
-                self.history_bounds.remove(&selected.id);
-                self.conversation_drafts.remove(&selected.id);
-                self.interview_forms.remove(&selected.id);
-                self.conversation_projects.remove(&selected.id);
+                self.conversation_states.remove(&conversation);
+                self.inspector_messages.forget(&conversation);
+                self.history_bounds.remove(&conversation);
+                self.conversation_drafts.remove(&conversation);
+                self.interview_forms.remove(&conversation);
+                self.conversation_projects.remove(&conversation);
+                self.image_drafts.remove(&conversation);
+                self.rigor_recommendations_shown.remove(&conversation);
                 self.decision_submissions
-                    .retain(|(owner, _), _| owner != &selected.id);
+                    .retain(|(owner, _), _| owner != &conversation);
                 self.raised_options
-                    .retain(|(owner, _), _| owner != &selected.id);
-                self.session_action_submissions.remove(&selected.id);
-                self.session_action_acknowledgements.remove(&selected.id);
-                self.deleted_conversations.insert((
-                    std::path::PathBuf::from(&selected.project),
-                    selected.id.clone(),
-                ));
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.selected_decisions.remove(&conversation);
+                self.forget_attention_jump(&conversation);
+                self.attention.forget(&conversation);
+                self.session_action_submissions.remove(&conversation);
+                self.session_action_acknowledgements.remove(&conversation);
+                self.send_operations
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.comment_operations
+                    .retain(|(owner, _, _), _| owner != &conversation);
+                self.detail_states
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.diff_states
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.agent_drafts
+                    .borrow_mut()
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.deleted_conversations
+                    .insert(conversation, PathBuf::from(&selected.project));
                 if let Some(project) = self
                     .projects
                     .iter_mut()
@@ -261,7 +288,7 @@ impl App {
                         .retain(|item| item["id"] != selected.id);
                 }
                 self.notice = Some(format!(
-                    "Session {} ({}) and its history permanently deleted.",
+                    "Session {} ({}) and its files permanently deleted.{kept}",
                     selected.id, selected.project
                 ));
             }
@@ -286,15 +313,8 @@ impl App {
     }
 
     fn pick_selected(&mut self) -> bool {
-        let is_slash = self
-            .picker
-            .as_ref()
-            .is_some_and(|p| p.kind == Kind::SlashCommands);
-        let fallback_query = self.picker.as_ref().map(|p| p.query.clone());
         // Guard against a stale out-of-range index (e.g. after a refresh
         // shrank the filtered list): only an in-bounds selection dispatches.
-        // A missing action keeps the SlashCommands fallback below, which
-        // fires for an empty match as before.
         let action = self.picker.as_ref().and_then(|picker| {
             picker
                 .items(&self.view)
@@ -302,13 +322,6 @@ impl App {
                 .map(|(_, action)| action.clone())
         });
         self.picker = None;
-        if action.is_none()
-            && is_slash
-            && let Some(query) = fallback_query
-        {
-            self.input.insert_str(&format!("/{query}"));
-            return true;
-        }
         self.picker_action(action)
     }
 
@@ -348,11 +361,10 @@ impl App {
     fn show_picker_entry(&mut self, entry: usize) {
         self.close_picker_views();
         self.open_details("conversation".into());
-        self.navigation.update_presentation(|presentation| {
-            presentation.tab = crate::lean::tui::WorkbenchTab::Conversation
-        });
+        self.navigation
+            .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
         if let Some(details) = &mut self.details {
-            details.prepare_workbench_details(None, crate::lean::tui::WorkbenchTab::Conversation);
+            details.prepare_workbench_details(None, WorkbenchTab::Conversation);
         }
         self.set_focus(Focus::Chat);
         self.found = Some(entry);
@@ -361,44 +373,32 @@ impl App {
 
     fn close_picker_views(&mut self) {
         self.remember_workbench();
-        self.navigation.screen = crate::lean::tui::Screen::Graph;
+        self.navigation.screen = Screen::Graph;
         self.details = None;
         self.diff = None;
         self.plan_view = None;
     }
 
     fn switch_conversation(&mut self, id: String, project_path: Option<&str>) {
-        if id == self.conversation {
+        if self.projects.is_empty() {
+            if id != self.conversation {
+                self.open(id);
+            }
             return;
         }
         let selected_path = project_path
-            .map(std::path::PathBuf::from)
-            .or_else(|| self.conversation_projects.get(&id).cloned());
-        if self.projects.is_empty() {
-            self.open(id);
-            return;
-        }
+            .map(PathBuf::from)
+            .or_else(|| self.conversation_owner(&self.conversation_key(&id)));
         let Some(selected_path) = selected_path else {
             self.notice = Some("✗ Session project is unknown; session was not opened".into());
             return;
         };
-        let Some(index) = self
-            .projects
-            .iter()
-            .position(|project| project.path == selected_path)
-        else {
-            self.notice = Some(format!(
-                "✗ Project connection for {} is unavailable; session was not opened",
-                selected_path.display()
-            ));
+        let Some(index) = self.project_index(&selected_path) else {
+            self.reject_unavailable_project(&selected_path);
             return;
         };
-        self.conversation_projects.insert(id.clone(), selected_path);
-        if index != self.active_project {
-            self.switch_project(index, Some(id));
-        } else {
-            self.open(id);
-        }
+        let key = ConversationKey::new(self.projects[index].client.state_dir(), &id);
+        let _ = self.switch_within_project(index, &selected_path, key);
     }
 
     fn address_recipient(&mut self, recipient: &str) {
@@ -407,10 +407,11 @@ impl App {
             if let Some(details) = &mut self.details {
                 details.editing = true;
             }
-            self.navigation.focus = NavigationFocus::Composer;
+            self.enter_composer();
             return;
         }
         if self.navigation.focus == NavigationFocus::Composer {
+            self.release_question();
             let text = self
                 .input
                 .text
@@ -425,8 +426,14 @@ impl App {
             });
             return;
         }
+        let origin = (self.navigation.screen == Screen::Workbench && self.details.is_some())
+            .then_some((self.navigation.focus, self.navigation.background_focus));
         self.close_picker_views();
-        self.set_focus(Focus::Chat);
+        self.set_focus(Focus::Graph);
+        self.enter_composer();
+        if let Some(origin) = origin {
+            self.navigation.composer_return = Some(origin);
+        }
         let formatted = format!("@{recipient} ");
         let text = self.input.text.trim_end();
         if text.is_empty() {
@@ -446,6 +453,9 @@ impl App {
         match command {
             Command::Quit => false,
             command => {
+                if command != Command::Help {
+                    self.plan_history = None;
+                }
                 self.run_command(command);
                 true
             }
@@ -453,6 +463,7 @@ impl App {
     }
 
     fn run_command(&mut self, command: Command) {
+        self.release_opened(command);
         let selected = self.selected.clone();
         match command {
             Command::Find => self.picker = Some(Picker::new(Kind::Agents)),
@@ -461,19 +472,10 @@ impl App {
             Command::ConversationDetails => self.open_details("conversation".into()),
             Command::AddressMessage => self.picker = Some(Picker::new(Kind::Recipients)),
             Command::Diff => self.open_diff(&selected),
-            Command::Comment => self.open_comment(selected),
+            Command::Comment => self.open_agent_comment(&selected),
             Command::Filter => self.open_graph_filters(),
             Command::Help => self.show_help(self.help_here()),
             command => self.run_workflow(command),
         }
-    }
-
-    fn open_comment(&mut self, target: String) {
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(super::super::Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
     }
 }

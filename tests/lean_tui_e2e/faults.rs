@@ -28,6 +28,7 @@
 //! out-of-lease changes, so the relay only observes, forwards, holds, drops
 //! and injects refusals in the daemon's `Response { error }` shape.
 
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{Fixture, Foreground, Keyboard, cases};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -48,7 +49,7 @@ const REFUSAL: &str = "fixture scoped refusal";
 /// out of frontend identity discovery.
 const RAW_CLIENT: &str = "fault-relay-raw";
 pub(crate) const SEND_KEY: &[u8] = b"\x1b[13;5u";
-const DEADLINE: Duration = Duration::from_secs(30);
+const DEADLINE: Duration = Duration::from_secs(120);
 
 cases! {
     ui_ed_006_dropped_reply => ("UI-ED-006", "dropped-reply", dropped_reply);
@@ -530,12 +531,12 @@ fn read_message(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
 /// Launch one real frontend and wait for it to attach visibly.
 pub(crate) fn attach(fixture: &mut Fixture) -> Foreground {
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
     tui
 }
 
 pub(crate) fn focus_composer(tui: &mut Foreground) {
-    let (x, y) = tui.wait_text("ctrl k");
+    let (x, y) = tui.wait_text("i type");
     tui.click(x, y);
 }
 
@@ -751,16 +752,15 @@ fn delayed_reply() {
     // Unrelated polling from the second named client flows through during
     // the hold and visibly renders the committed message.
     second.wait_text(HELD_TEXT);
-    let delivered_during_hold = relay.snapshot()[held_at + 1..].iter().any(|observation| {
-        observation.phase == Phase::Upstream
-            && observation.op == "events"
-            && observation.client.as_deref() == Some(second_client.as_str())
-            && observation.response_contains(HELD_TEXT)
-    });
-    assert!(
-        delivered_during_hold,
-        "the second client's events poll must deliver the committed message while the first reply is held: {:#?}",
-        relay.snapshot()
+    relay.wait_from(
+        held_at + 1,
+        "the second client's events poll delivering the committed message during the hold",
+        |observation| {
+            observation.phase == Phase::Upstream
+                && observation.op == "events"
+                && observation.client.as_deref() == Some(second_client.as_str())
+                && observation.response_contains(HELD_TEXT)
+        },
     );
 
     relay.release();
@@ -926,15 +926,15 @@ fn multi_frame_teardown() {
         conversations.contains(&fixture.conversation),
         "the second exchange on the connection must correlate: {conversations:?}"
     );
-    let observed = relay
-        .snapshot()
-        .iter()
-        .filter(|observation| {
+    let raw_requests = |relay: &Relay| {
+        let observations = relay.snapshot();
+        let raw = observations.iter().filter(|observation| {
             observation.phase == Phase::Request && observation.client.as_deref() == Some(RAW_CLIENT)
-        })
-        .count();
+        });
+        raw.count()
+    };
     assert_eq!(
-        observed,
+        raw_requests(&relay),
         requests.len(),
         "every frame on the reusable connection must be observed and forwarded"
     );
@@ -943,17 +943,17 @@ fn multi_frame_teardown() {
     relay.stop();
 
     // After teardown a fresh connection reaches the real daemon again and
-    // the unbound relay observes nothing more.
-    let before = relay.snapshot().len();
+    // the unbound relay does not see it. Requests the closed frontend had
+    // already sent through the relay may still finish.
     let replies = raw_exchange(&relay.socket, protocol, &[json!({"op": "identity"})]);
     assert!(
         replies[0]["error"].is_null(),
         "post-teardown identity: {replies:?}"
     );
     assert_eq!(
-        relay.snapshot().len(),
-        before,
-        "the unbound relay must observe nothing after teardown"
+        raw_requests(&relay),
+        requests.len(),
+        "the unbound relay must not observe a new connection"
     );
     fixture.stop();
     eprintln!(

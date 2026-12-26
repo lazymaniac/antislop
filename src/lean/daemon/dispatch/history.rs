@@ -288,13 +288,13 @@ fn paged_events_and_sessions(context: &Context<'_>, request: Request) -> Result<
                 json!(core.sessions(&conversation)?)
             })
         }
-        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { conversation }) => {
-            Route::Handled({
-                validate_project_conversation(core, project, &conversation)?;
-                core.delete_session(&conversation)?;
-                Value::Null
-            })
-        }
+        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession {
+            conversation,
+            discard,
+        }) => Route::Handled({
+            validate_project_conversation(core, project, &conversation)?;
+            json!({"kept_branch": core.delete_session(&conversation, discard)?})
+        }),
         request => Route::Unmatched(request),
     })
 }
@@ -370,6 +370,7 @@ fn events_result(
         "events": events,
         "execution_queue": core.execution.queued_role_ranks(conversation),
         "doing": core.native.doing(conversation),
+        "changes": core.change_stats(conversation),
         "idle": core.frontend_idle(conversation)?,
         "has_more": has_more,
         "history_unavailable": history_unavailable,

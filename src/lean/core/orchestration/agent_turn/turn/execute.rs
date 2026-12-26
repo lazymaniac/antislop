@@ -8,7 +8,13 @@ use crate::lean::native::session::fallback;
 use crate::lean::prompt_context::SessionContext;
 use crate::lean::store::provider_blocks::Learned;
 
+#[path = "park.rs"]
+mod park;
+#[path = "recover.rs"]
+mod recover;
+
 struct PreparedAgent {
+    signature: String,
     spec: agent::Spec,
     scope: String,
     native: Arc<native::Session>,
@@ -47,53 +53,59 @@ impl Refusal {
 
 pub(super) fn execute(
     core: &Core,
-    state: &TurnState<'_>,
+    state: &mut TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: &impl Fn(SessionContext, &mut TurnInputs) -> Result<String>,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     events: &TurnEvents<'_>,
+    caller: TurnCaller,
 ) -> Attempt {
     let mut refusal = Refusal::default();
     let mut blocked = None;
     let mut started_ms = i64::MIN;
-    let outcome = state
-        .profile
-        .as_ref()
-        .map_err(clone_error)
-        .and_then(|chain| {
-            let _execution = enter_execution(core, state, cancel)?;
-            started_ms = core.block_clock_ms();
-            if let Some(block) = switch::block_to_pass_over(core, chain)? {
-                let reason = block.reason.clone();
-                blocked = Some(Blocked::Remembered(block));
-                return Err(Error::Invalid(reason));
+    let chain = state.profile.as_ref().map_err(clone_error).cloned();
+    let outcome = chain.and_then(|chain| {
+        let _execution = enter_execution(core, state, cancel)?;
+        started_ms = core.block_clock_ms();
+        if let Some(block) = switch::block_to_pass_over(core, &chain)? {
+            let reason = block.reason.clone();
+            blocked = Some(Blocked::Remembered(block));
+            return Err(Error::Invalid(reason));
+        }
+        let profile = chain.primary.clone();
+        let outcome = execute_profile(
+            core,
+            state,
+            profile,
+            cancel,
+            prompt,
+            events,
+            &mut refusal,
+            caller,
+        );
+        match refusal.block.take() {
+            Some(block) if refusal.is_missing_setup(&block) => {
+                blocked = Some(Blocked::Unremembered(block));
             }
-            let profile = chain.primary.clone();
-            let outcome =
-                execute_profile(core, state, profile, cancel, prompt, events, &mut refusal);
-            match refusal.block.take() {
-                Some(block) if refusal.is_missing_setup(&block) => {
-                    blocked = Some(Blocked::Unremembered(block));
+            Some(block) => {
+                let at_ms = core.block_clock_ms();
+                let signature = rounds::execution_signature(&chain.primary)?;
+                let learned = Learned {
+                    signature: &signature,
+                    at_ms,
+                };
+                if let Err(error) = core.store.save_provider_block(learned, &block) {
+                    core.native.retire_role(state.conversation, &state.role)?;
+                    return Err(Error::Invalid(format!(
+                        "remembering the provider block failed: {error}; {}",
+                        block.reason
+                    )));
                 }
-                Some(block) => {
-                    let at_ms = core.block_clock_ms();
-                    let signature = rounds::execution_signature(&chain.primary)?;
-                    let learned = Learned {
-                        signature: &signature,
-                        at_ms,
-                    };
-                    if let Err(error) = core.store.save_provider_block(learned, &block) {
-                        core.native.retire_role(state.conversation, &state.role)?;
-                        return Err(Error::Invalid(format!(
-                            "remembering the provider block failed: {error}; {}",
-                            block.reason
-                        )));
-                    }
-                    blocked = Some(Blocked::Now { block, at_ms });
-                }
-                None => {}
+                blocked = Some(Blocked::Now { block, at_ms });
             }
-            outcome
-        });
+            None => {}
+        }
+        outcome
+    });
     Attempt {
         outcome,
         blocked,
@@ -102,14 +114,16 @@ pub(super) fn execute(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_profile(
     core: &Core,
-    state: &TurnState<'_>,
+    state: &mut TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: &impl Fn(SessionContext, &mut TurnInputs) -> Result<String>,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     events: &TurnEvents<'_>,
     refusal: &mut Refusal,
+    caller: TurnCaller,
 ) -> Result<agent::Outcome> {
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
@@ -122,21 +136,81 @@ fn execute_profile(
     })?;
     refusal.launched = true;
     announce_execution_started(state, events)?;
-    let mut inputs = TurnInputs::default();
     let switched = !state.blocked.is_empty();
-    let text = prompt::prepare_prompt(core, state, &prepared.spec, switched, prompt, &mut inputs)?;
-    events.prompt_bytes.set(Some(text.len()));
-    check_task_inputs(core, &state.role)?;
-    events.announce("agent", json!({"type":"prompt", "text": text}));
-    let inputs = Arc::new(std::sync::Mutex::new(inputs));
-    let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run::run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
-    let outcome = outcome.map_err(|failed| {
-        refusal.block = failed.block;
-        failed.error
-    });
-    *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
-    outcome
+    loop {
+        let mut inputs = TurnInputs::default();
+        let text =
+            prompt::prepare_prompt(core, state, &prepared.spec, switched, prompt, &mut inputs)?;
+        events.prompt_bytes.set(Some(text.len()));
+        check_task_inputs(core, &state.role)?;
+        events.announce("agent", json!({"type":"prompt", "text": text}));
+        let inputs = Arc::new(std::sync::Mutex::new(inputs));
+        let handler = tool_handler(core, state, inputs.clone());
+        let turn = park::ParkedRun {
+            core,
+            state,
+            inputs: &inputs,
+            handler: &handler,
+            cancel,
+            events,
+            prompt: &text,
+            caller,
+        };
+        let outcome = run::run_cli(&turn, &mut prepared);
+        *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
+        match outcome {
+            Err(failed) if refused_resume(state, &prepared, &failed.error, events, cancel) => {
+                start_fresh(core, state, &mut prepared, events, &failed.error)?;
+            }
+            Err(failed) => {
+                refusal.block = failed.block;
+                return Err(failed.error);
+            }
+            Ok(outcome) => return Ok(outcome),
+        }
+    }
+}
+
+/// The CLI refused to continue the session of a worker or reviewer before it
+/// took the prompt, so the turn can run again without that session.
+fn refused_resume(
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    error: &Error,
+    events: &TurnEvents<'_>,
+    cancel: &AtomicBool,
+) -> bool {
+    task_role(&state.role).is_some()
+        && run::is_rejected_session(error, state.resume.as_deref())
+        && prepared.native.failed_before_start()
+        && events.park_claim.borrow().is_none()
+        && !cancel.load(Ordering::SeqCst)
+}
+
+fn start_fresh(
+    core: &Core,
+    state: &mut TurnState<'_>,
+    prepared: &mut PreparedAgent,
+    events: &TurnEvents<'_>,
+    refusal: &Error,
+) -> Result<()> {
+    let reason = agent::persisted_error(&refusal.to_string());
+    core.store.retire_session(&state.turn.id, &reason)?;
+    events.announce(
+        "notice",
+        json!({"text":format!("The agent CLI could not continue the earlier session of {}; starting a new one with the full task: {reason}", state.role)}),
+    );
+    core.native.retire_role(state.conversation, &state.role)?;
+    state.resume = None;
+    prepared.spec.resume = None;
+    prepared.native = core.native.prepare_scoped(
+        core,
+        state.conversation,
+        &state.role,
+        &prepared.spec,
+        &prepared.scope,
+    )?;
+    Ok(())
 }
 
 fn enter_execution(
@@ -191,16 +265,11 @@ fn prepare_agent(
         state,
         &spec,
         &profile_name,
-        if spec.provider == ProviderKind::Pi {
-            // A fresh Pi path is allocated before startup can succeed. Bind
-            // it only once this process is ready to receive the prompt;
-            // a startup retry may still allocate another path.
-            state.resume.clone()
-        } else {
-            native.identity().or_else(|| state.resume.clone())
-        },
+        native.verified_identity().or_else(|| state.resume.clone()),
     )?;
+    let signature = rounds::spec_signature(&profile_name, effort, &spec)?;
     Ok(PreparedAgent {
+        signature,
         spec,
         scope,
         native,

@@ -1,5 +1,34 @@
 use std::time::Instant;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanningAttempt {
+    pub role: String,
+    pub turn: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LivePlanningAttempt {
+    pub(super) turn: String,
+    pub(super) role: String,
+    pub(super) started: bool,
+    pub(super) started_ms: Option<i64>,
+    /// What a turn parked on a provider limit waits for.
+    pub(super) parked: Option<String>,
+    pub(super) provider: String,
+    pub(super) profile: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) branch: Option<String>,
+    pub(super) activity: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PlanningFamilyState {
+    pub(super) live: Vec<LivePlanningAttempt>,
+    pub(super) displayed_turn: Option<String>,
+    pub(super) newest_outcome: Option<(String, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Agent {
     /// Actual branch in the latest turn's working directory.
@@ -10,6 +39,7 @@ pub struct Agent {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub running: bool,
+    pub parked: Option<String>,
     /// Process ID of the running or latest turn, if reported.
     pub pid: Option<u32>,
     /// The current tool call while running, else the last outcome.
@@ -129,6 +159,15 @@ pub fn compact(n: u64) -> String {
 impl Agent {
     pub fn profiled_provider(&self) -> String {
         super::profile_label(self.profile.as_deref(), &self.provider)
+    }
+
+    pub fn latest_round(&self) -> u64 {
+        let turn_open = self.running || self.parked.is_some();
+        u64::from(if turn_open {
+            self.turns
+        } else {
+            self.turns.saturating_sub(1)
+        })
     }
 
     /// What this agent's turns cost, as reported or else as estimated.

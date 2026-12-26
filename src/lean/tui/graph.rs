@@ -8,7 +8,7 @@ use super::view::{
     AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View, agent_name, clean, truncate, wrap,
 };
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -230,10 +230,10 @@ pub struct Graph {
     pub grouping: GroupingMode,
     pub expanded: Option<String>,
     pub expanded_tab: usize,
-    /// Drawn as an open space: desks instead of cards, see `office`.
+    /// Drawn as a building: rooms instead of cards, see `office`.
     office: bool,
-    /// Rows of the office's back wall above the first row of desks.
-    wall: u16,
+    /// Where the rooms, the lift, the roof and the street of the office are.
+    building: office::Building,
 }
 
 mod cache;
@@ -297,6 +297,7 @@ mod routing;
 pub use canvas::Canvas;
 pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
+pub(super) use office::{Attention, Resident, attention, resident, sign_style};
 #[cfg(test)]
 #[path = "graph/tests.rs"]
 mod tests;

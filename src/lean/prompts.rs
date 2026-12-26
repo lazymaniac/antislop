@@ -155,7 +155,7 @@ pub(crate) const PLANNER_REVIEWED_DRAFT: &str = "\nThe draft passed independent 
 
 pub(crate) const PLANNER_REVISION_RULES: &str = "Revise the accepted plan through revise_plan when the request, comments, or review findings require a change; do not edit project files.\n\n\
     Preserve the selected rigor, unrelated tasks, approved results, and checkpoints. Read affected contracts and sources before patching.\n\
-    - Keep patches minimal and apply the same decomposition rules when adding or splitting tasks: small independently verifiable units, shared contracts ordered first, self-contained goals, practical verification per criterion.\n\
+    - Keep patches minimal and apply the same decomposition rules when adding or splitting tasks: small units that can each be verified and landed on their own, shared contracts ordered first, self-contained goals, practical verification per criterion.\n\
     - Use preview_plan_revision when graph or dependency effects are uncertain.\n\
     - Use replacements to retain an unfinished task's checkpoint under a fresh id; use retire to remove obsolete tasks; use finding_actions to supersede or transfer an invalid finding.\n\
     - Set scope only when requirements change, supplying the complete proposed scope (a reviewed scope change waits for user acceptance).\n\
@@ -317,7 +317,7 @@ pub(crate) const TOOL_RECORD_EVIDENCE: &str = "Persist the decisive part of a co
 
 pub(crate) const TOOL_READ_EVIDENCE: &str = "Read immutable MCP execution evidence recorded in this conversation, in pages of at most 16 KiB. Discover ids in read_dependency_result.evidence, the report's MCP evidence section, or task instructions. Reuse cursor until complete=true. This never ends the turn and does not grant filesystem access.";
 
-pub(crate) const TOOL_READ_DEPENDENCY_RESULT: &str = "Read complete scoped worker reports in pages up to 16 KiB. dependency=self reads your own earlier worker results (also for reviewers). The orchestrator may inspect unapproved and blocked producers within its bound plan; task_status/task_approved remain explicit and inspection never approves the task or releases its dependents. available_rounds contains current-input rounds. report_history lists immutable result_ref values including blocked reports and older input generations. result_type=blocked is an unapproved blocker report, never a successful result; self may read it without completing or approving the task. available_rounds includes completed reports only: to read an older report, pass its exact result_ref. Historical=true means obsolete inputs: preserve the evidence but do not use it to claim current acceptance. Amendments never replace the original; read the earlier report and apply later corrections. Evidence metadata provides ids for read_evidence. This does not end the turn. In a task turn, source=current_worker_report or source=previous_review selects the corresponding report for your own task without a UUID.";
+pub(crate) const TOOL_READ_DEPENDENCY_RESULT: &str = "Read complete scoped worker reports in pages up to 16 KiB. dependency=self reads your own earlier worker results (also for reviewers). The orchestrator may inspect unapproved and blocked producers within its bound plan; task_status/task_approved remain explicit and inspection never approves the task or releases its dependents. available_rounds contains current-input rounds. report_history lists immutable result_ref values including blocked reports and older input generations. result_type=blocked is an unapproved blocker report, never a successful result; self may read it without completing or approving the task. available_rounds includes completed reports only: to read an older report, pass its exact result_ref. Historical=true means obsolete inputs: preserve the evidence but do not use it to claim current acceptance. Amendments never replace the original; read the earlier report and apply later corrections. Evidence metadata provides ids for read_evidence. This does not end the turn. In a task turn, source=current_worker_report or source=previous_review selects the corresponding report for your own task without a UUID; pass source alone, with an optional round or cursor. state=no_review means that round has no reviewer verdict; reviewed_rounds lists the rounds that have one.";
 
 pub(crate) const TOOL_READ_DEPENDENCY_RESULT_VIEW: &str = "Read the worker report (default) or the retained reviewer verdict for the selected round. Workers receive findings without the reviewer's check coverage.";
 
@@ -366,6 +366,14 @@ pub(crate) const TOOL_COMPLETE_REPORT: &str =
     "The full result your reviewer checks: what you did, where, and how you checked it";
 
 pub(crate) const TOOL_COMPLETE_COMMIT_MESSAGE: &str = "For delivery tasks, a specific one-line Conventional Commits subject describing the changes actually made: type: summary or type(scope): summary. Choose an appropriate type such as feat, fix, docs, refactor, or test. Do not reuse generic wording across different tasks. For non-delivery tasks this may be empty.";
+
+pub(crate) const TOOL_COMPLETE_SIZE_EXCEPTIONS: &str = "Only after `complete` listed places over a size limit, and only where splitting would make the code worse: copy the place and give the reason. Your reviewer judges it.";
+
+pub(crate) const SIZE_EXCEPTIONS_LABEL: &str = "Size exceptions";
+
+pub(crate) const SIZE_WITHIN_LIMITS: &str = "Size measured by the runtime: every place this change is answerable for is within the limits.\n";
+
+pub(crate) const SIZE_FAILED: &str = "The runtime could not measure the size of this change";
 
 pub(crate) const TOOL_ASK: &str = "Ask the orchestrator a question about your task without ending your turn. Waits up to 25 seconds and returns the answer if one came; asking the same question again returns its state.";
 
@@ -444,14 +452,13 @@ pub(crate) const CLEAN_IMPLEMENTER_FOCUS: &str =
 
 pub(crate) const CODE_QUALITY_TITLE: &str = "Code Quality & Static Analysis";
 
-pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
+pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, making new errors and logs say what failed and on what, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
 
 pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warnings and strict adherence to project formatting and rules, without structural refactoring";
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
-pub(crate) const REVIEW_TESTING_FOCUS: &str =
-    "Real code paths and edge cases exercised by automated tests with green runs observed";
+pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
@@ -526,11 +533,13 @@ pub(crate) const TARGET_IDENTITY: &str = "Preserve any explicitly requested targ
 pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION:\n\
     - Split the work into small, cohesive tasks that one worker can implement and verify in a single focused pass.\n\
     - Split along real boundaries: separate a shared contract/schema/storage producer from independent consumers, and separate distinct behaviors or deliverables that can be verified independently.\n\
+    - Split a code task when parts of it can each be built, verified, and landed on their own; several outcomes in one contract are several tasks.\n\
+    - Count a code task's acceptance criteria, leaving out formatting, lint, and general test-suite commands. At five or more, split it, or state in its goal why the parts cannot land separately. Never merge or drop criteria to get below five.\n\
     - Keep a cohesive small change together. Do not create artificial micro-tasks for a single function or split focused tests into a separate task from their writer.\n\
     - Order shared-contract changes first. Assign affected callers, tests, and fixtures to that first task, or name the compatibility bridge and the follow-up task that removes it.\n\
     - Add depends_on only when a task actually needs another task's code, artifact, or report. Runtime-generated Options and quality gates do not count as decomposition.\n\
     - Never plan a task that merges this session's result into main, prepares or verifies that merge, or moves main. The orchestrator does it after delivery; mention a requested merge in the plan text only.\n\
-    - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
+    - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself. For code, also name the existing functions, types, and patterns to reuse, with their paths, when you have seen them in the repository; never guess them. Write all this out, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
 
 pub(crate) const PLAN_FORMAT: &str = concat!(
     "VERIFICATION & CONTRACTS:\n",
@@ -552,7 +561,7 @@ pub(crate) const CODE_REVIEW_PLAN_RULES: &str = "CODE-REVIEW PLAN SAFEGUARDS:\n-
 pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Merging into main: the orchestrator merges the finished session itself. Reject a task that merges this session's result into main or moves main; a requested merge without a task is not missing scope.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
 
 /// Emitted with PLAN_CHECKS only for plans that change code.
-pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n";
+pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n- Task size: reject a code task that combines outcomes which can each be built, verified, and landed on their own; name the separate tasks and their order in the finding. At five or more acceptance criteria (not counting formatting, lint, and general test-suite commands), check the reason its goal gives for staying whole. The count alone is no reason to reject, and neither approved work nor a task the revision leaves unchanged has to be split.\n";
 
 /// The evidence contract of the `review` tool for plan reviews (P13/P14).
 pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, what each check showed, and (on re-review) which prior findings are now resolved vs still open.\n- `findings`: list only open problems, each with `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
@@ -586,7 +595,7 @@ pub(crate) const READ_ONLY_REVIEW: &str = "Review only: do not modify, create, d
 macro_rules! task_review_rules {
     ($closure:literal) => {
         concat!(
-            "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + the evidence ID of the recorded failing output); ",
+            "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Go through the whole change before you decide, and report every defect you find in this one review, so that the worker can fix them together. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + the evidence ID of the recorded failing output); ",
             $closure,
             " Keep new in-scope defects at their actual severity. Report only concrete defects or evidence gaps, not allocation or receipt mismatches."
         )
@@ -605,6 +614,9 @@ pub(crate) const REPORT_REVIEW_RULES: &str = task_review_rules!(
 );
 
 pub(crate) const COVERAGE_FORMAT: &str = "Provide `status` (`ok`, `issue`, `blocked`, `n/a`) and evidence `note` for every listed check (plus `evidence` where required). Runtime approves only when every check is `ok` or `n/a` and no finding is `critical`, `high`, or `medium`. Keep `low` findings separate from failed checks. Use `blocked` for missing evidence or denied commands, and `n/a` only with a task-specific reason. Cite fixed earlier IDs in `resolved` (with `resolution_evidence` for reproduced defects) and retain unchanged reproduced IDs in `carry_findings`.";
+
+/// Keeps matters of taste from sending a change back.
+pub(crate) const QUALITY_CHECK_RULES: &str = "H004 and H006 to H010 cover only what this change adds or makes worse. An issue there names the place and a concrete better version; without one, leave the check ok and report at most a low finding.";
 
 pub(crate) const PREVIOUS_REVIEW_FINDINGS: &str = "Use the earlier findings listed for this turn; full verdict: read_dependency_result dependency=self, view=review with the relevant round.";
 
@@ -628,7 +640,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 // tasks/prompts/worker.rs
 pub(crate) const READ_ONLY_CODE_REVIEW_WORKER_RULES: &str = "Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Use the project's terms, layout and error handling. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -649,6 +661,8 @@ pub(crate) const OPTIONS_CONTINUED_EVIDENCE: &str = "Read your earlier report wi
 pub(crate) const DELIVERY_WORKER_RULES: &str = "After integration, map each required check to the evidence you recorded for the final tree and state the observed target or test total. Run distinct scopes separately, including required ignored tests; avoid verbose test output flags unless diagnosing a failure. Report usage, limitations, and open obligations. Do not repair code silently: if a required check fails or cannot run on the final tree, report it as an open obligation or use ask / report_blocker.";
 
 pub(crate) const WORKER_PROMPT_CLOSING: &str = "Complete the goal and verify each acceptance criterion. Record decisive command output with record_evidence and cite the IDs in complete.report; do not paste source files or full logs.";
+
+pub(crate) const VERIFICATION_OUTPUT_LABEL: &str = "Output tail";
 
 pub(crate) const REVIEWED_WORKER_CONTINUATION: &str = "Task resumed with open reviewer findings (see Continuation below). Inspect the current files, resolve each finding within the contract, and submit your updated result. If a finding requires a scope or contract change, ask the orchestrator with ask.";
 
@@ -699,6 +713,10 @@ pub(crate) const INTEGRATION_TASK_SUMMARY: &str =
 
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
+
+/// Typed instead of the original prompt after a provider limit, which may
+/// have interrupted work already under way.
+pub(crate) const PARKED_CONTINUATION: &str = "A provider usage limit interrupted this assignment. Do not start it over. Inspect your retained history and the current state of your work (files, messages and earlier tool results), continue only what is unfinished, and do not apply completed effects again.";
 
 macro_rules! template {
     (PLAIN_FINDING) => { "- {text}" };
@@ -922,7 +940,7 @@ macro_rules! template {
     (FORMAT_EARLIER_FINDING) => { "- {} [{}, {}] {issue}" };
     (REVIEWER_FOLLOWUP) => { "Review the updated result for this task.\n{report}\n{changes}{check_comments}\nObligations:\n{obligations}\n\nRe-verify earlier findings and any changed paths independently. End with `review`: {COVERAGE_FORMAT}\n{blocker}" };
     (CODE_REVIEW_PROMPT) => { "You are an independent Code Reviewer examining a user-requested change in {dir}. {READ_ONLY_REVIEW} This review reports findings to the orchestrator and does not change the task's status.\n\n\
-         What to check:\nInspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, and the task obligations below.\n\
+         What to check:\nInspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, duplicated code or rules, and the task obligations below.\n\
          {task_context}\nTask obligations:\n{obligations}\n{risks}\n{comments}Evidence and verdict:\nRun read-only checks when useful and report only checks you actually ran. If a requested diff, file, or required input is unavailable or ambiguous, state what is missing in `report` and record a concrete finding in `findings` (do not try to ask interactively—only `review` is available).\n\
          End with `review`: put the reviewed scope, checks run with outcomes, and any coverage gaps in `report`, and list concrete defects or evidence gaps in `findings` (`severity`, `issue`, `where`). Critical, high, and medium findings reject; use `low` for non-blocking notes. An empty `findings` list is valid when no defects are found." };
     (COMMIT_DIFF_RANGE) => { "`git diff {base} {result}`" };
@@ -936,6 +954,21 @@ macro_rules! template {
     (WORKER_PROMPT_OPENING) => { "You are a worker on a team.\nTask: {}\nTask id: {}\nKind: {}\nCheckout: {project}\n{continuation}\nGoal: {}\n{criteria}\n{binding}\n{}\n" };
     (WORKER_ACCEPTANCE_CRITERIA) => { "Task acceptance criteria:\n{}\n" };
     (ARTIFACT_DELIVERY_RULES) => { "Deliver only these declared artifact files: {}. Do not modify code, tests, or configuration. Only declared artifact outputs reach the reviewer; other ignored files do not. Failing checks in the inspected project are evidence to report, not an instruction to repair it. If required inputs or decisions are missing, ask the orchestrator with ask or call report_blocker with the resume condition." };
+    (VERIFICATION_NOTICE) => { "After complete, the runtime commits your result and runs these project checks on it:\n{commands}Failures come back to you before review. While you work, run only the targeted checks your change needs; do not run the full list yourself. For a criterion that asks for one of these commands, say in the report that the runtime runs it." };
+    (VERIFICATION_FAILURE) => { "`{command}`: {status}. Full log: {log}\n{tail}" };
+    (VERIFICATION_FOLLOWUP) => { "The runtime ran the project checks on your committed result and they failed. No reviewer has seen it yet.\n{failures}\nFix the causes in this checkout without weakening tests or checks, then submit complete again with the full updated report. If a failure is not caused by your change, leave the files as they are and explain it in the report; the reviewer then decides." };
+    (VERIFICATION_RESULT) => { "- `{command}`: {status}{base}. Log: {log}\n" };
+    (VERIFICATION_FAILS_AT_BASE) => { "; it also fails on the task's base (log: {log}), so compare both logs for new failures" };
+    (VERIFICATION_REVIEW) => { "Runtime verification of the reviewed tree {tree}, run by the runtime and not by the worker:\n{checks}Use these results for criteria that ask for these commands and do not repeat them on this unchanged tree unless you have a concrete reason to doubt one. Judge every nonzero exit from its log: a failure this change caused is an issue. Passing checks do not prove the goal; still inspect the diff and run any additional targeted test you need." };
+    // code_size/text.rs
+    (SIZE_REFUSAL) => { "not finished yet: this change leaves {count} place(s) over a size limit:\n{places}\n{unknown}\
+         Your turn is still open. Fix them now, run the affected checks again, then call `complete` again. \
+         Split by responsibility, so that every part has a clear name and purpose; do not squeeze lines together or cut a function into pieces only to pass. \
+         Where a split would make the code worse, add size_exceptions: [{{\"place\": the place copied from this list, \"reason\": why}}]." };
+    (SIZE_UNKNOWN_EXCEPTIONS) => { "These size_exceptions match no place in the list: {names}.\n" };
+    (SIZE_OVER_LIMITS) => { "Size measured by the runtime. Over a limit because of this change:\n{places}\nThe worker's reasons are in the report under Size exceptions.\n" };
+    (SIZE_OTHER_PLACES) => { "Not to be reported: {count} more place(s) are over a limit in tests, or were before this change.\n" };
+    (SIZE_UNMEASURED) => { "Not measured, look at the size of these files yourself:\n{files}\n" };
     (CHANGES_TEXT) => { "The worker's changes are recorded as commits in this repository. \
          Inspect them with `git diff {base} {result}`.\nSummary:\n{stat}" };
     // tasks/templates.rs

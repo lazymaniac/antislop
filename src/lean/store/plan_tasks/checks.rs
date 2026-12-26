@@ -2,6 +2,7 @@ use super::super::mail_and_events::INSERT_EVENT;
 use super::*;
 use crate::lean::scope::require_task_inputs;
 use crate::lean::tasks::CheckUpdate;
+use rusqlite::Transaction;
 
 const UPSERT_CHECK: &str = "INSERT INTO checks(task_id,round,check_id,state,status,note,updated_ms)
      VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -101,11 +102,19 @@ impl Store {
     }
 
     pub fn update_task(&self, task: &Task) -> Result<()> {
+        self.update_task_with_event(task, None)
+    }
+
+    /// Persists the row and, when given, its `task` event in one transaction,
+    /// so a stop is never observable without its event (or the event without
+    /// the row). The generation guard still applies. The event that moves the
+    /// row into a stopped status is marked `stop_entry`.
+    pub fn update_task_with_event(&self, task: &Task, event: Option<(&str, &Value)>) -> Result<()> {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let stored = StoredTaskContent::encode(self, task)?;
         let snapshot = task_snapshot(self, task, &stored)?;
         let content = self.content.write(&serde_json::to_string(&snapshot)?)?;
-        save_task_round(self, task, stored, serde_json::to_string(&content)?)
+        save_task_round(self, task, stored, serde_json::to_string(&content)?, event)
     }
 }
 
@@ -227,9 +236,11 @@ fn save_task_round(
     task: &Task,
     stored: StoredTaskContent,
     content: String,
+    event: Option<(&str, &Value)>,
 ) -> Result<()> {
     let mut db = store.db();
     let transaction = db.transaction()?;
+    let stop_entry = event.is_some() && enters_stop(&transaction, task)?;
     continue_prior_round(&transaction, task)?;
     let changed = update_task_row(&transaction, task, stored)?;
     crate::require(
@@ -237,11 +248,38 @@ fn save_task_round(
         "stale task generation; result retained in turn history",
     )?;
     insert_task_round(&transaction, task, &content)?;
+    if let Some((conversation, payload)) = event {
+        let mut payload = payload.clone();
+        payload["stop_entry"] = stop_entry.into();
+        transaction.execute(
+            "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,?2,'task',?3,?4)",
+            params![conversation, task.plan_id, payload.to_string(), now_ms()],
+        )?;
+    }
     transaction.commit()?;
     Ok(())
 }
 
-fn continue_prior_round(transaction: &rusqlite::Transaction<'_>, task: &Task) -> Result<()> {
+fn enters_stop(transaction: &Transaction<'_>, task: &Task) -> Result<bool> {
+    use crate::lean::tasks::status;
+    let previous: Option<(String, u32, Option<String>)> = transaction
+        .query_row(
+            "SELECT status,round,json_extract(feedback,'$.current_reason') FROM tasks WHERE id=?1",
+            [&task.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let reason = task
+        .feedback
+        .as_ref()
+        .and_then(|feedback| feedback["current_reason"].as_str());
+    Ok(status::holds_stop(&task.status, reason)
+        && previous.is_none_or(|(status, round, reason)| {
+            !status::holds_stop(&status, reason.as_deref()) || round != task.round
+        }))
+}
+
+fn continue_prior_round(transaction: &Transaction<'_>, task: &Task) -> Result<()> {
     transaction.execute(
         "UPDATE task_rounds SET status='continued' WHERE task_id=?1 AND round=(SELECT round FROM tasks WHERE id=?1) AND round<?2 AND status IN ('working','reviewing','queued')",
         params![task.id, task.round],
@@ -250,7 +288,7 @@ fn continue_prior_round(transaction: &rusqlite::Transaction<'_>, task: &Task) ->
 }
 
 fn update_task_row(
-    transaction: &rusqlite::Transaction<'_>,
+    transaction: &Transaction<'_>,
     task: &Task,
     stored: StoredTaskContent,
 ) -> Result<usize> {
@@ -261,11 +299,7 @@ fn update_task_row(
     )?)
 }
 
-fn insert_task_round(
-    transaction: &rusqlite::Transaction<'_>,
-    task: &Task,
-    content: &str,
-) -> Result<()> {
+fn insert_task_round(transaction: &Transaction<'_>, task: &Task, content: &str) -> Result<()> {
     transaction.execute(
         "INSERT INTO task_rounds(task_id,round,status,content) VALUES(?1,?2,?3,?4)
          ON CONFLICT(task_id,round) DO UPDATE SET status=excluded.status,content=excluded.content",

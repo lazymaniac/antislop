@@ -22,16 +22,16 @@ mod projection;
 mod session_time;
 mod switch;
 pub(super) use goals::task_goal;
-pub use header::{main_footer_hint, transcript_empty_state};
+pub use header::main_footer_hint;
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
-    planning_specialist,
+    change_words, is_planning_family, planning_family, planning_specialist, role_belongs_to,
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
-    session_action_words, status_label, target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, park_reset_label,
+    session_action_name, session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use projection::session_action_message;
 pub(in crate::lean) use switch::{AgentSwitch, profile_label};
@@ -275,6 +275,8 @@ pub struct TaskRow {
     pub round: u64,
     /// What its worker or reviewer is doing right now.
     pub activity: String,
+    /// The runtime's own checks of the worker's result, while they run.
+    pub check: Option<ProjectCheck>,
     /// Why it stopped, when it stopped short of approval.
     pub reason: Option<String>,
     pub revision_token: Option<String>,
@@ -291,6 +293,77 @@ pub struct TaskRow {
     /// How the current round's result landed
     /// (`{outcome, source, detail, ...}`). `None`: not reported yet.
     pub integration: Option<Value>,
+}
+
+/// The checks of a task's latest reviewed round, as they are settled. They
+/// stay while the next round repairs what was found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewChecks {
+    pub round: u64,
+    /// The status of each check the reviewer reached; `None` while it looks.
+    pub states: BTreeMap<String, Option<String>>,
+    /// The most checks any round of the task had.
+    pub known: usize,
+}
+
+impl ReviewChecks {
+    fn record(&mut self, round: u64, check: String, status: Option<String>) {
+        if round > self.round {
+            self.round = round;
+            self.states.clear();
+        }
+        if round == self.round {
+            self.states.insert(check, status);
+            self.known = self.known.max(self.states.len());
+        }
+    }
+
+    pub fn ok(&self) -> usize {
+        let settled = self.states.values().flatten();
+        settled
+            .filter(|state| matches!(state.as_str(), "ok" | "n/a"))
+            .count()
+    }
+
+    /// The checks that did not hold.
+    pub fn rejected(&self) -> impl Iterator<Item = &str> {
+        self.states
+            .iter()
+            .filter(|(_, state)| {
+                state
+                    .as_deref()
+                    .is_some_and(|state| matches!(state, "issue" | "blocked"))
+            })
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// The check the reviewer looks at right now.
+    pub fn current(&self) -> Option<&str> {
+        let mut open = self.states.iter().filter(|(_, state)| state.is_none());
+        open.next().map(|(id, _)| id.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectCheck {
+    pub step: CheckStep,
+    /// When this step began, if known.
+    pub since_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckStep {
+    /// The checks of another task run first.
+    Waiting,
+    Running {
+        command: String,
+        position: u64,
+        total: u64,
+        /// The command failed and now runs on the code before the task.
+        at_base: bool,
+        /// Where its output appears while it runs.
+        log: std::path::PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,6 +477,13 @@ pub struct View {
     /// Latest check event for each plan-local task id; unrelated tasks do not
     /// invalidate an open inspector. Entries are bounded by task count.
     pub task_check_events: HashMap<String, u64>,
+    /// What the reviewer said about each check, by plan-local task id.
+    pub review_checks: HashMap<String, ReviewChecks>,
+    /// The words the worker handed its latest result in with, by plan-local
+    /// task id. [`View::handed_in`] tells whether they still hold.
+    handovers: HashMap<String, String>,
+    /// How much each writer changed so far, by the database id of its task.
+    pub changes: HashMap<String, crate::lean::git::ChangeStat>,
     pub transcript: Vec<Entry>,
     pub tasks: Vec<TaskRow>,
     /// The plan the task rows show.
@@ -419,6 +499,8 @@ pub struct View {
     /// Source timestamp for cards produced by the event currently being projected.
     event_created_ms: Option<i64>,
     pub agents: HashMap<String, Agent>,
+    pub newest_planning_attempts: HashMap<String, PlanningAttempt>,
+    planning_families: HashMap<String, PlanningFamilyState>,
     /// Messages between agents by (sender key, recipient key).
     pub links: HashMap<(String, String), Link>,
     /// Every message to or from an agent, by its key, for its details.
@@ -456,6 +538,9 @@ pub struct View {
     mail: HashMap<u64, String>,
     /// Task row index by the task's database id.
     task_rows: HashMap<String, usize>,
+    /// Full reason of each stop in the attention queue, by the task's
+    /// database id or the session role.
+    pub(super) stop_reasons: HashMap<String, String>,
 }
 
 pub fn dim() -> Style {
@@ -677,6 +762,24 @@ impl View {
             .unwrap_or("orchestrator deciding")
     }
 
+    /// How much the writer of `task` changed so far; nothing is not worth a
+    /// word.
+    pub fn change_stat(&self, task: &TaskRow) -> Option<crate::lean::git::ChangeStat> {
+        let stat = self.changes.get(task.uuid.as_deref()?)?;
+        (stat.files > 0).then_some(*stat)
+    }
+
+    /// What the latest result of `task` was handed in with. The daemon cuts
+    /// it for its cards; the worker's own words go on where they are known
+    /// and still those of this result.
+    pub fn handed_in<'a>(&'a self, task: &'a TaskRow) -> Option<&'a str> {
+        let effect = task.effect.as_deref()?;
+        let kept = effect.trim_end_matches(crate::lean::tasks::CUT_MARK);
+        let whole = self.handovers.get(&task.id);
+        let whole = whole.filter(|whole| whole.starts_with(kept));
+        Some(whole.map_or(effect, String::as_str))
+    }
+
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {
         super::flow_editor::downstream_unfinished_dependents(self, task_id)
     }
@@ -687,6 +790,62 @@ impl View {
 
     pub fn critical_path_chain(&self) -> Vec<String> {
         super::flow_editor::critical_path_tasks(self)
+    }
+
+    pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
+        if !is_planning_family(key) {
+            return self.execution_queue.get(key).copied();
+        }
+        let working = self.planning_families.get(key).is_some_and(|state| {
+            state
+                .live
+                .iter()
+                .any(|attempt| attempt.started && !self.execution_queue.contains_key(&attempt.role))
+        });
+        if working {
+            return None;
+        }
+        self.execution_queue
+            .iter()
+            .filter(|(role, _)| role_belongs_to(role, key))
+            .map(|(_, position)| *position)
+            .min()
+    }
+
+    pub(in crate::lean::tui) fn newest_started_planning_role(&self, family: &str) -> Option<&str> {
+        self.planning_families
+            .get(family)?
+            .live
+            .iter()
+            .rev()
+            .find(|attempt| attempt.started)
+            .map(|attempt| attempt.role.as_str())
+    }
+
+    pub(in crate::lean::tui) fn live_planning_attempts(&self, family: &str) -> usize {
+        self.planning_families
+            .get(family)
+            .map_or(0, |state| state.live.len())
+    }
+
+    pub(in crate::lean::tui) fn latest_family_round(&self, key: &str) -> u64 {
+        if !is_planning_family(key) {
+            return 0;
+        }
+        let turns = self
+            .agents
+            .get(key)
+            .map_or(0, |agent| u64::from(agent.turns));
+        turns
+            .saturating_add(self.live_planning_attempts(key) as u64)
+            .saturating_sub(1)
+    }
+
+    pub(in crate::lean::tui) fn latest_agent_round(&self, key: &str) -> u64 {
+        if is_planning_family(key) {
+            return self.latest_family_round(key);
+        }
+        self.agents.get(key).map_or(0, Agent::latest_round)
     }
 
     pub fn agent_live_clock(&self, key: &str, ascii: bool) -> Option<String> {
@@ -818,6 +977,45 @@ mod tests {
         older.apply(&request);
         older.apply(&question);
         assert_eq!(older.cards.len(), 2);
+    }
+
+    #[test]
+    fn newest_planning_attempt_survives_late_events_of_older_attempts() {
+        let family = "planning-analysis";
+        let role = |attempt: &str| json!({"role":format!("{family}:{attempt}"),"status":"failed"});
+        let newest = |view: &View| view.newest_planning_attempts[family].clone();
+        let attempt = |name: &str| PlanningAttempt {
+            role: format!("{family}:{name}"),
+            turn: format!("turn-{name}"),
+        };
+        let mut view = View::default();
+        for (seq, turn, kind) in [
+            (1, "a", "turn_queued"),
+            (2, "b", "turn_queued"),
+            (3, "a", "turn_started"),
+            (4, "a", "turn_finished"),
+            (5, "b", "turn_started"),
+            (6, "b", "turn_finished"),
+        ] {
+            let id = format!("turn-{turn}");
+            view.apply(&event(seq, Some(&id), kind, role(turn)));
+            let expected = if seq == 1 { "a" } else { "b" };
+            assert_eq!(newest(&view), attempt(expected), "{kind} {turn}");
+        }
+        // A start without its queue event is a new attempt.
+        view.apply(&event(7, Some("turn-c"), "turn_started", role("c")));
+        assert_eq!(newest(&view), attempt("c"));
+
+        let mut finished = View::default();
+        finished.apply(&event(1, Some("turn-a"), "turn_finished", role("a")));
+        assert_eq!(newest(&finished), attempt("a"));
+        finished.apply(&event(
+            2,
+            Some("w"),
+            "turn_queued",
+            json!({"role":"worker:x"}),
+        ));
+        assert_eq!(finished.newest_planning_attempts.len(), 1);
     }
 
     #[test]
@@ -2620,15 +2818,15 @@ mod tests {
     fn main_footer_hints_prioritized_by_width() {
         // Chat hints
         let wide = main_footer_hint(PanelFocus::Chat, false, false, None, 120);
-        assert!(wide.contains("Alt+Enter newline"));
-        assert!(wide.contains("F1 help"));
+        assert!(wide.contains("i type"));
+        assert!(wide.contains("? help"));
 
         let medium = main_footer_hint(PanelFocus::Chat, false, false, None, 80);
-        assert!(medium.contains("Ctrl+P"));
+        assert!(medium.contains(": actions"));
 
         let narrow = main_footer_hint(PanelFocus::Chat, false, false, None, 55);
-        assert!(narrow.contains("Esc"));
-        assert!(!narrow.contains("Alt+Enter"));
+        assert!(narrow.contains("i type") && narrow.contains(": actions"));
+        assert!(!narrow.contains("? help"));
 
         // Graph hints
         let graph_wide = main_footer_hint(PanelFocus::Graph, false, false, None, 120);
@@ -2636,13 +2834,6 @@ mod tests {
         assert!(graph_wide.contains("v diff"));
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
-        assert!(graph_narrow.contains("Tab chat"));
-    }
-
-    #[test]
-    fn transcript_empty_state_text() {
-        let lines = transcript_empty_state(80);
-        let text = lines[0].spans[0].content.as_ref();
-        assert_eq!(text, "No messages in this conversation.");
+        assert!(graph_narrow.contains("i type") && graph_narrow.contains(": actions"));
     }
 }

@@ -944,7 +944,12 @@ fn assert_core_delivery(scenario: &str) {
     let second = continued[1];
     let prompt = second["prompt"].as_str().unwrap();
     assert_selected_input(prompt);
-    assert!(prompt.find("Task:").unwrap() < prompt.find("Working directory:").unwrap());
+    // A rejection continues the session, which already knows its directory.
+    let continues = scenario == "reject-once";
+    assert_eq!(prompt.contains("Working directory:"), !continues);
+    if !continues {
+        assert!(prompt.find("Task:").unwrap() < prompt.find("Working directory:").unwrap());
+    }
     // The generic CLI-permissions boilerplate no longer ships in any prompt;
     // the only preserved rule moved into the worker role rules.
     assert!(
@@ -962,7 +967,7 @@ fn assert_core_delivery(scenario: &str) {
     let args = second["args"].as_array().unwrap();
     assert_eq!(
         args.iter().any(|v| v == "--conversation"),
-        scenario == "mail-existing",
+        scenario == "mail-existing" || continues,
         "{scenario}"
     );
     if scenario == "resume-reviewer" {

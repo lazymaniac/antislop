@@ -67,30 +67,33 @@ impl Core {
         };
         require(
             requested.len() <= store::MAX_RESULT_EVIDENCE,
-            "evidence: at most 64 references including automatic and explicitly retained records",
+            "evidence: name at most 64 records; the runtime adds the others itself",
         )?;
-        let mut references = self.store.result_evidence(turn)?;
-        if let Some((task_id, _)) = task_role(role)
-            && let Some(task) = self.store.task_by_id(task_id)?
-        {
-            for retained in self
-                .store
-                .task_evidence_context(&task.id, task.input_generation)?
-            {
-                if !references.iter().any(|r| r.id == retained.id) {
-                    references.push(retained);
-                }
-            }
-        }
+        // What the worker names comes first. The runtime's own additions fill
+        // the rest, newest first: the worker could not remove them itself.
+        let mut references: Vec<store::EvidenceReference> = Vec::new();
         for id in requested {
             if !references.iter().any(|r| r.id == id) {
                 references.push(self.authorized_evidence(conversation, &id)?);
             }
         }
-        require(
-            references.len() <= store::MAX_RESULT_EVIDENCE,
-            "evidence: at most 64 references including automatic and explicitly retained records",
-        )?;
+        let mut automatic = self.store.result_evidence(turn)?;
+        if let Some((task_id, _)) = task_role(role)
+            && let Some(task) = self.store.task_by_id(task_id)?
+        {
+            automatic.extend(
+                self.store
+                    .task_evidence_context(&task.id, task.input_generation)?,
+            );
+        }
+        for reference in automatic {
+            if references.len() == store::MAX_RESULT_EVIDENCE {
+                break;
+            }
+            if !references.iter().any(|r| r.id == reference.id) {
+                references.push(reference);
+            }
+        }
         references.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(references)
     }

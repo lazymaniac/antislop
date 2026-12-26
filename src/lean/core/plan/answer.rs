@@ -90,16 +90,16 @@ impl Core {
         let db = self.store.db();
         let mut query = db.prepare(
             "SELECT value FROM events e, json_each(e.payload,'$.comments')
-             WHERE e.conversation_id=?1 AND e.turn_id=?2 AND e.kind='comment_forwarded'",
+             WHERE e.conversation_id=?1 AND e.turn_id=?2 AND e.kind IN ('comment_forwarded','comment_replied')",
         )?;
-        let forwarded = query
+        let answered = query
             .query_map(rusqlite::params![conversation, turn.id], |row| {
                 row.get::<_, i64>(0)
             })?
             .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
         drop(query);
         drop(db);
-        replied.retain(|id| !forwarded.contains(&(*id as i64)));
+        replied.retain(|id| !answered.contains(&(*id as i64)));
         if !replied.is_empty() {
             self.store.append_event(
                 conversation,

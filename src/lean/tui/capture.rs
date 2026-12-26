@@ -5,8 +5,10 @@
 //! The directory must be new; the final-renders.json object contains every
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
+use super::input_owner::InputOwner;
 use super::*;
-use ratatui::{Terminal, backend::TestBackend};
+use crate::lean::native::Doing;
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::{Value, json};
 use std::{
     io::{BufWriter, Write},
@@ -131,6 +133,11 @@ const GEOMETRIES: &[Geometry] = &[
         width: 97,
         height: 30,
     },
+    Geometry {
+        id: "below-minimal-11x4",
+        width: 11,
+        height: 4,
+    },
 ];
 
 const BASE_GEOMETRY_COUNT: usize = 6;
@@ -151,6 +158,31 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "graph-compact",
             "graph-waiting",
             "graph-error",
+            "office-empty",
+            "office-idle",
+            "office-initial",
+            "office-single",
+            "office-sparse",
+            "office-team",
+            "office-review",
+            "office-waiting",
+            "office-blocked",
+            "office-intervention",
+            "office-failed",
+            "office-completed",
+            "office-complex",
+            "office-crowded",
+            "office-selected",
+            "office-focus",
+            "office-navigated",
+            "office-expanded",
+            "office-menu",
+            "office-transition",
+            "office-resize",
+            "office-octant",
+            "office-ascii",
+            "office-no-color",
+            "office-below-minimal",
         ],
     ),
     (
@@ -213,6 +245,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "07 Plan and plan history",
         &[
             "plan-view",
+            "plan-view-held",
             "plan-history-ordinary",
             "plan-history-loading",
             "plan-history-empty",
@@ -295,7 +328,6 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "palette-agents",
             "palette-recipients",
             "palette-history",
-            "palette-slash",
             "rigor-small-change",
             "rigor-feature",
             "rigor-refactoring",
@@ -312,6 +344,21 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
     (
         "20 New session",
         &["new-session-empty", "new-session-composer"],
+    ),
+    (
+        "21 Attention badge and actionable list",
+        &[
+            "attention-badge-decision",
+            "attention-list-mixed",
+            "attention-list-empty",
+            "attention-list-error",
+            "attention-list-compact",
+            "attention-stopped-workbench",
+            "attention-badge-unavailable",
+            "attention-badge-stale",
+            "attention-list-unavailable",
+            "attention-list-stale",
+        ],
     ),
 ];
 
@@ -526,6 +573,135 @@ const FIXTURES: &[Fixture] = &[
         view: "graph",
         state: "compact",
     },
+    // Office fixtures share the graph view; the office look is selected by
+    // `office_view`, a pinned scene tick and an explicit pixel mode, not by
+    // the host environment. States reuse the catalog's six data states:
+    // blocked maps to waiting (a decision owed), failed to error.
+    Fixture {
+        id: "office-empty",
+        view: "graph",
+        state: "empty",
+    },
+    Fixture {
+        id: "office-idle",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-initial",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-single",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-sparse",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-team",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-review",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-waiting",
+        view: "graph",
+        state: "waiting",
+    },
+    Fixture {
+        id: "office-blocked",
+        view: "graph",
+        state: "waiting",
+    },
+    Fixture {
+        id: "office-intervention",
+        view: "graph",
+        state: "waiting",
+    },
+    Fixture {
+        id: "office-failed",
+        view: "graph",
+        state: "error",
+    },
+    Fixture {
+        id: "office-completed",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-complex",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-crowded",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-selected",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-focus",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-expanded",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-menu",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-navigated",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-transition",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-resize",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-octant",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-ascii",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-no-color",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-below-minimal",
+        view: "graph",
+        state: "ordinary",
+    },
     Fixture {
         id: "workbench-summary",
         view: "workbench-summary",
@@ -702,6 +878,11 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
+        id: "plan-view-held",
+        view: "plan",
+        state: "waiting",
+    },
+    Fixture {
         id: "new-session-composer",
         view: "new-session",
         state: "ordinary",
@@ -762,11 +943,6 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
-        id: "palette-slash",
-        view: "picker-slash-commands",
-        state: "ordinary",
-    },
-    Fixture {
         id: "rigor-small-change",
         view: "rigor-picker",
         state: "ordinary",
@@ -806,10 +982,547 @@ const FIXTURES: &[Fixture] = &[
         view: "rigor-picker",
         state: "ordinary",
     },
+    Fixture {
+        id: "attention-badge-decision",
+        view: "attention",
+        state: "waiting",
+    },
+    Fixture {
+        id: "attention-list-mixed",
+        view: "attention",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-list-empty",
+        view: "attention",
+        state: "empty",
+    },
+    Fixture {
+        id: "attention-list-error",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-compact",
+        view: "attention",
+        state: "compact",
+    },
+    Fixture {
+        id: "attention-stopped-workbench",
+        view: "attention-workbench",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-badge-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-badge-stale",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-stale",
+        view: "attention",
+        state: "error",
+    },
 ];
 
-fn apply_fixture(app: &mut App, id: &str) {
+/// Pinned scene tick for every office fixture: `scene_clock` stays unset in
+/// `App::test_app`, so `scene_tick()` returns `tick` exactly.
+const OFFICE_TICK: u64 = 42;
+
+fn is_office_fixture(id: &str) -> bool {
+    id.starts_with("office-")
+}
+
+#[derive(Clone, Copy)]
+struct OfficeMode {
+    id: &'static str,
+    pixels: &'static str,
+    ascii: bool,
+    no_color: bool,
+}
+
+/// Every office capture names its rendering capability explicitly. Quadrant
+/// is canonical; octant is a representative higher-resolution sample.
+fn office_mode(id: &str) -> OfficeMode {
     match id {
+        "office-octant" => OfficeMode {
+            id: "octant",
+            pixels: "octant",
+            ascii: false,
+            no_color: false,
+        },
+        "office-ascii" => OfficeMode {
+            id: "ascii",
+            pixels: "quadrant",
+            ascii: true,
+            no_color: false,
+        },
+        "office-no-color" => OfficeMode {
+            id: "no-color",
+            pixels: "quadrant",
+            ascii: false,
+            no_color: true,
+        },
+        _ => OfficeMode {
+            id: "quadrant",
+            pixels: "quadrant",
+            ascii: false,
+            no_color: false,
+        },
+    }
+}
+
+fn office_theme(id: &str) -> Theme {
+    let mode = office_mode(id);
+    Theme::new(!mode.no_color, mode.ascii).with_office(true)
+}
+
+/// Pins the variables behind both `App::draw`'s theme and the pixel choice to
+/// this thread; dropping it releases them even when an assertion panics.
+struct OfficeEnvironment;
+
+impl OfficeEnvironment {
+    fn new(id: &str) -> Self {
+        let mode = office_mode(id);
+        super::theme::PINNED_VARIABLES.set(vec![
+            ("ANTISLOP_PIXELS", Some(mode.pixels)),
+            ("ANTISLOP_ASCII", mode.ascii.then_some("1")),
+            ("NO_COLOR", mode.no_color.then_some("1")),
+            // The locale decides between Unicode and ASCII glyphs.
+            ("LC_ALL", Some("C.UTF-8")),
+        ]);
+        Self
+    }
+}
+
+impl Drop for OfficeEnvironment {
+    fn drop(&mut self) {
+        super::theme::PINNED_VARIABLES.take();
+    }
+}
+
+fn office_task(id: &str, title: &str, kind: &str, deps: &[&str]) -> Value {
+    json!({"id": id, "title": title, "goal": title, "kind": kind,
+        "depends_on": deps, "change_kind": "code"})
+}
+
+fn office_agent(app: &mut App, key: &str, running: bool, activity: &str, provider: &str) {
+    app.view.agents.insert(
+        key.into(),
+        view::Agent {
+            running,
+            activity: activity.into(),
+            turns: 1,
+            busy_ms: 14_000,
+            provider: provider.into(),
+            model: Some("opus".into()),
+            ..Default::default()
+        },
+    );
+}
+
+/// Propose the fixture plan through the real View event.
+fn office_plan(app: &mut App, tasks: &[Value]) {
+    app.view.apply(
+        &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p-office",
+            "payload": {"tasks": tasks}}),
+    );
+}
+
+fn office_reason(app: &mut App, id: &str, reason: &str) {
+    if let Some(task) = app.view.tasks.iter_mut().find(|task| task.id == id) {
+        task.reason = Some(reason.into());
+    }
+}
+
+fn office_key(app: &mut App, code: crossterm::event::KeyCode) {
+    app.key(crossterm::event::KeyEvent::new(
+        code,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+}
+
+/// Draft typed while the chat holds the focus on the graph screen.
+const OFFICE_DRAFT: &str = "status?";
+
+fn office_status(app: &mut App, id: &str, status: &str, round: u64) {
+    if let Some(task) = app.view.tasks.iter_mut().find(|task| task.id == id) {
+        task.status = status.into();
+        task.round = round;
+    }
+}
+
+/// The shared mixed team: one approved, one working, one failed, one queued.
+fn apply_office_team(app: &mut App) {
+    office_plan(
+        app,
+        &[
+            office_task("map", "Map the module", "research", &[]),
+            office_task("office", "Draw the office", "implementation", &["map"]),
+            office_task("checks", "Test the kitchen", "testing", &["map"]),
+            office_task(
+                "docs",
+                "Describe the look",
+                "writing",
+                &["office", "checks"],
+            ),
+        ],
+    );
+    app.view.plan = Some("p-office".into());
+    office_status(app, "map", "approved", 1);
+    office_status(app, "office", "working", 2);
+    office_status(app, "checks", "failed", 1);
+    office_status(app, "docs", "queued", 0);
+    office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
+    office_agent(app, crate::lean::PLANNER, false, "plan accepted", "claude");
+    office_agent(app, "worker:office", true, "starting turn", "claude");
+    office_agent(
+        app,
+        "worker:checks",
+        false,
+        "✗ fixture check failed",
+        "claude",
+    );
+    app.view
+        .doing
+        .insert("worker:office".into(), Doing::Editing);
+}
+
+fn apply_office_single(app: &mut App) {
+    office_plan(
+        app,
+        &[office_task(
+            "solo",
+            "Solo implementation",
+            "implementation",
+            &[],
+        )],
+    );
+    office_status(app, "solo", "working", 1);
+    office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
+    office_agent(app, "worker:solo", true, "starting turn", "claude");
+    app.view.doing.insert("worker:solo".into(), Doing::Editing);
+    app.select_node("worker:solo".into());
+}
+
+fn apply_office_fixture(app: &mut App, id: &str) {
+    app.office_view = true;
+    app.tick = OFFICE_TICK;
+    app.navigation.screen = Screen::Graph;
+    app.set_focus(Focus::Graph);
+    app.graph_inspector_visible = true;
+    match id {
+        "office-empty" => {}
+        "office-idle" => {
+            app.view.idle = true;
+            office_agent(app, ORCHESTRATOR, false, "idle", "claude");
+        }
+        "office-initial" => {
+            office_plan(
+                app,
+                &[office_task("first", "First task", "implementation", &[])],
+            );
+            office_status(app, "first", "queued", 0);
+            office_agent(app, ORCHESTRATOR, false, "idle", "claude");
+        }
+        "office-single" | "office-transition" => apply_office_single(app),
+        "office-sparse" => {
+            office_plan(
+                app,
+                &[
+                    office_task("alpha", "Sparse alpha", "implementation", &[]),
+                    office_task("beta", "Sparse beta", "research", &[]),
+                ],
+            );
+            office_status(app, "alpha", "working", 1);
+            office_status(app, "beta", "queued", 0);
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(app, "worker:alpha", true, "starting turn", "claude");
+            app.view.doing.insert("worker:alpha".into(), Doing::Reading);
+            app.select_node("worker:alpha".into());
+        }
+        "office-team"
+        | "office-resize"
+        | "office-octant"
+        | "office-ascii"
+        | "office-no-color"
+        | "office-below-minimal" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+        }
+        "office-review" => {
+            office_plan(
+                app,
+                &[
+                    office_task("build", "Build the feature", "implementation", &[]),
+                    office_task("check", "Review the feature", "testing", &["build"]),
+                ],
+            );
+            office_status(app, "build", "reviewing", 1);
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(app, "worker:build", false, "round handed over", "claude");
+            office_agent(app, "reviewer:build", true, "starting turn", "claude");
+            app.view
+                .doing
+                .insert("reviewer:build".into(), Doing::Searching);
+            app.select_node("reviewer:build".into());
+        }
+        "office-waiting" => {
+            office_plan(
+                app,
+                &[
+                    office_task("up", "Upstream work", "implementation", &[]),
+                    office_task("down", "Downstream work", "implementation", &["up"]),
+                ],
+            );
+            office_status(app, "up", "working", 1);
+            office_status(app, "down", "waiting", 0);
+            office_reason(app, "down", "Waiting for upstream capture");
+            office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
+            office_agent(app, "worker:up", true, "starting turn", "claude");
+            app.select_node("worker:down".into());
+        }
+        "office-blocked" => {
+            office_plan(
+                app,
+                &[office_task("held", "Held task", "implementation", &[])],
+            );
+            office_status(app, "held", "needs_user", 1);
+            office_reason(app, "held", "Needs a decision before continuing");
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(app, "worker:held", false, "waiting for decision", "claude");
+            app.view.approvals.push(view::PendingApproval {
+                request: "approval-office-42".into(),
+                seq: 42,
+                role: "worker:held".into(),
+                provider: "claude".into(),
+                summary: "Run the fixture check".into(),
+                options: vec![
+                    ("1".into(), "Allow once".into(), "allow_once".into()),
+                    ("2".into(), "Deny".into(), "deny".into()),
+                ],
+                orchestrator: false,
+            });
+            app.select_node("worker:held".into());
+        }
+        "office-intervention" => {
+            office_plan(
+                app,
+                &[office_task(
+                    "held",
+                    "Awaiting intervention",
+                    "implementation",
+                    &[],
+                )],
+            );
+            office_status(app, "held", "queued", 1);
+            app.view.paused = true;
+            office_agent(
+                app,
+                ORCHESTRATOR,
+                false,
+                "paused for intervention",
+                "claude",
+            );
+            // A paused live turn is the office's intervention pose; keeping
+            // the agent live lets the room render "paused" rather than idle.
+            office_agent(
+                app,
+                "worker:held",
+                true,
+                "paused for intervention",
+                "claude",
+            );
+            app.select_node("worker:held".into());
+        }
+        "office-failed" => {
+            office_plan(
+                app,
+                &[office_task("broken", "Broken task", "implementation", &[])],
+            );
+            office_status(app, "broken", "failed", 1);
+            office_reason(app, "broken", "Fixture worker process failed");
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(
+                app,
+                "worker:broken",
+                false,
+                "✗ fixture worker failed",
+                "claude",
+            );
+            app.select_node("worker:broken".into());
+        }
+        "office-completed" => {
+            office_plan(
+                app,
+                &[
+                    office_task("one", "First completed task", "implementation", &[]),
+                    office_task("two", "Second completed task", "testing", &["one"]),
+                ],
+            );
+            office_status(app, "one", "approved", 1);
+            office_status(app, "two", "approved", 1);
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(app, "worker:one", false, "done", "claude");
+            office_agent(app, "worker:two", false, "done", "claude");
+            app.select_node("worker:two".into());
+        }
+        "office-complex" => {
+            office_plan(
+                app,
+                &[
+                    office_task("a", "Foundation", "implementation", &[]),
+                    office_task("b", "Left branch", "implementation", &["a"]),
+                    office_task("c", "Right branch", "research", &["a"]),
+                    office_task("d", "Join branches", "implementation", &["b", "c"]),
+                    office_task("e", "Left delivery", "delivery", &["d"]),
+                    office_task("f", "Right delivery", "writing", &["d"]),
+                    office_task("g", "Final assembly", "implementation", &["e", "f"]),
+                ],
+            );
+            office_status(app, "a", "approved", 1);
+            office_status(app, "b", "working", 1);
+            office_status(app, "c", "working", 1);
+            office_status(app, "d", "queued", 0);
+            office_status(app, "e", "queued", 0);
+            office_status(app, "f", "queued", 0);
+            office_status(app, "g", "queued", 0);
+            office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
+            office_agent(app, crate::lean::PLANNER, false, "plan accepted", "claude");
+            office_agent(app, "worker:b", true, "starting turn", "claude");
+            office_agent(app, "worker:c", true, "starting turn", "claude");
+            app.view.doing.insert("worker:b".into(), Doing::Editing);
+            app.view.doing.insert("worker:c".into(), Doing::Reading);
+            app.select_node("worker:d".into());
+        }
+        "office-crowded" => {
+            let tasks: Vec<Value> = (0..12)
+                .map(|index| {
+                    let deps: Vec<String> = if index == 0 {
+                        Vec::new()
+                    } else {
+                        vec![format!("crowd-{}", index - 1)]
+                    };
+                    json!({"id": format!("crowd-{index}"),
+                        "title": format!("Crowded task {index}"),
+                        "goal": format!("Crowded task {index}"),
+                        "kind": if index % 3 == 0 { "implementation" } else if index % 3 == 1 { "testing" } else { "writing" },
+                        "depends_on": deps, "change_kind": "code"})
+                })
+                .collect();
+            office_plan(app, &tasks);
+            for index in 0..12 {
+                let status = match index {
+                    0..=3 => "approved",
+                    4..=6 => "working",
+                    7 => "failed",
+                    _ => "queued",
+                };
+                office_status(app, &format!("crowd-{index}"), status, 1);
+                office_agent(
+                    app,
+                    &format!("worker:crowd-{index}"),
+                    (4..=6).contains(&index),
+                    if index == 7 {
+                        "✗ fixture failure"
+                    } else {
+                        "starting turn"
+                    },
+                    "claude",
+                );
+            }
+            office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
+            office_agent(app, crate::lean::PLANNER, false, "plan accepted", "claude");
+            app.select_node("worker:crowd-5".into());
+        }
+        "office-selected" => {
+            apply_office_team(app);
+            app.select_node("worker:checks".into());
+        }
+        "office-focus" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+            app.set_focus(Focus::Graph);
+            office_key(app, crossterm::event::KeyCode::Char('i'));
+            for character in OFFICE_DRAFT.chars() {
+                office_key(app, crossterm::event::KeyCode::Char(character));
+            }
+        }
+        "office-expanded" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+            app.graph_expanded = Some("worker:office".into());
+            app.details = Some(Details::new("worker:office".into()));
+            app.graph_tab = 0;
+        }
+        "office-menu" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+            app.set_focus(Focus::Graph);
+            office_key(app, crossterm::event::KeyCode::Char('m'));
+        }
+        // The arrow keys are sent between frames, once a draw has laid out
+        // the graph they move over.
+        "office-navigated" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+        }
+        _ => unreachable!("unregistered office fixture {id}"),
+    }
+}
+
+/// Advance the transition fixture through real View task events. The agent
+/// rows change with the same round handoff so the office pose and the classic
+/// fallback describe the same state.
+fn apply_office_transition_step(app: &mut App, step: usize) {
+    match step {
+        1 => {
+            app.view
+                .apply(&json!({"seq": 2, "kind": "task", "payload": {
+                "id": "solo", "task": "solo-round-1", "status": "reviewing", "round": 2}}));
+            office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
+            office_agent(app, "worker:solo", false, "round handed over", "claude");
+            office_agent(app, "reviewer:solo", true, "starting turn", "claude");
+            app.select_node("reviewer:solo".into());
+        }
+        2 => {
+            app.view
+                .apply(&json!({"seq": 3, "kind": "task", "payload": {
+                "id": "solo", "task": "solo-round-2", "status": "approved", "round": 2}}));
+            office_agent(app, "reviewer:solo", false, "done", "claude");
+            office_agent(app, "worker:solo", false, "done", "claude");
+            app.select_node("worker:solo".into());
+        }
+        _ => unreachable!("office transition step {step}"),
+    }
+}
+
+/// The input that leads from one frame of a sequence fixture to the next.
+fn apply_office_step(app: &mut App, id: &str, step: usize) {
+    use crossterm::event::KeyCode;
+    match (id, step) {
+        ("office-transition", _) => apply_office_transition_step(app, step),
+        ("office-focus", 1) => office_key(app, KeyCode::Esc),
+        ("office-focus", 2) => office_key(app, KeyCode::Char('i')),
+        ("office-navigated", 1) => office_key(app, KeyCode::Down),
+        ("office-navigated", 2 | 3) => office_key(app, KeyCode::Up),
+        ("office-resize", _) => {}
+        _ => unreachable!("{id} has no step {step}"),
+    }
+}
+
+pub(super) fn apply_fixture(app: &mut App, id: &str) {
+    match id {
+        id if is_office_fixture(id) => apply_office_fixture(app, id),
         "summary-compact" => apply_fixture(app, "workbench-summary"),
         "conversation-compact" => apply_fixture(app, "workbench-tab-conversation"),
         "checks-compact" => apply_fixture(app, "workbench-tab-checks"),
@@ -920,7 +1633,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "workbench-summary" {
                 app.navigation.screen = Screen::Workbench;
                 app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-                app.details = Some(Details::new("worker:t1".into()));
+                let mut details = Details::new("worker:t1".into());
+                details.bind(app.active_conversation_key());
+                app.details = Some(details);
             }
         }
         "graph-empty" | "graph-compact" => {
@@ -933,7 +1648,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             ]}}));
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-            app.details = Some(Details::new("worker:t1".into()));
+            let mut details = Details::new("worker:t1".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "new-session-empty" => {
             apply_fixture(app, "new-session-composer");
@@ -950,7 +1667,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Session;
             app.navigation
                 .update_presentation(|presentation| presentation.tab = WorkbenchTab::Summary);
-            app.details = Some(Details::new("conversation".into()));
+            let mut details = Details::new("conversation".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "workbench-chat-empty" | "new-session-composer" => {
             app.navigation.screen = Screen::Workbench;
@@ -958,7 +1677,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "new-session-composer" {
                 app.navigation.target = WorkbenchTarget::Session;
                 let mut details = Details::new("orchestrator".into());
-                details.conversation = app.conversation.clone();
+                details.bind(app.active_conversation_key());
                 details.editing = true;
                 let composer_key = details.composer_key();
                 details.drafts.borrow_mut().insert(
@@ -981,7 +1700,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
             app.navigation.focus = NavigationFocus::Composer;
             let mut details = Details::new("worker:t1".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.editing = true;
             let mode = match id {
                 "composer-steer" => crate::lean::store::Delivery::Steer,
@@ -989,7 +1708,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 _ => crate::lean::store::Delivery::Queue,
             };
             details.drafts.borrow_mut().insert(
-                (app.conversation.clone(), "worker:t1".into()),
+                (app.active_conversation_key(), "worker:t1".into()),
                 details::Composer {
                     input: InputBuffer::with_text("Please coordinate with the other agents"),
                     mode,
@@ -1025,7 +1744,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"needs_user","round":1,"change_kind":"code","reason":"Manual changes overlap with the reviewed worker branch"}),
             );
@@ -1044,7 +1763,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"approved","round":1,"change_kind":"code","integration":{"outcome":"integrated","source":"task_branch","detail":"Reviewed branch merged into the session"}}),
             );
@@ -1069,7 +1788,8 @@ fn apply_fixture(app: &mut App, id: &str) {
                 );
                 app.view.user_decision = true;
             }
-            app.interview_forms.insert(app.conversation.clone(), form);
+            app.interview_forms
+                .insert(app.active_conversation_key(), form);
             app.view.workflow_phase = Some("interview".into());
             app.view.interview_question = Some((42, serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.","question":"Should the adapter include every remaining section 2 view?","options":["Include all listed views","Limit to named surfaces"]
@@ -1130,6 +1850,10 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.plan_view = Some(PlanView::new("p-fixture".into()));
         }
         "graph-filters" => app.graph_filters = Some(graph_filters::FilterMenu::default()),
+        "plan-view-held" => {
+            apply_fixture(app, "plan-view");
+            app.hold_returned(vec![InputOwner::Plan]);
+        }
         "delete-confirmation" => {
             let mut picker = Picker::new(Kind::Conversations);
             picker.conversations.push(palette::ConversationItem {
@@ -1163,7 +1887,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id.starts_with("session-delete") {
                 picker.delete_target = Some(target.clone());
                 app.conversation_deletions
-                    .insert((target.project.clone(), target.id.clone()));
+                    .insert(app.conversation_key(&target.id));
             }
             app.picker = Some(picker);
             app.conversations_request_id = 7;
@@ -1175,22 +1899,21 @@ fn apply_fixture(app: &mut App, id: &str) {
                 });
             } else if id == "session-delete-error" {
                 app.apply_update(Update::ConversationDeleted {
+                    conversation: app.conversation_key(&target.id),
                     project: target.project,
-                    id: target.id,
                     result: Err("RAW delete failure".into()),
                 });
             }
         }
         "new-session" => app.picker = Some(Picker::new(Kind::Conversations)),
         "palette-projects" | "palette-sessions" | "palette-agents" | "palette-recipients"
-        | "palette-history" | "palette-slash" => {
+        | "palette-history" => {
             let kind = match id {
                 "palette-projects" => Kind::Projects,
                 "palette-sessions" => Kind::Conversations,
                 "palette-agents" => Kind::Agents,
                 "palette-recipients" => Kind::Recipients,
-                "palette-history" => Kind::History,
-                _ => Kind::SlashCommands,
+                _ => Kind::History,
             };
             let mut picker = Picker::new(kind);
             picker.projects.push(palette::ProjectItem {
@@ -1247,7 +1970,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 presentation.tab = WorkbenchTab::Pty;
             });
             let mut details = Details::new("orchestrator".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.native_areas[0] = Rect::new(25, 2, 50, 10);
             details.editing = false;
             app.details = Some(details);
@@ -1306,7 +2029,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 error: None,
             };
             app.native_views.insert(
-                format!("{}:orchestrator", app.conversation),
+                (app.active_conversation_key(), "orchestrator".into()),
                 native_view::capture_fixture_view(
                     screen,
                     (id == "native-pty-error")
@@ -1335,7 +2058,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.focus = NavigationFocus::Composer;
             app.input = InputBuffer::with_text("Summarize this attached design note");
             app.image_drafts.insert(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 vec![std::path::PathBuf::from("/capture/architecture-note.png")],
             );
         }
@@ -1437,9 +2160,10 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "interview-error" => {
             apply_fixture(app, "interview-question");
+            let active = app.active_conversation_key();
             let form = app
                 .interview_forms
-                .get_mut(&app.conversation)
+                .get_mut(&active)
                 .expect("question fixture");
             form.error = Some("Fixture answer delivery failed".into());
             form.scroll_by(true, usize::MAX);
@@ -1454,7 +2178,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             // state the confirm path reaches when the daemon refuses.
             app.decision_submissions.insert(
                 (
-                    app.conversation.clone(),
+                    app.active_conversation_key(),
                     decision_queue::QueueId::Approval("approval-fixture-42".into()),
                 ),
                 decision_queue::Submit::Failed {
@@ -1549,7 +2273,168 @@ fn apply_fixture(app: &mut App, id: &str) {
                 unblock.selected = 3;
             }
         }
+        "attention-badge-decision"
+        | "attention-list-mixed"
+        | "attention-list-empty"
+        | "attention-list-error"
+        | "attention-list-compact"
+        | "attention-stopped-workbench"
+        | "attention-badge-unavailable"
+        | "attention-badge-stale"
+        | "attention-list-unavailable"
+        | "attention-list-stale" => apply_attention_fixture(app, id),
         _ => unreachable!("registered fixture {id}"),
+    }
+}
+
+fn apply_attention_fixture(app: &mut App, id: &str) {
+    let daemon = app.daemon_key();
+    app.attention.register(&daemon, Path::new("/owner/shop"));
+    let bg_decision = json!({
+        "conversation": "bg-billing",
+        "project": "/owner/billing",
+        "label": "Billing migration",
+        "kind": "user_decision",
+        "role": "orchestrator",
+        "identity": "decision:5",
+        "arrival_seq": 5,
+        "created_ms": 5,
+        "title": "Approve schema migration",
+        "status": "waiting",
+        "reason": "Requires production downtime window"
+    });
+    let task_failed = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t2",
+        "arrival_seq": 12,
+        "created_ms": 12,
+        "title": "task t2",
+        "status": "failed",
+        "reason": "raw E_BOOM 👩\u{200d}💻e\u{301} assertion failed in auth\nsecond detail line\nTAIL"
+    });
+    let task_needs_user = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t3",
+        "arrival_seq": 13,
+        "created_ms": 13,
+        "title": "task t3",
+        "status": "needs_user",
+        "reason": "merge conflict in src/auth.rs"
+    });
+    let session_interrupted = json!({
+        "conversation": "bg-web",
+        "project": "/owner/web",
+        "label": "Web checkout",
+        "kind": "session_stop",
+        "role": "planner",
+        "identity": "session:planner:t9",
+        "arrival_seq": 14,
+        "created_ms": 14,
+        "title": "planner t9",
+        "status": "interrupted",
+        "reason": "raw socket EOF from provider"
+    });
+    let poll = |app: &mut App, serial, reply: std::result::Result<(Value, u64), String>| {
+        app.apply_update(Update::Attention {
+            daemon: daemon.clone(),
+            generation: 1,
+            serial,
+            reply: reply.map(|(items, watermark)| {
+                json!({"items": items, "watermark": watermark, "complete": true})
+            }),
+        });
+    };
+    match id {
+        "attention-badge-decision" => {
+            apply_fixture(app, "graph-ordinary");
+            app.view.approvals.push(view::PendingApproval {
+                request: "orch-held-1".into(),
+                seq: 11,
+                role: "worker:t1".into(),
+                provider: "claude".into(),
+                summary: "Orchestrator reviewing tool call".into(),
+                orchestrator: true,
+                options: vec![("allow".into(), "Allow".into(), "allow".into())],
+            });
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
+        }
+        "attention-list-mixed" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(
+                app,
+                1,
+                Ok((
+                    json!([
+                        bg_decision,
+                        task_failed,
+                        task_needs_user,
+                        session_interrupted
+                    ]),
+                    14,
+                )),
+            );
+            app.toggle_attention();
+        }
+        "attention-list-empty" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([]), 1)));
+            app.toggle_attention();
+        }
+        "attention-list-error" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
+            poll(app, 2, Err("connection refused".into()));
+            app.toggle_attention();
+        }
+        "attention-list-compact" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
+            app.toggle_attention();
+        }
+        "attention-stopped-workbench" => {
+            apply_fixture(app, "workbench-summary");
+            if let Some(task) = app.view.tasks.first_mut() {
+                task.status = "failed".into();
+                task.reason = Some("raw socket EOF from provider".into());
+            }
+            poll(app, 1, Ok((json!([task_failed]), 14)));
+            app.workbench_select_tab(WorkbenchTab::Summary);
+        }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Err("unknown operation: attention".into()));
+            if id == "attention-list-unavailable" {
+                app.toggle_attention();
+            }
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
+            let other = app
+                .attention
+                .register(Path::new("/nonexistent/infra"), Path::new("/owner/infra"));
+            app.apply_update(Update::Attention {
+                daemon: other.daemon.clone(),
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({"items": [], "watermark": 1, "complete": false,
+                    "failures": [{"conversation": "conv-release", "project": "/owner/infra",
+                        "label": "Release notes",
+                        "error": "raw database disk image is malformed"}]})),
+            });
+            if id == "attention-list-stale" {
+                app.toggle_attention();
+            }
+        }
+        _ => unreachable!("registered attention fixture {id}"),
     }
 }
 
@@ -1557,13 +2442,14 @@ fn apply_fixture(app: &mut App, id: &str) {
 fn apply_workbench_fixture(app: &mut App, id: &str) {
     if id == "workbench-tab-diff" {
         apply_fixture(app, "native-pty");
+        let active = app.active_conversation_key();
         if let Some(mut native) = app
             .native_views
-            .remove(&format!("{}:orchestrator", app.conversation))
+            .remove(&(active.clone(), "orchestrator".into()))
         {
             native_view::bind_capture_owner(&mut native, "capture-session:1");
             app.native_views
-                .insert(format!("{}:worker:t1", app.conversation), native);
+                .insert((active, "worker:t1".into()), native);
         }
         for session in &mut app.workbench_sessions {
             session.role = "worker:t1".into();
@@ -1597,7 +2483,7 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
         presentation.split = id == "workbench-tab-diff";
     });
     let mut details = Details::new(key.into());
-    details.conversation = app.conversation.clone();
+    details.bind(app.active_conversation_key());
     details.task = Some(
         json!({"id":"t1","title":"Prepare implementation","status":"working","round":1,"spec":spec}),
     );
@@ -1744,12 +2630,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
         }),
         "interview-error" => app
             .interview_forms
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_some_and(|form| form.error.is_some()),
         "decision-queue-failure" => app
             .decision_submissions
             .get(&(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 decision_queue::QueueId::Approval("approval-fixture-42".into()),
             ))
             .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
@@ -1854,6 +2740,41 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .flow_editor
             .as_ref()
             .is_some_and(|editor| !editor.sending && editor.error.is_some()),
+        "attention-badge-decision" => {
+            app.attention_list.is_none()
+                && app.attention_queue().count() == 2
+                && app.decisions_waiting() == 1
+        }
+        "attention-list-mixed" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 4
+        }
+        "attention-list-empty" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 0
+        }
+        "attention-list-error" => {
+            app.attention_list.is_some()
+                && app
+                    .attention_queue()
+                    .records()
+                    .iter()
+                    .all(|record| record.stale)
+        }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-unavailable")
+                && app.attention_queue().count() == 0
+                && app.attention_queue().problems().len() == 1
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-stale")
+                && app.attention_queue().count() == 2
+                && app.attention_queue().problems().len() == 1
+        }
+        "attention-stopped-workbench" => {
+            app.navigation.screen == Screen::Workbench
+                && agent_selected(app, "worker:t1")
+                && app.navigation.presentation().tab == WorkbenchTab::Summary
+                && app.attention_queue().count() == 1
+        }
         _ => false,
     }
 }
@@ -1919,6 +2840,83 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "comment-editor-empty" => "Comment",
         "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
         "flow-editor-error" => "Err PgUp/Dn",
+        // Office markers name the painted state. The 12-column minimum keeps
+        // only a cut status word.
+        "office-empty" if geometry.width >= 80 => "· queued",
+        "office-empty" if geometry.width >= 40 => "○ que",
+        "office-empty" => "que",
+        // Idle and initial share the manager's "done" row; the header tells
+        // them apart, and only wide rooms reach the queued task.
+        "office-idle" if geometry.width >= 40 => "ready ·",
+        "office-initial" if geometry.width >= 40 => "running ·",
+        "office-idle" | "office-initial" => "done",
+        "office-crowded" if geometry.width >= 40 => "Crowded task 5",
+        "office-crowded" => "wri",
+        "office-navigated" if geometry.width >= 40 => "Map the module",
+        "office-navigated" => "don",
+        "office-waiting" if geometry.width < 40 => "wai",
+        "office-waiting" if geometry.width < 80 => "Waiting for upstream capture",
+        "office-waiting" if geometry.width < 120 => "· waiting",
+        "office-blocked" if geometry.width < 40 => "Allow o",
+        "office-blocked" if geometry.width < 80 => "Run the fixture che",
+        "office-blocked" if geometry.width < 120 => "Run the fixture check",
+        "office-failed" if geometry.width < 40 => "fai",
+        "office-failed" if geometry.width < 120 => "Fixture worker process fail",
+        "office-focus" if geometry.width >= 80 => "enter send",
+        "office-menu" if geometry.width >= 40 && geometry.height >= 12 => "Draw the office",
+        // Below this, the rooms do not fit (54x14) and the classic cards carry
+        // the same View, so the remaining markers start where the room fits.
+        "office-team" | "office-resize" | "office-octant" | "office-selected"
+        | "office-complex"
+            if geometry.width >= 54 && geometry.height >= 14 =>
+        {
+            "Engineer"
+        }
+        "office-single" | "office-sparse" if geometry.width >= 54 && geometry.height >= 14 => {
+            if id == "office-sparse" {
+                "reading files"
+            } else {
+                "editing files"
+            }
+        }
+        "office-review" if geometry.width >= 54 && geometry.height >= 14 => "searching the code",
+        "office-completed" | "office-transition"
+            if geometry.width >= 54 && geometry.height >= 14 =>
+        {
+            "done"
+        }
+        "office-intervention" if geometry.width >= 54 && geometry.height >= 14 => "paused",
+        "office-expanded" if geometry.width >= 80 && geometry.height >= 14 => "Draw the office",
+        "office-waiting" if geometry.width >= 120 && geometry.height >= 16 => {
+            "Waiting for upstream capture"
+        }
+        "office-blocked" if geometry.width >= 120 && geometry.height >= 16 => {
+            "Run the fixture check"
+        }
+        "office-failed" if geometry.width >= 120 && geometry.height >= 16 => {
+            "Fixture worker process failed"
+        }
+        "office-ascii" | "office-no-color" if geometry.width >= 80 => "Draw the office",
+        "attention-badge-decision" if geometry.width < 60 => "Attn:2",
+        "attention-badge-decision" => "[F9 Attention: 2]",
+        "attention-list-mixed" if geometry.width < 24 => "Attn: 4",
+        "attention-list-mixed" => "Attention: 4",
+        "attention-list-empty" => "No sessions",
+        "attention-list-error" if geometry.width < 24 => "E_BOOM",
+        "attention-list-error" => "(stale)",
+        "attention-list-compact" => "Attn: 2",
+        "attention-badge-unavailable" if geometry.width < 60 => "F9 Attn:?",
+        "attention-badge-unavailable" => "[F9 Attention: unavailable]",
+        "attention-badge-stale" if geometry.width < 60 => "F9 Attn:2?",
+        "attention-badge-stale" => "[F9 Attention: 2 (stale)]",
+        "attention-list-unavailable" if geometry.width < 24 => "Attn: ?",
+        "attention-list-unavailable" => "Attention: unavailable",
+        "attention-list-stale" if geometry.width < 24 => "Attn: 2?",
+        "attention-list-stale" => "Attention: 2 (stale)",
+        "attention-stopped-workbench" if geometry.width < 24 => "raw",
+        "attention-stopped-workbench" if geometry.width < 60 => "raw socket",
+        "attention-stopped-workbench" => "raw socket EOF from provider",
+        "plan-view-held" => "first",
         _ => return None,
     })
 }
@@ -1932,6 +2930,8 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
     if fixture.state == "compact" && fixture.id != "graph-compact" {
         return if fixture.id == "config-compact" {
             (width != 12 || height != 5).then_some("The compact Configuration renderer is selected only below 40 columns or 9 rows; among the six baseline geometries only 12x5 takes that path.")
+        } else if fixture.id == "attention-list-compact" {
+            (width != 12 || height != 5).then_some("The compact Attention modal specimen targets the 12x5 minimum viewport; other geometries render the full list.")
         } else {
             (width != 40 || height != 12).then_some("This compact Workbench specimen requires the 40x12 layout with neither agent list nor terminal split; other geometries retain their own data-state samples.")
         };
@@ -1972,6 +2972,9 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         }
         "new-session-composer" | "new-session-empty" if height < 24 => {
             Some("Workbench compact layout replaces the session composer below 24 rows")
+        }
+        _ if width < 12 || height < 5 => {
+            Some("Below the 12x5 minimum terminal guard: only the guard message is painted")
         }
         _ if width == 12 && height == 5 => Some(
             "12x5 is the minimum terminal guard viewport; full surface content and semantic styling are intentionally not applicable",
@@ -2019,16 +3022,138 @@ fn rendered_form_rect(cells: &[Value], title_prefix: &str) -> Option<Value> {
     Some(json!({"x":x,"y":y,"width":right-x+1,"height":bottom-y+1}))
 }
 
+fn buffer_cells(buffer: &ratatui::buffer::Buffer, width: u16, height: u16) -> Vec<Value> {
+    buffer
+        .content
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            json!({
+                "x": index % usize::from(width), "y": index / usize::from(width),
+                "text":cell.symbol(), "fg":color(cell.fg), "bg":color(cell.bg),
+                "modifiers":format!("{:?}",cell.modifier),
+            })
+        })
+        .take(usize::from(width) * usize::from(height))
+        .collect()
+}
+
+fn resize_terminal(terminal: &mut Terminal<TestBackend>, width: u16, height: u16) {
+    terminal.backend_mut().resize(width, height);
+    terminal
+        .resize(ratatui::layout::Rect::new(0, 0, width, height))
+        .expect("TestBackend resize succeeds");
+}
+
+struct OfficeFrame {
+    geometry: Geometry,
+    number: u64,
+    tick: u64,
+    state: &'static str,
+}
+
+/// Draw one office frame until it settles: the first draw learns the
+/// viewport, the last two must have identical cell data.
+fn draw_office_frame(
+    app: &mut App,
+    terminal: &mut Terminal<TestBackend>,
+    fixture: Fixture,
+    frame: &OfficeFrame,
+) -> Value {
+    app.tick = frame.tick;
+    let mut draw = || {
+        terminal
+            .draw(|frame| app.draw(frame))
+            .expect("App::draw succeeds");
+        terminal.backend().buffer().clone()
+    };
+    draw();
+    let settled = draw();
+    let repeated = draw();
+    assert_eq!(
+        settled, repeated,
+        "{} frame {} changed on an identical redraw",
+        fixture.id, frame.number
+    );
+    let Geometry { id, width, height } = frame.geometry;
+    let mode = office_mode(fixture.id);
+    json!({
+        "frame": frame.number,
+        "state": frame.state,
+        "geometry": id,
+        "width": width,
+        "height": height,
+        "tick": frame.tick,
+        "mode": mode.id,
+        "pixels": mode.pixels,
+        "selected": app.selected,
+        "offset": [app.offset.0, app.offset.1],
+        "focus": format!("{:?}", app.navigation.focus),
+        "draft": app.input.text,
+        "cells": buffer_cells(&repeated, width, height),
+    })
+}
+
+/// The frames an office fixture draws, in order; the last one is the capture.
+fn office_frames(fixture: Fixture, geometry: Geometry) -> Vec<OfficeFrame> {
+    let frame = |number, geometry, tick, state| OfficeFrame {
+        geometry,
+        number,
+        tick,
+        state,
+    };
+    match fixture.id {
+        "office-transition" => vec![
+            frame(1, geometry, OFFICE_TICK, "active"),
+            frame(2, geometry, OFFICE_TICK + 1, "review"),
+            frame(3, geometry, OFFICE_TICK + 2, "completed"),
+        ],
+        "office-resize" => {
+            // Every step really shrinks: the smallest geometry has nothing
+            // below it but the minimum terminal guard.
+            let (width, height) = match (geometry.width, geometry.height) {
+                (12, 5) => (11, 4),
+                (40, 12) => (12, 5),
+                _ => (40, 12),
+            };
+            let shrink = Geometry {
+                id: "shrink",
+                width,
+                height,
+            };
+            vec![
+                frame(1, geometry, OFFICE_TICK, "initial"),
+                frame(2, shrink, OFFICE_TICK, "shrunk"),
+                frame(3, geometry, OFFICE_TICK, "restored"),
+            ]
+        }
+        "office-focus" => ["chat", "graph", "chat-restored"]
+            .into_iter()
+            .zip(1..)
+            .map(|(state, number)| frame(number, geometry, OFFICE_TICK, state))
+            .collect(),
+        "office-navigated" => ["start", "down", "up", "up-again"]
+            .into_iter()
+            .zip(1..)
+            .map(|(state, number)| frame(number, geometry, OFFICE_TICK, state))
+            .collect(),
+        _ => vec![frame(1, geometry, OFFICE_TICK, fixture.state)],
+    }
+}
+
 fn capture(fixture: Fixture, geometry: Geometry) -> Value {
     let Geometry {
         id: geometry_id,
         width,
         height,
     } = geometry;
+    let _office_environment =
+        is_office_fixture(fixture.id).then(|| OfficeEnvironment::new(fixture.id));
     let mut app = App::test_app();
     apply_fixture(&mut app, fixture.id);
+    let conversation = app.active_conversation_key();
     if let Some(details) = &mut app.details {
-        details.conversation = app.conversation.clone();
+        details.bind(conversation);
     }
     let native_fixture_state = app
         .native_views
@@ -2037,9 +3162,25 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         .next()
         .unwrap_or((false, false, false));
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("TestBackend creates");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("App::draw succeeds");
+    let mut sequence = Vec::new();
+    if is_office_fixture(fixture.id) {
+        for (step, frame) in office_frames(fixture, geometry).iter().enumerate() {
+            if step > 0 {
+                apply_office_step(&mut app, fixture.id, step);
+            }
+            resize_terminal(&mut terminal, frame.geometry.width, frame.geometry.height);
+            sequence.push(draw_office_frame(&mut app, &mut terminal, fixture, frame));
+        }
+    } else {
+        terminal
+            .draw(|frame| app.draw(frame))
+            .expect("App::draw succeeds");
+    }
+    let frame_count = sequence.len().max(1);
+    if frame_count == 1 {
+        // A single frame is the capture itself; do not export it twice.
+        sequence.clear();
+    }
     let buffer = terminal.backend().buffer();
     let header_area = app.workbench_areas.header;
     let workbench_header = buffer
@@ -2057,18 +3198,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         })
         .map(|(_, cell)| cell.symbol())
         .collect::<String>();
-    let cells = buffer
-        .content
-        .iter()
-        .enumerate()
-        .map(|(index, cell)| {
-            json!({
-                "x": index % usize::from(width), "y": index / usize::from(width),
-                "text":cell.symbol(), "fg":color(cell.fg), "bg":color(cell.bg),
-                "modifiers":format!("{:?}",cell.modifier),
-            })
-        })
-        .collect::<Vec<_>>();
+    let cells = buffer_cells(buffer, width, height);
     let na_reason = responsive_na(fixture, geometry);
     let native_panel = fixture.view == "session-native-pty"
         && height >= 24
@@ -2146,7 +3276,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "palette-agents"
         | "palette-recipients"
         | "palette-history"
-        | "palette-slash"
         | "rigor-small-change"
         | "rigor-feature"
         | "rigor-refactoring"
@@ -2155,7 +3284,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "rigor-no-quality-gates"
         | "rigor-research"
         | "rigor-document" => app.picker.is_some(),
-        "plan-view" => app.plan_view.is_some(),
+        "plan-view" | "plan-view-held" => app.plan_view.is_some(),
         "plan-history-loading" | "plan-history-empty" | "plan-history-error" => {
             app.plan_history.is_some()
         }
@@ -2182,6 +3311,10 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             app.navigation.screen == Screen::Workbench
                 && app.navigation.focus == NavigationFocus::Composer
         }
+        id if is_office_fixture(id) => {
+            app.navigation.screen == Screen::Graph
+                && app.graph_area.is_some_and(|area| !area.is_empty())
+        }
         _ => match fixture.view {
             "workbench" | "new-session" => {
                 app.navigation.screen == Screen::Workbench
@@ -2203,6 +3336,20 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                 .picker
                 .as_ref()
                 .is_some_and(|picker| picker.kind == Kind::Projects),
+            "attention" => {
+                if fixture.id.starts_with("attention-badge-") {
+                    app.navigation.screen == Screen::Graph
+                        && app
+                            .brand_actions
+                            .iter()
+                            .any(|(_, cmd)| *cmd == Command::Attention)
+                } else {
+                    app.attention_list.is_some()
+                }
+            }
+            "attention-workbench" => {
+                app.navigation.screen == Screen::Workbench && app.details.is_some()
+            }
             view if view.starts_with("workbench-") => workbench_identity(&app, fixture),
             _ => false,
         },
@@ -2254,7 +3401,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "recovery-summary" => app.view.tasks.first().is_some_and(|task| task.status == "needs_user" && task.reason.is_some()) && agent_selected(&app, "worker:t4"),
         "recovery-integrated" => app.view.tasks.first().and_then(|task| task.integration.as_ref()).is_some_and(|value| value["outcome"] == "integrated") && agent_selected(&app, "worker:t4"),
         "unblock" | "unblock-manual-fix" => app.unblock.is_some(),
-        "composer-attachment" => app.image_drafts.get(&app.conversation).is_some_and(|paths| !paths.is_empty()),
+        "composer-attachment" => app.image_drafts.get(&app.active_conversation_key()).is_some_and(|paths| !paths.is_empty()),
         "composer-broadcast" | "composer-steer" | "composer-interrupt" => app.details.as_ref().is_some_and(|details| details.drafts.borrow().values().any(|draft| match fixture.id { "composer-broadcast" => draft.address.as_deref() == Some("all"), "composer-steer" => draft.mode == crate::lean::store::Delivery::Steer, _ => draft.mode == crate::lean::store::Delivery::Interrupt })),
         "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,
@@ -2268,7 +3415,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "palette-agents" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Agents),
         "palette-recipients" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Recipients),
         "palette-history" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::History),
-        "palette-slash" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::SlashCommands),
         "rigor-small-change" => app.view.team == Some(crate::lean::tasks::Team::SmallChange) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-feature" => app.view.team == Some(crate::lean::tasks::Team::Feature) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-refactoring" => app.view.team == Some(crate::lean::tasks::Team::Refactoring) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
@@ -2278,17 +3424,21 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "rigor-research" => app.view.team == Some(crate::lean::tasks::Team::Research) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-document" => app.view.team == Some(crate::lean::tasks::Team::Document) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
+        "plan-view-held" => app.is_held(InputOwner::Plan),
         "workbench-summary" => {
             !app.view.tasks.is_empty()
                 && app.navigation.presentation().tab == WorkbenchTab::Summary
         }
         "workbench-agent" => !app.view.tasks.is_empty() && agent_selected(&app, "worker:t1"),
         "graph-ordinary" => !app.view.tasks.is_empty(),
+        id if is_office_fixture(id) => office_reached_state(&app, id),
         _ => additional_state_reached(&app, fixture),
     };
     let reached_state = if fixture.state == "compact" && fixture.id != "graph-compact" {
         if fixture.id == "config-compact" {
             width == 12 && height == 5 && app.config_editor.is_some()
+        } else if fixture.id == "attention-list-compact" {
+            width == 12 && height == 5 && app.attention_list.is_some()
         } else {
             width == 40
                 && height == 12
@@ -2349,6 +3499,17 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "active_tab":format!("{:?}",app.navigation.presentation().tab),
         "workbench_header":workbench_header,
         "reached_view":reached_view,"reached_state":reached_state,"state_marker":state_marker(fixture.id, geometry),"state_marker_visible":state_marker_visible,
+        "office":is_office_fixture(fixture.id),"office_view":app.office_view,
+        "scene_tick":if is_office_fixture(fixture.id) { Some(app.tick) } else { None },
+        "mode":if is_office_fixture(fixture.id) { Some(office_mode(fixture.id).id) } else { None },
+        "pixels":if is_office_fixture(fixture.id) { Some(office_mode(fixture.id).pixels) } else { None },
+        "color":if is_office_fixture(fixture.id) { Some(!office_mode(fixture.id).no_color) } else { None },
+        "ascii":if is_office_fixture(fixture.id) { Some(office_mode(fixture.id).ascii) } else { None },
+        "office_cards":if is_office_fixture(fixture.id) { Some(office_theme(fixture.id).office_cards()) } else { None },
+        "frame":frame_count,
+        "repeat_stable":if is_office_fixture(fixture.id) { Some(true) } else { None },
+        "elapsed_inputs":is_office_fixture(fixture.id).then(|| office_elapsed_inputs(&app)),
+        "sequence":if sequence.is_empty() { Value::Null } else { json!(sequence) },
         "decision_queue_head":app.decision_queue().first().map(|head| match &head.id {
             decision_queue::QueueId::Approval(request) => format!("approval:{request}"),
             decision_queue::QueueId::Question(event) => format!("question:{event}"),
@@ -2377,6 +3538,153 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         record["model_state"]["deletion_pending"] = json!(!app.conversation_deletions.is_empty());
     }
     record
+}
+
+/// The elapsed inputs the View actually holds, per agent.
+fn office_elapsed_inputs(app: &App) -> Value {
+    let agents = app
+        .view
+        .agents
+        .iter()
+        .map(|(key, agent)| {
+            let inputs = json!({"busy_ms": agent.busy_ms, "started_ms": agent.started_ms});
+            (key.clone(), inputs)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    json!({"tick": app.tick, "agents": agents})
+}
+
+fn office_task_status<'a>(app: &'a App, id: &str) -> Option<&'a str> {
+    app.view
+        .tasks
+        .iter()
+        .find(|task| task.id == id)
+        .map(|task| task.status.as_str())
+}
+
+/// The View invariants an office fixture declares, independent of whether the
+/// room or the classic cards painted it at this geometry.
+fn office_reached_state(app: &App, id: &str) -> bool {
+    if !app.office_view || !(OFFICE_TICK..=OFFICE_TICK + 2).contains(&app.tick) {
+        return false;
+    }
+    let running = |key: &str| app.view.agents.get(key).is_some_and(|agent| agent.running);
+    match id {
+        "office-empty" => app.view.tasks.is_empty(),
+        "office-idle" => app.view.tasks.is_empty() && app.view.idle && !running(ORCHESTRATOR),
+        "office-initial" => {
+            office_task_status(app, "first") == Some("queued") && !running(ORCHESTRATOR)
+        }
+        "office-single" => {
+            office_task_status(app, "solo") == Some("working")
+                && running("worker:solo")
+                && app.selected == "worker:solo"
+        }
+        "office-sparse" => {
+            app.view.tasks.len() == 2
+                && app.view.tasks.iter().all(|task| task.depends_on.is_empty())
+                && office_task_status(app, "alpha") == Some("working")
+                && running("worker:alpha")
+        }
+        "office-team"
+        | "office-resize"
+        | "office-octant"
+        | "office-ascii"
+        | "office-no-color"
+        | "office-below-minimal" => {
+            office_task_status(app, "map") == Some("approved")
+                && office_task_status(app, "office") == Some("working")
+                && office_task_status(app, "checks") == Some("failed")
+                && office_task_status(app, "docs") == Some("queued")
+                && running("worker:office")
+                && app.view.doing.get("worker:office") == Some(&Doing::Editing)
+        }
+        "office-review" => {
+            office_task_status(app, "build") == Some("reviewing")
+                && running("reviewer:build")
+                && ["reviewer:build", "worker:build"].contains(&app.selected.as_str())
+        }
+        "office-waiting" => {
+            office_task_status(app, "down") == Some("waiting")
+                && app
+                    .view
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == "down")
+                    .is_some_and(|task| task.reason.is_some())
+                && app.selected == "worker:down"
+        }
+        "office-blocked" => {
+            office_task_status(app, "held") == Some("needs_user")
+                && app.view.approvals.iter().any(|approval| {
+                    approval.request == "approval-office-42" && approval.options.len() == 2
+                })
+        }
+        "office-intervention" => {
+            app.view.paused
+                && office_task_status(app, "held") == Some("queued")
+                && running("worker:held")
+        }
+        "office-failed" => {
+            office_task_status(app, "broken") == Some("failed")
+                && app
+                    .view
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == "broken")
+                    .is_some_and(|task| task.reason.is_some())
+        }
+        "office-completed" => {
+            office_task_status(app, "one") == Some("approved")
+                && office_task_status(app, "two") == Some("approved")
+                && !running(ORCHESTRATOR)
+        }
+        "office-complex" => {
+            app.view.tasks.len() == 7
+                && office_task_status(app, "d") == Some("queued")
+                && app
+                    .view
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == "d")
+                    .is_some_and(|task| task.depends_on.len() == 2)
+                && running("worker:b")
+                && running("worker:c")
+        }
+        "office-crowded" => {
+            app.view.tasks.len() == 12
+                && office_task_status(app, "crowd-7") == Some("failed")
+                && app.selected == "worker:crowd-5"
+        }
+        "office-selected" => {
+            office_task_status(app, "checks") == Some("failed") && app.selected == "worker:checks"
+        }
+        "office-focus" => {
+            app.navigation.focus == NavigationFocus::Composer
+                && app.selected == "worker:office"
+                && app.input.text == OFFICE_DRAFT
+                && office_task_status(app, "office") == Some("working")
+        }
+        "office-transition" => {
+            office_task_status(app, "solo") == Some("approved")
+                && !running("worker:solo")
+                && !running("reviewer:solo")
+                && !running(ORCHESTRATOR)
+                && app.tick == OFFICE_TICK + 2
+        }
+        "office-expanded" => {
+            app.graph_expanded.as_deref() == Some("worker:office")
+                && app
+                    .details
+                    .as_ref()
+                    .is_some_and(|details| details.key == "worker:office")
+        }
+        "office-menu" => app.agent_menu.is_some() && app.selected == "worker:office",
+        "office-navigated" => {
+            app.selected == "worker:map" && app.navigation.focus == NavigationFocus::Graph
+        }
+        _ => false,
+    }
 }
 
 fn agent_selected(app: &App, key: &str) -> bool {
@@ -2445,6 +3753,89 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         record["cell_count"],
         usize::from(width) * usize::from(height)
     );
+    if is_office_fixture(fixture.id) {
+        let mode = office_mode(fixture.id);
+        assert_eq!(record["office_view"], true);
+        assert_eq!(record["mode"], mode.id);
+        assert_eq!(record["pixels"], mode.pixels);
+        assert_eq!(record["color"], !mode.no_color);
+        assert_eq!(record["ascii"], mode.ascii);
+        assert_eq!(
+            record["office_cards"],
+            office_theme(fixture.id).office_cards()
+        );
+        assert_eq!(record["repeat_stable"], true);
+        let agents = record["elapsed_inputs"]["agents"]
+            .as_object()
+            .expect("elapsed inputs per agent");
+        assert_eq!(agents.is_empty(), fixture.id == "office-empty");
+        for (key, agent) in agents {
+            assert_eq!(agent["busy_ms"], 14_000, "{key} elapsed input");
+            assert!(
+                agent["started_ms"].is_null(),
+                "{key} has a wall-clock start"
+            );
+        }
+        assert!((OFFICE_TICK..=OFFICE_TICK + 2).contains(&record["scene_tick"].as_u64().unwrap()));
+        let sequence = record["sequence"].as_array();
+        let frames = office_frames(fixture, geometry).len();
+        if frames > 1 {
+            let sequence = sequence.expect("office sequence frames");
+            assert_eq!(sequence.len(), frames);
+            assert_eq!(record["frame"], frames);
+            let each = |key: &str| {
+                sequence
+                    .iter()
+                    .map(|frame| frame[key].as_str().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            if fixture.id == "office-navigated" {
+                assert_eq!(
+                    each("selected"),
+                    [
+                        "worker:office",
+                        "worker:checks",
+                        "worker:office",
+                        "worker:map"
+                    ]
+                );
+            }
+            if fixture.id == "office-focus" {
+                assert_eq!(each("focus"), ["Composer", "Graph", "Composer"]);
+                assert_eq!(each("draft"), [OFFICE_DRAFT; 3]);
+                assert_ne!(
+                    sequence[0]["cells"], sequence[1]["cells"],
+                    "focus paint at {width}x{height}"
+                );
+                assert_eq!(sequence[0]["cells"], sequence[2]["cells"]);
+            }
+            for (index, frame) in sequence.iter().enumerate() {
+                assert_eq!(frame["frame"], index + 1);
+                assert_eq!(frame["mode"], mode.id);
+                assert_eq!(frame["pixels"], mode.pixels);
+                let expected_tick = if fixture.id == "office-transition" {
+                    OFFICE_TICK + index as u64
+                } else {
+                    OFFICE_TICK
+                };
+                assert_eq!(frame["tick"], expected_tick);
+                let frame_width = frame["width"].as_u64().unwrap() as u16;
+                let frame_height = frame["height"].as_u64().unwrap() as u16;
+                assert_eq!(
+                    frame["cells"].as_array().unwrap().len(),
+                    usize::from(frame_width) * usize::from(frame_height)
+                );
+                for (cell_index, cell) in frame["cells"].as_array().unwrap().iter().enumerate() {
+                    assert_eq!(cell["x"], cell_index % usize::from(frame_width));
+                    assert_eq!(cell["y"], cell_index / usize::from(frame_width));
+                }
+            }
+            assert_eq!(&sequence.last().unwrap()["cells"], &record["cells"]);
+        } else {
+            assert!(record["sequence"].is_null());
+            assert_eq!(record["frame"], 1);
+        }
+    }
     if record["na_reason"].is_null() {
         assert!(
             record["reached_view"].as_bool().unwrap_or(false),
@@ -2504,6 +3895,29 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 .filter_map(|cell| cell["text"].as_str())
                 .collect::<String>()
         );
+    }
+    if matches!(
+        fixture.id,
+        "attention-badge-unavailable" | "attention-badge-stale"
+    ) {
+        let warning = Theme::from_env().warning();
+        for cell in semantic_surface_cells(record, fixture).expect("painted badge") {
+            assert_eq!(
+                cell["fg"],
+                color(warning.fg.unwrap_or(Color::Reset)),
+                "{} badge foreground at {width}x{height}",
+                fixture.id
+            );
+            assert!(
+                cell["modifiers"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("{:?}", warning.add_modifier))
+                    || warning.add_modifier.is_empty(),
+                "{} badge modifiers at {width}x{height}",
+                fixture.id
+            );
+        }
     }
     match fixture.id {
         "flow-editor-waiting" => {
@@ -2757,9 +4171,17 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             "{} rendered no visible content at {width}x{height}",
             fixture.id
         );
-        let theme = Theme::from_env();
+        let theme = if is_office_fixture(fixture.id) {
+            office_theme(fixture.id)
+        } else {
+            Theme::from_env()
+        };
         let expected = expected_surface_style(fixture, &theme);
-        let semantic_cells = semantic_surface_cells(record, fixture);
+        let badge = matches!(
+            fixture.id,
+            "attention-badge-unavailable" | "attention-badge-stale"
+        );
+        let semantic_cells = semantic_surface_cells(record, fixture).filter(|_| !badge);
         let visible = semantic_cells.as_ref().unwrap_or(&visible);
         // A card is a filled surface: its blank cells carry the fill too.
         let filled: Vec<&Value> = record["cells"].as_array().unwrap().iter().collect();
@@ -2859,7 +4281,9 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         "flow-editor-error" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
-        "decision-queue-12x5" => record["state_marker"].as_str().unwrap(),
+        "decision-queue-12x5" | "attention-badge-unavailable" | "attention-badge-stale" => {
+            record["state_marker"].as_str().unwrap()
+        }
         _ => return None,
     };
     let width = record["width"].as_u64().unwrap() as usize;
@@ -2881,6 +4305,11 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
 }
 
 fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::Style {
+    if fixture.id == "office-no-color" {
+        // Drawn with a NO_COLOR theme, so every application cell is Reset;
+        // the host Theme::from_env used for the contract must not leak color.
+        return ratatui::style::Style::default();
+    }
     if matches!(
         fixture.id,
         "palette-empty" | "new-session" | "workbench-chat-empty" | "send-pending" | "send-empty"
@@ -2918,7 +4347,6 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "picker-agents"
         | "picker-recipients"
         | "picker-history"
-        | "picker-slash-commands"
         | "rigor-picker"
         | "delete-confirmation" => theme.selected(),
         "unblock" => theme.error(),
@@ -2941,6 +4369,18 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         "comment-editor" => theme.accent(),
         "plan" => theme.accent(),
         "help" => theme.title(),
+        "attention" if fixture.id == "attention-badge-decision" => theme.decision(),
+        "attention"
+            if matches!(
+                fixture.id,
+                "attention-badge-unavailable" | "attention-badge-stale"
+            ) =>
+        {
+            theme.warning()
+        }
+        "attention" if fixture.id == "attention-list-empty" => theme.title(),
+        "attention" => theme.selected(),
+        "attention-workbench" => theme.card(),
         other => panic!("no semantic style contract for fixture view {other}"),
     }
 }
@@ -2961,6 +4401,9 @@ fn geometries_for(fixture: Fixture) -> Vec<Geometry> {
                 .copied()
                 .filter(|geometry| geometry.id.starts_with(prefix)),
         );
+    }
+    if fixture.id == "office-below-minimal" {
+        geometries.push(GEOMETRIES[GEOMETRIES.len() - 1]);
     }
     geometries
 }
@@ -3025,7 +4468,7 @@ const CATALOG_STATES: [&str; 6] = [
 /// Absence of a fixture never decides applicability. Each row describes the
 /// surface's own model; child surfaces (tabs, PTY, composer) have their own rows.
 fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
-    if state == "compact" && !matches!(catalog, 0..=5 | 7) {
+    if state == "compact" && !matches!(catalog, 0..=5 | 7 | 20) {
         return Some(
             "Compact is a responsive geometry, not a separate data state of this surface. Its applicable data states are rendered at compact-40x12; responsive exclusions are recorded separately.",
         );
@@ -3095,6 +4538,9 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (19, "waiting" | "error" | "no_history") => Some(
             "New session owns the initial goal draft before sending. Sending/errors belong to Message composer, and a new session has no retained history to lose.",
         ),
+        (20, "no_history") => Some(
+            "Attention lists only currently open items awaiting user action, not retained history.",
+        ),
         _ => None,
     }
 }
@@ -3128,13 +4574,13 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
             "picker-agents",
             "picker-recipients",
             "picker-history",
-            "picker-slash-commands",
             "rigor-picker",
         ],
         &["filters"],
         &["help"],
         &["delete-confirmation"],
         &["new-session"],
+        &["attention", "attention-workbench"],
     ];
     views[catalog].contains(&fixture.view)
 }
@@ -3164,7 +4610,7 @@ fn combination_index(samples: &[(Fixture, Geometry)]) -> Vec<Value> {
 
 #[test]
 fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
-    assert_eq!(SECTION_2_CATALOG.len(), 20);
+    assert_eq!(SECTION_2_CATALOG.len(), 21);
     let fixture_ids = FIXTURES
         .iter()
         .map(|fixture| fixture.id)
@@ -3194,6 +4640,212 @@ fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
         let record = capture(fixture, geometry);
         assert_capture_contract(&record, fixture, geometry);
     }
+}
+
+#[test]
+fn office_capture_sequences_are_reproducible_and_resize() {
+    let transition = *FIXTURES
+        .iter()
+        .find(|fixture| fixture.id == "office-transition")
+        .unwrap();
+    let geometry = GEOMETRIES[5];
+    let first = capture(transition, geometry);
+    let second = capture(transition, geometry);
+    assert_eq!(first["cells"], second["cells"]);
+    assert_eq!(first["sequence"], second["sequence"]);
+    let states = first["sequence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame["state"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(states, ["active", "review", "completed"]);
+
+    let resize = *FIXTURES
+        .iter()
+        .find(|fixture| fixture.id == "office-resize")
+        .unwrap();
+    let first = capture(resize, geometry);
+    let second = capture(resize, geometry);
+    assert_eq!(first["cells"], second["cells"]);
+    assert_eq!(first["sequence"], second["sequence"]);
+    let frames = first["sequence"].as_array().unwrap();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0]["geometry"], geometry.id);
+    assert_eq!(frames[1]["geometry"], "shrink");
+    assert_eq!(frames[2]["geometry"], geometry.id);
+    assert_eq!(
+        (frames[0]["width"].as_u64(), frames[0]["height"].as_u64()),
+        (Some(160), Some(50))
+    );
+    assert_eq!(
+        (frames[1]["width"].as_u64(), frames[1]["height"].as_u64()),
+        (Some(40), Some(12))
+    );
+    assert_eq!(
+        (frames[2]["width"].as_u64(), frames[2]["height"].as_u64()),
+        (Some(160), Some(50))
+    );
+    assert_ne!(frames[0]["cells"], frames[1]["cells"]);
+    assert_eq!(frames[2]["cells"], first["cells"]);
+
+    // The shrink keeps the selection, and restoring returns to the same view.
+    for geometry in &GEOMETRIES[..BASE_GEOMETRY_COUNT] {
+        let record = capture(resize, *geometry);
+        let frames = record["sequence"].as_array().unwrap();
+        let (initial, restored) = (&frames[0], &frames[2]);
+        assert_eq!(initial["selected"], "worker:office");
+        assert_eq!(restored["selected"], "worker:office");
+        for key in ["offset", "cells"] {
+            assert_eq!(
+                initial[key], restored[key],
+                "restored {key} against initial at {}",
+                geometry.id
+            );
+        }
+        if geometry.width >= 80 {
+            let painted = restored["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|cell| cell["text"].as_str())
+                .collect::<String>();
+            assert!(
+                painted.contains("Draw the office"),
+                "selected room left the restored view at {}",
+                geometry.id
+            );
+        }
+    }
+}
+
+/// The reversed cells of a rendered buffer as (x, y, text, modifiers), without
+/// the mode badge that ends the last row.
+fn reversed_cells(cells: &Value) -> Vec<(u64, u64, &str, &str)> {
+    let cells = cells.as_array().unwrap();
+    cells[..cells.len() - 3]
+        .iter()
+        .map(|cell| {
+            (
+                cell["x"].as_u64().unwrap(),
+                cell["y"].as_u64().unwrap(),
+                cell["text"].as_str().unwrap(),
+                cell["modifiers"].as_str().unwrap(),
+            )
+        })
+        .filter(|(.., modifiers)| modifiers.contains("REVERSED"))
+        .collect()
+}
+
+#[test]
+fn graph_scroll_markers_stay_out_of_the_dock_at_minimum_size() {
+    let sample = |id: &str| {
+        let fixture = *FIXTURES.iter().find(|fixture| fixture.id == id).unwrap();
+        capture(fixture, GEOMETRIES[0])
+    };
+    let focus = sample("office-focus");
+    let frames = focus["sequence"].as_array().unwrap();
+    // The draft and the approval leave the graph no margin row; the graph
+    // focus between the draft frames does, and keeps its marker there.
+    let marker = vec![(6, 2, "↓", "BOLD | REVERSED")];
+    for (frame, expected) in frames.iter().zip([vec![], marker, vec![]]) {
+        assert_eq!(
+            reversed_cells(&frame["cells"]),
+            expected,
+            "office-focus {}",
+            frame["state"]
+        );
+    }
+    assert_eq!(reversed_cells(&sample("office-blocked")["cells"]), []);
+}
+
+#[test]
+fn graph_scroll_markers_stay_out_of_header_outcome_and_hidden_graph() {
+    // (case, width, height, outcome row, full-width inspector, upper marker)
+    for (case, width, height, outcome, inspector, upper) in [
+        ("one-row header", 120, 16, false, false, false),
+        ("outcome row", 80, 24, true, false, false),
+        ("outcome under a tall header", 120, 40, true, false, false),
+        ("full-width inspector", 80, 24, false, true, false),
+        ("blank spacer", 80, 24, false, false, true),
+        ("two-row header", 120, 40, false, false, true),
+    ] {
+        let _environment = OfficeEnvironment::new("office-crowded");
+        let mut app = App::test_app();
+        apply_fixture(&mut app, "office-crowded");
+        if outcome {
+            app.view.apply(
+                &json!({"seq": 7, "kind": "session_action_result", "payload": {
+                    "action": "create_pr",
+                    "result": {"status": "succeeded", "summary": "x".repeat(120)}}}),
+            );
+            assert!(app.view.session_action_outcome().is_some(), "{case}");
+        }
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            buffer_cells(terminal.backend().buffer(), width, height)
+        };
+        draw(&mut app);
+        app.offset.1 = 0;
+        let top = draw(&mut app);
+        let area = app.graph_area.unwrap();
+        app.navigation.compact_secondary = inspector;
+        // A few rows down hide the top of the graph and keep its end below.
+        app.offset.1 = 9;
+        let scrolled = draw(&mut app);
+        let marker_x = u64::from(area.x + area.width / 2);
+        let (above, below) = (u64::from(area.y - 1), u64::from(area.bottom()));
+        let reversed = Value::from(scrolled.clone());
+        let reversed = reversed_cells(&reversed);
+        if inspector {
+            assert!(app.graph_area.unwrap().is_empty(), "{case}");
+            assert_eq!(reversed, [], "{case}");
+        } else {
+            assert_eq!(app.offset.1, 9, "{case} did not scroll");
+            let mut expected = vec![(marker_x, below, "↓", "BOLD | REVERSED")];
+            if upper {
+                expected.insert(0, (marker_x, above, "↑", "BOLD | REVERSED"));
+            }
+            assert_eq!(reversed, expected, "{case}");
+        }
+        // Scrolling changes nothing above the graph but the marker's cell and
+        // what is beside it; the summary goes with the graph.
+        let rows_above = usize::from(width) * usize::from(area.y);
+        for (before, after) in top.iter().zip(&scrolled).take(rows_above) {
+            let beside = after["y"] == above && after["x"].as_u64() > Some(marker_x);
+            if upper && after["x"] == marker_x && after["y"] == above {
+                assert_eq!(before["text"], " ", "{case} marker replaced text");
+            } else if !(upper && beside || inspector && after["y"] == above) {
+                assert_eq!(before, after, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn office_modes_reach_the_painted_cells_and_are_released() {
+    let sample = |id: &str| {
+        let fixture = *FIXTURES.iter().find(|fixture| fixture.id == id).unwrap();
+        capture(fixture, GEOMETRIES[5])["cells"].clone()
+    };
+    let every =
+        |cells: &Value, holds: &dyn Fn(&Value) -> bool| cells.as_array().unwrap().iter().all(holds);
+    let host = Theme::from_env();
+    let quadrant = sample("office-team");
+    // ASCII mode replaces chrome only. The failed agent's activity keeps the
+    // ✗ it was reported with, which also marks it as failed.
+    let is_ascii = |cell: &Value| {
+        let text = cell["text"].as_str().unwrap();
+        text.is_ascii() || text == "✗"
+    };
+    let is_plain = |cell: &Value| cell["fg"] == "Reset" && cell["bg"] == "Reset";
+    assert!(!every(&quadrant, &is_ascii) && !every(&quadrant, &is_plain));
+    assert_ne!(quadrant, sample("office-octant"));
+    assert!(every(&sample("office-ascii"), &is_ascii));
+    assert!(every(&sample("office-no-color"), &is_plain));
+    let released = Theme::from_env();
+    assert_eq!((host.color, host.ascii), (released.color, released.ascii));
 }
 
 #[test]
@@ -3379,7 +5031,7 @@ fn export_catalog() {
         format: "antislop-ratatui-testbackend-cells-v1",
         renders: RenderSamples(&samples),
         source: "App::draw on ratatui::Terminal<TestBackend>",
-        states_note: "Fixture-level ordinary, empty, waiting, error, no_history, and compact states are separate real App fixtures where applicable. Each record includes na_reason for unavailable responsive states or surfaces. PTY panels use deterministic native terminal snapshots; no CLI provider starts.",
+        states_note: "Fixture-level ordinary, empty, waiting, error, no_history, and compact states are separate real App fixtures where applicable. Office records pin scene ticks, elapsed inputs, pixel/mode identifiers, and repeated redraws; transition and resize records include every settled frame. Each record includes na_reason for unavailable responsive states or surfaces. PTY panels use deterministic native terminal snapshots; no CLI provider starts.",
     }).expect("serialize capture catalog");
     file.flush().expect("flush capture catalog");
     let mut manifest = BufWriter::new(
@@ -3393,13 +5045,23 @@ fn export_catalog() {
             "schema":1,
             "combinations":combinations,
             "geometries":GEOMETRIES.iter().map(|g| json!({"id":g.id,"width":g.width,"height":g.height})).collect::<Vec<_>>(),
-            "fixtures":FIXTURES.iter().map(|f| json!({"fixture":f.id,"view":f.view,"state":f.state})).collect::<Vec<_>>(),
+            "fixtures":FIXTURES.iter().map(|f| json!({"fixture":f.id,"view":f.view,"state":f.state,
+                "mode":if is_office_fixture(f.id) { Some(office_mode(f.id).id) } else { None },
+                "scene_tick":if is_office_fixture(f.id) { Some(OFFICE_TICK) } else { None }})).collect::<Vec<_>>(),
+            "office_capture":{
+                "canonical_mode":"quadrant",
+                "representative_modes":["octant","ascii","no-color"],
+                "transition_fixture":"office-transition",
+                "resize_fixture":"office-resize",
+                "fixed_agent_elapsed_inputs":{"busy_ms":14_000,"started_ms":null}
+            },
             "section_2_catalog":SECTION_2_CATALOG.iter().map(|(view,fixtures)| json!({"view":view,"fixtures":fixtures})).collect::<Vec<_>>(),
             "geometry_applicability":[
                 {"geometries":["inspector-below-width","inspector-at-width","inspector-above-width","inspector-below-height","inspector-above-height"],"fixtures":["graph-ordinary"],"not_applicable_reason":"The inspector threshold belongs to the Graph renderer; other targets have no graph inspector panel."},
                 {"geometries":["list-below-width","list-at-width","list-above-width","list-below-height","list-above-height"],"fixtures":["workbench-summary"],"not_applicable_reason":"The 120-column target is the Workbench agent list; other surfaces do not render that list."},
                 {"geometries":["split-below-height","split-at-height","split-above-height"],"fixtures":["native-pty"],"not_applicable_reason":"The split threshold is exercised by a session with a real native terminal panel; other surfaces do not own that panel."},
-                {"geometries":["diff-below-width","diff-at-width","diff-above-width"],"fixtures":["workbench-tab-diff"],"not_applicable_reason":"The 90-column threshold applies to the loaded Workbench Diff content panel; other tabs have no changed-file list."}
+                {"geometries":["diff-below-width","diff-at-width","diff-above-width"],"fixtures":["workbench-tab-diff"],"not_applicable_reason":"The 90-column threshold applies to the loaded Workbench Diff content panel; other tabs have no changed-file list."},
+                {"geometries":["below-minimal-11x4"],"fixtures":["office-below-minimal"],"not_applicable_reason":"The 11x4 sample intentionally exercises only the production minimum-terminal guard; full graph semantics are not applicable below 12x5."}
             ],
             "not_applicable":[
                 {"item":"native OS clipboard integration","reason":"App::draw capture does not read or write the host clipboard; the clipboard is an external interaction surface, not a rendered view."},

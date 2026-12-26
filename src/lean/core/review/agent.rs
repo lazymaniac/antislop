@@ -67,9 +67,11 @@ fn next_review_role(core: &Core, conversation: &str, cancel: &AtomicBool) -> Opt
         .lock()
         .expect("agent reviews mutex");
     let role = [PLAN_REVIEWER, AUDITOR].into_iter().find(|role| {
-        core.store
-            .pending_mail(conversation, role)
-            .is_ok_and(|mail| !mail.is_empty())
+        !core.park_recovering(conversation, role)
+            && core
+                .store
+                .pending_mail(conversation, role)
+                .is_ok_and(|mail| !mail.is_empty())
     });
     if role.is_none() || cancel.load(Ordering::SeqCst) {
         jobs.remove(conversation);

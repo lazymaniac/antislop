@@ -1,5 +1,6 @@
 use super::header::{diff_footer_hint, diff_header_themed};
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 use crate::lean::tui::theme::Theme;
 
 mod files;
@@ -205,6 +206,7 @@ fn draw_header_footer(
         ))),
         header,
     );
+    let footer = clear_of_mode_badge(footer, frame.area());
     frame.render_widget(
         Paragraph::new(Span::styled(
             theme.chrome(diff_footer_hint(usize::from(footer.width))),

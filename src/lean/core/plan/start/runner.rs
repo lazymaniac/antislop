@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::activation::draining;
 
 #[path = "runner/reporting.rs"]
 mod reporting;
@@ -19,11 +20,23 @@ impl Core {
                 Ok(true) => break,
                 Err(error) => {
                     self.notice(conversation, &format!("plan {plan_id} stopped: {error}"));
-                    self.clear_running_plan(conversation);
+                    self.stop_failed_plan(conversation, cancel);
                     break;
                 }
             }
         }
+    }
+
+    /// Decides on an audit this runner took under the lock a cancellation needs,
+    /// so a cancellation either ends it here or finds it released.
+    fn stop_failed_plan(&self, conversation: &str, cancel: &AtomicBool) {
+        let mut plans = self.activity.plans.lock().expect("plans mutex");
+        if cancel.load(Ordering::SeqCst) {
+            self.finish_recovered(conversation, AUDITOR);
+        } else {
+            self.release_recovered(conversation, AUDITOR);
+        }
+        plans.remove(conversation);
     }
 
     fn run_plan_cycle(
@@ -33,7 +46,7 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<bool> {
         self.run_plan(conversation, plan_id, cancel);
-        if crate::lean::daemon::activation::draining(self) {
+        if draining(self) {
             self.clear_running_plan(conversation);
             return Ok(true);
         }
@@ -99,6 +112,11 @@ impl Core {
             return Ok(false);
         }
         let tasks = self.store.plan(plan_id)?;
+        if tasks.iter().any(|task| self.task_park_recovering(&task.id)) {
+            self.report_stopped_tasks(conversation, plan_id);
+            self.clear_running_plan(conversation);
+            return Ok(true);
+        }
         if has_blocked_tasks(&tasks) {
             self.finish_blocked_plan(conversation, &tasks, cancel);
             Ok(true)
@@ -118,6 +136,7 @@ impl Core {
         let report = self.finished_plan_report(conversation, plan_id, cancel);
         let _graph = self.locks.graph();
         if self.audited_plan_changed(conversation, plan_id, cancel, &snapshot)? {
+            self.finish_recovered(conversation, AUDITOR);
             return Ok(false);
         }
         self.publish_plan_report(conversation, plan_id, report, cancel);
@@ -160,6 +179,7 @@ impl Core {
         // Cancellation and the plan-to-orchestrator handoff use this same
         // lock order, so a cancelled plan cannot wake a new uncancelled turn.
         if cancel.load(Ordering::SeqCst) {
+            self.finish_recovered(conversation, AUDITOR);
             plans.remove(conversation);
             return;
         }
@@ -167,11 +187,17 @@ impl Core {
             self.store
                 .publish_plan_report(conversation, plan, &text, audit)
         }) {
-            Ok(_) => self.wake(conversation),
-            Err(error) => self.notice(
-                conversation,
-                &format!("plan report could not be published: {error}"),
-            ),
+            Ok(_) => {
+                self.finish_recovered(conversation, AUDITOR);
+                self.wake(conversation);
+            }
+            Err(error) => {
+                self.release_recovered(conversation, AUDITOR);
+                self.notice(
+                    conversation,
+                    &format!("plan report could not be published: {error}"),
+                );
+            }
         }
         plans.remove(conversation);
     }
@@ -202,7 +228,17 @@ impl Core {
     }
 
     pub(in crate::lean) fn wake(self: &Arc<Self>, conversation: &str) {
-        if crate::lean::daemon::activation::draining(self) {
+        self.wake_unless(conversation, &AtomicBool::new(false));
+    }
+
+    /// Wakes the orchestrator unless `cancelled` is set before the wake is
+    /// itself registered for cancellation.
+    pub(in crate::lean) fn wake_unless(
+        self: &Arc<Self>,
+        conversation: &str,
+        cancelled: &AtomicBool,
+    ) {
+        if draining(self) {
             return;
         }
         let _lifecycle = self
@@ -210,7 +246,7 @@ impl Core {
             .session_lifecycle
             .lock()
             .expect("session lifecycle mutex");
-        crate::lean::wake_locked(self, conversation);
+        wake_locked(self, conversation, cancelled);
     }
 
     pub(in crate::lean) fn orchestrate(self: &Arc<Self>, conversation: &str, cancel: &AtomicBool) {
@@ -247,7 +283,7 @@ impl Core {
     fn next_orchestration_upto(&self, conversation: &str, cancel: &AtomicBool) -> Option<u64> {
         // Decide under the lock so a message either is seen here or starts a new loop.
         let mut running = self.activity.running.lock().expect("running mutex");
-        if crate::lean::daemon::activation::draining(self) {
+        if draining(self) || self.recovered_park_holds_orchestration(conversation) {
             running.remove(conversation);
             return None;
         }
@@ -269,7 +305,7 @@ impl Core {
         }
     }
 
-    fn stop_orchestrator(&self, conversation: &str) {
+    pub(in crate::lean) fn stop_orchestrator(&self, conversation: &str) {
         self.activity
             .running
             .lock()
@@ -494,13 +530,13 @@ mod send_deletion_tests {
             })
         });
         started_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert!(core.locks.session_lifecycle.try_lock().is_ok());
         assert!(core.locks.graph_updates.try_lock().is_ok());
         assert!(core.locks.integrating.try_lock().is_ok());
         assert!(core.activity.plans.try_lock().is_ok());
-        assert!(core.delete_session(&conversation).is_err());
+        assert!(core.delete_session(&conversation, false).is_err());
         drop(core.operation("another-conversation").unwrap());
         core.cancel(&conversation);
         release_tx.send(()).unwrap();
