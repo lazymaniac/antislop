@@ -44,6 +44,18 @@ pub fn escape(tui: &mut Foreground) {
     settle(tui);
 }
 
+/// Select the orchestrator at the top of the graph. The graph goes to whoever
+/// works on its own; once a card is selected here, it stays there.
+pub fn select_orchestrator(tui: &mut Foreground) {
+    for _ in 0..3 {
+        tui.key(PAGE_UP);
+    }
+    settle(tui);
+    let (x, y) = tui.wait_text("Orchestration");
+    tui.click(x, y);
+    settle(tui);
+}
+
 /// Press `key` until `expected` appears, again each time the frontend answers
 /// `refused` because the session's data has not arrived yet.
 pub fn press_until(tui: &mut Foreground, key: &[u8], expected: &str, refused: &str) {

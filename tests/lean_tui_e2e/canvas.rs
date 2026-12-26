@@ -7,7 +7,7 @@
 
 use crate::support::helpers::{
     DOWN, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP, escape, gone,
-    leave_autofocused_composer, open_writable, quit, settle,
+    leave_autofocused_composer, open_writable, quit, select_orchestrator, settle,
 };
 use crate::support::{Display, Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use antislop::lean::store::Store;
@@ -409,7 +409,9 @@ fn grouped_work_units_and_options_folding() {
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
     tui.wait_text("Build Auth Service");
     tui.wait_text("Shared Storage Options");
-    settle(&mut tui);
+    // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
+    escape(&mut tui);
+    select_orchestrator(&mut tui);
 
     let top_screen = tui.display.text();
     // Dedicated options_for card is NOT rendered as a separate floating card title.
@@ -440,8 +442,6 @@ fn grouped_work_units_and_options_folding() {
         "expected folded stage progress chips on Task A card:\n{top_screen}"
     );
 
-    // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
-    escape(&mut tui);
     // Click Task A card to verify in Inspector that both Options and Worker stages are folded in.
     click_text(&mut tui, "Build Auth Service");
     tui.wait_text("Options");
@@ -1074,10 +1074,11 @@ fn inspector_sync_stage_details_and_actions() {
 
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
     tui.wait_text("Code Delivery Task");
-    tui.wait_text("Recent messages");
-    tui.wait_text("Orchestrator preview witness.");
     // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
     escape(&mut tui);
+    select_orchestrator(&mut tui);
+    tui.wait_text("Recent messages");
+    tui.wait_text("Orchestrator preview witness.");
 
     // Select Planner -> verify plan preview.
     click_text(&mut tui, "Planning");

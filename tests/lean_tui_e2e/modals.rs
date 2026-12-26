@@ -970,6 +970,10 @@ fn pointer_matrix_at(cols: u16, rows: u16) {
     // collapses it and re-lays the graph, so the background anchor is only
     // meaningful once the dock is already collapsed.
     escape(&mut tui);
+    // Selecting a card ends the graph's own moves, so only the wheel can
+    // change the frame from here on.
+    tui.key(DOWN);
+    tui.key(helpers::UP);
     settle(&mut tui);
     let dock_anchor = background_anchor(&tui);
     if rows >= 20 && tui.display.find(HEAD_MARKER).is_some() {
@@ -1559,9 +1563,9 @@ fn canvas_pointer_matrix() {
         escape(&mut tui);
         gone(&mut tui, PLAN_MARKER);
     }
-    settle(&mut tui);
+    helpers::select_orchestrator(&mut tui);
 
-    // 1. Inspector messages wheel scroll (Orchestrator is selected initially).
+    // 1. Inspector messages wheel scroll.
     let msg_pos = tui.wait_text("Recent messages");
     let before_msg_scroll = tui.display.text();
     for _ in 0..3 {
@@ -1769,6 +1773,7 @@ fn workbench_pointer_matrix() {
     tui.wait_text("running ·");
 
     // Enter Workbench on wb-1 and toggle split PTY (`s`).
+    helpers::select_orchestrator(&mut tui);
     tui.key(DOWN);
     tui.key(ENTER);
     tui.wait_text("1 Summary");
