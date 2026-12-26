@@ -1,8 +1,27 @@
 use super::*;
 
 pub(super) struct FinishLease<'a> {
-    pub(super) core: &'a Core,
-    pub(super) conversation: &'a str,
+    core: &'a Core,
+    conversation: &'a str,
+    /// Ends the waits of the work done under this lease.
+    pub(super) cancel: Arc<AtomicBool>,
+}
+
+impl<'a> FinishLease<'a> {
+    /// Marks the conversation as removing its checkouts.
+    pub(super) fn take(core: &'a Core, conversation: &'a str) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        core.activity
+            .finishing
+            .lock()
+            .expect("session finish mutex")
+            .insert(conversation.to_owned(), cancel.clone());
+        Self {
+            core,
+            conversation,
+            cancel,
+        }
+    }
 }
 
 impl Drop for FinishLease<'_> {
@@ -110,51 +129,53 @@ impl Core {
                     continue;
                 }
             }
-            let result = {
-                // Match plan publication and deletion: plans precede the lifecycle fence.
-                let plans = self.activity.plans.lock().expect("plans mutex");
-                let lifecycle = self
-                    .locks
-                    .session_lifecycle
-                    .lock()
-                    .expect("session lifecycle mutex");
-                if !self.is_idle_with_plans(&conversation.id, &plans) {
-                    continue;
-                }
-                self.activity
-                    .finishing
-                    .lock()
-                    .expect("session finish mutex")
-                    .insert(conversation.id.clone());
-                let lease = FinishLease {
-                    core: self,
-                    conversation: &conversation.id,
-                };
-                drop(lifecycle);
-                drop(plans);
-                let result = self.finish_session_result(&conversation);
-                drop(lease);
-                result
+            let Some(result) = self.finish_if_still_idle(&conversation) else {
+                continue;
             };
             if let Err(error) = result {
-                let text = format!("Session cleanup is pending: {error}");
-                let previous: Option<String> = self.store.db().query_row(
-                    "SELECT json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending' ORDER BY seq DESC LIMIT 1",
-                    [&conversation.id], |row| row.get(0)).optional().ok().flatten();
-                if previous.as_deref() != Some(&text) {
-                    let _ = self.store.append_event(
-                        &conversation.id,
-                        None,
-                        None,
-                        "session_cleanup_pending",
-                        &json!({"text":text}),
-                    );
-                }
+                self.record_pending_cleanup(&conversation.id, &error);
             }
             // Comments arriving during cleanup remain queued and wake afterwards.
             if self.unanswered(&conversation.id).ok().flatten().is_some() {
                 self.wake(&conversation.id);
             }
+        }
+    }
+
+    /// Finishes the session under its lease, unless work arrived meanwhile.
+    fn finish_if_still_idle(&self, conversation: &Conversation) -> Option<Result<()>> {
+        // Match plan publication and deletion: plans precede the lifecycle fence.
+        let plans = self.activity.plans.lock().expect("plans mutex");
+        let lifecycle = self
+            .locks
+            .session_lifecycle
+            .lock()
+            .expect("session lifecycle mutex");
+        if !self.is_idle_with_plans(&conversation.id, &plans) {
+            return None;
+        }
+        let lease = FinishLease::take(self, &conversation.id);
+        drop(lifecycle);
+        drop(plans);
+        Some(git::cancelled_by(&lease.cancel, || {
+            self.finish_session_result(conversation)
+        }))
+    }
+
+    /// Says once why the session's checkouts are still there.
+    fn record_pending_cleanup(&self, conversation: &str, error: &Error) {
+        let text = format!("Session cleanup is pending: {error}");
+        let previous: Option<String> = self.store.db().query_row(
+            "SELECT json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending' ORDER BY seq DESC LIMIT 1",
+            [conversation], |row| row.get(0)).optional().ok().flatten();
+        if previous.as_deref() != Some(&text) {
+            let _ = self.store.append_event(
+                conversation,
+                None,
+                None,
+                "session_cleanup_pending",
+                &json!({"text":text}),
+            );
         }
     }
 
@@ -417,7 +438,7 @@ mod tests {
             .finishing
             .lock()
             .unwrap()
-            .insert(conversation.id.clone());
+            .insert(conversation.id.clone(), Default::default());
         core.session_worktree(&conversation.id, &project).unwrap();
         core.session_worktree(&foreign.id, &project).unwrap();
         let result = core.load_session_branch(&conversation.id).unwrap();

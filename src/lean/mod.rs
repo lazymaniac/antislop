@@ -344,7 +344,7 @@ fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
             .finishing
             .lock()
             .expect("session finish mutex")
-            .contains(conversation)
+            .contains_key(conversation)
         || core.recovered_park_holds_orchestration(conversation)
     {
         return;
@@ -358,7 +358,9 @@ fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     }
     let core = core.clone();
     let conversation = conversation.to_owned();
-    std::thread::spawn(move || core.orchestrate(&conversation, &cancel));
+    std::thread::spawn(move || {
+        git::cancelled_by(&cancel, || core.orchestrate(&conversation, &cancel));
+    });
 }
 
 /// Who runs a turn, where, and with what access.

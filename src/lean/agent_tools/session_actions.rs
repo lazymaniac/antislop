@@ -8,7 +8,10 @@ impl Core {
         conversation: &str,
         turn: &str,
     ) -> Result<Value> {
-        let result = match self.merge_session(conversation) {
+        let merged = self.operation(conversation).and_then(|operation| {
+            git::cancelled_by(&operation.cancel, || self.merge_session(conversation))
+        });
+        let result = match merged {
             Ok(MergeStep::Finished(result)) => result,
             Ok(MergeStep::Resolve(conflicts)) => return Ok(conflicts),
             Err(error) => SessionActionResult::Failed {

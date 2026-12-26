@@ -258,19 +258,7 @@ impl Core {
     }
 
     pub fn cancel(&self, conversation: &str) {
-        if self
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .contains(conversation)
-            && let Err(error) = self.store.set_paused(conversation, true)
-        {
-            self.notice(
-                conversation,
-                &format!("could not stop session cleanup: {error}"),
-            );
-        }
+        self.cancel_session_cleanup(conversation);
         self.cancel_unwaited_parks(conversation);
         for (owner, flag) in self
             .activity
@@ -315,6 +303,27 @@ impl Core {
         }
     }
 
+    /// Pauses the session too, so that the cleanup does not start again.
+    fn cancel_session_cleanup(&self, conversation: &str) {
+        let cleanup = self
+            .activity
+            .finishing
+            .lock()
+            .expect("session finish mutex")
+            .get(conversation)
+            .cloned();
+        let Some(cleanup) = cleanup else {
+            return;
+        };
+        cleanup.store(true, Ordering::SeqCst);
+        if let Err(error) = self.store.set_paused(conversation, true) {
+            self.notice(
+                conversation,
+                &format!("could not stop session cleanup: {error}"),
+            );
+        }
+    }
+
     pub fn is_idle(&self, conversation: &str) -> bool {
         // A plan hands its report to the orchestrator while holding plans.
         // Read those two slots in the same order to observe that handoff atomically.
@@ -333,7 +342,7 @@ impl Core {
             .finishing
             .lock()
             .expect("session finish mutex")
-            .contains(conversation)
+            .contains_key(conversation)
             && !self
                 .activity
                 .operations

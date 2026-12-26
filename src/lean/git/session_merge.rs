@@ -79,7 +79,7 @@ pub fn merge_session_into_main(
         });
     };
     if is_ancestor(project, &source, &main)? {
-        close_scratch(project, scratch)?;
+        entries::unless_cancelled(close_scratch(project, scratch))?;
         return Ok(SessionMergeOutcome::Succeeded {
             commit: main,
             combined: Vec::new(),
@@ -114,7 +114,7 @@ pub fn merge_session_into_main(
         }
     };
     if matches!(outcome, SessionMergeOutcome::Succeeded { .. }) {
-        close_scratch(project, scratch)?;
+        entries::unless_cancelled(close_scratch(project, scratch))?;
     }
     Ok(outcome)
 }

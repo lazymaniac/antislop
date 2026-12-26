@@ -188,6 +188,10 @@ fn spawn_native_reaper(core: &Arc<Core>) {
 
 fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Startup) -> Result<()> {
     crate::lean::daemon::activation::recover(core)?;
+    // Restoring session branches and releasing settled views wait for the
+    // worktree lock without a cancel signal: the socket is not bound yet, so no
+    // stop request can arrive and no work runs that could be cancelled. Only
+    // the clean-up thread can hold the lock then, for one git command.
     core.restore_session_branches()?;
     core.store.interrupt_revision_jobs()?;
     if let Err(error) =

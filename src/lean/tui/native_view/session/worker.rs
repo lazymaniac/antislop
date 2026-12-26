@@ -451,7 +451,7 @@ fn is_recovery_error(error: &crate::Error) -> bool {
         ]
         .iter()
         .any(|marker| message.contains(marker)),
-        crate::Error::Sql(_) => false,
+        crate::Error::Sql(_) | crate::Error::Cancelled => false,
     }
 }
 
@@ -475,7 +475,7 @@ fn is_transient_open_error(error: &crate::Error) -> bool {
                 .iter()
                 .any(|marker| message.contains(marker))
         }
-        crate::Error::Sql(_) => false,
+        crate::Error::Sql(_) | crate::Error::Cancelled => false,
     }
 }
 

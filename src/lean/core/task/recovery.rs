@@ -56,8 +56,10 @@ impl Core {
         if let Some(response) = admission::admit(self, &mut work)? {
             return Ok(response);
         }
-        let reply = act(self, &mut work, &operation, held_source)
-            .and_then(|()| response::build(self, &work));
+        let applied = git::cancelled_by(&operation.cancel, || {
+            act(self, &mut work, &operation, held_source)
+        });
+        let reply = applied.and_then(|()| response::build(self, &work));
         if self.activity.manual_review_running(&work.task.id) {
             let (plan, task) = (&work.req.plan, &work.task.id);
             held_mail::end_review(self, operation, &work.req.conversation, plan, task);

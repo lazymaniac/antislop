@@ -83,8 +83,11 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
 pub fn remove_worktree(project: &Path, path: &Path, branch: &str) -> Result<()> {
     require_worktree_branch(path, branch)?;
     let target = path.to_string_lossy();
-    entries_ok(project, &["worktree", "remove", "--force", &target])?;
-    let _ = entries_git(project, &["branch", "-D", branch]);
+    // One hold, so that a cancelled wait cannot leave the branch behind for
+    // the next `add_worktree` to reattach at its old tip.
+    let _held = entries::lock_for_one_command(project)?;
+    ok(project, &["worktree", "remove", "--force", &target])?;
+    let _ = git(project, &["branch", "-D", branch]);
     Ok(())
 }
 
@@ -294,8 +297,11 @@ fn combine_or_conflict_with_outputs(
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     );
-    if scratch.exists() {
-        let _ = remove_worktree(project, scratch, &branch);
+    if scratch.exists()
+        && let Err(Error::Cancelled) = remove_worktree(project, scratch, &branch)
+    {
+        // `add_worktree` would reuse the leftover checkout.
+        return Err(Error::Cancelled);
     }
     add_worktree(project, scratch, &branch, onto)?;
     let file = scratch.with_extension("patch");
@@ -311,7 +317,7 @@ fn combine_or_conflict_with_outputs(
     let _ = std::fs::remove_file(&file);
     let cleanup = remove_worktree(project, scratch, &branch);
     if result.is_ok() {
-        cleanup?;
+        entries::unless_cancelled(cleanup)?;
     }
 
     result

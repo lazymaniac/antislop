@@ -1572,5 +1572,7 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/lock_wait.rs"]
+mod lock_wait;
 #[path = "recovery/restart.rs"]
 mod restart;

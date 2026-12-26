@@ -38,7 +38,11 @@ impl Core {
     fn spawn_agent_review_worker(self: &Arc<Self>, conversation: &str, cancel: Arc<AtomicBool>) {
         let core = self.clone();
         let conversation = conversation.to_owned();
-        std::thread::spawn(move || run_review_queue(core, conversation, cancel));
+        std::thread::spawn(move || {
+            git::cancelled_by(&cancel.clone(), || {
+                run_review_queue(core, conversation, cancel)
+            });
+        });
     }
 
     fn clear_agent_review(&self, conversation: &str) {

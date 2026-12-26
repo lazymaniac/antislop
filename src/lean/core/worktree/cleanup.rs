@@ -167,16 +167,18 @@ impl Core {
                 .lock()
                 .expect("worktree cleanup mutex"),
         );
-        for id in pending {
-            match self.cleanup_task_worktrees(&id) {
-                Ok(false) => self.queue_worktree_cleanup(&id),
-                Ok(true) => {}
-                Err(error) => {
-                    self.cleanup_notice(&id, &error);
-                    self.queue_worktree_cleanup(&id);
+        git::cancelled_by(&self.activity.stopping, || {
+            for id in pending {
+                match self.cleanup_task_worktrees(&id) {
+                    Ok(false) => self.queue_worktree_cleanup(&id),
+                    Ok(true) => {}
+                    Err(error) => {
+                        self.cleanup_notice(&id, &error);
+                        self.queue_worktree_cleanup(&id);
+                    }
                 }
             }
-        }
+        });
     }
 
     /// Retire obsolete legacy read-only views before a task uses its stable path.
@@ -447,6 +449,10 @@ impl Core {
     }
 
     fn cleanup_notice(&self, id: &str, error: &Error) {
+        // A stopping daemon is no failure: the next start cleans up what is left.
+        if matches!(error, Error::Cancelled) {
+            return;
+        }
         let text = error.to_string();
         let mut notes = self
             .worktrees

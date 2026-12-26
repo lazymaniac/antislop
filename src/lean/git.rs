@@ -21,7 +21,9 @@ mod untracked;
 mod worktree;
 pub(crate) use artifacts::{commit_artifacts, commit_artifacts_with_message};
 pub use changes::*;
-pub(crate) use entries::{entries_git, entries_ok};
+#[cfg(test)]
+pub(crate) use entries::observed as worktree_lock;
+pub(crate) use entries::{cancelled_by, entries_git, entries_ok, wait_for};
 pub use integration::*;
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub use snapshots::*;

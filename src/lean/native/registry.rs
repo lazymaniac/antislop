@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::git;
 mod history_view;
 use history_view::restore_view_directory;
 
@@ -41,7 +42,7 @@ impl Registry {
         conversation: &str,
         role_key: &str,
     ) -> Result<Arc<Session>> {
-        let _operation = core.operation(conversation)?;
+        let operation = core.operation(conversation)?;
         let _graph = core.locks.graph();
         let (role, round) = parse_role_key(role_key)?;
         let turn_id = recorded_turn(core, conversation, role, round)?;
@@ -81,7 +82,9 @@ impl Registry {
             Error::Invalid("worktree cleanup is in progress; retry native restore".into())
         })?;
         drop(_graph);
-        let _context = recorded_context(core, conversation, &turn_id)?;
+        let _context = git::cancelled_by(&operation.cancel, || {
+            recorded_context(core, conversation, &turn_id)
+        })?;
         self.prepare_scoped(core, conversation, role_key, &spec, &scope)
     }
 

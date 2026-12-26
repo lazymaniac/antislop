@@ -12,6 +12,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("{}", sql_message(.0))]
     Sql(#[from] rusqlite::Error),
+    #[error("cancelled while waiting for another change of the repository's worktrees")]
+    Cancelled,
 }
 
 /// Agents and users see the cause, not a bare driver message.

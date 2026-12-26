@@ -692,7 +692,7 @@ mod tests {
             .finishing
             .lock()
             .unwrap()
-            .insert(session.id.clone());
+            .insert(session.id.clone(), Default::default());
 
         let error = core
             .review_change(&session.id, "plan", "send")
