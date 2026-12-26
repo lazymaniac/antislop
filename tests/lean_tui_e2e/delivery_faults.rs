@@ -684,7 +684,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     // Turn 1 completes normally on the selected conversation so E2E-S1 is saved
     // and retained history exists.
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     focus_composer(&mut tui);
     send_from_composer(&mut tui, "first-retained-e2e");
     wait_until("first turn did not complete", || {
@@ -712,7 +712,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     // and no new provider launch happens.
     let launches_before_space = read_launches().len();
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     tui.pump_for(Duration::from_millis(800));
     assert!(conversation_paused(&fixture, &fixture.conversation));
     assert!(conversation_paused(&fixture, &other));
@@ -769,7 +769,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
 
     let launches_before_fresh = read_launches().len();
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     tui.pump_for(Duration::from_millis(800));
     assert!(conversation_paused(&fixture, &fixture.conversation));
     assert!(conversation_paused(&fixture, &other));
@@ -795,7 +795,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         "fresh fallback must reconstruct original unfinished input with retained history: {fresh_prompt}"
     );
     // The reason is recorded once and shown to the user on screen.
-    tui.key(b"\x14"); // Ctrl+T opens the session workbench.
+    tui.key(b"w"); // Opens the session workbench.
     tui.wait_text("3 Conversation");
     tui.key(b"3");
     tui.wait_text("Starting a new orchestrator session with the retained context");

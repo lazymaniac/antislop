@@ -941,13 +941,19 @@ fn interview_reframing_handoff_waits_after_failures_and_resumes_only_its_fresh_s
     let failed = start();
     core.bind_reframing_handoff(&conversation, &failed, Some("fresh"))
         .unwrap();
-    for status in [TurnStatus::Failed, TurnStatus::Cancelled] {
+    // A finished turn stays finished, so each outcome starts from a running one.
+    let finish = |status: TurnStatus| {
+        core.store
+            .db()
+            .execute("UPDATE turns SET status='running' WHERE id=?1", [&failed])
+            .unwrap();
         core.store.finish_turn(&failed, status, None).unwrap();
+    };
+    for status in [TurnStatus::Failed, TurnStatus::Cancelled] {
+        finish(status);
         assert_eq!(due(), None, "{status:?} must not retry by itself");
     }
-    core.store
-        .finish_turn(&failed, TurnStatus::Interrupted, None)
-        .unwrap();
+    finish(TurnStatus::Interrupted);
     assert_eq!(due(), Some(message.seq));
     assert_eq!(session("fresh"), (Some("fresh".into()), true, true));
     assert_eq!(session("old"), (None, true, true));

@@ -1000,7 +1000,8 @@ fn a_session_rejected_after_a_tool_call_is_not_rerun() {
         .into_iter()
         .filter(|event| event.kind == "provider_session_lost")
         .count();
-    assert_eq!(lost, 1, "the refused session is still retired");
+    assert_eq!(lost, 0, "a session that took a tool call is not retired");
+    assert_eq!(turn.session_id.as_deref(), Some("T1"));
 }
 
 #[test]

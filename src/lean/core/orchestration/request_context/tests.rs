@@ -150,6 +150,8 @@ fn a_resumed_turn_does_not_read_the_retained_history() {
         let fixture = fixture_with_unscoped_plan("codex");
         let first = fixture.ask(role, "OLD REQUEST");
         assert_eq!(first.status, TurnStatus::Done, "{:?}", first.error);
+        // An open interview looks up the request it started from.
+        fixture.finish_interview_so_the_orchestrator_sees_the_scope();
         fixture.assert_nothing_else_reads_old_messages();
         fixture.move_content_aside(1);
 

@@ -1406,9 +1406,20 @@ impl ForceStopFixture {
     }
 }
 
-fn approved_review(task: &Task) -> Value {
+/// Covers everything the reviewer of `task` was asked to check.
+fn approved_review(core: &Core, task: &Task) -> Value {
     let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
-    let coverage = tasks::review_obligations(&spec, &[])
+    let pinned = core
+        .store
+        .review_risk_binding(&task.id, task.input_generation)
+        .unwrap();
+    let risks: Vec<_> = pinned
+        .risks()
+        .unwrap_or_default()
+        .iter()
+        .map(|risk| (risk.id.clone(), risk.text.clone()))
+        .collect();
+    let coverage = tasks::review_obligations(&spec, &risks)
         .into_iter()
         .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
         .collect::<Map<String, Value>>();
@@ -1697,7 +1708,7 @@ fn force_stop_resumes_reviewer_without_replaying_worker() {
         let barrier = fixture.dir.path().join("reviewer-ready-1");
         let (w, reviewer_turn) = fixture.wait_active(&core, &barrier, "reviewer");
         let plan_id = w.plan_id.clone();
-        fixture.save_result(&reviewer_turn, &approved_review(&w));
+        fixture.save_result(&reviewer_turn, &approved_review(&core, &w));
 
         fixture.force_stop(core, &barrier);
         let core = fixture.reopen_held(&fixture.config_toml);
@@ -2059,7 +2070,7 @@ fn worker_message_sent_while_a_durable_verdict_waits_still_reaches_the_worker() 
         .unwrap();
     let barrier = fixture.dir.path().join("reviewer-ready-1");
     let (task, turn) = fixture.wait_active(&core, &barrier, "reviewer");
-    fixture.save_result(&turn, &approved_review(&task));
+    fixture.save_result(&turn, &approved_review(&core, &task));
     fixture.force_stop(core, &barrier);
     let core = fixture.reopen_held(&fixture.config_toml);
     fixture.message_worker(&core, &task, "HELD-MESSAGE");

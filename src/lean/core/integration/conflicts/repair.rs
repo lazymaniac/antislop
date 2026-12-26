@@ -875,6 +875,7 @@ mod tests {
         let mut saved = context(&base);
         saved["repaired"] = resolved;
         task.feedback.as_mut().unwrap()["repair"] = saved;
+        task.feedback.as_mut().unwrap()["repair_context"]["transplanted"] = json!(false);
         core.store.update_task(&task).unwrap();
         core.store
             .db()

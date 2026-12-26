@@ -1057,7 +1057,8 @@ mod integration_batch_tests {
             let directory = tempfile::tempdir().unwrap();
             let (core, conversation, mut task) = reader_task(directory.path());
             let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
-            let coverage = tasks::review_obligations(&spec, &[])
+            let risks = core.pin_review_risks(&task, &spec).unwrap();
+            let coverage = tasks::review_obligations(&spec, &risks)
                 .into_iter()
                 .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
                 .collect::<Map<_, _>>();

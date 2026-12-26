@@ -207,6 +207,8 @@ impl Core {
         let reports = if context.revision.is_none() && team.planning_consultations() {
             match self.collect_planning_reports(context.conversation, context.upto, cancel) {
                 Ok(reports) => reports,
+                // `Ok` would make the orchestration loop select the request again.
+                Err(error) if self.fenced() => return Err(error),
                 Err(_) if cancel.load(Ordering::SeqCst) => return Ok(None),
                 Err(error) => {
                     let text = format!("Planning preparation failed: {error}");

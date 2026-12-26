@@ -1532,7 +1532,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
     let _ = std::fs::remove_file(&entered_file);
 
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     tui.pump_for(Duration::from_millis(800));
     assert!(
         is_paused(&fixture),
@@ -1597,7 +1597,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
 
     let launches_before_second_space = read_launches().len();
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     tui.pump_for(Duration::from_millis(800));
     assert!(
         is_paused(&fixture),
