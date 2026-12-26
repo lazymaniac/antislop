@@ -415,6 +415,7 @@ mod tests {
     use super::*;
 
     mod compact;
+    mod preserve;
 
     fn repository(path: &Path, branch: &str) {
         std::fs::create_dir_all(path).unwrap();

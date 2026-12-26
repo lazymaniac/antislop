@@ -1507,8 +1507,7 @@ fn per_target_and_conversation_state_isolation() {
     tui.key(ENTER);
     tui.wait_text("Filter: alpha-search-token");
 
-    // Switch to Task Beta One via Shift+Down (steps through reviewer:t-a then worker:t-b).
-    tui.key(SHIFT_DOWN);
+    // Switch to Task Beta One via Shift+Down (neither task has a reviewer stage).
     tui.key(SHIFT_DOWN);
     tui.wait_text("Task Beta One / worker");
     tui.key(b"3");
@@ -1540,7 +1539,6 @@ fn per_target_and_conversation_state_isolation() {
     tui.wait_text("Task Beta One / worker");
 
     // Step back to Task Alpha One -> restores exact Conversation tab & search query!
-    tui.key(SHIFT_UP);
     tui.key(SHIFT_UP);
     tui.wait_text("Task Alpha One / worker");
     tui.wait_text("Filter: alpha-search-token");

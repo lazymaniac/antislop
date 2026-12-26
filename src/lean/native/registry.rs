@@ -1,5 +1,7 @@
 use super::*;
 mod history_view;
+#[cfg(test)]
+mod moved_tests;
 use history_view::restore_view_directory;
 
 impl Registry {

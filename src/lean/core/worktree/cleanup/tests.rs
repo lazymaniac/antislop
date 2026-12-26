@@ -628,10 +628,10 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
     .unwrap();
 
     // Mark both tasks approved and run startup-style adoption + release.
-    core.set_status(&conversation, &mut compact_task, status::APPROVED)
-        .unwrap();
-    core.set_status(&conversation, &mut legacy_task, status::APPROVED)
-        .unwrap();
+    for task in [&mut compact_task, &mut legacy_task] {
+        task.status = status::APPROVED.into();
+        core.store.update_task(task).unwrap();
+    }
     release_settled_views(&core.store, &core.state).unwrap();
 
     // Clean writers (compact and legacy) removed, branches kept.

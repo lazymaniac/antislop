@@ -24,6 +24,8 @@ mod lease;
 mod lifecycle;
 mod protocol;
 #[cfg(test)]
+mod state_subdirectory_tests;
+#[cfg(test)]
 use config_write::atomic_config_write;
 #[cfg(test)]
 use config_write::{PreparedConfigWrite, cleanup_config_temporaries, config_temporary_prefix};
