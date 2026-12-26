@@ -178,13 +178,13 @@ fn declaring(project: &Path, name: &str, entries: Vec<&TreeFile>, taken: &Taken)
         }
     })?;
     search.file().map_err(|error| {
-        let unread = listed(&unreadable(taken, &Wanted::All));
+        let unread = listed(&unreadable(&taken.unreadable, &Wanted::All));
         invalid(format!("{error}{unread}"))
     })
 }
 
 fn build(project: &Path, taken: Taken, entries: &[TreeFile], wanted: &Wanted) -> Result<Resolved> {
-    let mut skipped = unreadable(&taken, wanted);
+    let mut skipped = unreadable(&taken.unreadable, wanted);
     let readable: Vec<&TreeFile> = entries
         .iter()
         .filter(|entry| wanted.holds(&entry.path))
@@ -208,8 +208,17 @@ fn build(project: &Path, taken: Taken, entries: &[TreeFile], wanted: &Wanted) ->
     })
 }
 
-fn unreadable(taken: &Taken, wanted: &Wanted) -> Vec<Skipped> {
-    let held = taken.unreadable.iter();
+/// The raw read errors of a snapshot that concern `paths`, listed.
+pub(in crate::lean) fn unread(
+    held: &BTreeMap<String, String>,
+    paths: Vec<String>,
+) -> Option<String> {
+    let found = listed(&unreadable(held, &Wanted::Under(paths)));
+    (!found.is_empty()).then_some(found)
+}
+
+fn unreadable(held: &BTreeMap<String, String>, wanted: &Wanted) -> Vec<Skipped> {
+    let held = held.iter();
     held.filter(|(path, _)| wanted.holds(path))
         .map(|(path, reason)| Skipped {
             path: path.clone(),

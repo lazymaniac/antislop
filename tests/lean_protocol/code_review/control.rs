@@ -20,6 +20,10 @@ fn assert_observer_reads(screen: &Screen, conversation: &str) -> Value {
     let finding = page["findings"][0]["id"].clone();
     read(json!({"op":"review_finding","conversation":conversation,"finding":finding}));
     read(json!({"op":"review_skipped","conversation":conversation}));
+    let fix = read(json!({"op":"preview_fix","conversation":conversation}));
+    assert_eq!(fix["fixes"], 0);
+    assert_eq!(fix["recommendation"], Value::Null);
+    assert!(fix["token"].is_string(), "{fix}");
     finding
 }
 

@@ -526,4 +526,9 @@ operations! {
         ids: Vec<String>,
         marked: bool,
     },
+    // What a fix of the marked findings would take. It makes a snapshot of the
+    // working tree and changes nothing, so it has no operation id.
+    regular Conversation(ConversationRequest) PreviewFix {
+        conversation: String,
+    },
 }

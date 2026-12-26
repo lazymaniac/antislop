@@ -9,6 +9,7 @@ pub(super) mod tests;
 
 use crate::{Result, invalid};
 pub use pin::Pin;
+pub(in crate::lean) use select::unread;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;

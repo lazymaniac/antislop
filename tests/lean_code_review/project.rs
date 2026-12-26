@@ -108,6 +108,11 @@ pub fn run(root: &Path, args: &[&str]) -> String {
 
 pub fn commit(root: &Path, message: &str) {
     run(root, &["add", "-A"]);
-    let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-    run(root, &[&identity[..], &["commit", "-qm", message]].concat());
+    commit_index(root, &["-m", message]);
+}
+
+/// Commits what is staged, under the identity of the tests.
+pub fn commit_index(root: &Path, args: &[&str]) {
+    let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"];
+    run(root, &[&commit[..], args].concat());
 }

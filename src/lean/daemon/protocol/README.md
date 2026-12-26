@@ -33,14 +33,14 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 68 operations below have literal expected JSON and independently constructed
+All 69 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (34) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings` |
+| Conversation (35) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -109,3 +109,14 @@ a changed finding comes again. Both lists hold at most 500 entries per reply.
 `marked`) return null. A list with one finding that is not of this review, or
 that may not be marked, changes nothing. Stop is also accepted while a runtime
 activation is pending.
+
+`preview_fix` says what a fix of the marked findings would do; a fix starts from
+the local branch `main`. It returns `findings` (`id`, `number` and `group`:
+`ready` with the `line` on `main`, null for a finding that names no line, such
+as a command failure without a path; `not_on_main` for code only in uncommitted
+changes or on another branch; or `outdated` with a `reason`), `fixes` (how many
+are `ready` or `outdated`), `recommendation` (`team` and `reason`, null without
+a marked finding) and a `token` that changes with a mark, a marked finding or
+`main`. When no fix can start in the repository, or the file of a marked finding
+cannot be read, it returns only `blocked`, the reason. The request makes a snapshot of the working tree and changes nothing.
+The daemon keeps the last preview of each review in memory.

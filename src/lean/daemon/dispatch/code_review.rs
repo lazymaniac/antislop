@@ -1,9 +1,9 @@
-//! The requests of the review screen: preview a scope, read the review and its
-//! findings, and start, stop, continue and mark. A change returns at once,
+//! The requests of the review screen: preview a scope or a fix, read the review
+//! and its findings, and start, stop, continue and mark. A change returns at once,
 //! because it runs under the store's one lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{Preview, Scope, inventory, resolve};
+use crate::lean::code_review::{FixCheck, Preview, Scope, inventory, resolve};
 use crate::lean::daemon::ConversationRequest as Q;
 
 mod view;
@@ -34,6 +34,9 @@ fn scopes(context: &Context<'_>, request: Request) -> Result<Route> {
 fn reviews(context: &Context<'_>, request: Request) -> Result<Route> {
     Ok(Route::Handled(match request {
         Request::Conversation(Q::CodeReview { conversation }) => review(context, &conversation)?,
+        Request::Conversation(Q::PreviewFix { conversation }) => {
+            preview_fix(context, &conversation)?
+        }
         Request::Conversation(Q::ReviewSkipped {
             conversation,
             after_path,
@@ -133,6 +136,14 @@ fn start(context: &Context<'_>, conversation: &str, scope: &Scope, commit: &str)
     let core = context.core;
     let review = core.start_code_review(conversation, scope, &shown.resolved)?;
     Ok(json!({"review": review}))
+}
+
+fn preview_fix(context: &Context<'_>, conversation: &str) -> Result<Value> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    Ok(match context.core.preview_fix(conversation)? {
+        FixCheck::Blocked(reason) => json!({"blocked": reason}),
+        FixCheck::Shown(preview) => serde_json::to_value(&*preview)?,
+    })
 }
 
 fn review(context: &Context<'_>, conversation: &str) -> Result<Value> {

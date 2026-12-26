@@ -1,0 +1,102 @@
+//! Reads what a preview of a fix compares: the reviewed commit, the local
+//! `main` and the working tree as it is now.
+
+use crate::lean::code_review::{File, FixCheck, NewFinding, Origin, Resolved, ScopeFile};
+use crate::lean::code_review::{Version, Versions, fix_preview, unread};
+use crate::lean::code_review::{measure_sizes, size_review};
+use crate::lean::code_size::Limits;
+use crate::lean::store::{CodeReview, ReviewFinding};
+use crate::lean::*;
+use std::collections::{HashMap, HashSet};
+
+impl Core {
+    /// What a fix of the marked findings would take. It changes neither marks
+    /// nor files of the project; the answer is kept for the fix request.
+    pub fn preview_fix(&self, conversation: &str) -> Result<FixCheck> {
+        let review = self.stored_code_review(conversation)?;
+        let project = self.code_review_project(conversation)?;
+        // A fix starts where every plan does.
+        let main = match Self::validate_session_project(&project) {
+            Ok(main) => main,
+            Err(error) => return Ok(FixCheck::Blocked(error.to_string())),
+        };
+        let marked = self.store.fix_candidates(&review.id)?;
+        let work = git::review_snapshot(&project)?;
+        let paths = marked.iter().filter_map(|finding| finding.path.clone());
+        // The snapshot does not hold such a file as it is, so it cannot be judged.
+        if let Some(errors) = unread(&work.unreadable, paths.collect()) {
+            let reason = format!("marked files cannot be read:{errors}");
+            return Ok(FixCheck::Blocked(reason));
+        }
+        let versions = versions(&project, &review, &marked, [&main, &work.commit])?;
+        let preview = Arc::new(fix_preview(&marked, &review.inventory, &versions, &main));
+        self.previews.keep_fix(&review.id, preview.clone());
+        Ok(FixCheck::Shown(preview))
+    }
+}
+
+fn versions(
+    project: &Path,
+    review: &CodeReview,
+    marked: &[ReviewFinding],
+    [main, work]: [&str; 2],
+) -> Result<Versions> {
+    let measured = |commit: &str| -> Result<Version> {
+        Ok(Version {
+            files: files(project, commit, marked)?,
+            sizes: sizes(project, commit, marked, &review.limits)?,
+        })
+    };
+    let reviewed = Version {
+        files: files(project, &review.snapshot, marked)?,
+        ..Version::default()
+    };
+    Ok(Versions {
+        reviewed,
+        main: measured(main)?,
+        work: measured(work)?,
+    })
+}
+
+/// The files of the findings that `commit` holds.
+fn files(project: &Path, commit: &str, marked: &[ReviewFinding]) -> Result<HashMap<String, File>> {
+    let paths = marked.iter().filter_map(|finding| finding.path.as_deref());
+    let paths: HashSet<&str> = paths.collect();
+    let mut entries = git::tree_files(project, commit)?;
+    entries.retain(|entry| entry.is_file() && paths.contains(entry.path.as_str()));
+    let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+    let texts = git::blob_texts(project, &ids)?;
+    let files = entries.into_iter().zip(texts);
+    let file = |(entry, text): (git::TreeFile, Option<String>)| {
+        let blob = entry.id;
+        (entry.path, File { blob, text })
+    };
+    Ok(files.map(file).collect())
+}
+
+/// Measures the files of the marked size findings as `commit` holds them,
+/// against nothing, so that every place over a limit is reported.
+fn sizes(
+    project: &Path,
+    commit: &str,
+    marked: &[ReviewFinding],
+    limits: &Limits,
+) -> Result<Vec<NewFinding>> {
+    let sized = marked
+        .iter()
+        .filter(|finding| finding.origin == Origin::Measured);
+    let paths = sized.filter_map(|finding| finding.path.as_deref());
+    let files: Vec<ScopeFile> = paths.map(|path| ScopeFile::new(path, 0, "")).collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let resolved = Resolved {
+        commit: commit.to_owned(),
+        base: None,
+        files,
+        skipped: Vec::new(),
+        lines: 0,
+    };
+    let measured = measure_sizes(project, &resolved, limits)?;
+    Ok(size_review(project, &resolved, measured.as_ref())?.findings)
+}

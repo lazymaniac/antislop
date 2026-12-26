@@ -16,6 +16,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         stop(),
         resume(),
         mark(),
+        preview_fix(),
     ]
 }
 
@@ -140,5 +141,14 @@ fn mark() -> Fixture {
             marked: true,
         },
         json!({"op":"mark_findings","conversation":"c","operation_id":"o","ids":["f"],"marked":true}),
+    )
+}
+
+fn preview_fix() -> Fixture {
+    required(
+        Q::PreviewFix {
+            conversation: "c".into(),
+        },
+        json!({"op":"preview_fix","conversation":"c"}),
     )
 }

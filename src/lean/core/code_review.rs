@@ -2,6 +2,7 @@
 //! wakes no orchestrator and holds the session's review slot while it runs.
 
 mod command;
+mod freshness;
 mod job;
 mod judged;
 mod layout;

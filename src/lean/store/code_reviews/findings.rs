@@ -34,6 +34,17 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The marked findings of a review, in the order of their numbers.
+    pub fn fix_candidates(&self, review: &str) -> Result<Vec<ReviewFinding>> {
+        let db = self.db();
+        let mut statement = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM code_review_findings
+             WHERE review=?1 AND marked=1 ORDER BY number"
+        ))?;
+        let rows = statement.query_map([review], decode_finding)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn code_review_finding(&self, review: &str, id: &str) -> Result<FindingDetail> {
         let stored =
             stored_finding(&self.db(), review, id)?.ok_or_else(|| Error::Invalid(unknown(id)))?;
