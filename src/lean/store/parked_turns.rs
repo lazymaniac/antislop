@@ -50,7 +50,8 @@ pub(in crate::lean) enum Continuation {
 }
 
 /// The resolved launch settings. Provider, profile, working directory and
-/// additional directories are in the turn's `RunContext`.
+/// additional directories are in the turn's `RunContext`; the state directory
+/// is the running daemon's, as an upgrade may rename it while the turn waits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(in crate::lean) struct ParkedSpec {
     pub signature: String,
@@ -58,7 +59,6 @@ pub(in crate::lean) struct ParkedSpec {
     pub args: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub runtime: PathBuf,
     pub resume: Option<String>,
 }
 

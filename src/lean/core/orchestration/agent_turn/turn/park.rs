@@ -248,7 +248,6 @@ impl ParkedRun<'_> {
                 args: spec.args.clone(),
                 model: spec.model.clone(),
                 effort: spec.effort.clone(),
-                runtime: spec.runtime.clone(),
                 resume: spec.resume.clone(),
             },
             attribution: Attribution {

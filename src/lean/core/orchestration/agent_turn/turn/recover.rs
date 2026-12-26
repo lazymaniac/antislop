@@ -861,7 +861,7 @@ fn resume(
         "the turn completed but its result was not retained",
     )?;
     check_retained_inputs(core, state)?;
-    let spec = restored_spec(parked, claim.parked.identity)?;
+    let spec = restored_spec(core, parked, claim.parked.identity)?;
     let native = core.native.prepare_scoped(
         core,
         state.conversation,
@@ -880,7 +880,7 @@ fn resume(
     drive(&run, &mut prepared, send)
 }
 
-fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {
+fn restored_spec(core: &Core, parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {
     let provider = agent::provider(&parked.context.provider)?;
     let spec = &parked.spec;
     Ok(agent::Spec {
@@ -890,7 +890,7 @@ fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::S
         model: spec.model.clone(),
         effort: spec.effort.clone(),
         cwd: parked.context.cwd.clone(),
-        runtime: spec.runtime.clone(),
+        runtime: core.state.clone(),
         add_dirs: parked.context.add_dirs.clone(),
         resume,
     })

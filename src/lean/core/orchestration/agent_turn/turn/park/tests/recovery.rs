@@ -113,7 +113,6 @@ impl Harness {
                     args: vec![],
                     model: None,
                     effort: None,
-                    runtime: self.core.state.clone(),
                     resume: None,
                 },
                 attribution: Attribution {
@@ -138,17 +137,23 @@ impl Harness {
 
     /// Stops this daemon and starts another on the same state.
     pub(super) fn reopen(&mut self, startup: Startup) {
+        let state = self.stop_daemon();
+        self.start_daemon(&state, startup);
+    }
+
+    /// Returns the state directory the stopped daemon used.
+    fn stop_daemon(&mut self) -> PathBuf {
         let other = Core::open(&self.directory.path().join("other"), self.config.clone()).unwrap();
         let old = std::mem::replace(&mut self.core, other);
         let weak = Arc::downgrade(&old);
+        let state = old.state.clone();
         drop(old);
         until("the old daemon is gone", || weak.upgrade().is_none());
-        self.core = Core::open_with(
-            &self.directory.path().join("state"),
-            self.config.clone(),
-            startup,
-        )
-        .unwrap();
+        state
+    }
+
+    fn start_daemon(&mut self, state: &Path, startup: Startup) {
+        self.core = Core::open_with(state, self.config.clone(), startup).unwrap();
         *self.core.native.park.timing.lock().unwrap() = Some(ParkTiming::new(
             Duration::from_millis(200),
             Duration::from_millis(300),
@@ -1572,5 +1577,7 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/renamed.rs"]
+mod renamed;
 #[path = "recovery/restart.rs"]
 mod restart;
