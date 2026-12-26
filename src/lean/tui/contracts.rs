@@ -93,6 +93,12 @@ pub enum Update {
         generation: u64,
         roles: std::collections::HashMap<String, crate::lean::native::Doing>,
     },
+    /// How much each writer changed so far, by the id of its task.
+    Changes {
+        conversation: ConversationKey,
+        generation: u64,
+        tasks: std::collections::HashMap<String, crate::lean::git::ChangeStat>,
+    },
     ExecutionQueue {
         conversation: ConversationKey,
         generation: u64,

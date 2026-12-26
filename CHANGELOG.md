@@ -76,7 +76,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   night. Every agent has a furnished room of their own, a job of a development
   team (Tech Lead, Software Engineer, QA Engineer, Code Reviewer) and a face.
   They do what the agent does and talk about its work: which check they repair,
-  what they wait for, why they stopped. The board in the room shows the checks,
+  what they wait for, why they stopped. Whoever you select tells the whole of
+  it, such as the full summary of a finished task. The board in the room shows
+  the checks,
   the front of its floor the task, the state in words, the round and how many
   checks hold. Lamps burn where somebody works; everything else steps back, and
   only the floor of who needs you is lit up in gold or red. The row above the
@@ -86,6 +88,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
   and the airship over the roof carries the number of finished tasks. It needs
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
   glyphs.
+- The agent graph shows how much every writer changed: the files, new ones
+  included, and the lines added and removed. It counts while the agent works
+  and hangs as a sign in its room; in the other looks it stands beside
+  "Changes" in the side panel.
 - `m` or a right click on a card of the agent graph opens its menu: answer its
   question, unblock it, open its terminal or changes, message it, and edit,
   split, link, hold or retire its task. It lists the checks of the task, those

@@ -99,7 +99,7 @@ fn with_brief<T>(view: &View, key: &str, read: impl Fn(&Brief<'_>) -> T) -> T {
 fn says(view: &View, key: &str) -> String {
     with_brief(view, key, |brief| {
         let mut lines: Vec<String> = (0..12)
-            .map(|turn| talk::speech(brief, &office(), turn * 400, talk::COLUMNS).join(" / "))
+            .map(|turn| talk::speech(brief, turn * 400).join(" / "))
             .collect();
         lines.sort();
         lines.dedup();
@@ -198,7 +198,8 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
         "{said}"
     );
     assert!(!said.contains("fine:"), "{said}");
-    assert!(says(&view, "worker:docs").contains("I wait for office / and checks."));
+    let said = says(&view, "worker:docs");
+    assert!(said.contains("I wait for office / and checks."), "{said}");
     let failed = view.tasks.iter_mut().find(|task| task.id == "checks");
     failed.unwrap().reason = Some("529 overloaded".into());
     assert_eq!(says(&view, "worker:checks"), "529 overloaded");
@@ -296,11 +297,12 @@ fn nothing_said_is_wider_than_its_bubble() {
         "worker:checks",
         "worker:docs",
     ] {
-        for columns in [20, talk::COLUMNS] {
+        for (columns, most) in [(20, 1), (talk::COLUMNS, 3), (talk::WIDE, talk::TALL)] {
             for turn in 0..12 {
                 with_brief(&view, key, |brief| {
-                    let rows = talk::speech(brief, &office(), turn * 400, columns);
-                    assert!((1..=2).contains(&rows.len()), "{key}: {rows:?}");
+                    let speech = talk::speech(brief, turn * 400);
+                    let rows = talk::rows(&speech, columns, most);
+                    assert!((1..=most).contains(&rows.len()), "{key}: {rows:?}");
                     assert!(
                         rows.iter().all(|row| row.width() <= columns),
                         "{key}: {rows:?}"
@@ -344,7 +346,7 @@ fn lines_stay_long_enough_to_be_read() {
     repair(&mut view);
     for key in ["worker:office", ORCHESTRATOR] {
         with_brief(&view, key, |brief| {
-            let said = |tick| talk::speech(brief, &office(), tick, talk::COLUMNS);
+            let said = |tick| talk::speech(brief, tick);
             let mut last = None;
             let mut changes = Vec::new();
             for tick in 0..6000 {
@@ -388,6 +390,66 @@ fn what_an_agent_does_reaches_its_room_only_in_its_own_conversation() {
     app.apply_update(own);
     app.apply_update(other);
     assert_eq!(app.view.doing.get(ORCHESTRATOR), Some(&Doing::Browsing));
+}
+
+/// The writer of the task `office` changed this much.
+fn change(view: &mut View, files: u64, added: u64, removed: u64) {
+    let stat = crate::lean::git::ChangeStat {
+        files,
+        added,
+        removed,
+    };
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    task.unwrap().uuid = Some("uuid-office".into());
+    view.changes.insert("uuid-office".into(), stat);
+}
+
+#[test]
+fn a_room_tells_how_much_its_writer_changed() {
+    let mut view = team();
+    let shown = |view: &View| text(view, (170, 60), 0);
+    assert!(!shown(&view).contains(" files +"), "nothing is known yet");
+    change(&mut view, 0, 0, 0);
+    assert!(!shown(&view).contains("0 files"), "nothing is no news");
+    change(&mut view, 4, 120, 36);
+    assert_eq!(shown(&view).matches(" 4 files +120 −36 ").count(), 1);
+    change(&mut view, 1, 12_345, 0);
+    assert!(shown(&view).contains(" 1 file +12.3k −0 "));
+    // Words in the room itself come first: the sign is whole or not there.
+    ask(&mut view);
+    let graph = graph(&view, (118, 44));
+    let node = graph.node("worker:office").unwrap();
+    let mut canvas = Canvas::new_window(0, node.y - 1, 118, 20);
+    let relations = Relations::default();
+    graph.render_with(&view, &mut canvas, relations, &node.key, &office(), 0);
+    let shown = canvas.lines().join("\n");
+    assert!(shown.contains("I stop here until you decide:"), "{shown}");
+    assert!(!shown.contains("12.3k") || shown.contains(" 1 file +12.3k −0 "));
+}
+
+#[test]
+fn counted_changes_reach_only_their_own_conversation() {
+    use crate::lean::tui::{App, contracts::Update};
+    let mut app = App::test_app();
+    let stat = crate::lean::git::ChangeStat {
+        files: 2,
+        added: 3,
+        removed: 1,
+    };
+    let own = app.active_conversation_key();
+    let mut other = own.clone();
+    other.conversation = "other".into();
+    for (conversation, tasks) in [
+        (own, [("uuid".to_owned(), stat)].into()),
+        (other, [].into()),
+    ] {
+        app.apply_update(Update::Changes {
+            conversation,
+            generation: app.generation,
+            tasks,
+        });
+    }
+    assert_eq!(app.view.changes.get("uuid"), Some(&stat));
 }
 
 #[test]

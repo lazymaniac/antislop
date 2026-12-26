@@ -8,7 +8,7 @@ use super::view::{
     AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View, agent_name, clean, truncate, wrap,
 };
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 use std::time::Duration;

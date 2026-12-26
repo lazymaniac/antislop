@@ -325,6 +325,7 @@ pub use review_risks::{ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest
 mod plan_history;
 #[path = "store/plan_tasks.rs"]
 mod plan_tasks;
+pub(in crate::lean) use plan_tasks::ChangeBasis;
 #[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
 #[path = "store/setup_and_conversations.rs"]

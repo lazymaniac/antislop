@@ -277,6 +277,7 @@ pub struct Core {
     execution: Arc<core::execution::Execution>,
     activity: core::state::Activity,
     revisions: core::state::RevisionState,
+    changes: core::task::changes::ChangeStats,
     worktrees: core::state::WorktreeState,
     locks: core::state::Locks,
 }

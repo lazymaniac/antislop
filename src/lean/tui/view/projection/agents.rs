@@ -9,12 +9,20 @@ pub(super) fn on_agent_final(
     key: String,
     turn: &str,
 ) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    if let crate::lean::turn_result::TurnResult::Plan { document, .. } =
-        crate::lean::turn_result::TurnResult::decode(&text("text"))
-    {
-        view.plan_preview = Some(clean(&document));
+    use crate::lean::turn_result::TurnResult;
+    /// Several times the effect a card shows, and still a few sentences.
+    const HANDOVER_LIMIT: usize = 1_000;
+    let _ = (event, turn);
+    let result = TurnResult::decode(payload["text"].as_str().unwrap_or_default());
+    match (result, key.strip_prefix("worker:")) {
+        (TurnResult::Completed { summary, .. }, Some(task)) => {
+            let summary = crate::lean::tasks::bound(&clean_line(&summary), HANDOVER_LIMIT);
+            view.handovers.insert(task.to_owned(), summary);
+        }
+        (TurnResult::Plan { document, .. }, None) => {
+            view.plan_preview = Some(clean(&document));
+        }
+        _ => {}
     }
 }
 

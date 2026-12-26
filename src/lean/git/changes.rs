@@ -3,6 +3,81 @@ pub fn diff_stat(dir: &Path, base: &str, result: &str) -> Result<String> {
     ok(dir, &["diff", "--stat", base, result])
 }
 
+/// How much a change touches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeStat {
+    pub files: u64,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl ChangeStat {
+    /// Reads `3 files changed, 12 insertions(+), 4 deletions(-)`, of which git
+    /// leaves out what is zero.
+    fn parse(short: &str) -> Self {
+        let count = |unit: &str| {
+            let part = short.split(',').find(|part| part.contains(unit));
+            let count = part.and_then(|part| part.split_whitespace().next());
+            count.and_then(|count| count.parse().ok()).unwrap_or(0)
+        };
+        Self {
+            files: count("changed"),
+            added: count("insertion"),
+            removed: count("deletion"),
+        }
+    }
+}
+
+/// How much `rev` changes since `base`, or the working tree with its new files
+/// when `rev` is `None`.
+pub fn change_stat(dir: &Path, base: &str, rev: Option<&str>) -> Result<ChangeStat> {
+    let mut args = vec!["diff", "--shortstat", "--no-ext-diff", "-M", base];
+    args.extend(rev);
+    let mut stat = ChangeStat::parse(&ok(dir, &args)?);
+    if rev.is_none() {
+        add_untracked(dir, &mut stat)?;
+    }
+    Ok(stat)
+}
+
+/// Git compares no file it does not know yet.
+fn add_untracked(dir: &Path, stat: &mut ChangeStat) -> Result<()> {
+    /// Bytes whose lines are counted; beyond them only files are.
+    const READ: u64 = 8 << 20;
+    let args = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    let listed = super::recovery::raw_git(dir, &args)?;
+    let mut left = READ;
+    for path in listed
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = dir.join(std::ffi::OsStr::from_bytes(path));
+        stat.files += 1;
+        // The agent may move it away at any time.
+        let size = path
+            .symlink_metadata()
+            .map_or(0, |file| if file.is_file() { file.len() } else { 0 });
+        if size == 0 || size > left {
+            continue;
+        }
+        left -= size;
+        stat.added += std::fs::read(&path).map_or(0, |bytes| lines(&bytes));
+    }
+    Ok(())
+}
+
+/// The lines git would count: none in a binary file, and the last one even
+/// without its end.
+fn lines(bytes: &[u8]) -> u64 {
+    const HEAD: usize = 8_000;
+    if bytes.is_empty() || bytes[..bytes.len().min(HEAD)].contains(&0) {
+        return 0;
+    }
+    let ends = bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+    ends + u64::from(!bytes.ends_with(b"\n"))
+}
+
 /// The change from `base` to `rev`, or to the working tree when `rev` is
 /// `None`, as a unified patch with unquoted UTF-8 paths and renames.
 pub fn patch(dir: &Path, base: &str, rev: Option<&str>) -> Result<String> {
