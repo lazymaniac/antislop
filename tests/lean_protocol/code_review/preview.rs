@@ -46,6 +46,16 @@ fn assert_nothing_starts(screen: &Screen, request: Value, conversation: &str) {
 }
 
 #[test]
+fn without_git_only_the_session_that_previewed_can_start() {
+    let screen = Screen::opened(|_| "true".into(), false);
+    let (previewed, other) = (screen.session(), screen.session());
+    let preview = resolve(&screen, None, &previewed, json!("project"));
+    assert_nothing_starts(&screen, start_of(&other, &preview), &other);
+    screen.ok(start_of(&previewed, &preview));
+    screen.ended(&previewed);
+}
+
+#[test]
 fn a_code_review_starts_only_from_the_preview_and_keeps_its_unreadable_files() {
     let mut screen = Screen::new(|_| "true".into());
     if !lock(&screen) {

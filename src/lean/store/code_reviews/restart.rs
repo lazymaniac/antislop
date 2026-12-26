@@ -28,6 +28,13 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    pub fn sessions_with_reviews(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT conversation_id FROM code_reviews")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Every project directory a session of this state has worked in.
     pub fn known_project_paths(&self) -> Result<Vec<String>> {
         let db = self.db();

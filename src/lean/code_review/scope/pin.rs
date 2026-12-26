@@ -8,11 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const REFS: &str = "refs/antislop/code-review";
-const DIRECTORY: &str = "code-reviews";
+pub(super) const DIRECTORY: &str = "code-reviews";
 
 /// The ref and checkouts of one review.
 pub struct Pin<'a> {
-    pub project: &'a Path,
+    pub repository: &'a Path,
     /// The project's state directory.
     pub state: &'a Path,
     pub review: &'a str,
@@ -22,7 +22,7 @@ impl Pin<'_> {
     /// Holds `commit` against garbage collection until [`Pin::release`].
     pub fn keep(&self, commit: &str) -> Result<()> {
         let reference = self.reference()?;
-        git::ok(self.project, &["update-ref", &reference, commit]).map(drop)
+        git::ok(self.repository, &["update-ref", &reference, commit]).map(drop)
     }
 
     /// A detached worktree of `commit` called `name`, as git made it. One
@@ -51,14 +51,14 @@ impl Pin<'_> {
             fs::remove_dir_all(path)?;
         }
         fs::create_dir_all(self.directory()?)?;
-        git::add_detached(self.project, path, commit)
+        git::add_detached(self.repository, path, commit)
     }
 
     /// Removes the checkouts and the ref; what is already gone stays gone.
     pub fn release(&self) -> Result<()> {
         self.discard_checkouts()?;
         let reference = self.reference()?;
-        git::ok(self.project, &["update-ref", "-d", &reference]).map(drop)
+        git::ok(self.repository, &["update-ref", "-d", &reference]).map(drop)
     }
 
     /// Removes the checkouts and keeps the commit held.
@@ -67,8 +67,8 @@ impl Pin<'_> {
         self.unregister()
     }
 
-    /// Removes the checkout directories alone, for a project that is no
-    /// repository any more.
+    /// Removes the checkout directories alone, when the repository that
+    /// registered them is gone.
     pub fn remove_checkout_directories(&self) -> Result<()> {
         let directory = self.directory()?;
         if directory.exists() {
@@ -84,14 +84,14 @@ impl Pin<'_> {
         };
         let directory = state.join(DIRECTORY).join(checked(self.review)?);
         let list = ["worktree", "list", "--porcelain", "-z"];
-        let listed = git::ok(self.project, &list)?;
+        let listed = git::ok(self.repository, &list)?;
         let checkouts = listed
             .split('\0')
             .filter_map(|field| field.strip_prefix("worktree "))
             .filter(|path| Path::new(path).starts_with(&directory));
         for checkout in checkouts {
             let remove = ["worktree", "remove", "--force", "--force", checkout];
-            git::ok(self.project, &remove)?;
+            git::ok(self.repository, &remove)?;
         }
         Ok(())
     }
@@ -105,10 +105,10 @@ impl Pin<'_> {
         Ok(self.state.join(DIRECTORY).join(checked(self.review)?))
     }
 
-    /// The reviews that hold a ref in `project`, whether or not they still
+    /// The reviews that hold a ref in `repository`, whether or not they still
     /// exist.
-    pub fn reviews_holding_refs(project: &Path) -> Result<Vec<String>> {
-        let listed = git::ok(project, &["for-each-ref", "--format=%(refname)", REFS])?;
+    pub fn reviews_holding_refs(repository: &Path) -> Result<Vec<String>> {
+        let listed = git::ok(repository, &["for-each-ref", "--format=%(refname)", REFS])?;
         let names = listed.lines().filter_map(|name| name.strip_prefix(REFS));
         let names = names.filter_map(|name| name.strip_prefix('/'));
         Ok(review_names(names.map(str::to_owned)))

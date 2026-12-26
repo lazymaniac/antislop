@@ -141,7 +141,7 @@ fn a_missing_or_half_made_checkout_is_made_again_and_released() {
     let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
     let root = dir.path();
     let pin = Pin {
-        project: root,
+        repository: root,
         state: state_dir.path(),
         review: "review-2",
     };
@@ -169,7 +169,7 @@ fn a_changed_checkout_is_made_again() {
     let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
     let root = dir.path();
     let pin = Pin {
-        project: root,
+        repository: root,
         state: state_dir.path(),
         review: "review-3",
     };
@@ -239,7 +239,7 @@ fn pinning_survives_collection_and_leaves_the_user_untouched() {
         resolved(root, scope);
     }
     let pin = Pin {
-        project: root,
+        repository: root,
         state: state_dir.path(),
         review: "review-1",
     };

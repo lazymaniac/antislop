@@ -4,7 +4,7 @@
 
 #[path = "git/recovery.rs"]
 mod recovery;
-pub(in crate::lean) use read::{blob_texts, check_text, output_text};
+pub(in crate::lean) use read::{blob_texts, check_text, output_text, require_commit};
 pub use recovery::recovery_fingerprint;
 pub(crate) use recovery::repository_probe;
 mod artifact_update;

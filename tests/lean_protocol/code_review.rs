@@ -35,11 +35,19 @@ impl Screen {
     }
 
     fn new(command: impl Fn(&Path) -> String) -> Self {
+        Self::opened(command, true)
+    }
+
+    /// Without `git` the project is in no repository.
+    fn opened(command: impl Fn(&Path) -> String, git: bool) -> Self {
         let directory = common::tempdir();
         let root = directory.path().canonicalize().unwrap();
         let (project, barrier) = (root.join("project"), root.join("barrier"));
         std::fs::create_dir(&barrier).unwrap();
         create_project(&project);
+        if !git {
+            std::fs::remove_dir_all(project.join(".git")).unwrap();
+        }
         let config = write_config(&root, &fake_codex(&root), &fake_agy(&root));
         let text = std::fs::read_to_string(&config).unwrap();
         let commands = format!("[verification]\ncommands = [{:?}]", command(&barrier));

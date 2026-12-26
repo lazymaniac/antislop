@@ -4,7 +4,7 @@
 //! because it runs under the store's one lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{FixCheck, Preview, Scope, inventory, resolve};
+use crate::lean::code_review::{FixCheck, Preview, Scope, inventory};
 use crate::lean::daemon::ConversationRequest as Q;
 use crate::lean::tasks::Team;
 
@@ -140,10 +140,12 @@ fn offers(context: &Context<'_>, request: Request) -> Result<Route> {
     Ok(Route::Handled(Value::Null))
 }
 
-/// The project of a conversation of this daemon.
-fn project_of(context: &Context<'_>, conversation: &str) -> Result<String> {
+/// What a scope preview is kept by: the repository of its commit, which a
+/// project without Git has one of per session.
+fn shown_in(context: &Context<'_>, conversation: &str, commit: &str) -> Result<String> {
     validate_project_conversation(context.core, context.project, conversation)?;
-    Ok(context.core.store.conversation(conversation)?.project)
+    let repository = context.core.snapshot_repository(conversation, commit)?;
+    Ok(repository.to_string_lossy().into_owned())
 }
 
 fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
@@ -153,19 +155,23 @@ fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
 }
 
 fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {
-    let project = project_of(context, conversation)?;
-    let resolved = resolve(Path::new(&project), &scope)?;
+    validate_project_conversation(context.core, context.project, conversation)?;
+    let resolved = context.core.resolve_review_scope(conversation, &scope)?;
+    let repository = shown_in(context, conversation, &resolved.commit)?;
     let checks = inventory(&context.core.config_snapshot())?;
     let reply = view::preview(&resolved, &checks);
     let shown = Preview { scope, resolved };
-    context.core.previews.keep(context.client, &project, shown);
+    context
+        .core
+        .previews
+        .keep(context.client, &repository, shown);
     Ok(reply)
 }
 
 fn start(context: &Context<'_>, conversation: &str, scope: &Scope, commit: &str) -> Result<Value> {
-    let project = project_of(context, conversation)?;
+    let repository = shown_in(context, conversation, commit)?;
     let previews = &context.core.previews;
-    let shown = previews.shown(context.client, &project, scope, commit)?;
+    let shown = previews.shown(context.client, &repository, scope, commit)?;
     let core = context.core;
     let review = core.start_code_review(conversation, scope, &shown.resolved)?;
     Ok(json!({"review": review}))

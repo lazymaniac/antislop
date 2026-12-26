@@ -9,12 +9,18 @@ use crate::lean::store::{CodeReview, ReviewFinding};
 use crate::lean::*;
 use std::collections::{HashMap, HashSet};
 
+const FIX_NEEDS_GIT: &str = "fixing needs Git: this review is of a project with no Git repository. \
+     After `git init` antislop may keep the project's state elsewhere, so review it again";
+
 impl Core {
     /// What a fix of the marked findings would take. It changes neither marks
     /// nor files of the project; the answer is kept for the fix request.
     pub fn preview_fix(&self, conversation: &str) -> Result<FixCheck> {
         let review = self.stored_code_review(conversation)?;
         let project = self.code_review_project(conversation)?;
+        if self.snapshot_repository(conversation, &review.snapshot)? != project {
+            return Ok(FixCheck::Blocked(FIX_NEEDS_GIT.into()));
+        }
         // A fix starts where every plan does.
         let main = match Self::validate_session_project(&project) {
             Ok(main) => main,

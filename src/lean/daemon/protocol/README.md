@@ -85,10 +85,12 @@ control of the conversation and return at once. A session holds one review.
 `{"range":{"from":…,"to":…}}`) and returns `commit`, `base`, the number of
 `files` and `lines`, the `skipped` files, the number of enabled `checks` per
 source (`size`, `command`, `risk`, `hygiene`, `gate`) and the `switched_off`
-checks. The daemon keeps this preview in memory for the frontend and project.
-`start_code_review` with its `scope` and `commit` uses exactly that value, also
-in another session of the project, and returns `{"review": <id>}`. Any other
-pair, or a restarted daemon, is refused with `check the scope again`.
+checks. The daemon keeps this preview in memory for the frontend and the
+repository that holds `commit`. `start_code_review` with its `scope` and
+`commit` uses exactly that value, also in another session of a Git project, and
+returns `{"review": <id>}`. Any other pair, or a restarted daemon, is refused
+with `check the scope again`. Without Git every session has its own repository,
+so only the session that previewed can start.
 
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of

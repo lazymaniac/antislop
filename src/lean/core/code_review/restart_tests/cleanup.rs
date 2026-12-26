@@ -6,7 +6,7 @@ use crate::lean::code_review::Pin;
 /// A ref and a checkout as a review that no longer exists left them.
 fn leftovers(fixture: &Fixture, head: &str) {
     let pin = |review| Pin {
-        project: &fixture.project,
+        repository: &fixture.project,
         state: &fixture.core.state,
         review,
     };

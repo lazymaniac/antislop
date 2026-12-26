@@ -3,7 +3,6 @@
 use crate::common;
 use crate::project::Project;
 use antislop::config::{Config, WorkKind};
-use antislop::lean::Core;
 use antislop::lean::code_review::{CheckResult, CheckStatus, Origin, Scope, resolve};
 use antislop::lean::store::{
     CodeReview, FindingDetail, PartKind, PartState, ReviewPart, ReviewState,
@@ -13,7 +12,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
 /// A file of this much fills a part by itself.
 const BIG: usize = 40_000;
@@ -53,15 +51,20 @@ impl Agents {
     }
 
     pub fn configured(files: &[(&str, String)], adjust: impl FnOnce(&mut Config)) -> Self {
+        Self::opened(files, adjust, true)
+    }
+
+    pub fn opened(files: &[(&str, String)], adjust: impl FnOnce(&mut Config), git: bool) -> Self {
         let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
         let mut cli = PathBuf::new();
-        let project = Project::holding(&files, |directory| {
+        let configure = |directory: &Path| {
             cli = directory.join("codex");
             common::install_probe_cli(&cli, include_str!("checker.py"));
             let mut config = config(&cli);
             adjust(&mut config);
             config
-        });
+        };
+        let project = Project::opened(&files, configure, git);
         Self { project, cli }
     }
 
@@ -83,24 +86,7 @@ impl Agents {
 
     /// Ends the daemon and starts it again on the same state.
     pub fn restart(self) -> Self {
-        let core = &self.project.core;
-        common::wait_until("the core is let go", || Arc::strong_count(core) == 1);
-        let Project {
-            directory,
-            root,
-            config,
-            core,
-            conversation,
-        } = self.project;
-        drop(core);
-        let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
-        let project = Project {
-            directory,
-            root,
-            config,
-            core,
-            conversation,
-        };
+        let project = self.project.restart();
         Self { project, ..self }
     }
 

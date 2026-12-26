@@ -17,7 +17,8 @@ pub struct Preview {
     pub resolved: Resolved,
 }
 
-/// The frontend's name, `None` for one without, and the project.
+/// The frontend's name, `None` for one without, and the repository that holds
+/// the commit.
 type Shown = (Option<String>, String);
 
 #[derive(Default)]
@@ -28,22 +29,22 @@ pub struct Previews {
 }
 
 impl Previews {
-    pub fn keep(&self, client: Option<&str>, project: &str, preview: Preview) {
+    pub fn keep(&self, client: Option<&str>, repository: &str, preview: Preview) {
         let mut shown = self.scopes.lock().expect("review previews mutex");
-        shown.insert(key(client, project), Arc::new(preview));
+        shown.insert(key(client, repository), Arc::new(preview));
     }
 
-    /// The preview of `client` for `project`, when it is the one of `scope`
+    /// The preview of `client` for `repository`, when it is the one of `scope`
     /// and `commit`.
     pub fn shown(
         &self,
         client: Option<&str>,
-        project: &str,
+        repository: &str,
         scope: &Scope,
         commit: &str,
     ) -> Result<Arc<Preview>> {
         let shown = self.scopes.lock().expect("review previews mutex");
-        let found = shown.get(&key(client, project));
+        let found = shown.get(&key(client, repository));
         let same = found.filter(|found| found.scope == *scope && found.resolved.commit == commit);
         same.cloned()
             .ok_or_else(|| Error::Invalid("check the scope again".into()))
@@ -63,8 +64,8 @@ impl Previews {
     }
 }
 
-fn key(client: Option<&str>, project: &str) -> Shown {
-    (client.map(str::to_owned), project.to_owned())
+fn key(client: Option<&str>, repository: &str) -> Shown {
+    (client.map(str::to_owned), repository.to_owned())
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! process left running and removes what belongs to no review any more.
 
 use super::job::announce_progress;
-use crate::lean::code_review::Pin;
+use crate::lean::code_review::{Pin, Private};
 use crate::lean::*;
 use std::collections::BTreeSet;
 
@@ -23,7 +23,8 @@ impl Core {
     }
 
     /// Removes the refs and checkout directories of reviews that no longer
-    /// exist. A failure is reported and does not keep the runtime from opening.
+    /// exist, and the private repositories of sessions without a review. A
+    /// failure is reported and does not keep the runtime from opening.
     pub(in crate::lean::core) fn remove_review_leftovers(&self) {
         if let Err(error) = remove_leftovers(self) {
             eprintln!("antislop: leftovers of deleted code reviews were not removed: {error}");
@@ -41,7 +42,8 @@ fn remove_leftovers(core: &Core) -> Result<()> {
     for review in found.difference(&known) {
         remove(core, &repositories, review)?;
     }
-    Ok(())
+    let reviewing = core.store.sessions_with_reviews()?;
+    Private::remove_all_but(&core.state, &reviewing)
 }
 
 /// The repositories this state has served, each of which may hold a ref.
@@ -53,8 +55,8 @@ fn repositories(core: &Core) -> Result<Vec<PathBuf>> {
 }
 
 fn remove(core: &Core, repositories: &[PathBuf], review: &str) -> Result<()> {
-    let pin = |project| Pin {
-        project,
+    let pin = |repository| Pin {
+        repository,
         state: &core.state,
         review,
     };

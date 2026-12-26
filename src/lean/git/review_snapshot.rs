@@ -92,11 +92,14 @@ fn unreadable(
     errors: &str,
 ) -> Result<BTreeMap<String, String>> {
     let prefix = ok(dir, &["rev-parse", "--show-prefix"])?;
+    // Not always `dir`: a private repository keeps its files elsewhere.
+    let root = ok(dir, &["rev-parse", "--show-toplevel"])?;
+    let files = Path::new(&root).join(&prefix);
     let mut found: BTreeMap<String, String> = unlisted_directories(errors, &prefix).collect();
-    found.extend(silently_unreadable(dir, commit)?);
+    found.extend(silently_unreadable(dir, &files, commit)?);
     for path in left {
         let raw = lines_about(errors, &format!("{prefix}{path}"))
-            .or_else(|| read_error(&dir.join(&path)))
+            .or_else(|| read_error(&files.join(&path)))
             .unwrap_or_else(|| NOT_STAGED.to_owned());
         found.insert(path, raw);
     }
@@ -104,12 +107,12 @@ fn unreadable(
 }
 
 /// Files Git says nothing about because it believes them unchanged.
-fn silently_unreadable(dir: &Path, commit: &str) -> Result<Vec<(String, String)>> {
-    let files = tree_files(dir, commit)?.into_iter();
-    Ok(files
+fn silently_unreadable(dir: &Path, files: &Path, commit: &str) -> Result<Vec<(String, String)>> {
+    let listed = tree_files(dir, commit)?.into_iter();
+    Ok(listed
         .filter(TreeFile::is_file)
         .filter_map(|file| {
-            let error = read_error(&dir.join(&file.path))?;
+            let error = read_error(&files.join(&file.path))?;
             Some((file.path, error))
         })
         .collect())

@@ -4,7 +4,7 @@
 use crate::common::{self, TestDir};
 use antislop::config::Config;
 use antislop::lean::Core;
-use antislop::lean::code_review::{Resolved, Scope, resolve};
+use antislop::lean::code_review::{Resolved, Scope};
 use antislop::lean::store::{CodeReview, ReviewFinding};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,17 +35,24 @@ impl Project {
     /// A project of committed `files`; `configure` is given the directory that
     /// holds it.
     pub fn holding(files: &[(&str, &str)], configure: impl FnOnce(&Path) -> Config) -> Self {
+        Self::opened(files, configure, true)
+    }
+
+    /// Like [`Project::holding`]; without `git` the directory is in no
+    /// repository.
+    pub fn opened(
+        files: &[(&str, &str)],
+        configure: impl FnOnce(&Path) -> Config,
+        git: bool,
+    ) -> Self {
         let directory = common::tempdir();
-        let root = directory.path().join("project");
-        std::fs::create_dir(&root).unwrap();
-        common::initialize_git_project(&root);
-        for (path, content) in files {
-            write(&root, path, content);
-        }
-        commit(&root, "sources");
+        let root = sources(directory.path(), files, git);
         let config = configure(directory.path());
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
-        let conversation = core.store.create_conversation(root.to_str().unwrap());
+        let conversation = match git {
+            true => core.store.create_conversation(root.to_str().unwrap()),
+            false => core.start(&root),
+        };
         Self {
             conversation: conversation.unwrap().id,
             directory,
@@ -56,7 +63,18 @@ impl Project {
     }
 
     pub fn resolved(&self) -> Resolved {
-        resolve(&self.root, &Scope::Project).unwrap()
+        let core = &self.core;
+        core.resolve_review_scope(&self.conversation, &Scope::Project)
+            .unwrap()
+    }
+
+    /// Ends the daemon and starts it again on the same state.
+    pub fn restart(self) -> Self {
+        common::wait_until("the core is let go", || Arc::strong_count(&self.core) == 1);
+        drop(self.core);
+        let state = self.directory.path().join("state");
+        let core = Core::open(&state, self.config.clone()).unwrap();
+        Self { core, ..self }
     }
 
     pub fn start(&self, resolved: &Resolved) -> antislop::Result<String> {
@@ -75,6 +93,23 @@ impl Project {
         let page = self.core.store.code_review_findings(review, (0, 0), 100);
         page.unwrap()
     }
+}
+
+/// Writes `files` to a `project` below `directory` and, with `git`, commits
+/// them.
+fn sources(directory: &Path, files: &[(&str, &str)], git: bool) -> PathBuf {
+    let root = directory.join("project");
+    std::fs::create_dir(&root).unwrap();
+    if git {
+        common::initialize_git_project(&root);
+    }
+    for (path, content) in files {
+        write(&root, path, content);
+    }
+    if git {
+        commit(&root, "sources");
+    }
+    root
 }
 
 /// No agent can start under this name, so no test reaches a model.

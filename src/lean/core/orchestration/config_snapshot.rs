@@ -45,9 +45,16 @@ impl Core {
     pub fn start(&self, project: &Path) -> Result<Conversation> {
         let _operation = self.operation("")?;
         let project = project.canonicalize()?;
-        Self::validate_session_project(&project)?;
+        // Without Git a project can still be reviewed; what needs it is
+        // refused when asked for.
+        let repository = git::is_repository(&project);
+        if repository {
+            Self::validate_session_project(&project)?;
+        }
         let identity = paths::project_identity(&project)?;
-        let size = self.review_offer_size(&project, &identity);
+        // Without Git there is no commit, so no review to offer.
+        let size = repository.then(|| self.review_offer_size(&project, &identity));
+        let size = size.flatten();
         let _lifecycle = self
             .locks
             .session_lifecycle

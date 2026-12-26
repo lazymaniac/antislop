@@ -67,12 +67,12 @@ fn execute(job: &Job, command: &str) -> Result<Option<(Check, String)>> {
         return Ok(None);
     };
     let snapshot = &job.review.snapshot;
-    let tree = git::tree_identity(&job.project, snapshot)?;
+    let tree = git::tree_identity(&job.repository, snapshot)?;
     // Only a pass is reused: what did not pass may do so now.
     if let Some(check) = core.recorded_check(&tree, command)?.filter(Check::passed) {
         return Ok(Some((check, String::new())));
     }
-    let checkout = core.baseline_checkout(&job.project, snapshot)?;
+    let checkout = core.baseline_checkout(&job.repository, snapshot)?;
     let Some(check) = core.run_check(&tree, command, &checkout, cancel)? else {
         return Ok(None);
     };
@@ -123,8 +123,8 @@ fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
 
 /// The places the output names in the files of the reviewed commit.
 fn named_places(job: &Job, output: &str) -> Result<Vec<Place>> {
-    let files = git::tree_regular_paths(&job.project, &job.review.snapshot)?;
-    let prefix = git::ok(&job.project, &["rev-parse", "--show-prefix"])?;
+    let files = git::tree_regular_paths(&job.repository, &job.review.snapshot)?;
+    let prefix = git::ok(&job.repository, &["rev-parse", "--show-prefix"])?;
     let checkout = job.slot.core.baseline_path();
     // Tools print the path they were started in or the one it links to.
     let roots = [checkout.canonicalize()?, checkout];

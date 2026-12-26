@@ -117,7 +117,7 @@ impl<'a> Judged<'a> {
             PartKind::Gate => self.job.gates_checkout()?,
             _ => self.job.snapshot_checkout(&self.job.lane(self.part))?,
         };
-        let prefix = git::ok(&self.job.project, &["rev-parse", "--show-prefix"])?;
+        let prefix = git::ok(&self.job.repository, &["rev-parse", "--show-prefix"])?;
         Ok(checkout.join(prefix))
     }
 

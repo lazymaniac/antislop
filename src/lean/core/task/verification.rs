@@ -4,6 +4,7 @@
 use crate::lean::process_tree::{self, MARKER};
 use crate::lean::*;
 use rusqlite::OptionalExtension;
+use std::fs;
 use std::os::unix::process::CommandExt;
 use std::time::Duration;
 
@@ -240,12 +241,16 @@ impl Core {
         base: &str,
     ) -> Result<PathBuf> {
         let path = self.baseline_path();
-        if path.exists() {
+        if path.exists() && same_repository(&path, project) {
             git::reset_to_commit(&path, base)?;
-        } else {
-            std::fs::create_dir_all(self.state.join("verification"))?;
-            git::add_detached(project, &path, base)?;
+            return Ok(path);
         }
+        // Left by a review of another private repository.
+        if path.exists() {
+            fs::remove_dir_all(&path)?;
+        }
+        fs::create_dir_all(self.state.join("verification"))?;
+        git::add_detached(project, &path, base)?;
         Ok(path)
     }
 
@@ -332,6 +337,12 @@ impl Core {
         )?;
         Ok(Some(check))
     }
+}
+
+/// Whether the checkout at `path` is a worktree of the repository `project`.
+fn same_repository(path: &Path, project: &Path) -> bool {
+    let identity = |dir| paths::project_identity(dir).ok();
+    identity(path) == identity(project)
 }
 
 fn tail(path: &Path) -> Result<String> {

@@ -2,6 +2,7 @@
 //! its files, so every check reads the same content.
 
 mod pin;
+mod private;
 mod select;
 mod symbol;
 #[cfg(test)]
@@ -9,6 +10,7 @@ pub(super) mod tests;
 
 use crate::{Result, invalid};
 pub use pin::Pin;
+pub(in crate::lean) use private::Private;
 pub(in crate::lean) use select::unread;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -29,6 +31,16 @@ pub enum Scope {
         to: String,
     },
     WorkingDiff,
+}
+
+impl Scope {
+    /// Whether it names a change, which only a repository's history can tell.
+    pub(in crate::lean) fn is_change(&self) -> bool {
+        match self {
+            Self::Commit(_) | Self::Range { .. } | Self::WorkingDiff => true,
+            Self::Project | Self::Paths(_) | Self::Symbol(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for Scope {

@@ -146,7 +146,7 @@ fn a_review_with_an_unreadable_file_completes_and_names_it() {
     assert!(reason.contains("Permission denied"), "{reason}");
 }
 
-fn file_hashes(directory: &Path, found: &mut BTreeMap<PathBuf, String>) {
+pub fn file_hashes(directory: &Path, found: &mut BTreeMap<PathBuf, String>) {
     for entry in fs::read_dir(directory).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
@@ -211,7 +211,7 @@ fn delete_with_a_leftover_checkout(project: &Project, review: &str, commit: &str
     let checkouts = state.join("code-reviews").join(review);
     assert!(!checkouts.exists());
     let pin = Pin {
-        project: &project.root,
+        repository: &project.root,
         state: &state,
         review,
     };

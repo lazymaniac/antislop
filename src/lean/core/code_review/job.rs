@@ -38,7 +38,8 @@ pub(super) struct Job {
     pub slot: Slot,
     /// The review as the job found it: what to check and how.
     pub review: CodeReview,
-    pub project: PathBuf,
+    /// Holds the snapshot.
+    pub repository: PathBuf,
     dispatch: Dispatch,
     /// Parts of different tracks share one checkout.
     checkouts: Mutex<()>,
@@ -49,11 +50,11 @@ pub(super) struct Job {
 }
 
 impl Job {
-    pub fn new(slot: Slot, review: CodeReview, project: PathBuf, dispatch: Dispatch) -> Self {
+    pub fn new(slot: Slot, review: CodeReview, repository: PathBuf, dispatch: Dispatch) -> Self {
         Self {
             slot,
             review,
-            project,
+            repository,
             dispatch,
             checkouts: Mutex::new(()),
             sizes: OnceLock::new(),
@@ -86,7 +87,7 @@ impl Job {
             return Ok(sizes.as_ref());
         }
         let scope = size::measured_scope(&self.review);
-        let measured = measure_sizes(&self.project, &scope, &self.review.limits)?;
+        let measured = measure_sizes(&self.repository, &scope, &self.review.limits)?;
         Ok(self.sizes.get_or_init(|| measured).as_ref())
     }
 
@@ -114,7 +115,7 @@ impl Job {
 
     fn pin(&self) -> Pin<'_> {
         Pin {
-            project: &self.project,
+            repository: &self.repository,
             state: &self.slot.core.state,
             review: &self.review.id,
         }

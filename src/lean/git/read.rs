@@ -25,6 +25,12 @@ pub(in crate::lean) fn check_text(dir: &Path, args: &[&str]) -> Result<String> {
     text(output, "git diff --check")
 }
 
+/// Fails with what Git says when `dir` does not hold `commit`.
+pub(in crate::lean) fn require_commit(dir: &Path, commit: &str) -> Result<()> {
+    let object = format!("{commit}^{{commit}}");
+    ok(dir, &["cat-file", "-e", &object]).map(drop)
+}
+
 /// Contents of blobs in the order asked; `None` for a binary one.
 pub(in crate::lean) fn blob_texts(dir: &Path, ids: &[&str]) -> Result<Vec<Option<String>>> {
     let mut child = command(dir)
