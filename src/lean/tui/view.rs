@@ -477,6 +477,9 @@ pub struct View {
     pub task_check_events: HashMap<String, u64>,
     /// What the reviewer said about each check, by plan-local task id.
     pub review_checks: HashMap<String, ReviewChecks>,
+    /// The words the worker handed its latest result in with, by plan-local
+    /// task id. [`View::handed_in`] tells whether they still hold.
+    handovers: HashMap<String, String>,
     pub transcript: Vec<Entry>,
     pub tasks: Vec<TaskRow>,
     /// The plan the task rows show.
@@ -752,6 +755,17 @@ impl View {
         self.team
             .map(crate::lean::tasks::Team::name)
             .unwrap_or("orchestrator deciding")
+    }
+
+    /// What the latest result of `task` was handed in with. The daemon cuts
+    /// it for its cards; the worker's own words go on where they are known
+    /// and still those of this result.
+    pub fn handed_in<'a>(&'a self, task: &'a TaskRow) -> Option<&'a str> {
+        let effect = task.effect.as_deref()?;
+        let kept = effect.trim_end_matches(crate::lean::tasks::CUT_MARK);
+        let whole = self.handovers.get(&task.id);
+        let whole = whole.filter(|whole| whole.starts_with(kept));
+        Some(whole.map_or(effect, String::as_str))
     }
 
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {

@@ -818,7 +818,7 @@ impl App {
         let rows = self.graph_viewport.map_or(0, |v| v.1);
         let menu = self.agent_menu.as_ref();
         let rows = rows - menu.map_or(0, |menu| menu.rows_over(rows));
-        let (y, height) = graph.shown_around(node, rows);
+        let (y, height) = graph.shown_around(&self.view, node, rows);
         reveal_tall_axis(top, y, height, rows);
     }
 

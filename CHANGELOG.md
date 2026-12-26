@@ -76,7 +76,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   night. Every agent has a furnished room of their own, a job of a development
   team (Tech Lead, Software Engineer, QA Engineer, Code Reviewer) and a face.
   They do what the agent does and talk about its work: which check they repair,
-  what they wait for, why they stopped. The board in the room shows the checks,
+  what they wait for, why they stopped. Whoever you select tells the whole of
+  it, such as the full summary of a finished task. The board in the room shows
+  the checks,
   the front of its floor the task, the state in words, the round and how many
   checks hold. Lamps burn where somebody works; everything else steps back, and
   only the floor of who needs you is lit up in gold or red. The row above the

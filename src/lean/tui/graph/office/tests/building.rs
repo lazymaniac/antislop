@@ -360,6 +360,101 @@ fn a_bubble_the_scroll_cuts_is_not_said_at_all() {
     assert!(said(0, node.y - 1).is_empty(), "its last line cut off");
 }
 
+/// All words on `rows` of the columns that `node` takes, without the pixels
+/// around them.
+fn words(canvas: &mut Canvas, node: &Node, rows: std::ops::Range<u16>) -> String {
+    let mut shown = String::new();
+    for y in rows {
+        for x in node.x..node.right() {
+            let glyph = canvas.cell(x, y).map_or(" ", |cell| Canvas::glyph(cell));
+            shown += if glyph.is_ascii() { glyph } else { " " };
+        }
+        shown.push(' ');
+    }
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn who_is_in_focus_tells_the_whole_result_and_not_only_how_it_begins() {
+    let told: Vec<String> = (1..=60).map(|word| format!("word{word}")).collect();
+    let told = told.join(" ");
+    let (effect, cut) = crate::lean::tasks::bound_cut(&told, 240);
+    assert!(cut, "the card has only the beginning");
+    let mut view = team();
+    let handed_in = json!({"type": "completed", "summary": told, "report": "All of it."});
+    for (kind, payload) in [
+        (
+            "turn_started",
+            json!({"role": "worker:office", "provider": "claude"}),
+        ),
+        ("agent_final", json!({"text": handed_in.to_string()})),
+        (
+            "turn_finished",
+            json!({"role": "worker:office", "status": "done"}),
+        ),
+    ] {
+        view.apply(
+            &json!({"seq": 60, "kind": kind, "turn_id": "w", "plan_id": "p",
+            "payload": payload}),
+        );
+    }
+    let settle = |view: &mut View, effect: &str| {
+        view.apply(
+            &json!({"seq": 61, "kind": "task", "plan_id": "p", "payload": {
+            "id": "office", "task": "uuid", "status": "approved", "round": 3,
+            "feedback": {"round": 3, "effect": effect, "effect_cut": true}}}),
+        );
+    };
+    settle(&mut view, &effect);
+    let viewport = (170, 60);
+    let shown = |view: &View, selected: &str| {
+        let graph = graph(view, viewport);
+        let node = graph.node("worker:office").unwrap();
+        let rows = node.y.saturating_sub(12)..node.y;
+        words(&mut paint(view, viewport, selected, 0), node, rows)
+    };
+    let story = shown(&view, "worker:office");
+    assert!(story.contains(&told), "{story}");
+    assert!(!shown(&view, "").contains("word1"), "nobody asked");
+    // Words of another result are not those of this one.
+    settle(&mut view, "2 files changed");
+    let story = shown(&view, "worker:office");
+    assert!(story.contains("2 files changed"), "{story}");
+    assert!(!story.contains("word1"), "{story}");
+}
+
+#[test]
+fn a_long_story_hides_neither_another_one_nor_who_needs_the_user() {
+    let mut view = team();
+    let long = "This is how it came about and why nothing helped. ".repeat(12);
+    for task in &mut view.tasks {
+        task.status = "failed".into();
+        task.title = format!("Title of {}", task.id);
+        task.reason = Some(long.clone());
+    }
+    for agent in view.agents.values_mut() {
+        agent.running = false;
+    }
+    let viewport = (118, 60);
+    let graph = graph(&view, viewport);
+    let rooms: Vec<&Node> = (graph.nodes.iter())
+        .filter(|node| node.key.starts_with("worker:"))
+        .collect();
+    assert!(rooms.iter().any(|low| {
+        let above = |high: &&&Node| high.x == low.x && high.y < low.y;
+        rooms.iter().any(|high| above(&high))
+    }));
+    for focus in &rooms {
+        let mut canvas = paint(&view, viewport, &focus.key, 0);
+        for node in &rooms {
+            let bottom = node.y + node.height;
+            let title = format!("Title of {}", &node.key["worker:".len()..]);
+            let front = words(&mut canvas, node, bottom - 2..bottom);
+            assert!(front.contains(&title), "{} hides {front}", focus.key);
+        }
+    }
+}
+
 /// A left click on the first screen cell of `node`, if it is on screen.
 fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -579,11 +674,22 @@ fn a_card_comes_into_view_with_what_is_said_above_it() {
     let view = team();
     let graph = graph(&view, (118, 44));
     let lead = graph.node(ORCHESTRATOR).unwrap();
-    let shown = |node: &Node, rows| graph.shown_around(node, rows);
+    let shown = |node: &Node, rows| graph.shown_around(&view, node, rows);
     let below = lead.y + lead.height + 1;
     assert_eq!(shown(lead, 44), (0, below), "the roof as well");
     assert_eq!(shown(lead, 24), (lead.y - 3, lead.height + 4));
     let node = graph.node("worker:office").unwrap();
     assert_eq!(shown(node, 44), (node.y - 3, node.height + 4));
     assert_eq!(shown(node, node.height), (node.y, node.height));
+    // Who has more to say gets the rows for it, as far as they go.
+    let mut view = view;
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    let task = task.unwrap();
+    task.status = "failed".into();
+    task.reason = Some("why it went wrong ".repeat(20));
+    let (top, height) = graph.shown_around(&view, node, 44);
+    assert!(top < node.y - 6, "{top}: {}", node.y);
+    assert_eq!(top + height, node.y + node.height + 1);
+    let tight = node.height + 6;
+    assert_eq!(graph.shown_around(&view, node, tight), (node.y - 5, tight));
 }

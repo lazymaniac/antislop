@@ -6,21 +6,28 @@ mod units;
 
 impl Graph {
     /// The rows to have in view with `node` where `rows` fit: the first one
-    /// and how many. In the office people talk above their room, and the
-    /// uppermost floor comes with the roof.
-    pub(in crate::lean::tui) fn shown_around(&self, node: &Node, rows: u16) -> (u16, u16) {
-        /// Two lines and the edge of the bubble around them.
-        const SPEECH: u16 = 3;
+    /// and how many. In the office people talk above their room, some of them
+    /// at length, and the uppermost floor comes with the roof.
+    pub(in crate::lean::tui) fn shown_around(
+        &self,
+        view: &View,
+        node: &Node,
+        rows: u16,
+    ) -> (u16, u16) {
         // One more row below for the frame around the room in focus.
         let below = node.y + node.height + 1;
-        let uppermost = node.y == self.building.roof;
-        [uppermost.then_some(0), Some(node.y.saturating_sub(SPEECH))]
-            .into_iter()
-            .flatten()
-            .filter(|_| self.office)
-            .map(|top| (top, below - top))
-            .find(|&(_, height)| height <= rows)
-            .unwrap_or((node.y, node.height))
+        let unit = self.work.for_stage(&node.key);
+        let Some(unit) = unit.filter(|_| self.office && node.height < rows) else {
+            return (node.y, node.height);
+        };
+        if node.y == self.building.roof && below <= rows {
+            return (0, below);
+        }
+        // Whoever says little now may soon need a second line. The edge of
+        // the bubble takes a row as well.
+        let speech = office::speech_rows(view, unit, node.width).max(2) + 1;
+        let top = node.y - speech.min(node.y).min(rows - node.height - 1);
+        (top, below - top)
     }
 
     pub fn new_with_viewport(

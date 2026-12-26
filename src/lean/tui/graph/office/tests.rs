@@ -99,7 +99,7 @@ fn with_brief<T>(view: &View, key: &str, read: impl Fn(&Brief<'_>) -> T) -> T {
 fn says(view: &View, key: &str) -> String {
     with_brief(view, key, |brief| {
         let mut lines: Vec<String> = (0..12)
-            .map(|turn| talk::speech(brief, &office(), turn * 400, talk::COLUMNS).join(" / "))
+            .map(|turn| talk::speech(brief, turn * 400).join(" / "))
             .collect();
         lines.sort();
         lines.dedup();
@@ -198,7 +198,8 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
         "{said}"
     );
     assert!(!said.contains("fine:"), "{said}");
-    assert!(says(&view, "worker:docs").contains("I wait for office / and checks."));
+    let said = says(&view, "worker:docs");
+    assert!(said.contains("I wait for office / and checks."), "{said}");
     let failed = view.tasks.iter_mut().find(|task| task.id == "checks");
     failed.unwrap().reason = Some("529 overloaded".into());
     assert_eq!(says(&view, "worker:checks"), "529 overloaded");
@@ -296,11 +297,12 @@ fn nothing_said_is_wider_than_its_bubble() {
         "worker:checks",
         "worker:docs",
     ] {
-        for columns in [20, talk::COLUMNS] {
+        for (columns, most) in [(20, 1), (talk::COLUMNS, 3), (talk::WIDE, talk::TALL)] {
             for turn in 0..12 {
                 with_brief(&view, key, |brief| {
-                    let rows = talk::speech(brief, &office(), turn * 400, columns);
-                    assert!((1..=2).contains(&rows.len()), "{key}: {rows:?}");
+                    let speech = talk::speech(brief, turn * 400);
+                    let rows = talk::rows(&speech, columns, most);
+                    assert!((1..=most).contains(&rows.len()), "{key}: {rows:?}");
                     assert!(
                         rows.iter().all(|row| row.width() <= columns),
                         "{key}: {rows:?}"
@@ -344,7 +346,7 @@ fn lines_stay_long_enough_to_be_read() {
     repair(&mut view);
     for key in ["worker:office", ORCHESTRATOR] {
         with_brief(&view, key, |brief| {
-            let said = |tick| talk::speech(brief, &office(), tick, talk::COLUMNS);
+            let said = |tick| talk::speech(brief, tick);
             let mut last = None;
             let mut changes = Vec::new();
             for tick in 0..6000 {

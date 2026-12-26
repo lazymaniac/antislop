@@ -11,6 +11,8 @@ pub(super) struct Stage {
     /// The cells that are on screen.
     view: Rect,
     words: Vec<(u16, u16, String, Style)>,
+    /// Where somebody speaks already, with the edge of the bubble.
+    said: Vec<Rect>,
 }
 
 /// What somebody says and where: the first cell of the text and the pixel
@@ -44,6 +46,7 @@ impl Stage {
             ),
             view,
             words: Vec::new(),
+            said: Vec::new(),
         }
     }
 
@@ -57,7 +60,23 @@ impl Stage {
         self.words.push((x, y, text.into(), style));
     }
 
-    /// Says something whole or not at all: a line cut off reads as nonsense.
+    /// How many rows are free right above `floor`, up to the edge of the
+    /// screen, to `kept` and to what others say.
+    pub(super) fn free_above(&self, floor: Rect, kept: impl Iterator<Item = Rect>) -> u16 {
+        let above = Rect {
+            y: self.view.y,
+            height: floor.y.saturating_sub(self.view.y),
+            ..floor
+        };
+        let ends = kept
+            .chain(self.said.iter().copied())
+            .filter(|taken| taken.intersects(above))
+            .map(Rect::bottom);
+        floor.y.saturating_sub(ends.fold(above.y, u16::max))
+    }
+
+    /// Says something whole or not at all: a line cut off reads as nonsense,
+    /// and so does one behind the words of somebody else.
     pub(super) fn bubble(&mut self, bubble: Bubble) -> bool {
         const NIGHT: Rgb = colors::NIGHT;
         let widest = bubble.rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
@@ -66,9 +85,11 @@ impl Stage {
             return false;
         };
         let said = Rect::new(left, top, widest as u16, rows as u16);
-        if rows == 0 || self.view.intersection(said) != said {
+        let spoken_over = self.said.iter().any(|taken| taken.intersects(said));
+        if rows == 0 || spoken_over || self.view.intersection(said) != said {
             return false;
         }
+        self.said.push(said.outer(Margin::new(1, 1)));
         let (paper, ink) = bubble.colors;
         let (x, y) = (bubble.at.0 * CELL_W as i32, bubble.at.1 * CELL_H as i32);
         let (width, height) = (widest * CELL_W as i32, rows * CELL_H as i32);

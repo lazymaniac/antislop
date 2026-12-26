@@ -63,6 +63,22 @@ fn seed(key: &str) -> u64 {
     }) >> 8
 }
 
+/// The columns for words above a room `width` columns wide.
+fn speech_columns(width: u16) -> usize {
+    usize::from(width.saturating_sub(4))
+}
+
+/// The most rows that whoever works on `unit` fills with words above a room
+/// `width` columns wide, once it is in focus.
+pub(super) fn speech_rows(view: &View, unit: &WorkUnit, width: u16) -> u16 {
+    let lines = talk::lines(&Brief::new(view, unit));
+    let rows = lines.iter().map(|speech| {
+        let columns = talk::columns(speech, speech_columns(width));
+        talk::rows(speech, columns, talk::TALL).len()
+    });
+    rows.max().unwrap_or(0) as u16
+}
+
 /// What `unit` asks of the user right now.
 pub(in crate::lean::tui) fn attention(view: &View, unit: &WorkUnit) -> Attention {
     Brief::new(view, unit).attention()
@@ -249,11 +265,26 @@ impl<'a> Room<'a> {
             speakers.push((*node, brief, head));
         }
         self.tubes(&mut stage, relations, &states);
+        // Who matters most speaks first and gets the room to do so.
+        speakers.sort_by_key(|(node, brief, _)| {
+            (node.key != self.selected, !brief.attention().calls())
+        });
         for (node, brief, head) in &speakers {
-            if node.key == self.selected {
+            let selected = node.key == self.selected;
+            if selected {
                 self.focus(&mut stage.art, node);
             }
-            self.say(&mut stage, node, brief, *head);
+            // Only a long story of the room in focus may cover the floor of
+            // another one, and never of one that needs the user.
+            let kept = speakers
+                .iter()
+                .filter(|(_, other, _)| !selected || other.attention().calls())
+                .map(|(other, ..)| Rect {
+                    y: other.y + other.height - STRIP,
+                    height: STRIP,
+                    ..Rect::new(other.x, 0, other.width, 0)
+                });
+            self.say(&mut stage, node, (brief, *head), kept);
         }
         forget_unseen_rooms();
         stage
@@ -473,11 +504,20 @@ impl<'a> Room<'a> {
     }
 
     /// Whoever needs the user, or is in focus, keeps talking; the others take
-    /// turns, so that the building is lively and still readable.
-    fn say(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, head: i32) {
+    /// turns, so that the building is lively and still readable. What was
+    /// asked for gets the most room: who is in focus tells the whole story.
+    fn say(
+        &self,
+        stage: &mut Stage,
+        node: &Node,
+        (brief, head): (&Brief<'_>, i32),
+        kept: impl Iterator<Item = Rect>,
+    ) {
         /// Ticks of one round of talk, and how long a line stays in it.
         const ROUND: u64 = 480;
         const STAYS: u64 = 160;
+        /// Rows of a bubble on the wall of the room itself.
+        const INSIDE: usize = 4;
         let turn = (self.tick + seed(&node.key) % ROUND) % ROUND;
         let selected = node.key == self.selected;
         let urgent = brief.attention().calls();
@@ -485,24 +525,46 @@ impl<'a> Room<'a> {
         if !(selected || urgent || works && turn < STAYS) {
             return;
         }
-        let columns = talk::COLUMNS.min(usize::from(node.width) - 6);
-        let rows = talk::speech(brief, self.theme, self.tick, columns);
-        let widest = rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
-        let last = i32::from(node.right()) - widest - 1;
-        let x = ((head + 14) / 2 + 1).min(last).max(i32::from(node.x) + 1);
-        // Above the room, or on its back wall where nothing is above.
-        let height = rows.len() as i32;
+        let speech = talk::speech(brief, self.tick);
+        let rows = |columns, most| talk::rows(&speech, columns, most);
+        let most = match (selected, urgent) {
+            (true, _) => talk::TALL,
+            (_, true) => 5,
+            _ => talk::SMALL,
+        };
+        let wide = talk::columns(&speech, speech_columns(node.width));
+        let small = talk::COLUMNS.min(wide);
+        let floor = Rect::new(node.x, node.y, node.width, 1);
+        let above = usize::from(stage.free_above(floor, kept)).min(most);
+        let inside = INSIDE.min(most);
+        // Above the room, or on its back wall where that has more to give.
+        let mut places = [(wide, above, true), (small, inside, false)];
+        if above < rows(wide, most).len() && above * wide < inside * small {
+            places.swap(0, 1);
+        }
         let top = i32::from(node.y);
         let spoken = if selected || urgent {
             usize::MAX
         } else {
             turn as usize * 3
         };
-        for y in [top - height, top + 1] {
+        for (columns, most, above) in places {
+            if most == 0 {
+                continue;
+            }
+            let rows = rows(columns, most);
+            let widest = rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
+            let last = i32::from(node.right()) - widest - 1;
+            let x = ((head + 14) / 2 + 1).min(last).max(i32::from(node.x) + 1);
+            let y = if above {
+                top - rows.len() as i32
+            } else {
+                top + 1
+            };
             let bubble = Bubble {
                 at: (x, y),
                 mouth: head + 9,
-                rows: rows.clone(),
+                rows,
                 colors: colors::bubble(brief.attention(), selected),
                 spoken,
             };
