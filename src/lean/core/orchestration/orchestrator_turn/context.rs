@@ -1,4 +1,4 @@
-use super::prompt::{PromptContext, orchestrator_prompt_text};
+use super::prompt::{PromptContext, orchestrator_prompt_text, scope_section};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::core::orchestration::planning_context::planning_scope_context;
 use crate::lean::store::InterviewReframingRecord;
@@ -12,6 +12,7 @@ mod plan_view;
 pub(super) use audit::PlanReportContext;
 
 use super::super::comment_helpers::{CommentContext, comment_context};
+use super::super::handled::{Shown, append_history};
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
@@ -34,6 +35,25 @@ pub(super) struct OrchestrationContext<'a> {
     plan_report: Option<PlanReportContext>,
     handoff: Option<serde_json::Value>,
     handled_after: Option<u64>,
+}
+
+impl OrchestrationContext<'_> {
+    fn shown(&self) -> Shown<'_> {
+        let summary = &self.workflow.summary;
+        let report = self.plan_report.as_ref();
+        Shown {
+            scope: scope_section(self.interviewing, self.scope_context.as_deref(), summary),
+            requirements: summary,
+            documents: &self.comments.documents,
+            decision: match &self.decision {
+                Some(ExecutionDecision::Answered(answer)) => Some(answer),
+                _ => None,
+            },
+            report: report
+                .filter(|report| report.retained_results.is_some())
+                .map(|report| report.handoff.message),
+        }
+    }
 }
 
 pub(super) enum ExecutionDecision {
@@ -294,7 +314,8 @@ pub(super) fn ask(
         let context = answering.borrow();
         let mut prompt = render_prompt(&context, session, inputs, reframing);
         if lacks_history && let Some(after) = context.handled_after {
-            prompt.push_str(&core.handled_messages(conversation, after, session, inputs)?);
+            let history = core.handled_since(conversation, after)?;
+            append_history(&history, &context.shown(), &mut prompt, inputs);
         }
         Ok(prompt)
     })

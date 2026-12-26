@@ -62,6 +62,19 @@ impl Core {
             .collect())
     }
 
+    /// The history after `after`: the answered messages and every answer. An
+    /// answer is recorded after its message, so the answered boundary does not
+    /// bound it.
+    pub(super) fn handled_since(&self, conversation: &str, after: u64) -> Result<Vec<Message>> {
+        let answered = self.store.last_orchestration_answered(conversation)?;
+        Ok(self
+            .store
+            .orchestration_messages_after(conversation, after)?
+            .into_iter()
+            .filter(|message| !orchestration_input(message) || message.seq <= answered)
+            .collect())
+    }
+
     pub(in crate::lean) fn paste_floor(
         &self,
         conversation: &str,

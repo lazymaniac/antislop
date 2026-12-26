@@ -348,7 +348,9 @@ login.
 **After a switch** the blocked CLI is stopped and the fallback starts a fresh
 session. Edits in the worktree stay, and the fallback is told to inspect them
 before going on. Pending messages and comments move to it. The transcript shows
-the switch.
+the switch. An orchestrator or planner whose new session has none of the earlier
+history, after a switch or when the main profile returns, is also told the
+earlier messages and answers.
 
 **Blocked profiles are remembered** for the whole project. Every conversation and
 role whose profile has the same name, provider, binary, arguments, model and

@@ -96,9 +96,23 @@ const UNRECOGNISED_ERRORS: [(&str, &str, &str); 2] = [
 
 /// Every fixture CLI: it answers each role well enough to finish its turn.
 const AGENT: &str = r#"#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 prompt = sys.argv[-1]
 me = os.path.basename(sys.argv[0])
+# `.answer` holds the words of this answer; `.no_plan` has the planner end its
+# turn with them alone.
+said = os.path.abspath(sys.argv[0]) + ".answer"
+words = open(said).read() if os.path.exists(said) else None
+no_plan = os.path.exists(os.path.abspath(sys.argv[0]) + ".no_plan")
+# A history too long for the prompt is read in full into `.told`.
+offloaded = re.search(r"already handled[^\n]*read_turn_input with input=(input-\d+)", prompt)
+if offloaded:
+    told, page = "", {"complete": False, "cursor": None}
+    while not page["complete"]:
+        page = _fixture_tool("read_turn_input", input=offloaded[1], cursor=page["cursor"])
+        told += page["text"]
+    with open(os.path.abspath(sys.argv[0]) + ".told", "w") as out:
+        out.write(told)
 PLAN = {"tasks": [{"id": "t1", "title": "Inspect", "goal": "Inspect the project",
     "acceptance_criteria": [{"id": "C1", "text": "The project was inspected"}],
     "depends_on": [], "change_kind": "none", "kind": "analysis",
@@ -124,7 +138,8 @@ elif "independent Task Reviewer" in prompt and os.path.exists(rejection):
     answer = "```verdict\n" + json.dumps({"approved": False, "findings": [
         {"severity": "high", "issue": "No greeting", "where": "hello.txt:1"}]}) + "\n```"
 elif any(role in prompt for role in ("independent plan reviewer", "independent delivery auditor",
-                                   "independent Task Reviewer", "final independent auditor")):
+                                   "independent Task Reviewer", "final independent auditor",
+                                   "Re-verify the updated plan")):
     answer = "```verdict\n" + json.dumps({"approved": True, "findings": []}) + "\n```"
 elif "worker on a team" in prompt:
     if os.path.exists(os.path.abspath(sys.argv[0]) + ".crash"):
@@ -132,10 +147,10 @@ elif "worker on a team" in prompt:
     with open("hello.txt", "w") as out:
         out.write("from " + me + "\n")
     answer = "Created the file."
-elif "You are the planner" in prompt or "You are the Planner" in prompt:
-    answer = "Plan.\n```plan\n" + json.dumps(PLAN) + "\n```"
+elif ("You are the planner" in prompt or "You are the Planner" in prompt) and not no_plan:
+    answer = (words or "Plan.") + "\n```plan\n" + json.dumps(PLAN) + "\n```"
 else:
-    answer = "Done."
+    answer = words or "Done."
 if me == "codex":
     print(json.dumps({"type": "thread.started", "thread_id": "orchestrator"}))
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
@@ -1592,6 +1607,210 @@ fn occurrences(prompt: &str) -> [usize; 3] {
     ["message-one", "message-two", "message-three"].map(|text| prompt.matches(text).count())
 }
 
+const HANDLED: &str = "Earlier messages, already handled (context only; do not answer them again)";
+const WORDS: [&str; 4] = [
+    "message-one",
+    "message-two",
+    "message-three",
+    "message-four",
+];
+
+/// The history block of `prompt`, and everything outside it.
+fn history(prompt: &str) -> (&str, String) {
+    assert_eq!(prompt.matches(HANDLED).count(), 1, "{prompt}");
+    let (before, from) = prompt.split_once(HANDLED).unwrap();
+    let (_, body) = from
+        .split_once("BEGIN ANTISLOP_REFERENCE_DATA\n")
+        .expect(prompt);
+    let (block, after) = body
+        .split_once("\nEND ANTISLOP_REFERENCE_DATA")
+        .expect(prompt);
+    (block, format!("{before}{after}"))
+}
+
+/// Sends message `number` and waits for `name` to answer it in words of its own.
+fn exchange(fixture: &Fixture, core: &Arc<Core>, conversation: &str, name: &str, number: usize) {
+    fixture.leave(name, ".answer", &format!("MY-ANSWER-{number}"));
+    core.send(conversation, WORDS[number - 1]).unwrap();
+    wait_for_answers(core, conversation, number);
+}
+
+/// The history block of the first `count` messages and their answers.
+fn exchanges(count: usize) -> String {
+    let exchange = |index: usize| {
+        let number = index + 1;
+        format!(
+            "[user]\n{}\n\n[orchestrator]\nMY-ANSWER-{number}",
+            WORDS[index]
+        )
+    };
+    (0..count).map(exchange).collect::<Vec<_>>().join("\n\n")
+}
+
+/// `prompt` tells the first `count` exchanges in its history block and asks
+/// only the next message.
+fn tells_the_exchanges(prompt: &str, count: usize) {
+    let (block, rest) = history(prompt);
+    assert_eq!(block, exchanges(count), "{prompt}");
+    for (index, word) in WORDS.iter().enumerate() {
+        let asked = usize::from(index == count);
+        assert_eq!(rest.matches(word).count(), asked, "{word}: {prompt}");
+    }
+    assert!(!rest.contains("MY-ANSWER"), "{prompt}");
+}
+
+#[test]
+fn a_fallback_and_the_returning_main_agent_are_told_the_earlier_answers() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "claude-primary", 1);
+    exchange(&fixture, &core, &conversation, "claude-primary", 2);
+    // The resumed session has its history already.
+    let resumed_prompt = &fixture.prompts("claude-primary")[1];
+    assert!(!resumed_prompt.contains(HANDLED), "{resumed_prompt}");
+
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    exchange(&fixture, &core, &conversation, "agy-backup", 3);
+    tells_the_exchanges(&fixture.prompts("agy-backup")[0], 2);
+
+    fixture.take("claude-primary", ".after_prompt");
+    pass_remembered_blocks(&core);
+    exchange(&fixture, &core, &conversation, "claude-primary", 4);
+    assert_eq!(
+        resumed(&fixture, "claude-primary").last(),
+        Some(&Value::Null)
+    );
+    tells_the_exchanges(fixture.prompts("claude-primary").last().unwrap(), 3);
+}
+
+/// The history block of a fallback that takes over after one exchange.
+fn told_after_one_exchange(asked: &str, answer: &str, next: &str) -> String {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    fixture.leave("claude-primary", ".answer", answer);
+    core.send(&conversation, asked).unwrap();
+    wait_for_answers(&core, &conversation, 1);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    core.send(&conversation, next).unwrap();
+    wait_for_answers(&core, &conversation, 2);
+    let prompt = fixture.prompts("agy-backup").remove(0);
+    history(&prompt).0.to_owned()
+}
+
+#[test]
+fn words_repeated_elsewhere_in_the_prompt_leave_the_history_whole() {
+    let long = format!("Read this:\nyes\n{}", "and more\n".repeat(1500));
+    for (asked, answer, next) in [
+        ("continue", "MY-ANSWER-1", "continue"),
+        (
+            "Fix the parser",
+            "MY-ANSWER-1",
+            "Fix the parser\nand add tests",
+        ),
+        ("message-one", "yes", "You answered:\nyes\nWhy?"),
+        // Long enough to be an indexed input.
+        ("message-one", "yes", long.as_str()),
+    ] {
+        assert_eq!(
+            told_after_one_exchange(asked, answer, next),
+            format!("[user]\n{asked}\n\n[orchestrator]\n{answer}"),
+        );
+    }
+}
+
+#[test]
+fn a_restart_during_a_fallback_turn_keeps_the_earlier_answers() {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
+    fixture.leave("claude-primary", ".answer", "MY-ANSWER-1");
+    let _first = start_daemon(&fixture, toml.clone(), WORDS[0], |_| {});
+    wait_for_daemon(&fixture);
+    let answered = |count: i64| {
+        wait_until("the question was never answered", || {
+            fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == count
+                && fixture.count("SELECT COUNT(*) FROM turns WHERE status='running'") == 0
+        });
+    };
+    answered(1);
+    let _daemon = restart_during_the_fallback(&fixture, toml, WORDS[1]);
+    answered(2);
+
+    let prompts = fixture.prompts("agy-backup");
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    for prompt in &prompts {
+        tells_the_exchanges(prompt, 1);
+    }
+}
+
+#[test]
+fn a_completed_reframing_bounds_the_earlier_answers() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "claude-primary", 1);
+    let refusal = json!({"suffix": ".after_prompt", "text": QUOTA});
+    fixture.leave("claude-primary", ".reframe", &refusal.to_string());
+    exchange(&fixture, &core, &conversation, "agy-backup", 2);
+    // A pending handoff continues from its record alone.
+    let pending = &fixture.prompts("agy-backup")[0];
+    assert!(!pending.contains(HANDLED), "{pending}");
+
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.take("claude-primary", ".reframe");
+    pass_remembered_blocks(&core);
+    exchange(&fixture, &core, &conversation, "claude-primary", 3);
+    let prompt = fixture.prompts("claude-primary").pop().unwrap();
+    let (block, rest) = history(&prompt);
+    assert_eq!(block, "[orchestrator]\nMY-ANSWER-2", "{prompt}");
+    assert!(!rest.contains("MY-ANSWER"), "{prompt}");
+}
+
+#[test]
+fn a_long_history_is_offloaded_and_read_in_full() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    let long = vec!["MY-ANSWER-1 é long line"; 800].join("\n");
+    fixture.leave("claude-primary", ".answer", &long);
+    core.send(&conversation, WORDS[0]).unwrap();
+    wait_for_answers(&core, &conversation, 1);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    exchange(&fixture, &core, &conversation, "agy-backup", 2);
+
+    let prompt = &fixture.prompts("agy-backup")[0];
+    assert!(prompt.contains(&format!("{HANDLED} (")), "{prompt}");
+    assert!(!prompt.contains("MY-ANSWER-1"), "{prompt}");
+    let told = fs::read_to_string(fixture.beside("agy-backup", ".told")).unwrap();
+    assert_eq!(
+        told,
+        format!("[user]\nmessage-one\n\n[orchestrator]\n{long}")
+    );
+}
+
+#[test]
+fn an_unused_fallback_adds_no_history() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config.clone());
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "claude-primary", 1);
+    // An edited profile starts a fresh session.
+    let mut edited = config;
+    edited.profiles.get_mut("claude-primary").unwrap().effort = Effort::Low;
+    core.replace_config(edited);
+    exchange(&fixture, &core, &conversation, "claude-primary", 2);
+
+    assert_eq!(
+        resumed(&fixture, "claude-primary"),
+        [Value::Null, Value::Null]
+    );
+    let prompt = &fixture.prompts("claude-primary")[1];
+    assert!(!prompt.contains(HANDLED), "{prompt}");
+    assert_eq!(occurrences(prompt), [0, 1, 0], "{prompt}");
+    assert!(switches(&core, &conversation).is_empty());
+}
+
 #[test]
 fn an_orchestrator_turn_finishes_on_the_fallback_with_one_answer() {
     let (fixture, config) = orchestrated_by_primary("agy-backup");
@@ -1779,7 +1998,9 @@ fn an_interview_handoff_survives_a_block_after_its_session_claim() {
         .expect(prompt);
     assert!(original.contains("Inspect the project"), "{prompt}");
     assert_eq!(prompt.matches("Inspect the project").count(), 1, "{prompt}");
-    assert!(!prompt.contains("already handled"), "{prompt}");
+    // Only what was recorded after the boundary: the fallback's answer.
+    let (block, _) = history(prompt);
+    assert_eq!(block, "[orchestrator]\nDone.", "{prompt}");
 }
 
 #[test]
@@ -1825,6 +2046,111 @@ fn an_orchestrator_with_every_profile_blocked_reports_once_and_answers_later() {
     );
     let prompt = &fixture.prompts("claude-primary")[1];
     assert_eq!(occurrences(prompt), [1, 1, 0], "{prompt}");
+}
+
+/// Sends `message` and waits for the planner to have answered `count` times.
+fn planned(core: &Arc<Core>, conversation: &str, message: &str, count: usize) {
+    core.send(conversation, message).unwrap();
+    wait_for_planner(core, conversation, count);
+}
+
+fn wait_for_planner(core: &Core, conversation: &str, count: usize) {
+    let authored = |author| {
+        core.store
+            .messages_by(conversation, author, 0)
+            .unwrap()
+            .len()
+    };
+    wait_until("the planner never answered", || {
+        core.is_idle(conversation) && authored("planner") + authored("planner-draft") == count
+    });
+}
+
+/// Every one of `told` is in `prompt` once, in its history block, and every
+/// one of `elsewhere` once outside it.
+fn holds_each_once(prompt: &str, told: &[&str], elsewhere: &[&str]) {
+    let (block, rest) = history(prompt);
+    for (texts, part) in [(told, block), (elsewhere, rest.as_str())] {
+        for text in texts {
+            assert_eq!(prompt.matches(text).count(), 1, "{text}: {prompt}");
+            assert!(part.contains(text), "{text}: {prompt}");
+        }
+    }
+}
+
+/// What the planner and the user said before claude-primary is refused.
+const PLANNED_BEFORE: [&str; 4] = ["MY-DRAFT-1", "message-two", "MY-WORDS-2", "MY-BLOCKER"];
+
+/// claude-primary, which falls back to agy-backup, drafts a plan, answers in
+/// words and then meets a blocker.
+fn planned_by_primary() -> (Fixture, Arc<Core>, String) {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
+    planning.executor = "claude-primary".into();
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    fixture.leave("claude-primary", ".answer", "MY-DRAFT-1");
+    planned(&core, &conversation, "message-one", 1);
+    fixture.leave("claude-primary", ".answer", "MY-WORDS-2");
+    fixture.leave("claude-primary", ".no_plan", "");
+    planned(&core, &conversation, "message-two", 2);
+    // As the runtime records a failed planning preparation.
+    core.store
+        .add_message(&conversation, "planner-blocker", "MY-BLOCKER")
+        .unwrap();
+    (fixture, core, conversation)
+}
+
+/// The plan's scope section holds the first request already, so the history
+/// block of a later planner does not.
+fn the_fallback_planner_is_told(fixture: &Fixture, core: &Arc<Core>, conversation: &str) {
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("agy-backup", ".answer", "MY-DRAFT-3");
+    planned(core, conversation, "message-three", 3);
+    let prompt = &fixture.prompts("agy-backup")[0];
+    holds_each_once(prompt, &PLANNED_BEFORE, &["message-one", "message-three"]);
+}
+
+fn the_returning_planner_is_told(fixture: &Fixture, core: &Arc<Core>, conversation: &str) {
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.take("claude-primary", ".no_plan");
+    pass_remembered_blocks(core);
+    fixture.leave("claude-primary", ".answer", "MY-DRAFT-4");
+    planned(core, conversation, "message-four", 4);
+    assert_eq!(
+        resumed(fixture, "claude-primary").last(),
+        Some(&Value::Null)
+    );
+    let prompt = fixture.prompts("claude-primary").pop().unwrap();
+    let told = [&PLANNED_BEFORE[..], &["message-three", "MY-DRAFT-3"]].concat();
+    holds_each_once(&prompt, &told, &["message-one", "message-four"]);
+}
+
+/// A comment on the plan has its turn hold the reviewed draft itself.
+fn a_commented_draft_is_not_told_again(fixture: &Fixture, core: &Arc<Core>, conversation: &str) {
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("agy-backup", ".answer", "MY-DRAFT-5");
+    core.comment(conversation, "plan", "message-five").unwrap();
+    let plan = core.store.latest_plan(conversation).unwrap().remove(0);
+    core.review_comments(conversation, &plan.plan_id).unwrap();
+    wait_for_planner(core, conversation, 5);
+    let prompt = fixture.prompts("agy-backup").pop().unwrap();
+    assert!(prompt.contains("Referenced plan"), "{prompt}");
+    assert!(!prompt.contains("MY-DRAFT-4"), "{prompt}");
+    let later = ["message-three", "MY-DRAFT-3", "message-four"];
+    let told = [&PLANNED_BEFORE[..], &later].concat();
+    holds_each_once(&prompt, &told, &["message-one", "message-five"]);
+}
+
+#[test]
+fn a_planner_fallback_and_the_returning_planner_are_told_drafts_and_blockers() {
+    let (fixture, core, conversation) = planned_by_primary();
+    the_fallback_planner_is_told(&fixture, &core, &conversation);
+    the_returning_planner_is_told(&fixture, &core, &conversation);
+    a_commented_draft_is_not_told_again(&fixture, &core, &conversation);
 }
 
 #[test]

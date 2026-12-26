@@ -774,6 +774,9 @@ macro_rules! template {
     (PLAN_REVIEWER_MESSAGE) => { "[plan reviewer]\n{}" };
     (REPLAN_MESSAGE) => { "[replan request]\n{}" };
     (USER_MESSAGE) => { "[user]\n{}" };
+    (AUTHORED_MESSAGE) => { "[{}]\n{}" };
+    // scope.rs
+    (SCOPE_MESSAGE) => { "\n{} message {}:\n{}\n" };
     // core/plan/kept_tasks.rs
     (KEPT_TASK_ENTRY) => { "- {} ({}{}): {}" };
     (KEEPABLE_TASKS) => { "\n\nApproved tasks from the previous plan:\n{}\nTo keep an approved result unchanged, list its id in submit_plan.keep and omit it from tasks (its dependencies must also be kept or planned). Redeclaring a task retains its work for reassessment. Runtime-generated Options and quality gates cannot be listed in keep; they follow their owners automatically.\n" };

@@ -10,6 +10,7 @@ use std::cell::RefCell;
 #[path = "planner_turn/prompt.rs"]
 mod prompt;
 use super::comment_helpers::{CommentContext, comment_context};
+use super::handled::{Shown, append_history};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
@@ -28,6 +29,17 @@ struct PlannerTurnContext<'a> {
     revision: Option<String>,
     reviewed_draft: bool,
     comments: CommentContext,
+}
+
+impl PlannerTurnContext<'_> {
+    fn shown(&self) -> Shown<'_> {
+        Shown {
+            scope: Some(self.scope_context.as_deref().unwrap_or(&self.requirements)),
+            requirements: &self.requirements,
+            documents: &self.comments.documents,
+            ..Shown::default()
+        }
+    }
 }
 
 impl Core {
@@ -219,7 +231,8 @@ impl Core {
             let context = current.borrow();
             let mut prompt = planner_prompt(&context, inputs);
             if lacks_history {
-                prompt.push_str(&self.handled_messages(conversation, 0, session, inputs)?);
+                let history = self.handled_since(conversation, 0)?;
+                append_history(&history, &context.shown(), &mut prompt, inputs);
             }
             if !reports.is_empty() {
                 prompt.push_str(if context.replaced.is_some() {
