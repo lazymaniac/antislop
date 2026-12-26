@@ -8,7 +8,7 @@ def _fixture_tool(name, **arguments):
         arguments['turn'] = _lo.environ['FIXTURE_TURN']
     body = {'jsonrpc':'2.0','id':32,'method':'tools/call','params':{'name':name,'arguments':arguments}}
     request = _fixture_http.Request(_lo.environ['ANTISLOP_MCP_URL'], _fixture_json(body).encode(), {'Authorization':'Bearer '+_lo.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-    result = json.load(_fixture_http.urlopen(request, timeout=30))['result']
+    result = json.load(_fixture_http.urlopen(request))['result']
     assert not result.get('isError'), result
     return json.loads(result['content'][0]['text'])
 def _fixture_emit(answer):

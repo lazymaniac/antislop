@@ -7,6 +7,8 @@
 # the prompt as its last argument and may print the answer in any of the
 # line-oriented shapes the earlier headless fixtures used. A ```plan block in
 # an answer becomes a `submit_plan` call, as a real planner would make it.
+# Gateway calls have no time limit: on a loaded machine an answer may take long,
+# and a gateway that never answers is caught by the test's own deadline.
 import json
 import os
 import re
@@ -164,7 +166,7 @@ def ask(question):
     """Asks the orchestrator through `ask`; the reply it returns."""
     body = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask","arguments":{"turn":turn_of_current,"question":question}}})
     req=urllib.request.Request(url,body.encode(),{"Authorization":"Bearer "+token,"Content-Type":"application/json"})
-    response=json.load(urllib.request.urlopen(req,timeout=60))["result"]
+    response=json.load(urllib.request.urlopen(req))["result"]
     if response.get("isError"): raise RuntimeError(response)
     return json.loads(response["content"][0]["text"])
 
@@ -345,7 +347,7 @@ def call(params, thread):
         body.encode(),
         {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
-    reply = json.loads(urllib.request.urlopen(request, timeout=30).read())
+    reply = json.loads(urllib.request.urlopen(request).read())
     if reply.get("result", {}).get("isError"):
         return reply["result"]["content"][0]["text"]
     return None
@@ -507,7 +509,7 @@ def rpc(method, params=None, ident=None):
         json.dumps(message).encode(),
         {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
-    return json.loads(urllib.request.urlopen(request, timeout=30).read() or b"null")
+    return json.loads(urllib.request.urlopen(request).read() or b"null")
 
 
 tools = set()

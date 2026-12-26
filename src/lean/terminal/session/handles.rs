@@ -262,11 +262,26 @@ impl Session {
 
     /// The CLI's exit status once it ended.
     pub(crate) fn exited(&mut self) -> Option<String> {
-        self.child
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|status| status.to_string())
+        self.exit().map(|(status, _)| status)
+    }
+
+    /// The CLI's exit status and when it was first seen.
+    pub(crate) fn exit(&mut self) -> Option<(String, std::time::Instant)> {
+        let status = self.child.try_wait().ok().flatten()?;
+        let seen = *self.exit_seen.get_or_insert_with(std::time::Instant::now);
+        Some((status.to_string(), seen))
+    }
+}
+
+/// How long after an exit its last output may still be on the way. Only a
+/// process the CLI left behind, still holding the terminal, uses all of it.
+const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits until everything a CLI that exited at `exit_seen` printed is on the
+/// screen: the exit can be seen before the reader has taken in the last words.
+pub(crate) fn drain(state: &Arc<Mutex<State>>, exit_seen: std::time::Instant) {
+    while exit_seen.elapsed() < DRAIN_LIMIT && state.lock().is_ok_and(|state| !state.drained) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

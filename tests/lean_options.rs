@@ -373,7 +373,11 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
                     .unwrap();
                 assert!(done < start);
             }
-            assert_eq!(writer_row.status, "approved");
+            assert_eq!(
+                writer_row.status, "approved",
+                "{}: {:?}",
+                spec.id, writer_row.report
+            );
             // The generated gates are absent from the planner input. Check their
             // own file bytes and reviewer observations, not just prompt wording.
             let written = calls.iter().find(|c| c["written"] == spec.id).unwrap();
