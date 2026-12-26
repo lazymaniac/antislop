@@ -103,12 +103,15 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
         worker.start_plan(&id, &plan_id, |store, cancel| {
             test_observation::on_next_diff(move || {
                 entered_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
+                // A test that gave up no longer holds the sender.
+                let _ = release_rx.recv();
             });
             store.queue_plan_cancellable(&id, &plan_id, cancel)
         })
     });
     if let Err(error) = entered_rx.recv_timeout(Duration::from_secs(120)) {
+        // The hook may still be reached and would wait for this sender forever.
+        drop(release_tx);
         panic!(
             "Git hook not reached: {error}; start={:?}",
             start.join().unwrap()
