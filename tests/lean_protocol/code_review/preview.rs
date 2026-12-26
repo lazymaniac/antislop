@@ -50,6 +50,8 @@ fn without_git_only_the_session_that_previewed_can_start() {
     let screen = Screen::opened(|_| "true".into(), false);
     let (previewed, other) = (screen.session(), screen.session());
     let preview = resolve(&screen, None, &previewed, json!("project"));
+    // There is no history to count what is not committed against.
+    assert!(preview["uncommitted"].is_null() && preview["new"].is_null());
     assert_nothing_starts(&screen, start_of(&other, &preview), &other);
     screen.ok(start_of(&previewed, &preview));
     screen.ended(&previewed);

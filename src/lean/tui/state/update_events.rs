@@ -23,6 +23,7 @@ impl App {
             self.mark_attention_replay_observed(&conversation, generation);
             self.try_complete_attention_landing();
             self.follow_ended_checks(&events);
+            self.follow_code_review(&events);
         }
     }
 

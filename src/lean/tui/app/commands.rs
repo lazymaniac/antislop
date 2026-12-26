@@ -49,6 +49,7 @@ impl App {
             Command::DirectExecute => self.trigger_direct_execute(),
             Command::LinkTask => self.toggle_flow_link(),
             Command::ToggleOfficeView => self.toggle_office_view(),
+            Command::CodeReview => self.open_code_review(),
             Command::FocusNext(kind) => self.focus_next(kind),
             Command::Attention => self.toggle_attention(),
             _ => {}

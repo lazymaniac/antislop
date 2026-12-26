@@ -21,6 +21,7 @@ mod app {
     mod pointer;
     mod projects;
     pub(super) mod requests;
+    mod review;
     mod workflow;
 }
 #[cfg(test)]
@@ -71,6 +72,7 @@ mod planhistory;
 pub mod planview;
 mod render;
 mod result_text;
+mod review;
 pub mod sanitize;
 pub mod selection;
 mod shell;

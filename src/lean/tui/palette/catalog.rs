@@ -42,6 +42,7 @@ pub enum Command {
     DirectExecute,
     LinkTask,
     ToggleOfficeView,
+    CodeReview,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
     Palette,
@@ -51,7 +52,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 10] = [
+pub(super) const COMMANDS: [(Command, &str); 11] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -67,6 +68,10 @@ pub(super) const COMMANDS: [(Command, &str); 10] = [
     (
         Command::ConversationDetails,
         "Conversation details (inspector)",
+    ),
+    (
+        Command::CodeReview,
+        "Code review: choose the scope and start",
     ),
     (
         Command::TakeControl,

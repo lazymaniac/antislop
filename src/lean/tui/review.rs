@@ -1,0 +1,240 @@
+//! What the review screen holds and how daemon replies change it. It talks to
+//! no daemon and draws nothing.
+
+pub mod daemon;
+mod keys;
+mod reply;
+mod scope;
+#[cfg(test)]
+mod tests;
+
+use crate::lean::code_review::CHECK_SCOPE_AGAIN;
+pub use keys::Act;
+pub use reply::{Failure, Preview, Read, Reply, ReviewInfo, SkippedFile, Started};
+pub use scope::{Field, Kind, ScopeForm};
+
+use ratatui::layout::{Position, Rect};
+use std::time::Instant;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Findings,
+    Coverage,
+    Fix,
+}
+
+impl Tab {
+    pub const ALL: [Self; 3] = [Self::Findings, Self::Coverage, Self::Fix];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Findings => "1 Findings",
+            Self::Coverage => "2 Coverage",
+            Self::Fix => "3 Fix",
+        }
+    }
+}
+
+const CHECK_HERE: &str = "This new session checks the scope itself; press Enter again to start.";
+
+/// What the session holds, as far as the daemon has said.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Held {
+    #[default]
+    Unread,
+    Nothing,
+    Review(Box<ReviewInfo>),
+    /// Why it cannot be read.
+    Unavailable(String),
+    /// A review started and no read has succeeded since.
+    StartedUnread(String),
+}
+
+/// How far the scope on the form is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ScopeCheck {
+    #[default]
+    Unchecked,
+    /// The request that resolves it.
+    Checking(u64),
+    Checked(Box<Preview>),
+    Starting(Box<Preview>),
+    /// Why the daemon did not check or start it.
+    Refused(Failure),
+}
+
+/// What a click on the drawn screen means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Field(Option<Field>),
+    /// The arrow before or after the kind.
+    Turn {
+        back: bool,
+    },
+    Start,
+    Tab(Tab),
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReviewScreen {
+    pub visible: bool,
+    pub form: ScopeForm,
+    pub tab: Tab,
+    pub held: Held,
+    pub check: ScopeCheck,
+    /// `n` asked for another review beside the one held.
+    pub renewing: bool,
+    /// The first content row on screen.
+    pub scroll: usize,
+    /// Set by typing, so that the next frame shows the focused row.
+    pub follow_focus: bool,
+    /// Why the last key did nothing.
+    pub hint: Option<String>,
+    /// Where the last frame drew what a click can reach.
+    pub hits: Vec<(Rect, Hit)>,
+    last_enter: Option<Instant>,
+    checks: u64,
+    reads: u64,
+    /// The newest read answered; older replies are dropped.
+    answered: u64,
+}
+
+impl ReviewScreen {
+    /// Whether a session has its screen up.
+    pub fn on_display(screen: Option<&Self>) -> bool {
+        screen.is_some_and(|screen| screen.visible)
+    }
+
+    pub fn on_scope_step(&self) -> bool {
+        self.renewing || !matches!(self.held, Held::Review(_))
+    }
+
+    /// Whether a text field of the scope step takes what is typed.
+    pub fn typing(&self) -> bool {
+        self.on_scope_step() && self.form.focus.is_some()
+    }
+
+    /// The marked findings of the session's review; `None` while unknown.
+    pub fn marked(&self) -> Option<u64> {
+        match &self.held {
+            Held::Nothing => Some(0),
+            Held::Review(review) => Some(review.marked),
+            Held::Unread | Held::Unavailable(_) | Held::StartedUnread(_) => None,
+        }
+    }
+
+    /// The number of the next read.
+    pub fn next_read(&mut self) -> u64 {
+        self.reads += 1;
+        self.reads
+    }
+
+    /// Takes in a reply and returns what has to be asked next.
+    pub fn apply(&mut self, reply: Reply) -> Act {
+        match reply {
+            Reply::Read { request, result } if request > self.answered => {
+                self.answered = request;
+                self.read(result);
+            }
+            Reply::Checked { request, result } if self.check == ScopeCheck::Checking(request) => {
+                self.checked(result);
+            }
+            Reply::Started(Err(failure)) => return self.start_refused(failure),
+            // The app handles a start that ran, which may be in another session.
+            Reply::Read { .. } | Reply::Checked { .. } | Reply::Started(Ok(_)) => {}
+        }
+        Act::None
+    }
+
+    /// A failed read keeps the review already shown.
+    fn read(&mut self, result: Read) {
+        match result {
+            Ok(Some(review)) => self.held = Held::Review(Box::new(review)),
+            Ok(None) => {
+                self.held = Held::Nothing;
+                self.renewing = false;
+            }
+            Err(reason) if matches!(self.held, Held::Review(_)) => self.hint = Some(reason),
+            // It says more than the failure of a later read.
+            Err(_) if matches!(self.held, Held::StartedUnread(_)) => {}
+            Err(reason) => self.held = Held::Unavailable(reason),
+        }
+    }
+
+    fn checked(&mut self, result: Result<Preview, String>) {
+        self.check = match result {
+            Ok(preview) => ScopeCheck::Checked(Box::new(preview)),
+            Err(reason) => ScopeCheck::Refused(Failure::refused(reason)),
+        };
+        self.scroll = 0;
+        self.follow_focus = false;
+    }
+
+    fn start_refused(&mut self, failure: Failure) -> Act {
+        if failure.reason == CHECK_SCOPE_AGAIN {
+            return self.begin_check();
+        }
+        let uncertain = failure.uncertain;
+        self.check = ScopeCheck::Refused(failure);
+        self.scroll = 0;
+        self.follow_focus = false;
+        if uncertain { Act::Read } else { Act::None }
+    }
+
+    /// The new review replaces whatever the screen showed. One that cannot be
+    /// read back leaves the reason instead.
+    pub fn started(&mut self, review: Read) {
+        self.held = Held::Unread;
+        match review {
+            Err(reason) => {
+                let unread = format!("The review started but cannot be read: {reason}");
+                self.held = Held::StartedUnread(unread);
+            }
+            read => self.read(read),
+        }
+        self.answered = self.reads;
+        self.check = ScopeCheck::Unchecked;
+        self.renewing = false;
+        self.tab = Tab::Findings;
+        self.scroll = 0;
+    }
+
+    /// Hides the screen of a session whose review starts in another one and
+    /// returns the screen for that one: the same scope, and when Enter was last
+    /// pressed, so that a held one still does not start.
+    pub fn leave_behind(&mut self) -> ReviewScreen {
+        self.visible = false;
+        self.check = ScopeCheck::Unchecked;
+        ReviewScreen {
+            form: self.form.clone(),
+            last_enter: self.last_enter,
+            ..Default::default()
+        }
+    }
+
+    /// Takes over a start that may not run in this session, made for it.
+    pub fn take_over(&mut self, failure: Failure, review: Read) -> Act {
+        self.read(review);
+        let uncertain = failure.uncertain;
+        let act = self.start_refused(failure);
+        if !uncertain {
+            self.hint = Some(CHECK_HERE.into());
+        }
+        act
+    }
+
+    /// Forgets a check whose follow-up cannot be asked from here.
+    pub fn abandon_check(&mut self) {
+        if matches!(self.check, ScopeCheck::Checking(_)) {
+            self.check = ScopeCheck::Unchecked;
+        }
+    }
+
+    /// What a key or a click opens at a point of the last frame.
+    pub fn hit(&self, column: u16, row: u16) -> Option<Hit> {
+        let at = Position::new(column, row);
+        let found = self.hits.iter().find(|(area, _)| area.contains(at));
+        found.map(|(_, hit)| *hit)
+    }
+}

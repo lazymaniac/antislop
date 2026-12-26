@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::code_review::Skipped;
+use crate::lean::code_review::{HOLDS_REVIEW, Skipped};
 
 impl Store {
     /// Stores a running review with its parts and skipped files and returns
@@ -13,7 +13,7 @@ impl Store {
             [conversation],
             |row| row.get(0),
         )?;
-        require(!exists, "this session already holds a code review")?;
+        require(!exists, HOLDS_REVIEW)?;
         insert_review(&tx, conversation, review)?;
         for (position, part) in (0u32..).zip(&review.parts) {
             insert_part(&tx, &id, position, part)?;

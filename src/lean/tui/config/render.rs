@@ -1,4 +1,6 @@
-use super::super::{app::jump_guard::move_hint, palette::wrap_hint, visual_text_lines};
+use super::super::{
+    app::jump_guard::move_hint, buffer::around_cursor, palette::wrap_hint, visual_text_lines,
+};
 use super::model::DetailPage;
 use super::*;
 use crate::lean::tui::render::clear_of_mode_badge;
@@ -573,7 +575,8 @@ impl ConfigEditor {
             (value_room.saturating_sub(cell).max(1), value_room)
         };
         let (shown, column) = if selected {
-            cursor_window(&value, value_width)
+            let (shown, column) = around_cursor(&value.text, value.cursor, value_width);
+            (shown.to_owned(), column)
         } else {
             (fit(theme, &value.text, value_width), 0)
         };
@@ -1301,31 +1304,6 @@ impl ConfigEditor {
                     && other.input.text == "gemini"
             })
     }
-}
-
-fn cursor_window(value: &ControlValue, width: usize) -> (String, usize) {
-    let (before, after) = value.text.split_at(value.cursor);
-    let mut column = 0;
-    let start = before
-        .grapheme_indices(true)
-        .rev()
-        .take_while(|(_, grapheme)| {
-            column += grapheme.width();
-            column <= width
-        })
-        .last()
-        .map_or(before.len(), |(at, _)| at);
-    let mut shown = before[start..].to_owned();
-    let column = shown.width();
-    let mut used = column;
-    for grapheme in after.graphemes(true) {
-        used += grapheme.width();
-        if used > width {
-            break;
-        }
-        shown.push_str(grapheme);
-    }
-    (shown, column)
 }
 
 fn control_kind(field: &Field) -> ControlKind {

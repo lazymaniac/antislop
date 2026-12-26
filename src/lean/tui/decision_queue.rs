@@ -521,6 +521,7 @@ impl super::App {
             && self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
             && self.plan_view.is_none()
+            && !self.review_visible()
             && !self.details.as_ref().is_some_and(|details| details.editing)
             && self.graph_expanded.is_none()
     }

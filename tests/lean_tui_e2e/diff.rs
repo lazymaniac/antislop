@@ -3,7 +3,8 @@
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, git, gone, open_writable, quit,
+        settle,
     },
 };
 use antislop::lean::{content::Content, store::Store, tui::diffview::DiffView, tui::view::View};
@@ -36,20 +37,6 @@ cases! {
 
 const HOME: &[u8] = b"\x1b[H";
 const END: &[u8] = b"\x1b[F";
-
-fn git(project: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
 
 fn commit_files(project: &Path, message: &str, files: &[(&str, Option<&str>)]) -> String {
     for (rel, contents) in files {

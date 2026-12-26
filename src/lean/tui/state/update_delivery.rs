@@ -1,4 +1,5 @@
 use super::super::input::{keep_stored_attempt_draft, sent_draft_is_disposable};
+use super::super::review::ReviewScreen;
 use super::super::*;
 
 impl App {
@@ -242,15 +243,17 @@ impl App {
     }
 
     fn restore_active_comment(&mut self, editor: Editor) {
-        if let Some(active) = &mut self.editor {
-            if active.target == editor.target && active.input.is_empty() {
+        // An editor takes the keys ahead of the review screen drawn over it.
+        let covered = self.review_visible();
+        match &mut self.editor {
+            Some(active) if active.target == editor.target && active.input.is_empty() => {
                 *active = editor;
-            } else {
+            }
+            None if !covered => self.editor = Some(editor),
+            _ => {
                 self.save_comment_editor(editor.clone());
                 self.failed_comment = Some(editor);
             }
-        } else {
-            self.editor = Some(editor);
         }
     }
 
@@ -332,7 +335,7 @@ fn preserve_background_comment(
     plan: Option<&str>,
     editor: Editor,
 ) {
-    if state.editor.is_none() {
+    if state.editor.is_none() && !ReviewScreen::on_display(state.review.as_ref()) {
         state.editor = Some(editor);
         return;
     }

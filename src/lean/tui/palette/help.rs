@@ -15,6 +15,7 @@ pub enum Help {
     Plan,
     History,
     Config,
+    Review,
 }
 
 impl Help {
@@ -28,6 +29,7 @@ impl Help {
             Help::Plan => surface(help_plan(), keymap::PLAN),
             Help::History => surface(help_history(), keymap::HISTORY),
             Help::Config => surface(help_config(), &[]),
+            Help::Review => surface(help_review(), &[]),
         }
     }
 
@@ -35,7 +37,9 @@ impl Help {
         let unavailable: &[char] = match self {
             Help::Chat | Help::Graph | Help::Details => &[],
             Help::Diff => &['/', 'y'],
-            Help::Comment | Help::Plan | Help::History | Help::Config => return Vec::new(),
+            Help::Comment | Help::Plan | Help::History | Help::Config | Help::Review => {
+                return Vec::new();
+            }
         };
         iter::once("Global keys (while not writing)".to_owned())
             .chain(
@@ -384,5 +388,24 @@ fn help_config() -> &'static [&'static str] {
         "Long errors      wrap below their field; F2 Diagnostics shows them in full",
         "Short of rows    F2 detail stays visible; its Actions page lists every key",
         "Every action works from the keyboard; pointer use is optional",
+    ]
+}
+
+fn help_review() -> &'static [&'static str] {
+    &[
+        "Code review screen",
+        "Tab / Shift+Tab  next / previous field",
+        "←/→              change the kind of scope; move in a text field",
+        "Enter            check the scope; press again to start the review",
+        "↑/↓, PgUp/PgDn   scroll",
+        "1 / 2 / 3        Findings / Coverage / Fix",
+        "n                choose the scope of a new review",
+        "Esc              back one level, then hide the screen",
+        "Outside a text field:",
+        ":                command palette",
+        "o                switch session",
+        "J                what needs you; F9 also from a text field",
+        "?                help",
+        "Ctrl+C           quit frontend; daemon work continues",
     ]
 }

@@ -74,6 +74,9 @@ impl App {
             self.toggle_attention();
             return true;
         }
+        if owner == InputOwner::Review {
+            return self.review_key(key);
+        }
         if matches!(
             owner,
             InputOwner::Navigation | InputOwner::Composer | InputOwner::Decision

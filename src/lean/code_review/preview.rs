@@ -3,7 +3,7 @@
 //! commit, and the last preview of a fix of each review, so that the fix takes
 //! the groups the user saw. Both live only in memory.
 
-use super::{FixPreview, Resolved, Scope};
+use super::{CHECK_SCOPE_AGAIN, FixPreview, Resolved, Scope};
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -47,7 +47,7 @@ impl Previews {
         let found = shown.get(&key(client, repository));
         let same = found.filter(|found| found.scope == *scope && found.resolved.commit == commit);
         same.cloned()
-            .ok_or_else(|| Error::Invalid("check the scope again".into()))
+            .ok_or_else(|| Error::Invalid(CHECK_SCOPE_AGAIN.into()))
     }
 
     pub fn keep_fix(&self, review: &str, preview: Arc<FixPreview>) {

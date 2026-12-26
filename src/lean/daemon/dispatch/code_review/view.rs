@@ -2,23 +2,34 @@
 
 use crate::Result;
 use crate::lean::Core;
-use crate::lean::code_review::{Check, CheckResult, Resolved, Skipped, Source};
+use crate::lean::code_review::{Check, CheckResult, Pending, Resolved, Skipped, Source};
 use crate::lean::store::{CodeReview, FindingCounts, FindingDetail, ReviewFinding, ReviewPart};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// The first reviewed paths in a preview; `files` counts all of them.
+const SHOWN_PATHS: usize = 50;
+
 /// What a review of a resolved scope would cover.
-pub(super) fn preview(resolved: &Resolved, checks: &[Check]) -> Value {
+pub(super) fn preview(resolved: &Resolved, pending: Option<Pending>, checks: &[Check]) -> Value {
     let switched_off: Vec<&Check> = checks.iter().filter(|check| !check.enabled).collect();
     json!({
         "commit": resolved.commit,
         "base": resolved.base,
         "files": resolved.files.len(),
         "lines": resolved.lines,
+        "paths": paths(resolved),
+        "uncommitted": pending.map(|pending| pending.uncommitted),
+        "new": pending.map(|pending| pending.new),
         "skipped": skipped(&resolved.skipped),
         "checks": per_source(checks),
         "switched_off": switched_off,
     })
+}
+
+fn paths(resolved: &Resolved) -> Vec<&str> {
+    let files = resolved.files.iter().take(SHOWN_PATHS);
+    files.map(|file| file.path.as_str()).collect()
 }
 
 /// How many checks of each source are switched on.
@@ -50,6 +61,7 @@ pub(super) fn skipped(files: &[Skipped]) -> Vec<Value> {
 pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
     let counts = core.store.code_review_finding_counts(&review.id)?;
     let (skipped, unreadable) = core.store.code_review_skipped_counts(&review.id)?;
+    let marked = core.store.code_review_marked_count(&review.id)?;
     let parts: Vec<Value> = review.parts.iter().map(part).collect();
     Ok(json!({
         "review": review.id,
@@ -64,6 +76,7 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
         "missing": core.missing_review_work(review),
         "skipped": skipped,
         "unreadable": unreadable,
+        "marked": marked,
         "revision": review.revision,
     }))
 }

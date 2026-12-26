@@ -139,6 +139,16 @@ impl Client {
         }
     }
 
+    /// One request that acts. The flag says that its reply was lost, so the
+    /// daemon may have acted on it.
+    pub(in crate::lean) fn call_reporting_loss(
+        &self,
+        request: &Request,
+    ) -> std::result::Result<Value, (String, bool)> {
+        let reply = self.call_once(request);
+        reply.map_err(|failure| (failure.error.to_string(), failure.delivery_uncertain))
+    }
+
     /// Keep delivery certainty when the approval reply is lost.
     pub(in crate::lean) fn submit_approval_answer(
         &self,
@@ -147,17 +157,15 @@ impl Client {
         operation_id: String,
         choice: String,
     ) -> (std::result::Result<(), String>, bool) {
-        let reply = self.call_once(&Request::Conversation(
-            ConversationRequest::AnswerApproval {
-                conversation,
-                request,
-                operation_id: Some(operation_id),
-                choice,
-            },
-        ));
-        match reply {
+        let request = Request::Conversation(ConversationRequest::AnswerApproval {
+            conversation,
+            request,
+            operation_id: Some(operation_id),
+            choice,
+        });
+        match self.call_reporting_loss(&request) {
             Ok(_) => (Ok(()), false),
-            Err(failure) => (Err(failure.error.to_string()), failure.delivery_uncertain),
+            Err((reason, lost)) => (Err(reason), lost),
         }
     }
 
@@ -199,12 +207,14 @@ impl Client {
 /// How long to wait for the reply; `None` as long as the request takes.
 fn reply_timeout(request: &Request) -> Option<Duration> {
     match request {
-        // Accepting/resuming can prepare and revalidate retained Git inputs, and
-        // a first start reads the whole project. A local read timeout cannot
-        // cancel either: it only loses the result and invites a repeat while the
-        // first is still running. Deleting a session removes its checkouts,
-        // which can be large.
-        Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
+        // Accepting/resuming can prepare and revalidate retained Git inputs,
+        // and a first start or resolving a review scope reads the whole
+        // project. A local read timeout cannot cancel any of these: it only
+        // loses the result and invites a repeat while the first still runs.
+        // Deleting a session removes its checkouts, which can be large.
+        Request::Conversation(
+            ConversationRequest::Resume { .. } | ConversationRequest::ResolveReviewScope { .. },
+        )
         | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. })
         | Request::Control(ControlRequest::Start | ControlRequest::StartIn { .. }) => None,
         Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })

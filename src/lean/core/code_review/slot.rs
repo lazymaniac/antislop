@@ -1,6 +1,7 @@
 //! The session's review slot, held from admission until the job ends, so that
 //! idle, busy, cancel and deletion see the review.
 
+use crate::lean::code_review::{PLAN_RUNNING, REVIEW_RUNNING};
 use crate::lean::*;
 use std::sync::PoisonError;
 
@@ -63,13 +64,10 @@ impl Core {
     ) -> Result<()> {
         self.require_accepting()?;
         self.require_not_finishing(conversation)?;
-        require(
-            !plans.contains_key(conversation),
-            "a plan is running in this session",
-        )?;
+        require(!plans.contains_key(conversation), PLAN_RUNNING)?;
         require(
             !self.activity.agent_review_running(conversation),
-            "a review is running in this session",
+            REVIEW_RUNNING,
         )
     }
 

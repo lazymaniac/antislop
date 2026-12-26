@@ -95,20 +95,27 @@ impl App {
             | InputOwner::Consent
             | InputOwner::Recovery
             | InputOwner::Decision => true,
+            InputOwner::Review => self.review_paste(text),
+            owner => self.paste_modal_editor(owner, text),
+        }
+    }
+
+    /// False when `owner` has no modal editor that takes text.
+    fn paste_modal_editor(&mut self, owner: InputOwner, text: &str) -> bool {
+        match owner {
             InputOwner::Flow => {
                 if let Some(editor) = self.flow_editor.as_mut() {
                     editor.paste(text);
                 }
-                true
             }
             InputOwner::Config => {
                 if let Some(editor) = self.config_editor.as_mut() {
                     editor.paste(text);
                 }
-                true
             }
-            _ => false,
+            _ => return false,
         }
+        true
     }
 
     fn paste_form(&mut self, text: &str) -> bool {

@@ -6,6 +6,7 @@ pub(in crate::lean::tui) use coordinator::clear_of_mode_badge;
 pub(super) mod direction;
 mod overlays;
 mod plan_history;
+mod review;
 mod specialized_dashboard;
 mod specialized_dashboard_cards;
 mod specialized_details;

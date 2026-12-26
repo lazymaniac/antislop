@@ -83,20 +83,23 @@ control of the conversation and return at once. A session holds one review.
 `resolve_review_scope` takes a `scope` (`"project"`, `"working_diff"`,
 `{"paths":[…]}`, `{"symbol":…}`, `{"commit":…}` or
 `{"range":{"from":…,"to":…}}`) and returns `commit`, `base`, the number of
-`files` and `lines`, the `skipped` files, the number of enabled `checks` per
-source (`size`, `command`, `risk`, `hygiene`, `gate`) and the `switched_off`
-checks. The daemon keeps this preview in memory for the frontend and the
-repository that holds `commit`. `start_code_review` with its `scope` and
-`commit` uses exactly that value, also in another session of a Git project, and
-returns `{"review": <id>}`. Any other pair, or a restarted daemon, is refused
-with `check the scope again`. Without Git every session has its own repository,
-so only the session that previewed can start.
+`files` and `lines`, the first 50 reviewed `paths`, how many of the reviewed
+files are `uncommitted` (changed since HEAD) and `new` (not in HEAD), both
+null for a commit or range and without Git, the `skipped` files, the number of
+enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`) and
+the `switched_off` checks. The daemon keeps this preview in memory for the
+frontend and the repository that holds `commit`. `start_code_review` with its
+`scope` and `commit` uses exactly that value, also in another session of a Git
+project, and returns `{"review": <id>}`. Any other pair, or a restarted daemon,
+is refused with `check the scope again`. Without Git every session has its own
+repository, so only the session that previewed can start.
 
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
-state; a fixed one counts as `fixed` instead), `missing` (parts a continue would run), the number of `skipped` and of
-`unreadable` files and `revision`. Read it again after each
+state; a fixed one counts as `fixed` instead), `missing` (parts a continue
+would run), the number of `skipped` and of `unreadable` files, the number of
+`marked` findings and `revision`. Read it again after each
 `code_review_progress` event.
 
 `review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`

@@ -3,6 +3,7 @@ use super::app::follow::Follow;
 use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
+use super::review::ReviewScreen;
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -113,6 +114,8 @@ pub struct App {
     pub(super) text_origin: usize,
     pub(super) pending_clipboard: Option<String>,
     pub config_editor: Option<config::ConfigEditor>,
+    /// The review screen of the active session, shown or hidden.
+    pub(super) review: Option<ReviewScreen>,
     pub(super) config_drafts: HashMap<String, config::ConfigEditor>,
     pub(super) agent_drafts: details::Drafts,
     pub client: Client,
@@ -398,6 +401,7 @@ macro_rules! initial_app {
             conversation_deletions: Default::default(),
             diff: None,
             plan_view: None,
+            review: None,
             editor: None,
             picker: None,
             picker_release_pending: false,

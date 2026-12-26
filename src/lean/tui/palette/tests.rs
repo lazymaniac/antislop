@@ -38,6 +38,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::ApprovalsAutonomous),
             Action::Run(Command::ApprovalsAutomatic),
             Action::Run(Command::ConversationDetails),
+            Action::Run(Command::CodeReview),
             Action::Run(Command::TakeControl),
             Action::Run(Command::Projects),
             Action::Run(Command::SwitchConversation),
@@ -46,7 +47,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::Attention),
         ]
     );
-    assert_eq!(COMMANDS.len(), 10);
+    assert_eq!(COMMANDS.len(), 11);
     assert!(
         Help::Chat
             .lines_for_width(100)
@@ -517,7 +518,7 @@ fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
     let theme = crate::lean::tui::theme::Theme::new(true, false);
     let mut picker = Picker::new(Kind::Commands);
     let items = picker.items(&view);
-    assert_eq!(items.len(), 10);
+    assert_eq!(items.len(), 11);
     picker.selected = items.len() - 1;
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal
@@ -617,17 +618,17 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
     };
     let layout = super::picker_layout::PickerLayout::new_with_headers(
         ratatui::layout::Rect::new(0, 0, 10, 4),
+        11,
         9,
-        8,
         query_only,
     )
     .unwrap();
     assert_eq!(layout.visible_rows, 1);
-    assert_eq!(layout.start, 8);
+    assert_eq!(layout.start, 9);
     assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 10, 4));
     assert!(layout.show_title && layout.show_query && layout.show_footer);
     let mut picker = Picker::new(Kind::Commands);
-    picker.selected = 8;
+    picker.selected = 9;
     let mut terminal = Terminal::new(TestBackend::new(10, 4)).unwrap();
     terminal
         .draw(|frame| picker.draw(frame, &View::default()))

@@ -1,4 +1,5 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::code_review::CODE_REVIEW_RUNNING;
 use crate::lean::core::task::feedback_helpers::review_json;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
@@ -81,10 +82,7 @@ impl Core {
         conversation: &str,
     ) -> Result<Arc<AtomicBool>> {
         let mut reviews = self.activity.reviews.lock().expect("reviews mutex");
-        require(
-            !reviews.contains_key(conversation),
-            "a code review is already running",
-        )?;
+        require(!reviews.contains_key(conversation), CODE_REVIEW_RUNNING)?;
         let cancel = Arc::new(AtomicBool::new(false));
         reviews.insert(conversation.to_owned(), cancel.clone());
         Ok(cancel)

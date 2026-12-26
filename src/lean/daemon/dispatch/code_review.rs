@@ -157,9 +157,12 @@ fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
 fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {
     validate_project_conversation(context.core, context.project, conversation)?;
     let resolved = context.core.resolve_review_scope(conversation, &scope)?;
+    let pending = context
+        .core
+        .pending_review_changes(conversation, &scope, &resolved)?;
     let repository = shown_in(context, conversation, &resolved.commit)?;
     let checks = inventory(&context.core.config_snapshot())?;
-    let reply = view::preview(&resolved, &checks);
+    let reply = view::preview(&resolved, pending, &checks);
     let shown = Preview { scope, resolved };
     context
         .core

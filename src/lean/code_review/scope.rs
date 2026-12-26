@@ -1,6 +1,7 @@
 //! Resolves what a code review covers into one fixed commit and the list of
 //! its files, so every check reads the same content.
 
+mod pending;
 mod pin;
 mod private;
 mod select;
@@ -9,6 +10,7 @@ mod symbol;
 pub(super) mod tests;
 
 use crate::{Result, invalid};
+pub use pending::{Pending, pending};
 pub use pin::Pin;
 pub(in crate::lean) use private::Private;
 pub(in crate::lean) use select::unread;

@@ -5,6 +5,12 @@ use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_r
 
 impl App {
     pub fn submit(&mut self) {
+        // It opens a screen and sends nothing; attached images stay.
+        if self.input.text.trim() == "/code-review" {
+            self.input.text.clear();
+            self.reset_input_cursor();
+            return self.run_workflow(Command::CodeReview);
+        }
         if self.reject_duplicate_send()
             || (self.input.text.trim().is_empty() && !self.has_pending_images())
         {

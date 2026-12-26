@@ -1,4 +1,5 @@
 use super::super::*;
+use std::path::Path;
 
 impl App {
     pub(super) fn apply_plan_history(&mut self, update: Update) {
@@ -159,23 +160,7 @@ impl App {
         mut fresh: config::ConfigEditor,
     ) {
         if active {
-            self.config_opening = false;
-            if let Some(editor) = &mut self.config_editor {
-                // A replaced editor discarded its discovery state (and
-                // cache); its live runs must not deliver into the fresh
-                // draft or outlive the reload.
-                if editor.refresh(fresh) {
-                    self.cancel_discovery_for_project(project);
-                }
-            } else {
-                fresh.visible = !self
-                    .landing_cover
-                    .as_ref()
-                    .is_some_and(|cover| cover.settings);
-                self.config_editor = Some(fresh);
-                self.cancel_discovery_for_project(project);
-            }
-            return;
+            return self.install_active_config(project, fresh);
         }
         fresh.visible = false;
         if let Some(editor) = self.config_drafts.get_mut(project) {
@@ -184,6 +169,25 @@ impl App {
             }
         } else {
             self.config_drafts.insert(project.to_owned(), fresh);
+            self.cancel_discovery_for_project(project);
+        }
+    }
+
+    fn install_active_config(&mut self, project: &str, mut fresh: config::ConfigEditor) {
+        self.config_opening = false;
+        if let Some(editor) = &mut self.config_editor {
+            // A replaced editor discarded its discovery state (and
+            // cache); its live runs must not deliver into the fresh
+            // draft or outlive the reload.
+            if editor.refresh(fresh) {
+                self.cancel_discovery_for_project(project);
+            }
+        } else {
+            // A reply that arrives must not take the place of the review
+            // screen, or of what an attention jump landed on.
+            let covered = self.landing_cover.as_ref();
+            fresh.visible = !self.review_visible() && !covered.is_some_and(|cover| cover.settings);
+            self.config_editor = Some(fresh);
             self.cancel_discovery_for_project(project);
         }
     }
@@ -254,15 +258,8 @@ impl App {
                 return;
             }
         };
-        if let Some(owner) = self.projects.iter_mut().find(|owner| owner.path == project)
-            && !owner.conversations.iter().any(|item| item["id"] == id)
-        {
-            owner
-                .conversations
-                .push(serde_json::json!({"id": id, "project": project.to_string_lossy()}));
-        }
         let key = ConversationKey::new(&state_dir, &id);
-        self.conversation_projects.insert(key, project.clone());
+        self.add_to_project_list(&project, key);
         let active_daemon = self.daemon_key();
         let created_daemon = attention::daemon_key(&state_dir);
         let active_project = self
@@ -279,14 +276,36 @@ impl App {
         {
             return;
         }
+        self.open_created(&project, id);
+        self.navigation.screen = Screen::Workbench;
+        self.navigation.target = WorkbenchTarget::Session;
+        self.enter_composer();
+    }
+
+    /// Lists a new session under its project before the next poll does.
+    pub(in crate::lean::tui) fn add_to_project_list(
+        &mut self,
+        project: &Path,
+        key: ConversationKey,
+    ) {
+        let id = &key.conversation;
+        if let Some(owner) = self.projects.iter_mut().find(|owner| owner.path == project)
+            && !owner.conversations.iter().any(|item| item["id"] == *id)
+        {
+            owner
+                .conversations
+                .push(serde_json::json!({"id": id, "project": project.to_string_lossy()}));
+        }
+        self.conversation_projects
+            .insert(key, project.to_path_buf());
+    }
+
+    pub(in crate::lean::tui) fn open_created(&mut self, project: &Path, id: String) {
         if let Some(index) = self.projects.iter().position(|owner| owner.path == project) {
             self.switch_project(index, Some(id));
         } else {
             self.open(id);
         }
-        self.navigation.screen = Screen::Workbench;
-        self.navigation.target = WorkbenchTarget::Session;
-        self.enter_composer();
     }
 
     pub(super) fn apply_project_ready(&mut self, update: Update) {

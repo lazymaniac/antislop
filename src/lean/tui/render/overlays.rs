@@ -31,6 +31,13 @@ pub(super) fn draw_remaining(
     draw_foreground(app, frame, theme);
 }
 
+/// A recovery consent arrives on its own and takes keys ahead of the review
+/// screen, so it is drawn over it.
+pub(super) fn draw_over_review(app: &mut App, frame: &mut Frame, theme: &Theme) {
+    modal::draw_unblock(app, frame);
+    draw_foreground(app, frame, theme);
+}
+
 // These layers can be opened over configuration and flow/comment editors.
 pub(super) fn draw_foreground(app: &mut App, frame: &mut Frame, theme: &Theme) {
     app.draw_attention(frame, theme);

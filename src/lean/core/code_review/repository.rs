@@ -2,7 +2,7 @@
 //! review: the project's own, or, for a project in no Git repository, a private
 //! one. Pins, checkouts, sizes, commands and agents then use either alike.
 
-use crate::lean::code_review::{Private, Resolved, Scope, resolve};
+use crate::lean::code_review::{Pending, Private, Resolved, Scope, pending, resolve};
 use crate::lean::*;
 
 const NO_GIT: &str = "the project has no Git repository";
@@ -26,6 +26,21 @@ impl Core {
         let _one = lock.lock().expect("review repository mutex");
         private.create(&project)?;
         resolve(private.path(), scope)
+    }
+
+    /// What of the resolved scope is not committed; `None` without Git, where
+    /// there is no history of the user's to compare with.
+    pub(in crate::lean) fn pending_review_changes(
+        &self,
+        conversation: &str,
+        scope: &Scope,
+        resolved: &Resolved,
+    ) -> Result<Option<Pending>> {
+        let repository = self.snapshot_repository(conversation, &resolved.commit)?;
+        if repository == Private::of(&self.state, conversation).path() {
+            return Ok(None);
+        }
+        pending(&repository, scope, resolved)
     }
 
     /// The repository that holds `commit`, the snapshot of a review of this

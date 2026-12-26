@@ -193,7 +193,11 @@ impl App {
                 | InputOwner::Interview
                 | InputOwner::Decision
         );
-        if (dock_uncovered || matches!(owner, InputOwner::Plan | InputOwner::History))
+        let badge_shown = matches!(
+            owner,
+            InputOwner::Plan | InputOwner::History | InputOwner::Review
+        );
+        if (dock_uncovered || badge_shown)
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && let Some((_, command)) = self
                 .brand_actions
@@ -660,15 +664,9 @@ impl App {
             InputOwner::Filters => self.click_graph_filters(mouse),
             InputOwner::AgentMenu => self.click_agent_menu(mouse),
             InputOwner::Recovery => self.click_unblock(mouse, highlight_only),
-            InputOwner::Help | InputOwner::Interview => {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);
-                }
-            }
+            InputOwner::Help | InputOwner::Interview => self.wheel_over_modal(mouse.kind),
             InputOwner::Picker => self.picker_mouse(mouse),
+            InputOwner::Review => self.review_mouse(mouse),
             InputOwner::Confirm
             | InputOwner::History
             | InputOwner::Config
@@ -682,6 +680,12 @@ impl App {
             | InputOwner::Navigation => return false,
         }
         true
+    }
+
+    fn wheel_over_modal(&mut self, kind: MouseEventKind) {
+        if matches!(kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+            self.mouse_scroll(kind == MouseEventKind::ScrollDown);
+        }
     }
 
     fn update_selection_context(&mut self) {

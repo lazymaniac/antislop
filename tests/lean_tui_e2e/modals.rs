@@ -117,20 +117,6 @@ fn open_writable(db: &Path) -> rusqlite::Connection {
     connection
 }
 
-fn git(project: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 fn seed_plan(store: &antislop::lean::store::Store, conversation: &str, change_kind: &str) {
     let spec = json!({
         "id": "modal-fixture", "title": "Modal fixture task",
@@ -228,10 +214,10 @@ fn consent_fixture() -> Fixture {
             let commits = commits.clone();
             move |owned, project| {
                 *root.borrow_mut() = Some(owned.to_path_buf());
-                let base = git(project, &["rev-parse", "HEAD"]);
+                let base = helpers::git(project, &["rev-parse", "HEAD"]);
                 std::fs::write(project.join("consent-file.txt"), "consent payload\n").unwrap();
-                git(project, &["add", "consent-file.txt"]);
-                git(
+                helpers::git(project, &["add", "consent-file.txt"]);
+                helpers::git(
                     project,
                     &[
                         "-c",
@@ -244,7 +230,7 @@ fn consent_fixture() -> Fixture {
                         "consent fixture change",
                     ],
                 );
-                let result = git(project, &["rev-parse", "HEAD"]);
+                let result = helpers::git(project, &["rev-parse", "HEAD"]);
                 *commits.borrow_mut() = (base, result);
             }
         },
@@ -1429,10 +1415,10 @@ fn canvas_pointer_matrix() {
             let commits = commits.clone();
             move |owned, project| {
                 *root.borrow_mut() = Some(owned.to_path_buf());
-                let base = git(project, &["rev-parse", "HEAD"]);
+                let base = helpers::git(project, &["rev-parse", "HEAD"]);
                 std::fs::write(project.join("canvas-change.txt"), "canvas diff line\n").unwrap();
-                git(project, &["add", "canvas-change.txt"]);
-                git(
+                helpers::git(project, &["add", "canvas-change.txt"]);
+                helpers::git(
                     project,
                     &[
                         "-c",
@@ -1445,7 +1431,7 @@ fn canvas_pointer_matrix() {
                         "canvas pointer change",
                     ],
                 );
-                let result = git(project, &["rev-parse", "HEAD"]);
+                let result = helpers::git(project, &["rev-parse", "HEAD"]);
                 *commits.borrow_mut() = (base, result);
             }
         },
@@ -1893,7 +1879,7 @@ fn diff_plan_dock_pointer_matrix() {
             let commits = commits.clone();
             move |owned, project| {
                 *root.borrow_mut() = Some(owned.to_path_buf());
-                let base = git(project, &["rev-parse", "HEAD"]);
+                let base = helpers::git(project, &["rev-parse", "HEAD"]);
                 let alpha = (1..=45)
                     .map(|i| format!("alpha-line-{i}"))
                     .collect::<Vec<_>>()
@@ -1901,8 +1887,8 @@ fn diff_plan_dock_pointer_matrix() {
                     + "\n";
                 std::fs::write(project.join("alpha.txt"), alpha).unwrap();
                 std::fs::write(project.join("beta.txt"), "beta-unique-payload\n").unwrap();
-                git(project, &["add", "alpha.txt", "beta.txt"]);
-                git(
+                helpers::git(project, &["add", "alpha.txt", "beta.txt"]);
+                helpers::git(
                     project,
                     &[
                         "-c",
@@ -1915,7 +1901,7 @@ fn diff_plan_dock_pointer_matrix() {
                         "two-file diff fixture",
                     ],
                 );
-                let result = git(project, &["rev-parse", "HEAD"]);
+                let result = helpers::git(project, &["rev-parse", "HEAD"]);
                 *commits.borrow_mut() = (base, result);
             }
         },

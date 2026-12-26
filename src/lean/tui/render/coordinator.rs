@@ -127,6 +127,12 @@ impl App {
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
+        // Settings take the keys ahead of the review screen, so they come first.
+        if super::review::draw_review(self, frame, theme, head) {
+            self.text_selection = Default::default();
+            super::overlays::draw_over_review(self, frame, theme);
+            return;
+        }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
         super::chrome::compact_attention_badge(frame, self, theme);
         super::overlays::draw_remaining(self, frame, theme, head);

@@ -20,7 +20,7 @@ mod slot;
 #[cfg(test)]
 mod tests;
 
-use crate::lean::code_review::{Pin, Private, Resolved, Scope};
+use crate::lean::code_review::{HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
 use crate::lean::store::{CodeReview, PartChange, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
 use job::{Dispatch, Job, runners};
@@ -119,13 +119,10 @@ impl Core {
     }
 
     fn require_room_for_a_review(&self, conversation: &str) -> Result<()> {
-        require(
-            !self.store.paused(conversation)?,
-            "the session is paused; continue it before starting a code review",
-        )?;
+        require(!self.store.paused(conversation)?, PAUSED)?;
         require(
             self.store.code_review(conversation)?.is_none(),
-            "this session already holds a code review",
+            HOLDS_REVIEW,
         )
     }
 

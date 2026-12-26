@@ -359,6 +359,7 @@ impl App {
                 | InputOwner::Composer
                 | InputOwner::DetailsInput
                 | InputOwner::Plan
+                | InputOwner::Review
         ) || self.diff.is_some()
     }
 }

@@ -35,6 +35,16 @@ impl Store {
         Ok(counts)
     }
 
+    /// How many findings of the review are marked, whatever their state.
+    pub fn code_review_marked_count(&self, review: &str) -> Result<u64> {
+        let count = self.db().query_row(
+            "SELECT COUNT(*) FROM code_review_findings WHERE review=?1 AND marked=1",
+            [review],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok(count as u64)
+    }
+
     /// How many files the review skipped and how many of them are unreadable.
     pub fn code_review_skipped_counts(&self, review: &str) -> Result<(u64, u64)> {
         let counts = self.db().query_row(

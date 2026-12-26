@@ -277,6 +277,9 @@ impl App {
         if let Some(editor) = self.config_editor.as_mut() {
             editor.visible = false;
         }
+        if let Some(review) = self.review.as_mut() {
+            review.visible = false;
+        }
         self.flow_editor = None;
         self.graph_filters = None;
         self.recovery_consent = None;
@@ -291,6 +294,15 @@ impl App {
             draft,
             ended: false,
         });
+    }
+
+    /// A review screen the user has been moved on from must not come back with
+    /// what a jump covered.
+    pub(in crate::lean::tui) fn drop_covered_review(&mut self, conversation: &ConversationKey) {
+        let cover = self.landing_cover.as_mut();
+        if let Some(cover) = cover.filter(|cover| cover.conversation == *conversation) {
+            cover.overlays.review = None;
+        }
     }
 
     /// Once the user is done with what the landing showed, brings back what it
@@ -361,6 +373,7 @@ impl App {
                 InputOwner::Recovery => cover.overlays.unblock = None,
                 InputOwner::Editor => cover.overlays.editor = None,
                 InputOwner::Plan => cover.overlays.plan_view = None,
+                InputOwner::Review => cover.overlays.review = None,
                 _ => {}
             }
         }

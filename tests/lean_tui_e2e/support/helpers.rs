@@ -3,6 +3,7 @@
 use super::{Fixture, Foreground};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 // Common wire key sequences for driving the foreground PTY.
@@ -110,6 +111,21 @@ pub fn quit(mut tui: Foreground, fixture: &mut Fixture) {
     tui.assert_restored();
     drop(tui);
     fixture.stop();
+}
+
+/// Run git in `project`, assert that it succeeds and return what it printed.
+pub fn git(project: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(project)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 /// Open a writable SQLite connection with a 5-second busy timeout.
