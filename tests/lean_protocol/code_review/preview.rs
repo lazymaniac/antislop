@@ -1,0 +1,71 @@
+//! What a start takes from the preview, and the skipped files.
+
+use super::{Screen, resolve, start_of};
+use serde_json::{Value, json};
+use std::fs::{File, Permissions};
+use std::os::unix::fs::PermissionsExt;
+
+/// Takes the file from the daemon; false for root, whom that does not stop.
+fn lock(screen: &Screen) -> bool {
+    let path = screen.project.join("src/locked.rs");
+    std::fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+    File::open(path).is_err()
+}
+
+fn skipped(screen: &Screen, conversation: &str, after: &str, limit: usize) -> Value {
+    screen.ok(json!({"op":"review_skipped","conversation":conversation,
+        "after_path":after,"limit":limit}))
+}
+
+/// The two skipped files, one page each.
+fn assert_skipped(screen: &Screen, conversation: &str, preview: &Value) {
+    let first = skipped(screen, conversation, "", 1);
+    assert_eq!(first["more"], true, "{first}");
+    assert_eq!(first["skipped"][0]["path"], "src/image.bin");
+    assert_eq!(first["skipped"][0]["unreadable"], false);
+    let second = skipped(screen, conversation, "src/image.bin", 1);
+    assert_eq!(second["more"], false, "{second}");
+    assert_eq!(second["skipped"][0]["path"], "src/locked.rs");
+    assert_eq!(second["skipped"][0]["unreadable"], true);
+    let reason = second["skipped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("Permission denied"), "{reason}");
+    let shown = preview["skipped"].as_array().unwrap();
+    assert!(shown.contains(&second["skipped"][0]), "{preview}");
+    let review = screen.review(conversation);
+    assert_eq!(
+        (&review["skipped"], &review["unreadable"]),
+        (&json!(2), &json!(1))
+    );
+}
+
+fn assert_nothing_starts(screen: &Screen, request: Value, conversation: &str) {
+    assert_eq!(screen.refused(request), "check the scope again");
+    assert_eq!(screen.review(conversation), Value::Null);
+    let turns = screen.ok(json!({"op":"sessions","conversation":conversation}));
+    assert_eq!(turns, json!([]));
+}
+
+#[test]
+fn a_code_review_starts_only_from_the_preview_and_keeps_its_unreadable_files() {
+    let mut screen = Screen::new(|_| "true".into());
+    if !lock(&screen) {
+        return;
+    }
+    let (previewed, started) = (screen.session(), screen.session());
+    let preview = resolve(&screen, None, &previewed, json!("project"));
+    let other_commit = json!({"op":"start_code_review","conversation":started,
+        "scope":"project","commit":"0000000"});
+    assert_nothing_starts(&screen, other_commit, &started);
+    let mut other_scope = start_of(&started, &preview);
+    other_scope["scope"] = json!({"paths":["src"]});
+    assert_nothing_starts(&screen, other_scope, &started);
+
+    screen.ok(start_of(&started, &preview));
+    screen.ended(&started);
+    assert_skipped(&screen, &started, &preview);
+    screen.restart();
+
+    assert_skipped(&screen, &started, &preview);
+    let later = screen.session();
+    assert_nothing_starts(&screen, start_of(&later, &preview), &later);
+}

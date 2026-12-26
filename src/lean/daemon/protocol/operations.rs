@@ -471,4 +471,59 @@ operations! {
     regular History(HistoryRequest) Mail {
         conversation: String,
     },
+    // What a review of `scope` would cover. A start uses exactly the answer
+    // this frontend got last.
+    regular Conversation(ConversationRequest) ResolveReviewScope {
+        conversation: String,
+        scope: crate::lean::code_review::Scope,
+    },
+    // The session's review without its findings, or null.
+    regular Conversation(ConversationRequest) CodeReview {
+        conversation: String,
+    },
+    regular Conversation(ConversationRequest) ReviewSkipped {
+        conversation: String,
+        #[serde(default)]
+        after_path: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    // Findings changed after the `(revision, number)` pair of the last row.
+    regular Conversation(ConversationRequest) ReviewFindings {
+        conversation: String,
+        #[serde(default)]
+        after_revision: u64,
+        #[serde(default)]
+        after_number: u32,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    regular Conversation(ConversationRequest) ReviewFinding {
+        conversation: String,
+        finding: String,
+    },
+    regular Conversation(ConversationRequest) StartCodeReview {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        scope: crate::lean::code_review::Scope,
+        commit: String,
+    },
+    regular Conversation(ConversationRequest) StopCodeReview {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+    },
+    regular Conversation(ConversationRequest) ContinueCodeReview {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+    },
+    regular Conversation(ConversationRequest) MarkFindings {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        ids: Vec<String>,
+        marked: bool,
+    },
 }

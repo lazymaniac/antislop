@@ -33,14 +33,14 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 59 operations below have literal expected JSON and independently constructed
+All 68 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (25) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team` |
+| Conversation (34) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -73,3 +73,39 @@ the original receipt. The daemon checks project and frontend access on each call
 Reusing the UUID with another completion or action in that conversation fails.
 A fresh UUID requires the latest completion to remain active. The original
 `session_action` contract remains available to older clients.
+
+## Code review
+
+The daemon advertises `code_review_v1` in the identity response. All requests
+name a `conversation`; the four changes also take an `operation_id`, need
+control of the conversation and return at once. A session holds one review.
+
+`resolve_review_scope` takes a `scope` (`"project"`, `"working_diff"`,
+`{"paths":[…]}`, `{"symbol":…}`, `{"commit":…}` or
+`{"range":{"from":…,"to":…}}`) and returns `commit`, `base`, the number of
+`files` and `lines`, the `skipped` files, the number of enabled `checks` per
+source (`size`, `command`, `risk`, `hygiene`, `gate`) and the `switched_off`
+checks. The daemon keeps this preview in memory for the frontend and project.
+`start_code_review` with its `scope` and `commit` uses exactly that value, also
+in another session of the project, and returns `{"review": <id>}`. Any other
+pair, or a restarted daemon, is refused with `check the scope again`.
+
+`code_review` returns null without a review, otherwise `review`, `state`,
+`paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
+their files and checks), `results` (one per check, with its findings counted by
+state), `missing` (parts a continue would run), the number of `skipped` and of
+`unreadable` files and `revision`. Read it again after each
+`code_review_progress` event.
+
+`review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
+after `after_path` (start with `""`). The list is fixed when the review starts.
+
+`review_findings` returns `{"findings":[…],"more"}` in the order of
+`(revision, number)`. Start with `(0, 0)` and pass the pair of the last row;
+a changed finding comes again. Both lists hold at most 500 entries per reply.
+`review_finding` returns one finding with its whole texts.
+
+`stop_code_review`, `continue_code_review` and `mark_findings` (`ids`,
+`marked`) return null. A list with one finding that is not of this review, or
+that may not be marked, changes nothing. Stop is also accepted while a runtime
+activation is pending.

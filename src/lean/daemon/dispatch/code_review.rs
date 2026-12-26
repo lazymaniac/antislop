@@ -1,0 +1,181 @@
+//! The requests of the review screen: preview a scope, read the review and its
+//! findings, and start, stop, continue and mark. A change returns at once,
+//! because it runs under the store's one lock for retried operations.
+
+use super::*;
+use crate::lean::code_review::{Preview, Scope, inventory, resolve};
+use crate::lean::daemon::ConversationRequest as Q;
+
+mod view;
+
+/// Skipped files or findings in one reply.
+const PAGE: usize = 500;
+
+pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
+    route_pipeline(context, request, &[scopes, reviews, findings, runs, marks])
+}
+
+fn scopes(context: &Context<'_>, request: Request) -> Result<Route> {
+    Ok(Route::Handled(match request {
+        Request::Conversation(Q::ResolveReviewScope {
+            conversation,
+            scope,
+        }) => preview(context, &conversation, scope)?,
+        Request::Conversation(Q::StartCodeReview {
+            conversation,
+            operation_id: _,
+            scope,
+            commit,
+        }) => start(context, &conversation, &scope, &commit)?,
+        request => return Ok(Route::Unmatched(request)),
+    }))
+}
+
+fn reviews(context: &Context<'_>, request: Request) -> Result<Route> {
+    Ok(Route::Handled(match request {
+        Request::Conversation(Q::CodeReview { conversation }) => review(context, &conversation)?,
+        Request::Conversation(Q::ReviewSkipped {
+            conversation,
+            after_path,
+            limit,
+        }) => skipped(context, &conversation, &after_path, limit)?,
+        request => return Ok(Route::Unmatched(request)),
+    }))
+}
+
+fn findings(context: &Context<'_>, request: Request) -> Result<Route> {
+    Ok(Route::Handled(match request {
+        Request::Conversation(Q::ReviewFindings {
+            conversation,
+            after_revision,
+            after_number,
+            limit,
+        }) => page(
+            context,
+            &conversation,
+            (after_revision, after_number),
+            limit,
+        )?,
+        Request::Conversation(Q::ReviewFinding {
+            conversation,
+            finding,
+        }) => {
+            let review = review_id(context, &conversation)?;
+            view::detail(&context.core.store.code_review_finding(&review, &finding)?)
+        }
+        request => return Ok(Route::Unmatched(request)),
+    }))
+}
+
+fn runs(context: &Context<'_>, request: Request) -> Result<Route> {
+    match request {
+        Request::Conversation(Q::StopCodeReview {
+            conversation,
+            operation_id: _,
+        }) => {
+            let review = review_id(context, &conversation)?;
+            context.core.stop_code_review(&review)?;
+        }
+        Request::Conversation(Q::ContinueCodeReview {
+            conversation,
+            operation_id: _,
+        }) => {
+            let review = review_id(context, &conversation)?;
+            context.core.continue_code_review(&review)?;
+        }
+        request => return Ok(Route::Unmatched(request)),
+    }
+    Ok(Route::Handled(Value::Null))
+}
+
+fn marks(context: &Context<'_>, request: Request) -> Result<Route> {
+    match request {
+        Request::Conversation(Q::MarkFindings {
+            conversation,
+            operation_id: _,
+            ids,
+            marked,
+        }) => {
+            let review = review_id(context, &conversation)?;
+            context.core.mark_review_findings(&review, &ids, marked)?;
+            Ok(Route::Handled(Value::Null))
+        }
+        request => Ok(Route::Unmatched(request)),
+    }
+}
+
+/// The project of a conversation of this daemon.
+fn project_of(context: &Context<'_>, conversation: &str) -> Result<String> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    Ok(context.core.store.conversation(conversation)?.project)
+}
+
+fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    let found = context.core.store.code_review_id(conversation)?;
+    found.ok_or_else(|| Error::Invalid("this session holds no code review".into()))
+}
+
+fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {
+    let project = project_of(context, conversation)?;
+    let resolved = resolve(Path::new(&project), &scope)?;
+    let checks = inventory(&context.core.config_snapshot())?;
+    let reply = view::preview(&resolved, &checks);
+    let shown = Preview { scope, resolved };
+    context.core.previews.keep(context.client, &project, shown);
+    Ok(reply)
+}
+
+fn start(context: &Context<'_>, conversation: &str, scope: &Scope, commit: &str) -> Result<Value> {
+    let project = project_of(context, conversation)?;
+    let previews = &context.core.previews;
+    let shown = previews.shown(context.client, &project, scope, commit)?;
+    let core = context.core;
+    let review = core.start_code_review(conversation, scope, &shown.resolved)?;
+    Ok(json!({"review": review}))
+}
+
+fn review(context: &Context<'_>, conversation: &str) -> Result<Value> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    let found = context.core.store.code_review(conversation)?;
+    match found {
+        Some(review) => view::review(context.core, &review),
+        None => Ok(Value::Null),
+    }
+}
+
+/// The page size a request asks for, and never an empty or unbounded one.
+fn page_size(limit: Option<usize>) -> usize {
+    limit.unwrap_or(PAGE).clamp(1, PAGE)
+}
+
+fn skipped(
+    context: &Context<'_>,
+    conversation: &str,
+    after: &str,
+    limit: Option<usize>,
+) -> Result<Value> {
+    let review = review_id(context, conversation)?;
+    let size = page_size(limit);
+    let store = &context.core.store;
+    let mut files = store.code_review_skipped(&review, after, size + 1)?;
+    let more = files.len() > size;
+    files.truncate(size);
+    Ok(json!({"skipped": view::skipped(&files), "more": more}))
+}
+
+fn page(
+    context: &Context<'_>,
+    conversation: &str,
+    after: (u64, u32),
+    limit: Option<usize>,
+) -> Result<Value> {
+    let review = review_id(context, conversation)?;
+    let size = page_size(limit);
+    let store = &context.core.store;
+    let mut rows = store.code_review_findings(&review, after, size + 1)?;
+    let more = rows.len() > size;
+    rows.truncate(size);
+    let rows: Vec<Value> = rows.iter().map(view::row).collect();
+    Ok(json!({"findings": rows, "more": more}))
+}

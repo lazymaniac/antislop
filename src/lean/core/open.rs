@@ -140,6 +140,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         revisions: Default::default(),
         worktrees: Default::default(),
         locks: Default::default(),
+        previews: Default::default(),
     });
     core.weak.set(Arc::downgrade(&core)).ok();
     spawn_native_reaper(&core);

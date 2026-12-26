@@ -1,3 +1,5 @@
+// The protocol's `operations!` macro recurses once or twice per request.
+#![recursion_limit = "256"]
 pub mod config;
 pub mod lean;
 pub mod transport;

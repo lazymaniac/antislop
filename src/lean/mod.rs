@@ -203,6 +203,8 @@ pub struct Core {
     revisions: core::state::RevisionState,
     worktrees: core::state::WorktreeState,
     locks: core::state::Locks,
+    /// The review scope each frontend was last shown.
+    previews: code_review::Previews,
 }
 
 impl Drop for Core {

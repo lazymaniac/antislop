@@ -2,6 +2,7 @@
 // Every operation has a populated example; defaults lists fields accepted when absent.
 // Keep these literal expectations reviewed separately from production declarations.
 use super::*;
+pub(super) mod code_review;
 pub(super) struct Fixture {
     pub request: Request,
     pub expected: serde_json::Value,

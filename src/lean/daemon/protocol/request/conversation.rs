@@ -1,10 +1,21 @@
 use super::ConversationRequest;
 
+/// The conversation, idempotency id and kind of a request that carries one.
+type Identified<'a> = (&'a String, &'a Option<String>, &'static str);
+
 impl ConversationRequest {
     /// The conversation, idempotency id and kind of a state-changing request
     /// the client may safely retry.
     pub(in crate::lean::daemon) fn operation(&self) -> Option<(&str, &str, &'static str)> {
-        let (conversation, operation_id, kind) = match self {
+        let (conversation, operation_id, kind) = self
+            .message_operation()
+            .or_else(|| self.work_operation())
+            .or_else(|| self.review_operation())?;
+        Some((conversation, operation_id.as_deref()?, kind))
+    }
+
+    fn message_operation(&self) -> Option<Identified<'_>> {
+        Some(match self {
             Self::Send {
                 conversation,
                 operation_id,
@@ -15,16 +26,27 @@ impl ConversationRequest {
                 operation_id,
                 ..
             } => (conversation, operation_id, "reject"),
-            Self::Resume {
-                conversation,
-                operation_id,
-                ..
-            } => (conversation, operation_id, "resume"),
             Self::ReviewComments {
                 conversation,
                 operation_id,
                 ..
             } => (conversation, operation_id, "review_comments"),
+            Self::AnswerApproval {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "answer_approval"),
+            _ => return None,
+        })
+    }
+
+    fn work_operation(&self) -> Option<Identified<'_>> {
+        Some(match self {
+            Self::Resume {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "resume"),
             Self::RestartOrchestrator {
                 conversation,
                 operation_id,
@@ -34,18 +56,36 @@ impl ConversationRequest {
                 operation_id,
                 ..
             } => (conversation, operation_id, "cancel"),
-            Self::AnswerApproval {
-                conversation,
-                operation_id,
-                ..
-            } => (conversation, operation_id, "answer_approval"),
             Self::RevisePlan {
                 conversation,
                 operation_id,
                 ..
             } => (conversation, operation_id, "revise_plan"),
             _ => return None,
-        };
-        Some((conversation, operation_id.as_deref()?, kind))
+        })
+    }
+
+    fn review_operation(&self) -> Option<Identified<'_>> {
+        Some(match self {
+            Self::StartCodeReview {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "start_code_review"),
+            Self::StopCodeReview {
+                conversation,
+                operation_id,
+            } => (conversation, operation_id, "stop_code_review"),
+            Self::ContinueCodeReview {
+                conversation,
+                operation_id,
+            } => (conversation, operation_id, "continue_code_review"),
+            Self::MarkFindings {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "mark_findings"),
+            _ => return None,
+        })
     }
 }

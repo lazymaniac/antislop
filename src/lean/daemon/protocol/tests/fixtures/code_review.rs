@@ -1,0 +1,144 @@
+//! Frozen messages of the code review requests.
+
+use super::Fixture;
+use crate::lean::code_review::Scope;
+use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
+use serde_json::{Value, json};
+
+pub(in super::super) fn fixtures() -> Vec<Fixture> {
+    vec![
+        resolve_scope(),
+        code_review(),
+        skipped(),
+        findings(),
+        finding(),
+        start(),
+        stop(),
+        resume(),
+        mark(),
+    ]
+}
+
+/// A request whose fields are all required.
+fn required(request: Q, expected: Value) -> Fixture {
+    Fixture {
+        request: Request::Conversation(request),
+        expected,
+        defaults: json!({}),
+        optional: &[],
+        omitted: &[],
+    }
+}
+
+/// A change whose only optional field is its operation id.
+fn change(request: Q, expected: Value) -> Fixture {
+    Fixture {
+        defaults: json!({"operation_id":null}),
+        optional: &["operation_id"],
+        ..required(request, expected)
+    }
+}
+
+fn resolve_scope() -> Fixture {
+    let (from, to) = ("main".into(), "topic".into());
+    required(
+        Q::ResolveReviewScope {
+            conversation: "c".into(),
+            scope: Scope::Range { from, to },
+        },
+        json!({"op":"resolve_review_scope","conversation":"c","scope":{"range":{"from":"main","to":"topic"}}}),
+    )
+}
+
+fn code_review() -> Fixture {
+    required(
+        Q::CodeReview {
+            conversation: "c".into(),
+        },
+        json!({"op":"code_review","conversation":"c"}),
+    )
+}
+
+fn skipped() -> Fixture {
+    let request = Q::ReviewSkipped {
+        conversation: "c".into(),
+        after_path: "src/a.rs".into(),
+        limit: Some(7),
+    };
+    let expected =
+        json!({"op":"review_skipped","conversation":"c","after_path":"src/a.rs","limit":7});
+    Fixture {
+        defaults: json!({"after_path":"","limit":null}),
+        optional: &["limit"],
+        ..required(request, expected)
+    }
+}
+
+fn findings() -> Fixture {
+    let request = Q::ReviewFindings {
+        conversation: "c".into(),
+        after_revision: 4,
+        after_number: 600,
+        limit: Some(7),
+    };
+    let expected = json!({"op":"review_findings","conversation":"c","after_revision":4,"after_number":600,"limit":7});
+    Fixture {
+        defaults: json!({"after_revision":0,"after_number":0,"limit":null}),
+        optional: &["limit"],
+        ..required(request, expected)
+    }
+}
+
+fn finding() -> Fixture {
+    required(
+        Q::ReviewFinding {
+            conversation: "c".into(),
+            finding: "f".into(),
+        },
+        json!({"op":"review_finding","conversation":"c","finding":"f"}),
+    )
+}
+
+fn start() -> Fixture {
+    change(
+        Q::StartCodeReview {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            scope: Scope::Paths(vec!["src".into()]),
+            commit: "abc".into(),
+        },
+        json!({"op":"start_code_review","conversation":"c","operation_id":"o","scope":{"paths":["src"]},"commit":"abc"}),
+    )
+}
+
+fn stop() -> Fixture {
+    change(
+        Q::StopCodeReview {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+        },
+        json!({"op":"stop_code_review","conversation":"c","operation_id":"o"}),
+    )
+}
+
+fn resume() -> Fixture {
+    change(
+        Q::ContinueCodeReview {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+        },
+        json!({"op":"continue_code_review","conversation":"c","operation_id":"o"}),
+    )
+}
+
+fn mark() -> Fixture {
+    change(
+        Q::MarkFindings {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            ids: vec!["f".into()],
+            marked: true,
+        },
+        json!({"op":"mark_findings","conversation":"c","operation_id":"o","ids":["f"],"marked":true}),
+    )
+}

@@ -1,0 +1,99 @@
+//! Who may change a review, and which review a finding belongs to.
+
+use super::{Screen, resolve, start_of};
+use serde_json::{Value, json};
+
+const HOLDER: Option<&str> = Some("first");
+const OBSERVER: Option<&str> = Some("second");
+
+/// Following events keeps the holder's control alive.
+fn follow(screen: &Screen, conversation: &str) {
+    let events = json!({"op":"events","conversation":conversation,"after":0,"wait_ms":0});
+    screen.call_as(HOLDER, events).unwrap();
+}
+
+fn assert_observer_reads(screen: &Screen, conversation: &str) -> Value {
+    let read = |request| screen.call_as(OBSERVER, request).unwrap();
+    let review = read(json!({"op":"code_review","conversation":conversation}));
+    assert_eq!(review["state"], "running");
+    let page = read(json!({"op":"review_findings","conversation":conversation,"limit":1}));
+    let finding = page["findings"][0]["id"].clone();
+    read(json!({"op":"review_finding","conversation":conversation,"finding":finding}));
+    read(json!({"op":"review_skipped","conversation":conversation}));
+    finding
+}
+
+fn assert_observer_changes_nothing(screen: &Screen, conversation: &str, finding: &Value) {
+    let preview = resolve(screen, OBSERVER, conversation, json!("project"));
+    let changes = [
+        start_of(conversation, &preview),
+        json!({"op":"stop_code_review","conversation":conversation}),
+        json!({"op":"continue_code_review","conversation":conversation}),
+        json!({"op":"mark_findings","conversation":conversation,"ids":[finding],"marked":true}),
+    ];
+    for change in changes {
+        follow(screen, conversation);
+        let refused = screen.call_as(OBSERVER, change).unwrap_err();
+        assert!(refused.starts_with("observer:"), "{refused}");
+    }
+    let found = json!({"op":"review_finding","conversation":conversation,"finding":finding});
+    assert_eq!(screen.ok(found)["marked"], false);
+    assert_eq!(screen.review(conversation)["state"], "running");
+}
+
+/// Starts once, however often the same operation arrives.
+fn start_once(screen: &Screen, conversation: &str) {
+    let preview = resolve(screen, HOLDER, conversation, json!("project"));
+    let mut request = start_of(conversation, &preview);
+    let first = screen.call_as(HOLDER, request.clone()).unwrap();
+    let retried = screen.call_as(HOLDER, request.clone()).unwrap();
+    assert_eq!(first, retried);
+    request["operation_id"] = json!(antislop::id());
+    let second = screen.call_as(HOLDER, request).unwrap_err();
+    assert_eq!(second, "a code review is already running");
+}
+
+fn stop_and_continue(screen: &Screen, conversation: &str) {
+    let change = |op: &str| {
+        let request = json!({"op":op,"conversation":conversation,"operation_id":antislop::id()});
+        follow(screen, conversation);
+        screen.call_as(HOLDER, request).unwrap()
+    };
+    change("stop_code_review");
+    assert_eq!(screen.ended(conversation)["state"], "stopped");
+    screen.release_the_command();
+    change("continue_code_review");
+    assert_eq!(screen.ended(conversation)["state"], "complete");
+}
+
+/// A finding is read and marked only in the session that holds its review.
+fn assert_foreign_finding_is_refused(screen: &Screen, finding: &Value) {
+    let other = screen.session();
+    super::start(screen, &other);
+    screen.ended(&other);
+    let refused = screen.refused(json!({"op":"review_finding","conversation":other,
+        "finding":finding}));
+    assert!(
+        refused.contains("is not a finding of this review"),
+        "{refused}"
+    );
+    let refused = screen.refused(json!({"op":"mark_findings","conversation":other,
+        "ids":[finding],"marked":true}));
+    assert!(
+        refused.contains("is not a finding of this review"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn only_the_controlling_frontend_changes_a_code_review() {
+    let screen = Screen::held();
+    let conversation = screen.session();
+    start_once(&screen, &conversation);
+    screen.wait_for_the_command();
+
+    let finding = assert_observer_reads(&screen, &conversation);
+    assert_observer_changes_nothing(&screen, &conversation, &finding);
+    stop_and_continue(&screen, &conversation);
+    assert_foreign_finding_is_refused(&screen, &finding);
+}

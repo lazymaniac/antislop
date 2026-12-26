@@ -1,3 +1,5 @@
+#[path = "lean_protocol/code_review.rs"]
+mod code_review;
 mod common;
 mod support;
 use antislop::lean::daemon::{Client, Request};

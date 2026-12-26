@@ -19,11 +19,14 @@ mod parts;
 mod read;
 #[path = "code_reviews/restart.rs"]
 mod restart;
+#[path = "code_reviews/summary.rs"]
+mod summary;
 #[cfg(test)]
 #[path = "code_reviews/tests.rs"]
 mod tests;
 
 pub use model::*;
+pub use summary::FindingCounts;
 
 /// Raises the revision of a review and returns it. Dropping the transaction
 /// without a commit takes the raise back.

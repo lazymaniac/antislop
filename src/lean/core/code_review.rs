@@ -4,6 +4,7 @@
 mod command;
 mod job;
 mod layout;
+mod requests;
 mod restart;
 #[cfg(test)]
 mod restart_tests;

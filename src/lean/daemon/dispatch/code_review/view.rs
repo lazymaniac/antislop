@@ -1,0 +1,129 @@
+//! The shapes of the replies about a code review.
+
+use crate::Result;
+use crate::lean::Core;
+use crate::lean::code_review::{Check, CheckResult, Resolved, Skipped, Source};
+use crate::lean::store::{CodeReview, FindingCounts, FindingDetail, ReviewFinding, ReviewPart};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// What a review of a resolved scope would cover.
+pub(super) fn preview(resolved: &Resolved, checks: &[Check]) -> Value {
+    let switched_off: Vec<&Check> = checks.iter().filter(|check| !check.enabled).collect();
+    json!({
+        "commit": resolved.commit,
+        "base": resolved.base,
+        "files": resolved.files.len(),
+        "lines": resolved.lines,
+        "skipped": skipped(&resolved.skipped),
+        "checks": per_source(checks),
+        "switched_off": switched_off,
+    })
+}
+
+/// How many checks of each source are switched on.
+fn per_source(checks: &[Check]) -> BTreeMap<&'static str, usize> {
+    let sources = ["size", "command", "risk", "hygiene", "gate"];
+    let mut counts = BTreeMap::from(sources.map(|source| (source, 0)));
+    for check in checks.iter().filter(|check| check.enabled) {
+        let source = match check.source {
+            Source::Size => "size",
+            Source::Command => "command",
+            Source::Risk(_) => "risk",
+            Source::Hygiene => "hygiene",
+            Source::Gate(_) => "gate",
+        };
+        *counts.entry(source).or_default() += 1;
+    }
+    counts
+}
+
+pub(super) fn skipped(files: &[Skipped]) -> Vec<Value> {
+    let files = files.iter().map(
+        |file| json!({"path": file.path, "reason": file.reason, "unreadable": file.unreadable}),
+    );
+    files.collect()
+}
+
+/// The review without its findings and the list of skipped files; it is read
+/// again after every change.
+pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
+    let counts = core.store.code_review_finding_counts(&review.id)?;
+    let (skipped, unreadable) = core.store.code_review_skipped_counts(&review.id)?;
+    let parts: Vec<Value> = review.parts.iter().map(part).collect();
+    Ok(json!({
+        "review": review.id,
+        "state": review.state,
+        "paused": review.paused,
+        "reason": review.reason,
+        "scope": review.scope,
+        "commit": review.snapshot,
+        "base": review.base,
+        "parts": parts,
+        "results": results(review, &counts),
+        "missing": core.missing_review_work(review),
+        "skipped": skipped,
+        "unreadable": unreadable,
+        "revision": review.revision,
+    }))
+}
+
+fn part(part: &ReviewPart) -> Value {
+    json!({
+        "position": part.position,
+        "kind": part.kind,
+        "state": part.state,
+        "turn": part.turn,
+        "reason": part.reason,
+        "files": part.files.len(),
+        "checks": part.checks.len(),
+    })
+}
+
+/// The folded result of each check with what it is and its findings by state.
+fn results(review: &CodeReview, counts: &FindingCounts) -> Vec<Value> {
+    let checks = review.inventory.iter();
+    let checks: BTreeMap<&str, &Check> = checks.map(|check| (check.id.as_str(), check)).collect();
+    let result = |result: &CheckResult| {
+        let check = checks.get(result.check.as_str());
+        json!({
+            "check": result.check,
+            "source": check.map(|check| check.source),
+            "text": check.map(|check| &check.text),
+            "status": result.status,
+            "note": result.note,
+            "findings": counts.get(&result.check).cloned().unwrap_or_default(),
+        })
+    };
+    review.results.iter().map(result).collect()
+}
+
+/// A finding without its long texts.
+pub(super) fn row(finding: &ReviewFinding) -> Value {
+    json!({
+        "id": finding.id,
+        "number": finding.number,
+        "check": finding.check,
+        "origin": finding.origin,
+        "severity": finding.severity,
+        "state": finding.state,
+        "path": finding.path,
+        "line": finding.line,
+        "function": finding.function,
+        "problem": finding.problem,
+        "marked": finding.marked,
+        "outcome": finding.outcome,
+        "revision": finding.revision,
+    })
+}
+
+/// A finding with its whole texts.
+pub(super) fn detail(detail: &FindingDetail) -> Value {
+    let mut reply = row(&detail.finding);
+    reply["end_line"] = json!(detail.finding.end_line);
+    reply["problem"] = json!(detail.text.problem);
+    reply["evidence"] = json!(detail.text.evidence);
+    reply["suggestion"] = json!(detail.text.suggestion);
+    reply["outcome_note"] = json!(detail.outcome_note);
+    reply
+}
