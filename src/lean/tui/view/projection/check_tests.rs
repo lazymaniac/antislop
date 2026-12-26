@@ -54,3 +54,32 @@ fn a_check_shows_until_it_finishes_or_its_task_stops_working() {
     ));
     assert_eq!(view.tasks[0].check, None);
 }
+
+#[test]
+fn the_results_of_a_review_stay_while_the_next_round_repairs_them() {
+    let mut view = view();
+    view.apply(&event(
+        1,
+        "task",
+        "p",
+        json!({"id":"t1","task":"uuid","status":"reviewing","round":1}),
+    ));
+    let check = |seq, round, id: &str, status: Option<&str>| {
+        let state = status.map_or("checking", |_| "settled");
+        let payload = json!({"task":"uuid","id":"t1","round":round,"check":id,
+            "state":state,"status":status});
+        event(seq, "check", "p", payload)
+    };
+    view.apply(&check(2, 1, "C1", Some("ok")));
+    view.apply(&check(3, 1, "C2", None));
+    assert_eq!(view.review_checks["t1"].current(), Some("C2"));
+    view.apply(&check(4, 1, "C2", Some("ISSUE")));
+    let checks = &view.review_checks["t1"];
+    assert_eq!((checks.ok(), checks.known), (1, 2));
+    assert_eq!(checks.rejected().collect::<Vec<_>>(), ["C2"]);
+
+    view.apply(&check(5, 2, "C1", Some("ok")));
+    view.apply(&check(6, 1, "C2", Some("ok")));
+    let checks = &view.review_checks["t1"];
+    assert_eq!((checks.round, checks.ok(), checks.known), (2, 1, 2));
+}

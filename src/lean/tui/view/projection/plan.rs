@@ -187,6 +187,7 @@ fn fill_parallel_fallback(view: &mut View, payload: &Value) {
 fn reset_plan_agents(view: &mut View) {
     view.task_rows.clear();
     view.task_check_events.clear();
+    view.review_checks.clear();
     view.agents
         .retain(|key, _| !key.starts_with("worker:") && !key.starts_with("reviewer:"));
     view.links.clear();

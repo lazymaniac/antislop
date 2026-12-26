@@ -282,6 +282,7 @@ fn help_chat() -> &'static [&'static str] {
 fn help_graph() -> &'static [&'static str] {
     &[
         "arrows           select a work card",
+        "right click      menu of the card under the pointer",
         "Enter            open selected or remembered stage in Workbench",
         "Tab/Shift+Tab    select a stage in the inspector",
         "PgUp/PgDn, wheel scroll the graph (Shift+wheel sideways)",

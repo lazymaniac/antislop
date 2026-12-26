@@ -1607,7 +1607,7 @@ fn the_office_is_drawn_only_when_the_theme_allows_it() {
         canvas.lines().join("\n")
     };
     let office = Theme::new(true, false).with_office(true);
-    assert!(paint(&scope, &office).contains("Regional Manager"));
+    assert!(paint(&scope, &office).contains("Tech Lead"));
     // NO_COLOR and ASCII mode cannot show it, whatever the layout asked for.
     for theme in [
         Theme::new(true, false),
@@ -1616,7 +1616,7 @@ fn the_office_is_drawn_only_when_the_theme_allows_it() {
     ] {
         for scope in [&scope, &Scope::default()] {
             let shown = paint(scope, &theme);
-            assert!(!shown.contains("Regional Manager"), "{shown}");
+            assert!(!shown.contains("Tech Lead"), "{shown}");
             assert!(shown.contains("Orchestration"), "{shown}");
         }
     }

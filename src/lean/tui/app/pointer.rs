@@ -596,6 +596,11 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.mouse_click(mouse.column, mouse.row);
             }
+            MouseEventKind::Down(MouseButton::Right)
+                if self.over_graph(mouse.column, mouse.row) =>
+            {
+                self.open_menu_at(mouse.column, mouse.row);
+            }
             _ => {}
         }
     }
@@ -619,6 +624,7 @@ impl App {
         self.update_selection_context();
         match self.input_owner(InputKind::Mouse) {
             InputOwner::Filters => self.click_graph_filters(mouse),
+            InputOwner::AgentMenu => self.click_agent_menu(mouse),
             InputOwner::Recovery => self.click_unblock(mouse),
             InputOwner::Help | InputOwner::Interview => {
                 if matches!(

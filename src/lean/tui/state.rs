@@ -305,6 +305,8 @@ pub struct App {
         std::collections::HashMap<String, std::collections::HashMap<u64, SessionActionReceipt>>,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
+    /// The open menu of a work card.
+    pub(super) agent_menu: Option<super::agent_menu::AgentMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.
     pub flow_editor: Option<super::flow_editor::FlowEditor>,
     /// Source task id when interactive visual edge linking (`l`) is active on the graph.
@@ -466,6 +468,7 @@ macro_rules! initial_app {
             session_action_submissions: Default::default(),
             session_action_acknowledgements: Default::default(),
             graph_filters: None,
+            agent_menu: None,
             flow_editor: None,
             graph_link_source: None,
             projects: Vec::new(),

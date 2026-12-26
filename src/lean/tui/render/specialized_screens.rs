@@ -481,6 +481,7 @@ impl App {
         ];
         if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
             hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
+            hints.insert(2, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
         }
         super::chrome::keybar(self, frame, footer, &hints, theme);
     }

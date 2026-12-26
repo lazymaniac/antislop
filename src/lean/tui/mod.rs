@@ -32,6 +32,7 @@ std::thread_local! {
         std::cell::RefCell::default();
 }
 
+mod agent_menu;
 mod approval;
 mod check_output;
 pub mod clipboard;

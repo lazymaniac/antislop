@@ -35,25 +35,43 @@ impl App {
         self.diff.is_some() || self.details.is_some()
     }
 
-    fn click_graph(&mut self, col: u16, row: u16) -> bool {
-        let Some(inner) = self
+    /// The card on screen under a cell of the graph.
+    fn card_at(&mut self, col: u16, row: u16) -> Option<String> {
+        let inner = self
             .graph_area
-            .filter(|area| area.contains((col, row).into()))
-        else {
-            return false;
-        };
+            .filter(|area| area.contains((col, row).into()))?;
         // The layout on screen, an expanded card included.
         let graph = self.graph_for_key();
         let x = col.saturating_sub(inner.x).saturating_add(self.offset.0);
         let y = row.saturating_sub(inner.y).saturating_add(self.offset.1);
-        if let Some(node) = graph.nodes.iter().find(|node| {
+        let node = graph.nodes.iter().find(|node| {
             node.visible
                 && x >= node.x
                 && x < node.x.saturating_add(node.width)
                 && y >= node.y
                 && y < node.y.saturating_add(node.height)
-        }) {
-            self.select_node(node.key.clone());
+        });
+        node.map(|node| node.key.clone())
+    }
+
+    /// Opens the menu of the card under the pointer.
+    pub(super) fn open_menu_at(&mut self, col: u16, row: u16) {
+        if let Some(card) = self.card_at(col, row) {
+            self.select_node(card);
+            self.set_focus(Focus::Graph);
+            self.open_agent_menu();
+        }
+    }
+
+    fn click_graph(&mut self, col: u16, row: u16) -> bool {
+        if !self
+            .graph_area
+            .is_some_and(|area| area.contains((col, row).into()))
+        {
+            return false;
+        }
+        if let Some(card) = self.card_at(col, row) {
+            self.select_node(card);
             if self.graph_link_source.is_some() {
                 self.toggle_flow_link();
             }

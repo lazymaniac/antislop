@@ -111,6 +111,7 @@ impl App {
         self.editor = None;
         self.flow_editor = None;
         self.graph_link_source = None;
+        self.agent_menu = None;
         self.confirm = None;
     }
 

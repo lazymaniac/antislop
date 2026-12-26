@@ -68,13 +68,21 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.
-- The office view of the agent graph is an open space now: everybody has a desk,
-  an office job and a face of their own, talks in a bubble and does what the
-  agent is doing (typing, reading, searching, running commands). The desk front
-  names the state in words, with a sign, and lights up in gold when a decision
-  is yours. Desks and people have the color; a few colleagues, dogs and cats live
-  far behind them as dim silhouettes. It needs color and Unicode;
-  `ANTISLOP_PIXELS=octant|quadrant` overrides the detected glyphs.
+- The office view of the agent graph is a building now, seen from outside at
+  night. Every agent has a furnished room of their own, a job of a development
+  team (Tech Lead, Software Engineer, QA Engineer, Code Reviewer) and a face.
+  They do what the agent does and talk about its work: which check they repair in
+  which round, what they wait for, why they stopped. The board in the room shows
+  the checks, the strip below it the state in words, the round and how many
+  checks hold. Lamps burn where somebody works; finished rooms are dark. Results
+  travel between dependent tasks through pipes, corners mark the selected room,
+  and the airship over the roof carries the number of finished tasks. It needs
+  color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
+  glyphs.
+- `m` or a right click on a card of the agent graph opens its menu: answer its
+  question, unblock it, open its terminal or changes, message it, and edit,
+  split, link, hold or retire its task. It lists the checks of the task, those
+  that did not hold first. It works in every graph style.
 - Arrow keys in the agent graph go to the nearest card in the row, then to the
   nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own

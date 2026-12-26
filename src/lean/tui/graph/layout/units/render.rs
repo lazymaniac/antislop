@@ -9,7 +9,17 @@ pub(in crate::lean::tui::graph::layout::units) use link_render::{
 
 pub(super) fn push_admin(builder: &mut Builder<'_>, rows: &[Vec<&str>], tops: &[u16], width: u16) {
     let mut shown = HashMap::<&str, (u16, u16)>::new();
-    for (row, &y) in rows.iter().zip(tops) {
+    let expanded = builder.size.expanded_key.as_deref();
+    for (floor, (row, &y)) in rows.iter().zip(tops).enumerate() {
+        if builder.graph.office && !row.iter().any(|key| expanded == Some(*key)) {
+            let building = &builder.graph.building;
+            let side = if is_final_review(row[0]) { floor } else { 0 };
+            let slots = office::assign_slots(&vec![None; row.len()], building.slots.into(), side);
+            for (key, slot) in row.iter().zip(slots) {
+                shown.insert(*key, (building.column(slot as u16), y));
+            }
+            continue;
+        }
         let x = width.saturating_sub(admin_width(&builder.size, row)) / 2;
         let mut offset = 0;
         for key in row {
@@ -58,7 +68,9 @@ fn push_cards(builder: &mut Builder<'_>, unit: &Unit, spot: &Placed, top: u16, g
     let mut offset = 0;
     for (key, folded) in &shown {
         let x = spot.x + if single_expanded { 0 } else { FRAME_X + offset };
-        push_card(builder, key, *folded, x, y, group, &mut previous);
+        let height = spot.height - if single_expanded { 0 } else { 2 * FRAME_Y };
+        let card = Rect::new(x, y, builder.size.width(key, false), height);
+        push_card(builder, key, *folded, card, group, &mut previous);
         offset += builder.size.width(key, false) + CARD_GAP;
     }
 }
@@ -67,23 +79,22 @@ fn push_card(
     builder: &mut Builder<'_>,
     key: &str,
     folded: bool,
-    x: u16,
-    y: u16,
+    card: Rect,
     group: &str,
     previous: &mut Option<(String, u16)>,
 ) {
-    push_internal_edge(builder, key, x, y, previous);
+    push_internal_edge(builder, key, card.x, card.y, previous);
     builder.graph.nodes.push(Node {
         key: key.to_owned(),
-        x,
-        y,
-        width: builder.size.width(key, false),
-        height: card_height(builder, key, folded),
+        x: card.x,
+        y: card.y,
+        width: card.width,
+        height: card.height,
         visible: true,
         group: Some(group.to_owned()),
         collapsed: folded,
     });
-    *previous = Some((key.to_owned(), x + builder.size.width(key, false)));
+    *previous = Some((key.to_owned(), card.right()));
 }
 
 fn push_internal_edge(

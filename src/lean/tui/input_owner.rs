@@ -27,6 +27,7 @@ pub(super) enum InputOwner {
     Config,
     Flow,
     Filters,
+    AgentMenu,
     Consent,
     Recovery,
     Editor,
@@ -67,8 +68,8 @@ impl App {
             Interview => self
                 .live_question()
                 .is_some_and(|form| !form.sending && form.selected == form.question.options.len()),
-            Confirm | History | Help | Filters | Consent | Recovery | Decision | Plan
-            | Navigation => false,
+            Confirm | History | Help | Filters | AgentMenu | Consent | Recovery | Decision
+            | Plan | Navigation => false,
         };
         if text { Mode::Text } else { Mode::Navigation }
     }
@@ -94,6 +95,8 @@ impl App {
             Flow
         } else if self.graph_filters.is_some() {
             Filters
+        } else if self.agent_menu.is_some() {
+            AgentMenu
         } else if self.recovery_consent.is_some() {
             Consent
         } else if self.unblock.is_some() {
