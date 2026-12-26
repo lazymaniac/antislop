@@ -163,6 +163,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         opened_ms: store::now_ms(),
         activity: Default::default(),
         revisions: Default::default(),
+        changes: Default::default(),
         worktrees: Default::default(),
         locks: Default::default(),
     });

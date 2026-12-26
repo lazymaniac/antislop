@@ -125,6 +125,15 @@ impl App {
                     self.view.doing = doing_map;
                 }
             }
+            Update::Changes {
+                conversation,
+                generation,
+                tasks,
+            } => {
+                if conversation == self.active_conversation_key() && generation == self.generation {
+                    self.view.changes = tasks;
+                }
+            }
             Update::ExecutionQueue {
                 conversation,
                 generation,

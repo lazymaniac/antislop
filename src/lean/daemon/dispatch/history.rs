@@ -370,6 +370,7 @@ fn events_result(
         "events": events,
         "execution_queue": core.execution.queued_role_ranks(conversation),
         "doing": core.native.doing(conversation),
+        "changes": core.change_stats(conversation),
         "idle": core.frontend_idle(conversation)?,
         "has_more": has_more,
         "history_unavailable": history_unavailable,

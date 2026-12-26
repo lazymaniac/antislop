@@ -88,6 +88,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
   and the airship over the roof carries the number of finished tasks. It needs
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
   glyphs.
+- The agent graph shows how much every writer changed: the files, new ones
+  included, and the lines added and removed. It counts while the agent works
+  and hangs as a sign in its room; in the other looks it stands beside
+  "Changes" in the side panel.
 - `m` or a right click on a card of the agent graph opens its menu: answer its
   question, unblock it, open its terminal or changes, message it, and edit,
   split, link, hold or retire its task. It lists the checks of the task, those

@@ -9,7 +9,7 @@
 use super::*;
 use crate::lean::tasks::status;
 use crate::lean::tui::theme::rendering_variable;
-use crate::lean::tui::view::{TaskRow, clean_line, status_label};
+use crate::lean::tui::view::{TaskRow, change_words, clean_line, status_label};
 use crate::lean::tui::work_units::WorkUnit;
 use crate::lean::{native::Doing, task_role};
 
@@ -286,6 +286,10 @@ impl<'a> Room<'a> {
                 });
             self.say(&mut stage, node, (brief, *head), kept);
         }
+        for (node, brief, _) in &speakers {
+            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
+            self.changes(&mut stage, node, brief, quiet);
+        }
         forget_unseen_rooms();
         stage
     }
@@ -373,6 +377,44 @@ impl<'a> Room<'a> {
         for x in (left + JOINT..left + width).step_by(JOINT as usize) {
             art.rect(x, top, 1, height, joint);
         }
+    }
+
+    /// The sign that hangs from the ceiling of a writer: how much it changed.
+    fn changes(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, quiet: bool) {
+        let Some(stat) = brief.task.and_then(|task| self.view.change_stat(task)) else {
+            return;
+        };
+        let words = change_words(stat);
+        let width = words.iter().map(|word| word.width() + 1).sum::<usize>() as u16 + 1;
+        let right = node.right().saturating_sub(2);
+        let sign = Rect::new(right.saturating_sub(width), node.y + 1, width, 1);
+        if sign.x <= node.x || stage.is_said_over(sign) {
+            return;
+        }
+        let dimmed = |color| {
+            if quiet {
+                art::mix(color, colors::NIGHT, 0.5)
+            } else {
+                color
+            }
+        };
+        let (x, y) = (i32::from(sign.x) * 2, i32::from(sign.y) * 4);
+        let (wide, frame) = (i32::from(width) * 2, dimmed(props::DARK_STEEL));
+        for wire in [x + 4, x + wide - 5] {
+            stage.art.rect(wire, y - 4, 1, 3, frame);
+        }
+        stage.art.rect(x - 1, y - 1, wide + 2, 6, frame);
+        stage.art.rect(x, y, wide, 4, colors::NIGHT);
+        let mut at = sign.x;
+        for (word, ink) in words
+            .iter()
+            .zip([colors::PAPER, colors::ADDED, colors::REMOVED])
+        {
+            let ink = style(dimmed(ink), colors::NIGHT);
+            stage.write((at, sign.y), format!(" {word}"), ink);
+            at += word.width() as u16 + 1;
+        }
+        stage.write((at, sign.y), " ", style(colors::PAPER, colors::NIGHT));
     }
 
     /// The upper row on the front of the floor: how the task stands, its title

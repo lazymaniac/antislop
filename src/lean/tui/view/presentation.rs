@@ -161,6 +161,16 @@ pub fn duration(ms: u64) -> String {
     }
 }
 
+/// How much a change touches: its files, the lines added and those removed.
+pub fn change_words(stat: crate::lean::git::ChangeStat) -> [String; 3] {
+    let files = match stat.files {
+        1 => "1 file".into(),
+        files => format!("{} files", compact(files)),
+    };
+    let lines = |sign: &str, lines| format!("{sign}{}", compact(lines));
+    [files, lines("+", stat.added), lines("−", stat.removed)]
+}
+
 /// Agents' text may carry terminal escapes; keep it printable.
 pub fn clean(text: &str) -> String {
     crate::lean::tui::sanitize::sanitize(text)

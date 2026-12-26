@@ -12,6 +12,10 @@ pub(super) const PAPER: Rgb = 0xf4f0e6;
 /// red are for what needs the user.
 pub(super) const FOCUS: Rgb = 0xf4f7ff;
 
+/// Lines that came and lines that went, on the sign of a room.
+pub(super) const ADDED: Rgb = 0x86f0a8;
+pub(super) const REMOVED: Rgb = 0xff9c8c;
+
 /// The front of a room's floor and what is written on it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Front {

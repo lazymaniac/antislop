@@ -75,6 +75,11 @@ impl Stage {
         floor.y.saturating_sub(ends.fold(above.y, u16::max))
     }
 
+    /// Whether somebody's words are over `area`.
+    pub(super) fn is_said_over(&self, area: Rect) -> bool {
+        self.said.iter().any(|taken| taken.intersects(area))
+    }
+
     /// Says something whole or not at all: a line cut off reads as nonsense,
     /// and so does one behind the words of somebody else.
     pub(super) fn bubble(&mut self, bubble: Bubble) -> bool {
@@ -85,8 +90,7 @@ impl Stage {
             return false;
         };
         let said = Rect::new(left, top, widest as u16, rows as u16);
-        let spoken_over = self.said.iter().any(|taken| taken.intersects(said));
-        if rows == 0 || spoken_over || self.view.intersection(said) != said {
+        if rows == 0 || self.is_said_over(said) || self.view.intersection(said) != said {
             return false;
         }
         self.said.push(said.outer(Margin::new(1, 1)));
