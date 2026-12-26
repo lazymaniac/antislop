@@ -1,3 +1,4 @@
+use crate::lean::daemon::activation;
 use crate::lean::*;
 
 const PLAN_POLL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -73,7 +74,7 @@ impl<'a> Scheduler<'a> {
                 continue;
             }
             if self.reservations.is_empty() {
-                if crate::lean::daemon::activation::pending(self.core) {
+                if activation::pending(self.core) {
                     break;
                 }
                 if !self.blocked_worktrees.is_empty() {
@@ -102,7 +103,7 @@ impl<'a> Scheduler<'a> {
     where
         'a: 'scope,
     {
-        if crate::lean::daemon::activation::pending(self.core) {
+        if activation::pending(self.core) || self.core.fenced() {
             return false;
         }
         let _graph_guard = self

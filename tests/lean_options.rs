@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
+use uuid::Uuid;
 
 fn writer(id: &str) -> Value {
     json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement selected format","change_kind": "code", "kind":"implementation","open_decisions":["Choose output format"],"reviewer":{"summary": "selected format"}})
@@ -1271,7 +1272,7 @@ impl ForceStopFixture {
                 conversation: self.conversation.clone(),
                 plan: Some(task.plan_id.clone()),
                 recipient: format!("worker:{}", task.id),
-                operation_id: uuid::Uuid::new_v4().to_string(),
+                operation_id: Uuid::new_v4().to_string(),
                 expected_round: Some(task.round),
                 expected_run: None,
                 text: text.into(),

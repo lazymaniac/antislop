@@ -606,16 +606,8 @@ mod integration_batch_tests {
         let mut finalizer = rows.remove(0);
         finalizer.status = status::WORKING.into();
         core.store.update_task(&finalizer).unwrap();
-        Execution::new(
-            &core,
-            &conversation.id,
-            &mut finalizer,
-            &AtomicBool::new(false),
-            None,
-        )
-        .unwrap()
-        .run()
-        .unwrap();
+        core.run_task(&conversation.id, &mut finalizer, &AtomicBool::new(false))
+            .unwrap();
 
         assert_eq!(finalizer.status, status::APPROVED);
         let session = core.session_worktree(&conversation.id, &project).unwrap();
@@ -643,16 +635,8 @@ mod integration_batch_tests {
         let mut repeated = finalizer.clone();
         repeated.status = status::WORKING.into();
         core.store.update_task(&repeated).unwrap();
-        Execution::new(
-            &core,
-            &conversation.id,
-            &mut repeated,
-            &AtomicBool::new(false),
-            None,
-        )
-        .unwrap()
-        .run()
-        .unwrap();
+        core.run_task(&conversation.id, &mut repeated, &AtomicBool::new(false))
+            .unwrap();
         assert_eq!(repeated.status, status::APPROVED);
         assert!(session.join("delivered.txt").exists());
 
@@ -684,16 +668,8 @@ mod integration_batch_tests {
             .unwrap()
             .unwrap();
         assert!(reopened.feedback.is_some());
-        Execution::new(
-            &core,
-            &conversation.id,
-            &mut reopened,
-            &AtomicBool::new(false),
-            None,
-        )
-        .unwrap()
-        .run()
-        .unwrap();
+        core.run_task(&conversation.id, &mut reopened, &AtomicBool::new(false))
+            .unwrap();
 
         assert_eq!(reopened.status, status::APPROVED);
         assert_eq!(

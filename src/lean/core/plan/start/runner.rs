@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::core::orchestration::unanswered::PendingOrchestration;
+use crate::lean::daemon::activation;
 
 #[path = "runner/reporting.rs"]
 mod reporting;
@@ -40,7 +41,7 @@ impl Core {
         if !cancel.load(Ordering::SeqCst) || self.fenced() {
             self.claim_due_final_audit(conversation, plan_id)?;
         }
-        if crate::lean::daemon::activation::draining(self) {
+        if activation::draining(self) || self.stopped_with_unfinished_work(plan_id)? {
             self.clear_running_plan(conversation);
             return Ok(true);
         }
@@ -50,13 +51,6 @@ impl Core {
             self.discard_cancelled_audit(conversation, plan_id)?;
             self.clear_running_plan(conversation);
             return Ok(true);
-        }
-        if self.store.pending_scope_revision(plan_id)?.is_some() {
-            self.clear_running_plan(conversation);
-            return Ok(true);
-        }
-        if self.has_runnable_dependents(plan_id)? {
-            return Ok(false);
         }
         drop(graph);
         self.finish_plan_run(conversation, plan_id, cancel)
@@ -113,6 +107,18 @@ impl Core {
                 && task.spec["deferred"] != true
                 && dependencies_approved(task, &tasks)
         }))
+    }
+
+    fn stopped_with_unfinished_work(&self, plan_id: &str) -> Result<bool> {
+        if !self.fenced() {
+            return Ok(false);
+        }
+        let interrupted = self
+            .store
+            .plan(plan_id)?
+            .iter()
+            .any(|task| matches!(task.status.as_str(), status::WORKING | status::REVIEWING));
+        Ok(interrupted || self.has_runnable_dependents(plan_id)?)
     }
 
     pub(in crate::lean) fn has_continuable_work(
@@ -268,7 +274,7 @@ impl Core {
     }
 
     pub(in crate::lean) fn wake(self: &Arc<Self>, conversation: &str) {
-        if crate::lean::daemon::activation::draining(self) {
+        if activation::draining(self) {
             return;
         }
         let _lifecycle = self
@@ -320,7 +326,7 @@ impl Core {
     ) -> Option<PendingOrchestration> {
         // Decide under the lock so a message either is seen here or starts a new loop.
         let mut running = self.activity.running.lock().expect("running mutex");
-        if crate::lean::daemon::activation::draining(self) {
+        if activation::draining(self) {
             running.remove(conversation);
             return None;
         }
@@ -486,6 +492,48 @@ mod deferred_tests {
         assert!(!held());
         run();
         assert!(held(), "a later run of the plan owes a new audit");
+    }
+
+    fn set_only_task(core: &Core, plan: &str, status: &str) {
+        let mut task = core.store.plan(plan).unwrap().remove(0);
+        task.status = status.into();
+        task.round = 1;
+        core.store.update_task(&task).unwrap();
+    }
+
+    #[test]
+    fn a_forced_stop_leaves_unfinished_tasks_in_their_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, conversation, plan) = approved_plan(dir.path());
+        std::fs::write(core.state.join("stopped"), []).unwrap();
+        for unfinished in [status::QUEUED, status::WORKING, status::REVIEWING] {
+            set_only_task(&core, &plan, unfinished);
+
+            let stopped = core.run_plan_cycle(&conversation, &plan, &AtomicBool::new(false));
+
+            assert!(stopped.unwrap(), "the runner must not loop on held work");
+            let held = core.store.plan(&plan).unwrap().remove(0);
+            assert_eq!((held.status.as_str(), held.round), (unfinished, 1));
+            let reports = core.store.messages_by(&conversation, RUNTIME, 0).unwrap();
+            assert!(reports.is_empty(), "{unfinished} work is not blocked");
+        }
+    }
+
+    #[test]
+    fn a_forced_stop_keeps_the_report_of_a_blocked_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, conversation, plan) = approved_plan(dir.path());
+        set_only_task(&core, &plan, status::FAILED);
+        let stop_file = core.state.join("stopped");
+        std::fs::write(&stop_file, []).unwrap();
+
+        core.plan_runner(&conversation, &plan, &AtomicBool::new(false), false);
+
+        std::fs::remove_file(stop_file).unwrap();
+        let reports = core.store.messages_by(&conversation, RUNTIME, 0).unwrap();
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].text.contains("failed"), "{}", reports[0].text);
+        assert!(core.pending_orchestration(&conversation).unwrap().is_some());
     }
 
     #[test]

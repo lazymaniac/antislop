@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::Transaction;
 
 #[path = "session.rs"]
 mod session;
@@ -146,43 +147,21 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let resolved_plan = Self::resolve_turn_plan(&tx, role, plan_id)?;
-        let turn = Self::insert_turn(
-            &tx,
-            conversation,
-            role,
-            provider,
-            upto_message,
-            resolved_plan,
-            recovery_origin,
-        )?;
+        let turn = new_turn(role, upto_message, resolved_plan, recovery_origin);
+        persist_turn(&tx, conversation, provider, &turn)?;
+        persist_turn_scope(&tx, conversation, &turn)?;
         if let Some(assignment) = assignment {
-            Self::clear_workflow_cancellation_tx(
-                &tx,
-                &assignment.owner_kind,
-                &assignment.owner_id,
-            )?;
-            if assignment.owner_kind == "audit" {
-                Self::settle_unstarted_audit_claim_tx(&tx, &assignment.owner_id)?;
-            }
-            tx.execute(
-                "INSERT INTO turn_assignments(turn_id,owner_kind,owner_id,payload,request_key,binding,event_floor) VALUES(?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(seq),0) FROM events))",
-                params![turn.id, assignment.owner_kind, assignment.owner_id, assignment.payload, assignment.request_key, assignment.binding],
-            )?;
+            Self::record_assignment(&tx, &turn, &assignment)?;
         }
         if let Some(origin) = recovery_origin {
-            let claimed = tx.execute(
-                "UPDATE interruption_claims SET disposition='successor',successor_turn_id=?2
-                 WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
-                params![origin, turn.id],
-            )?;
-            crate::require(claimed > 0, "interruption claim is not pending")?;
+            Self::claim_interruption(&tx, origin, &turn)?;
         }
         tx.commit()?;
         Ok(turn)
     }
 
     fn resolve_turn_plan(
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         role: &str,
         plan_id: Option<&str>,
     ) -> Result<Option<String>> {
@@ -205,19 +184,29 @@ impl Store {
         Ok(resolved)
     }
 
-    fn insert_turn(
-        tx: &rusqlite::Transaction<'_>,
-        conversation: &str,
-        role: &str,
-        provider: &str,
-        upto_message: u64,
-        resolved_plan: Option<String>,
-        recovery_origin: Option<&str>,
-    ) -> Result<Turn> {
-        let turn = new_turn(role, upto_message, resolved_plan, recovery_origin);
-        persist_turn(tx, conversation, provider, &turn)?;
-        persist_turn_scope(tx, conversation, &turn)?;
-        Ok(turn)
+    fn record_assignment(
+        tx: &Transaction<'_>,
+        turn: &Turn,
+        assignment: &WorkflowAssignment,
+    ) -> Result<()> {
+        Self::clear_workflow_cancellation_tx(tx, &assignment.owner_kind, &assignment.owner_id)?;
+        if assignment.owner_kind == "audit" {
+            Self::settle_unstarted_audit_claim_tx(tx, &assignment.owner_id)?;
+        }
+        tx.execute(
+            "INSERT INTO turn_assignments(turn_id,owner_kind,owner_id,payload,request_key,binding,event_floor) VALUES(?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(seq),0) FROM events))",
+            params![turn.id, assignment.owner_kind, assignment.owner_id, assignment.payload, assignment.request_key, assignment.binding],
+        )?;
+        Ok(())
+    }
+
+    fn claim_interruption(tx: &Transaction<'_>, origin: &str, turn: &Turn) -> Result<()> {
+        let claimed = tx.execute(
+            "UPDATE interruption_claims SET disposition='successor',successor_turn_id=?2
+             WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
+            params![origin, turn.id],
+        )?;
+        crate::require(claimed > 0, "interruption claim is not pending")
     }
 
     pub fn set_session(&self, turn: &str, session: &str) -> Result<()> {
@@ -306,7 +295,7 @@ fn new_turn(
 }
 
 fn persist_turn(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     provider: &str,
     turn: &Turn,
@@ -328,11 +317,7 @@ fn persist_turn(
     Ok(())
 }
 
-fn persist_turn_scope(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    turn: &Turn,
-) -> Result<()> {
+fn persist_turn_scope(tx: &Transaction<'_>, conversation: &str, turn: &Turn) -> Result<()> {
     let scope = crate::lean::task_role(&turn.role).map(|(task, _)| task);
     tx.execute("INSERT INTO turn_inputs(turn_id,generation) SELECT ?1,coalesce(i.generation,0) FROM tasks t LEFT JOIN task_inputs i ON i.task_id=t.id WHERE t.id=?2 AND t.conversation_id=?3",params![turn.id,scope,conversation])?;
     tx.execute(

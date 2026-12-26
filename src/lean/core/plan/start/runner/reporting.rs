@@ -37,7 +37,7 @@ impl Core {
         conversation: &str,
         plan_id: &str,
     ) {
-        if crate::lean::daemon::activation::draining(self) {
+        if activation::draining(self) {
             return;
         }
         let tasks = self.store.plan(plan_id).unwrap_or_default();
