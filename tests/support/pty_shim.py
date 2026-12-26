@@ -24,6 +24,7 @@ name = os.path.basename(here)
 
 url = token = None
 resume = None
+session_id_arg = None
 for i, arg in enumerate(args):
     if arg == "--mcp-config":
         server = json.loads(args[i + 1])["mcpServers"]["antislop"]
@@ -31,6 +32,8 @@ for i, arg in enumerate(args):
         token = server["headers"]["Authorization"].split()[1]
     elif arg.startswith("mcp_servers.antislop.url="):
         url = json.loads(arg.split("=", 1)[1])
+    elif arg == "--session-id" and i + 1 < len(args):
+        session_id_arg = args[i + 1]
     elif arg in ("--resume", "--session", "--conversation") and i + 1 < len(args):
         resume = args[i + 1]
     elif arg == "resume" and i + 1 < len(args):
@@ -227,6 +230,9 @@ def words_result(text, prompt=""):
         if not isinstance(verdict, dict) or "approved" not in verdict:
             verdict = {"approved": False, "findings": []}
         return "review", plain_review_args(without(text, block) if block else text, verdict)
+    reframing = fenced(text, "reframing")
+    if reframing is not None and "submit_reframing" in tools:
+        return "submit_reframing", json.loads(reframing.group(1))
     if "ask_user" in tools:
         block = fenced(text, "question")
         if block is not None:
@@ -535,7 +541,47 @@ def show(suffix):
     return True
 
 
+def refuses():
+    """Shows `.refusal` for as many prompts as `.refuse_times` counts down."""
+    path = here + ".refuse_times"
+    if not os.path.exists(path):
+        return False
+    with open(path) as counter:
+        left = int(counter.read())
+    if left <= 0:
+        return False
+    # Replaced whole: a CLI killed mid-write must not leave the count empty.
+    scratch = "%s.%d" % (path, os.getpid())
+    with open(scratch, "w") as counter:
+        counter.write(str(left - 1))
+    os.replace(scratch, path)
+    return show(".refusal")
+
+
+def write_rollouts(prompt):
+    """Writes a Codex-style rollout for every session id in `.rollouts`, below
+    the directory `.codex_home` names."""
+    if not os.path.exists(here + ".rollouts"):
+        return
+    with open(here + ".codex_home") as home:
+        directory = os.path.join(home.read(), "sessions")
+    os.makedirs(directory, exist_ok=True)
+    with open(here + ".rollouts") as ids:
+        for ident in ids.read().split():
+            meta = {"type": "session_meta", "payload": {"id": ident, "cwd": os.getcwd()}}
+            with open(os.path.join(directory, "rollout-%s.jsonl" % ident), "w") as rollout:
+                rollout.write(json.dumps(meta) + "\n" + json.dumps(prompt) + "\n")
+
+
 def main():
+    global resume
+    if resume and os.path.exists(here + ".require_used_resume"):
+        used_path = here + ".used_sessions"
+        used = set(open(used_path).read().splitlines()) if os.path.exists(used_path) else set()
+        if resume not in used:
+            sys.stderr.write("No conversation found with session ID: %s\n" % resume)
+            sys.stderr.flush()
+            return 1
     # The terminal is set up before connecting, as the real CLIs draw their
     # UI first: the runtime may type the prompt as soon as the gateway sees
     # the session, and a cooked terminal would turn its Enter into a newline,
@@ -545,13 +591,27 @@ def main():
     sys.stdout.write("\x1b[?2004h")
     sys.stdout.flush()
     dialog("startup", fd)
+    # A test can refuse the launch that follows a recorded reframing.
+    if os.path.exists(here + ".reframed") and show(".fail_fresh"):
+        return 1
     # A resumed CLI first replays its earlier conversation (`.history`).
     show(".history")
+    # A provider that refuses before the CLI is ready: it connects only once
+    # the test creates `.release`.
+    if not os.path.exists(here + ".release") and show(".startup_limit"):
+        while not os.path.exists(here + ".release"):
+            time.sleep(0.01)
+    if os.path.exists(here + ".hold_connect") and not os.path.exists(here + ".allow_connect"):
+        open(here + ".connecting", "w").close()
+        while not os.path.exists(here + ".allow_connect"):
+            time.sleep(0.01)
     # Like the real CLIs, connect to the gateway while starting.
     rpc("initialize", {"protocolVersion": "2025-06-18"}, 1)
     rpc("notifications/initialized")
     listed = rpc("tools/list", None, 2)
     tools.update(tool["name"] for tool in listed["result"]["tools"])
+    with open(here + ".launches", "a") as record:
+        record.write(json.dumps({"pid": os.getpid(), "resume": resume, "tools": sorted(tools)}) + "\n")
     buffer = b""
     while True:
         chunk = os.read(fd, 65536)
@@ -568,7 +628,24 @@ def main():
         dialog("turn", fd)
         prompt = pasted.rsplit("\n\n---\n", 1)[0]
         with open(here + ".prompts", "a") as record:
-            record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
+            record.write(json.dumps({"turn": turn, "prompt": prompt, "tools": sorted(tools)}) + "\n")
+        if os.path.exists(here + ".read_input"):
+            with open(here + ".read_input") as wanted:
+                arguments = {"turn": turn, "input": wanted.read()}
+            response = rpc("tools/call", {"name": "read_turn_input", "arguments": arguments}, 44)
+            with open(here + ".inputs_read", "a") as record:
+                record.write(json.dumps({"turn": turn, "response": response}) + "\n")
+        active_session = resume or session_id_arg
+        if active_session:
+            with open(here + ".used_sessions", "a") as record:
+                record.write(active_session + "\n")
+        write_rollouts(pasted)
+        # Work that a replayed original prompt would do a second time.
+        if os.path.exists(here + ".effect") and "provider usage limit interrupted" not in prompt:
+            with open(here + ".effects", "a") as record:
+                record.write(turn + "\n")
+        if refuses():
+            continue
         if show(".after_prompt"):
             # The provider refuses the prompt (a limit) and the CLI idles.
             continue
@@ -600,7 +677,6 @@ def main():
         ):
             wait_for_readiness_reminder(fd)
         # Like the real CLIs, the next prompt continues this session.
-        global resume
         resume = seen or resume
         refused = finish(turn, text, seen, prompt)
         while refused is not None:
@@ -613,6 +689,8 @@ def main():
                 return done.returncode or 1
             text = again
             refused = finish(turn, text, seen, retry)
+        # A limit the CLI reports after the turn already ended.
+        show(".after_result")
 
 
 sys.exit(main())

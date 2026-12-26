@@ -26,5 +26,6 @@ pub(in crate::lean) fn build<'a>(
         assignment: Some(store::WorkflowAssignment::for_task(
             "task", &task.id, &task.spec,
         )),
+        review_generation: Some(task.input_generation),
     }
 }

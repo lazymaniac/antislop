@@ -5,12 +5,17 @@
 
 mod buffer;
 mod app {
+    mod address;
+    pub(super) mod attention_jump;
     mod commands;
     mod compose;
+    pub(super) mod confirm;
     mod conversation;
     mod diff;
+    pub(in crate::lean::tui) mod follow;
     mod graph;
     mod interview;
+    pub(super) mod jump_guard;
     mod picker;
     mod pointer;
     mod projects;
@@ -30,7 +35,11 @@ std::thread_local! {
         std::cell::RefCell::default();
 }
 
+mod agent_menu;
 mod approval;
+pub mod attention;
+mod attention_list;
+mod check_output;
 pub mod clipboard;
 pub mod config;
 pub mod consent;
@@ -50,6 +59,7 @@ mod input;
 mod input_owner;
 mod inspection;
 pub mod interview;
+mod keymap;
 mod layout;
 mod message_inspector;
 mod native_view;
@@ -74,6 +84,7 @@ mod workbench;
 pub mod workbench_summary;
 pub mod workspace;
 
+pub use attention::ConversationKey;
 pub use contracts::{
     ConversationState, DiffCommentAnchor, Editor, Focus, NavigationFocus, NavigationState, Screen,
     Update, WorkbenchPresentation, WorkbenchTab, WorkbenchTarget,

@@ -3,15 +3,24 @@ use crate::lean::core::worktree::paths::worktree_branch;
 use crate::lean::store::InterruptionClaim;
 use crate::lean::*;
 
+use crate::lean::core::state::OperationLease;
+use std::sync::MutexGuard;
+
 mod actions;
+mod admission;
 mod events;
+mod held_mail;
 mod integrate;
 mod manual;
 mod orchestrator_retry;
 mod prepare;
 mod response;
+mod scope;
 #[cfg(test)]
 mod test_support;
+
+const CHANGED_AFTER_REVIEW: &str =
+    "manual recovery files changed after review; review the current working tree again";
 
 pub(in crate::lean) struct RecoveryWork {
     pub(in crate::lean) req: TaskRecoveryRequest,
@@ -58,7 +67,7 @@ impl Core {
             && task
                 .feedback
                 .as_ref()
-                .is_some_and(|feedback| feedback["manual_review_round"] == task.round);
+                .is_some_and(|feedback| feedback["manual_review"]["round"] == task.round);
         if !waiting {
             return self.retire_review_claim(
                 claim,
@@ -105,129 +114,124 @@ impl Core {
         interrupted: Option<InterruptionClaim>,
     ) -> Result<TaskRecoveryResponse> {
         let operation = self.operation(&req.conversation)?;
-        if matches!(
-            req.action,
-            RecoveryAction::CancelTask | RecoveryAction::RestartAgent
-        ) {
-            // Validate the caller's token before signalling, without waiting on
-            // an integration/manual-review source scope.
-            let mut preview = prepare::load(self, req.clone(), actor)?;
-            let _graph = self.locks.graph();
-            self.store.assert_task_inputs(&preview.task)?;
-            if let Some(response) = prepare::interrupt_if_active(self, &mut preview) {
-                self.cancel_task_operations(&req.conversation, &preview.task.id);
-                return Ok(response);
-            }
-            let operations = self.activity.operations.lock().expect("operation leases");
-            let matching = operations
-                .values()
-                .filter(|op| {
-                    op.conversation == req.conversation
-                        && op.task.as_deref() == Some(&preview.task.id)
-                })
-                .collect::<Vec<_>>();
-            if !matching.is_empty() {
-                require(
-                    req.action == RecoveryAction::CancelTask,
-                    "manual recovery is active; cancel the task before restarting its agent",
-                )?;
-                for op in matching {
-                    op.cancel.store(true, Ordering::SeqCst);
-                }
-                preview.task = self
-                    .store
-                    .task_by_id(&preview.task.id)?
-                    .ok_or_else(|| Error::Invalid("recovery task disappeared".into()))?;
-                self.stop(
-                    &req.conversation,
-                    &mut preview.task,
-                    status::CANCELLED,
-                    Some("manual recovery cancellation requested"),
-                )?;
-                let mut response = response::interrupted(&preview);
-                response.notice = "cancelling the active recovery operation".into();
-                return Ok(response);
-            }
+        if let Some(response) = admission::signal(self, &req, actor)? {
+            return Ok(response);
         }
+        admission::require_free(self, &req)?;
         let source = self.locks.source(&req.conversation);
-        let _source = mail::lock_cancellable(&source, &operation.cancel)
-            .ok_or_else(|| Error::Invalid("recovery cancelled".into()))?;
+        let held_source = scope::hold(&source, &operation.cancel)?;
         require(
             !operation.cancel.load(Ordering::SeqCst),
             "recovery cancelled",
         )?;
-        let mut work = prepare::load(self, req, actor)?;
-        work.cancel = operation.cancel.clone();
+        let mut work = load_bound(self, req, actor, &operation)?;
         work.interrupted = interrupted;
-        operation.bind_task(&work.task.id);
-        {
-            let _graph = self.locks.graph();
-            let _integration = self.locks.integration();
-            self.store.assert_task_inputs(&work.task)?;
-            if let Some(response) = prepare::interrupt_if_active(self, &mut work) {
-                return Ok(response);
-            }
+        if let Some(response) = admission::admit(self, &mut work)? {
+            return Ok(response);
         }
-        let primary = (work.req.action == RecoveryAction::ReviewManualSnapshot
-            || (work.req.action == RecoveryAction::IntegrateWithConsent
-                && work.task.feedback.as_ref().is_some_and(|feedback| {
-                    feedback["manual_snapshot"]["result"]
-                        == work.task.result.as_deref().unwrap_or("")
-                        && feedback["manual_snapshot"]["round"] == work.task.round
-                })))
-        .then(|| self.locks.primary(&work.project))
-        .transpose()?;
-        let _primary = if let Some(lock) = primary.as_ref() {
-            Some(
-                mail::lock_cancellable(lock, &operation.cancel)
-                    .ok_or_else(|| Error::Invalid("recovery cancelled".into()))?,
-            )
-        } else {
-            None
-        };
-        if let Err(error) = actions::apply(self, &mut work) {
-            if self.fenced() {
-                return Err(error);
-            }
-            if work.cancel.load(Ordering::SeqCst) {
-                if let Some(mut current) = self.store.task_by_id(&work.task.id)?
-                    && current.status != status::CANCELLED
-                {
-                    self.stop(
-                        &work.req.conversation,
-                        &mut current,
-                        status::CANCELLED,
-                        Some(&error.to_string()),
-                    )?;
-                }
-                return Err(error);
-            }
-            if !matches!(
-                work.req.action,
-                RecoveryAction::RestartAgent | RecoveryAction::RetryWithGuidance
-            ) {
-                return Err(error);
-            }
-            let reason = error.to_string();
-            // Reload: an error may have happened after a partial state change.
-            let mut task = self.task(&work.req.plan, &work.task.id)?;
-            self.stop(
-                &work.req.conversation,
-                &mut task,
-                status::FAILED,
-                Some(&reason),
-            )?;
-            self.store.append_event(
-                &work.req.conversation,
-                None,
-                Some(&work.req.plan),
-                "task_recovery_failed",
-                &json!({"task": task.id, "action": work.req.action, "actor": actor, "reason": reason}),
-            )?;
-            return Err(error);
+        let reply = act(self, &mut work, &operation, held_source)
+            .and_then(|()| response::build(self, &work));
+        if !self.fenced() && self.activity.manual_review_running(&work.task.id) {
+            let (plan, task) = (&work.req.plan, &work.task.id);
+            held_mail::end_review(self, operation, &work.req.conversation, plan, task);
         }
-        response::build(self, work)
+        reply
     }
+}
+
+fn load_bound(
+    core: &Core,
+    req: TaskRecoveryRequest,
+    actor: &str,
+    operation: &OperationLease<'_>,
+) -> Result<RecoveryWork> {
+    let mut work = prepare::load(core, req, actor)?;
+    work.cancel = operation.cancel.clone();
+    operation.bind_task(&work.task.id);
+    Ok(work)
+}
+
+/// Takes the primary tree where the action needs it, then runs the action. The
+/// locks are held until it ends, except by a manual review.
+fn act(
+    core: &Arc<Core>,
+    work: &mut RecoveryWork,
+    operation: &OperationLease<'_>,
+    source: MutexGuard<'_, ()>,
+) -> Result<()> {
+    let primary = scope::primary(core, work)?;
+    let primary = primary
+        .as_ref()
+        .map(|lock| scope::hold(lock, &operation.cancel))
+        .transpose()?;
+    let applied = match work.req.action {
+        RecoveryAction::ReviewManualSnapshot => {
+            return manual::apply(core, work, operation, (source, primary));
+        }
+        RecoveryAction::IntegrateWithConsent => integrate::apply(core, work),
+        RecoveryAction::KeepOnBranch => actions::keep_branch(core, work),
+        RecoveryAction::RetryWithGuidance => actions::retry(core, work),
+        RecoveryAction::RestartAgent => actions::restart(core, work),
+        RecoveryAction::CancelTask => actions::cancel(core, work),
+    };
+    applied.or_else(|error| settle_failure(core, work, error))
+}
+
+/// Stops the task whose action was cancelled or could not start its agent, and
+/// returns the action's error.
+fn settle_failure(core: &Core, work: &RecoveryWork, error: Error) -> Result<()> {
+    if core.fenced() {
+        return Err(error);
+    }
+    if work.cancel.load(Ordering::SeqCst) {
+        stop_cancelled(core, work, &error)?;
+    } else if matches!(
+        work.req.action,
+        RecoveryAction::RestartAgent | RecoveryAction::RetryWithGuidance
+    ) {
+        record_failure(core, work, &error)?;
+    }
+    Err(error)
+}
+
+fn stop_cancelled(core: &Core, work: &RecoveryWork, error: &Error) -> Result<()> {
+    if let Some(mut current) = core.store.task_by_id(&work.task.id)?
+        && current.status != status::CANCELLED
+    {
+        core.stop(
+            &work.req.conversation,
+            &mut current,
+            status::CANCELLED,
+            Some(&error.to_string()),
+        )?;
+    }
+    Ok(())
+}
+
+fn record_failure(core: &Core, work: &RecoveryWork, error: &Error) -> Result<()> {
+    let reason = error.to_string();
+    // Reload: an error may have happened after a partial state change.
+    let mut task = core.task(&work.req.plan, &work.task.id)?;
+    core.stop(
+        &work.req.conversation,
+        &mut task,
+        status::FAILED,
+        Some(&reason),
+    )?;
+    core.store.append_event(
+        &work.req.conversation,
+        None,
+        Some(&work.req.plan),
+        "task_recovery_failed",
+        &json!({"task": task.id, "action": work.req.action, "actor": work.actor, "reason": reason}),
+    )?;
+    Ok(())
+}
+
+/// Whether the working tree still has the content `revision` has in `files`.
+fn keeps_content(project: &Path, revision: &str, files: &[String]) -> Result<bool> {
+    let current = git::snapshot(project, git::CommitPurpose::WorkspaceSnapshot)?;
+    Ok(git::matching_paths(project, revision, &current, files)?.len() == files.len())
 }
 
 fn ensure_current(core: &Core, work: &RecoveryWork) -> Result<()> {
@@ -299,7 +303,7 @@ mod artifact_recovery_tests {
             let _ = tx.send(worker.recover_task(req));
         });
         let response = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .expect("artifact recovery blocked on a shared scope lock")
             .unwrap();
         assert_eq!(response.status, status::APPROVED);

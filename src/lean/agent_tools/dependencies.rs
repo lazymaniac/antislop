@@ -9,6 +9,8 @@ impl Core {
         turn: &str,
         args: &Value,
     ) -> Result<Value> {
+        let normalized = self.source_arguments(role, args)?;
+        let args = normalized.as_ref().unwrap_or(args);
         let source = args["source"].as_str();
         let (requested, view) = match source {
             None => (
@@ -16,13 +18,6 @@ impl Core {
                 args["view"].as_str().unwrap_or("report"),
             ),
             Some(source) => {
-                require(
-                    args["dependency"].is_null()
-                        && args["result_ref"].is_null()
-                        && args["round"].is_null()
-                        && args["view"].is_null(),
-                    "source: use it on its own with an optional cursor",
-                )?;
                 let (id, _) = task_role(role)
                     .ok_or_else(|| crate::invalid("source: requires a task turn"))?;
                 let view = match source {
@@ -32,14 +27,11 @@ impl Core {
                             .store
                             .task_by_id(id)?
                             .ok_or_else(|| crate::invalid("task no longer exists"))?;
-                        let (round, verdict) = self
-                            .store
-                            .previous_task_review(conversation, &task, turn)?
-                            .ok_or_else(|| {
-                                crate::invalid(
-                                    "previous_review: no retained review on these inputs",
-                                )
-                            })?;
+                        let Some((round, verdict)) =
+                            self.store.previous_task_review(conversation, &task, turn)?
+                        else {
+                            return self.no_review(&task.id, None);
+                        };
                         let verdict = review_for_role(serde_json::to_value(verdict)?, role);
                         let report = crate::lean::prompt_context::markdown(&verdict);
                         let binding = crate::hash(serde_json::to_vec(&(
@@ -203,10 +195,9 @@ impl Core {
             let round = selected.map_or(requested_round.unwrap_or(task.round), |r| r.round);
             let record = self.store.task_round(producer, round)?;
             let report = if view == "review" {
-                require(
-                    record["verdict"].is_object(),
-                    "no retained reviewer verdict for this round",
-                )?;
+                if !record["verdict"].is_object() {
+                    return self.no_review(producer, Some(round));
+                }
                 crate::lean::prompt_context::markdown(&review_for_role(
                     record["verdict"].clone(),
                     role,
@@ -294,6 +285,62 @@ impl Core {
         let (page, cursor) = page_text(&report, &binding, args)?;
         Ok(
             json!({"dependency":requested,"task_status":task.status,"task_approved":task.status == status::APPROVED,"result_type":result_type,"result_id":producer,"round":round,"available_rounds":available_rounds,"report_history":history.reports,"result_ref":selected_ref,"input_generation":generation,"historical":historical,"retained_for_review":history.retained.is_some(),"compatibility_reviewed":result_type == "completed" && history.retained.is_some() && task.status == status::APPROVED,"report_producer":selected_producer,"evidence":evidence,"report":page,"complete":cursor.is_none(),"cursor":cursor}),
+        )
+    }
+
+    /// `source` names one report of the reader's own task. Arguments that
+    /// repeat it are dropped, and an explicit round selects that round of the
+    /// same report; only a contradiction is refused.
+    fn source_arguments(&self, role: &str, args: &Value) -> Result<Option<Value>> {
+        let Some(source) = args["source"].as_str() else {
+            return Ok(None);
+        };
+        let own = match (args["dependency"].as_str(), task_role(role)) {
+            (None, _) | (Some("self"), _) => {
+                args["dependency"].is_null() || args["dependency"].is_string()
+            }
+            (Some(name), Some((id, _))) => {
+                name == id
+                    || self
+                        .store
+                        .task_by_id(id)?
+                        .is_some_and(|task| task.spec["id"] == name)
+            }
+            (Some(_), None) => false,
+        };
+        let view = match source {
+            "previous_review" => "review",
+            _ => "report",
+        };
+        require(
+            own && args["result_ref"].is_null()
+                && (view == "review" || args["view"].is_null() || args["view"] == view),
+            "source: it reads only your own task's report; for another task pass dependency and view without source, for an exact report pass dependency and result_ref without source",
+        )?;
+        let mut normalized = json!({"cursor":args["cursor"]});
+        if args["round"].is_null() {
+            normalized["source"] = json!(source);
+        } else {
+            normalized["dependency"] = json!("self");
+            normalized["view"] = json!(view);
+            normalized["round"] = args["round"].clone();
+        }
+        Ok(Some(normalized))
+    }
+
+    /// A round without a verdict is an answer, not a mistake of the caller.
+    fn no_review(&self, producer: &str, round: Option<u32>) -> Result<Value> {
+        let mut reviewed = Vec::new();
+        for summary in self.store.task_rounds(producer)? {
+            let candidate: u32 = serde_json::from_value(summary["round"].clone())?;
+            if summary["history_unavailable"] != true
+                && self.store.task_round(producer, candidate)?["verdict"].is_object()
+            {
+                reviewed.push(candidate);
+            }
+        }
+        Ok(
+            json!({"state":"no_review","result_id":producer,"round":round,"report":"","complete":true,"reviewed_rounds":reviewed}),
         )
     }
 

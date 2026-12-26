@@ -138,8 +138,12 @@ fn task_round(context: &Context<'_>, request: Request) -> Result<Route> {
                 "task history requires a task UUID",
             )?;
             validate_plan_task(core, &plan, &id)?;
-            core.store
-                .task_round_with_references(&id, round, references.unwrap_or(false))?
+            core.store.task_round_with_config(
+                &id,
+                round,
+                references.unwrap_or(false),
+                Some(&core.config_snapshot()),
+            )?
         }),
         request => Route::Unmatched(request),
     })
@@ -284,13 +288,13 @@ fn paged_events_and_sessions(context: &Context<'_>, request: Request) -> Result<
                 json!(core.sessions(&conversation)?)
             })
         }
-        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { conversation }) => {
-            Route::Handled({
-                validate_project_conversation(core, project, &conversation)?;
-                core.delete_session(&conversation)?;
-                Value::Null
-            })
-        }
+        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession {
+            conversation,
+            discard,
+        }) => Route::Handled({
+            validate_project_conversation(core, project, &conversation)?;
+            json!({"kept_branch": core.delete_session(&conversation, discard)?})
+        }),
         request => Route::Unmatched(request),
     })
 }
@@ -366,6 +370,7 @@ fn events_result(
         "events": events,
         "execution_queue": core.execution.queued_role_ranks(conversation),
         "doing": core.native.doing(conversation),
+        "changes": core.change_stats(conversation),
         "idle": core.frontend_idle(conversation)?,
         "has_more": has_more,
         "history_unavailable": history_unavailable,

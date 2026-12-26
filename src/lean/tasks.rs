@@ -249,6 +249,18 @@ pub mod status {
     /// The agent's CLI needs the user: a login, or a usage limit to reset.
     pub const WAITING: &str = "waiting";
 
+    /// Statuses in which a task's work has ended without a successor.
+    fn stops(status: &str) -> bool {
+        matches!(status, FAILED | NEEDS_USER | COORDINATING | WAITING)
+    }
+
+    /// Whether a task in `status` is a stop of its own. A wait for an answer
+    /// is its question's to surface, so only a wait the user must clear
+    /// counts.
+    pub(in crate::lean) fn holds_stop(status: &str, reason: Option<&str>) -> bool {
+        stops(status) && (status != WAITING || reason.is_some_and(super::needs_user_action))
+    }
+
     pub fn finished(status: &str) -> bool {
         matches!(
             status,

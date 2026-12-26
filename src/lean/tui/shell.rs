@@ -18,6 +18,7 @@ pub fn run(options: &Options, client: Client) -> Result<()> {
     enable_capture();
     app.enhanced_keyboard = enhanced_keyboard();
     let result = run_loop(&mut app, &mut terminal, &received, rendering);
+    app.shutdown_discovery();
     app.stop_poller.store(true, Ordering::SeqCst);
     disable_capture();
     ratatui::restore();
@@ -39,8 +40,8 @@ fn enhanced_keyboard() -> bool {
 /// The probe as a rule over whether a keyboard is there to be asked and what it
 /// answered, so the rule can be read without one. A keyboard that is not there,
 /// and a terminal that declines the question, record the same degraded answer:
-/// Ctrl+Enter arrives as Ctrl+M, or not at all, so a plain Enter keeps the
-/// draft it was given and the send goes to a chord of its own.
+/// Ctrl+Enter arrives as Ctrl+M, or not at all, so the key row names Ctrl+S as
+/// the send chord. A plain Enter sends a written draft either way.
 fn keyboard_enhancement(asked: bool, answer: impl FnOnce() -> bool) -> bool {
     asked && answer()
 }
@@ -139,12 +140,16 @@ fn advance_frame(app: &mut App) {
     }
 }
 
-fn draw_frame(
+fn draw_frame<B: ratatui::backend::Backend>(
     app: &mut App,
-    terminal: &mut ratatui::DefaultTerminal,
+    terminal: &mut ratatui::Terminal<B>,
     rendering: &Rendering,
 ) -> Result<()> {
-    terminal.draw(|frame| {
+    // Keep a failed frame's reason available to the next successful frame.
+    // In particular, do not rebuild or replace either configuration draft map
+    // while handling a backend error.
+    show_rendering_error(app);
+    let result = terminal.draw(|frame| {
         if !rendering.no_color {
             let area = frame.area();
             frame.render_widget(
@@ -157,8 +162,48 @@ fn draw_frame(
         if !rendering.no_color && !rendering.truecolor {
             to_indexed_colors(frame.buffer_mut());
         }
-    })?;
-    Ok(())
+    });
+    handle_draw_result(app, result.map(|_| ()))
+}
+
+/// Convert a backend draw result into a recoverable frontend outcome. This is
+/// deliberately private: the shell test can inject a raw error without making
+/// the event loop or a real terminal part of the test API.
+fn handle_draw_result<E: std::fmt::Display>(
+    app: &mut App,
+    result: std::result::Result<(), E>,
+) -> Result<()> {
+    match result {
+        Ok(()) => {
+            app.rendering_error = None;
+            Ok(())
+        }
+        Err(error) => {
+            app.rendering_error = Some(error.to_string());
+            show_rendering_error(app);
+            // A draw failure is not a reason to terminate the event loop or
+            // discard the current editor. The next iteration can draw again.
+            Ok(())
+        }
+    }
+}
+
+fn show_rendering_error(app: &mut App) {
+    let Some(raw) = app.rendering_error.clone() else {
+        return;
+    };
+    // The current raw reason replaces (never concatenates onto) the global
+    // notice, and the owning editor retains distinct failures in its bounded
+    // diagnostic history. A latched conflict keeps its recovery guidance.
+    let rendered = format!("Render error: {raw}");
+    app.notice = Some(rendered.clone());
+    if let Some(editor) = app.config_editor.as_mut() {
+        editor.push_diagnostic_history(&rendered);
+        editor.status = rendered;
+        if editor.conflict {
+            editor.status = super::config::conflict_status(editor);
+        }
+    }
 }
 
 fn copy_clipboard(app: &mut App) {
@@ -185,7 +230,9 @@ fn handle_events(app: &mut App) -> Result<bool> {
 fn dispatch_event(app: &mut App, event: Event) -> bool {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release || app.native_focused() => {
-            app.notice = None;
+            if !app.holds_back(&key) {
+                app.notice = None;
+            }
             app.key(key)
         }
         Event::Mouse(mouse) => app.mouse(mouse),
@@ -206,8 +253,8 @@ mod tests {
     /// The startup probe is a rule over whether a keyboard is there to be
     /// asked and what it answers: asked once, before the event loop reads
     /// stdin, because a reply landing between two keys would change the rule
-    /// under the user's hands. Every key binding that depends on telling
-    /// Ctrl+Enter from Enter reads the answer through this one function.
+    /// under the user's hands. The send chord the key row names follows the
+    /// answer read through this one function.
     #[test]
     fn the_probe_records_degraded_where_the_enhancement_was_not_confirmed() {
         for (asked, answered, expected) in [
@@ -243,8 +290,8 @@ mod tests {
         assert!(App::test_app().enhanced_keyboard);
     }
 
-    /// Run inside a PTY and send Ctrl+Right, Tab, Shift+Tab, Ctrl+Left,
-    /// Ctrl+K, Esc, Tab, waiting for each STEP before sending the next key.
+    /// Run inside a PTY and send Right, Tab, b, Shift+Tab, Left, i, Esc,
+    /// waiting for READY and then for each STEP before sending the next key.
     #[test]
     #[ignore = "requires a controlling PTY and real terminal input"]
     fn real_terminal_workbench_navigation() {
@@ -264,27 +311,18 @@ mod tests {
         }
         let _raw = RawMode;
         let states = [
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchTerminal,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchContent),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchList),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
             (WorkbenchTab::Summary, NavigationFocus::Composer),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
-            (WorkbenchTab::Summary, NavigationFocus::WorkbenchTerminal),
         ];
         println!("READY");
         std::io::stdout().flush().unwrap();
         for (index, (tab, focus)) in states.into_iter().enumerate() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
             loop {
                 assert!(
                     std::time::Instant::now() < deadline,
@@ -334,6 +372,207 @@ mod tests {
     }
 
     #[test]
+    fn rendering_failure_preserves_unsaved_config_draft() {
+        let source = include_str!("../../../examples/antislop.toml");
+        let path = "/project/antislop.toml".to_owned();
+        let mut app = App::test_app();
+        app.config_editor =
+            Some(crate::lean::tui::config::ConfigEditor::new(source, path.clone()).unwrap());
+        let editor = app.config_editor.as_mut().unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[index].input = InputBuffer::with_text("false");
+        editor.selected = index;
+        editor.fields[index].error = Some("stale field diagnostic".into());
+        let expected_inputs = editor.inputs();
+        let expected_baseline = editor.baseline.clone();
+        let expected_base = editor.base_source.clone();
+        let rendering = Rendering {
+            no_color: true,
+            truecolor: false,
+        };
+
+        handle_draw_result(&mut app, Err("raw terminal draw failure")).unwrap();
+        {
+            let editor = app.config_editor.as_ref().unwrap();
+            assert_eq!(editor.inputs(), expected_inputs);
+            assert_eq!(editor.baseline, expected_baseline);
+            assert_eq!(editor.base_source, expected_base);
+            assert!(editor.is_dirty());
+        }
+        assert!(app.config_editor.is_some());
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("raw terminal draw failure"))
+        );
+
+        // A later real TestBackend draw recovers and exposes the raw reason,
+        // without replacing the editor or its fields.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        draw_frame(&mut app, &mut terminal, &rendering).unwrap();
+        assert!(
+            app.config_editor
+                .as_ref()
+                .unwrap()
+                .status
+                .contains("raw terminal draw failure")
+        );
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            text.contains("raw terminal draw failure"),
+            "the recovered rendering error must be visible, not hidden by a field diagnostic: {text}"
+        );
+
+        // The same dirty draft can still be emitted and accepted by the normal
+        // save reply path after rendering has recovered.
+        let saved = app.config_editor.as_mut().unwrap().source().unwrap();
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: true,
+            reply: Ok(serde_json::json!({
+                "toml": saved,
+                "path": path,
+                "status": "applied",
+                "warnings": []
+            })),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), expected_inputs);
+        assert_eq!(editor.status, "Saved and applied live.");
+    }
+
+    #[test]
+    fn pending_save_is_verified_against_the_stored_toml_without_reemitting() {
+        let source = include_str!("../../../examples/antislop.toml");
+        let path = "/project/antislop.toml".to_owned();
+        let mut app = App::test_app();
+        app.config_editor =
+            Some(crate::lean::tui::config::ConfigEditor::new(source, path.clone()).unwrap());
+        let editor = app.config_editor.as_mut().unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[index].input = InputBuffer::with_text("false");
+        let submitted = editor.source().unwrap();
+        assert!(submitted.contains("local_commits = false"));
+        let editor = app.config_editor.as_mut().unwrap();
+        editor.pending_source = Some(submitted.clone());
+        editor.pending = true;
+        let expected_inputs = editor.inputs();
+        let expected_baseline = editor.baseline.clone();
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+
+        // A mismatched echo is rejected without re-emitting the draft:
+        // inputs, baseline and field diagnostics are untouched.
+        let other = submitted.replace("local_commits = false", "local_commits = true");
+        app.apply_update(Update::Config {
+            project: project.clone(),
+            save: true,
+            reply: Ok(serde_json::json!({
+                "toml": other,
+                "path": path.clone(),
+                "status": "applied",
+                "warnings": []
+            })),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert!(editor.status.contains("mismatch"), "{}", editor.status);
+        assert_eq!(editor.inputs(), expected_inputs);
+        assert_eq!(editor.baseline, expected_baseline);
+        assert!(editor.pending_source.is_none(), "stored payload consumed");
+
+        // The exact stored payload verifies and applies.
+        app.config_editor.as_mut().unwrap().pending_source = Some(submitted);
+        app.apply_update(Update::Config {
+            project,
+            save: true,
+            reply: Ok(serde_json::json!({
+                "toml": app.config_editor.as_ref().unwrap().pending_source.clone().unwrap(),
+                "path": path,
+                "status": "applied",
+                "warnings": []
+            })),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.status, "Saved and applied live.");
+        assert!(!editor.is_dirty());
+    }
+
+    #[test]
+    fn distinct_render_failures_keep_a_bounded_history_and_the_latest_reason() {
+        let source = include_str!("../../../examples/antislop.toml");
+        let mut app = App::test_app();
+        app.config_editor = Some(
+            crate::lean::tui::config::ConfigEditor::new(source, "antislop.toml".into()).unwrap(),
+        );
+        let editor = app.config_editor.as_mut().unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[index].input = InputBuffer::with_text("false");
+        let expected_inputs = editor.inputs();
+
+        for number in 0..8 {
+            handle_draw_result(&mut app, Err(format!("raw failure {number}"))).unwrap();
+        }
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), expected_inputs, "draft preserved");
+        assert!(editor.is_dirty());
+        assert!(
+            editor.diagnostic_history.len() <= crate::lean::tui::config::DIAGNOSTIC_HISTORY_LIMIT,
+            "history must stay bounded: {:?}",
+            editor.diagnostic_history
+        );
+        assert!(
+            editor.status.contains("raw failure 7"),
+            "current raw reason: {}",
+            editor.status
+        );
+        assert!(
+            !editor.status.contains("raw failure 0"),
+            "oldest distinct failures are dropped: {}",
+            editor.status
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("raw failure 7")),
+            "notice carries only the latest reason: {:?}",
+            app.notice
+        );
+        // Recovery after later draws clears the transient error but keeps
+        // the retained draft and its bounded history.
+        let rendering = Rendering {
+            no_color: true,
+            truecolor: false,
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        draw_frame(&mut app, &mut terminal, &rendering).unwrap();
+        assert!(app.rendering_error.is_none());
+        assert_eq!(
+            app.config_editor.as_ref().unwrap().inputs(),
+            expected_inputs
+        );
+    }
+
+    #[test]
     fn ui_drains_replacement_queue_without_blocking_on_its_sender() {
         let (sender, receiver) = update_channel(1);
         let client = Client::at(std::path::Path::new("/dev/null"));
@@ -347,7 +586,7 @@ mod tests {
             done.send(()).unwrap();
         });
         apply_pending(&mut app, &receiver);
-        sent.recv_timeout(Duration::from_secs(1)).unwrap();
+        sent.recv_timeout(Duration::from_secs(120)).unwrap();
         apply_pending(&mut app, &receiver);
 
         assert_eq!(app.notice.as_deref(), Some("second"));

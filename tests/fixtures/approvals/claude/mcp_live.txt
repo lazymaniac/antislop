@@ -1,0 +1,41 @@
+# claude 2.1.353 — mcp tool (--permission-mode manual)
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   /private/tmp/claude353/mcpproj · /rc
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Use the MCP tool probe_echo from server probe with text 'hello probe'. Do not use Bash.
+
+  Calling probe…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ probe — Probe Echo Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ text: "hello probe"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the probe — Probe Echo Tool:
+ │ Echo a probe message.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for probe — Probe Echo commands in /private/tmp/claude353/mcpproj
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

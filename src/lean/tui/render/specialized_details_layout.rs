@@ -49,6 +49,7 @@ pub(super) fn latest_round(details: &Details, view: &View) -> u64 {
                     .as_ref()
                     .and_then(|task| task["round"].as_u64())
                     .unwrap_or(0)
+                    .max(view.latest_family_round(&details.key))
             },
             |task| task.round,
         )
@@ -224,11 +225,11 @@ pub(super) fn overview_split_hint(
             "↑/↓ card",
             "Enter fold",
             "t terminal",
-            "Ctrl+K message",
+            "i message",
             "e all",
             "Shift+←/→ tabs",
             ",/. rounds",
-            "Ctrl+W stage",
+            "W stage",
             "Esc back",
         ],
         usize::from(width),
@@ -243,9 +244,9 @@ pub(super) fn overview_hint(searching: bool, query: &str, width: u16, theme: &Th
     theme.chrome(&fit_hint(
         &[
             "t terminal",
-            "Ctrl+K message",
+            "i message",
             "m task info",
-            "o resume earlier round",
+            "L resume earlier round",
             "Ctrl+] release",
             "Esc back",
         ],

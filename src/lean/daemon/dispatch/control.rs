@@ -77,6 +77,7 @@ fn identity(context: &Context<'_>, request: Request) -> Result<Route> {
                 "config": config,
                 "config_modified": core.config.modified(),
                 "launch_path": std::env::var("PATH").ok(),
+                "leftovers": core.worktrees.leftovers.get(),
                 "launch_error": crate::lean::doctor::preflight(&core.config_snapshot()).err().map(|e|e.to_string()),
             })
         }),
@@ -159,6 +160,7 @@ fn conversations_and_start(context: &Context<'_>, request: Request) -> Result<Ro
         Request::Control(crate::lean::daemon::ControlRequest::Conversations) => {
             Route::Handled(json!(core.conversations()?))
         }
+        Request::Control(ControlRequest::Attention) => Route::Handled(json!(core.attention()?)),
         Request::Control(crate::lean::daemon::ControlRequest::Start) => {
             Route::Handled(json!(core.start(project)?))
         }

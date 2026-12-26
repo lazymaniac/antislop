@@ -1,75 +1,59 @@
-//! The optional "office" look of the graph: one room where every work unit
-//! has a desk and the person behind it does what the agent is doing.
+//! The optional "office" look of the graph: a software company in the evening.
+//! Every work unit has a room in the building, and what goes on in it is what
+//! its agent does: the work on the screens, the checks on the board, what is
+//! said. Dependencies run from floor to floor through pneumatic tubes.
 //!
-//! Desks and people have the colors and the light. Everything else is
-//! decoration: dim silhouettes far behind the desks, which may move but never
-//! speak, shine or cover anything.
+//! `building` is the layout in cells, `brief` and `talk` turn the view into
+//! facts and words, `rooms` and `site` paint, and `stage` makes cells of it.
 
 use super::*;
-use crate::lean::native::Doing;
+use crate::lean::tasks::status;
+use crate::lean::tui::theme::rendering_variable;
+use crate::lean::tui::view::{TaskRow, change_words, clean_line, status_label};
 use crate::lean::tui::work_units::WorkUnit;
+use crate::lean::{native::Doing, task_role};
 
+mod art;
+mod brief;
+mod building;
+mod cast;
 mod colors;
-mod desk;
-mod figures;
-mod furniture;
-mod gadgets;
+mod jobs;
 mod octants;
 mod people;
 mod pixmap;
-mod quips;
-mod scene;
+mod portrait;
+mod props;
+mod rooms;
+mod screens;
+mod site;
 mod stage;
+mod talk;
+mod tubes;
 
-use people::{Job, Pose};
+use art::Paint;
+pub(in crate::lean::tui) use brief::Attention;
+use brief::{Brief, score};
+pub(super) use building::{
+    Building, DONE_HEIGHT, MAX_ROOM, MIN_ROOM, ROOM_HEIGHT, SHAFT, WALL, assign_slots, roof_rows,
+    rooms_across,
+};
+use building::{Floor, STRIP};
 use pixmap::{Pixels, Rgb};
-use quips::Topic;
-pub(super) use scene::wall_rows;
-use scene::{Corner, Dice, Passer, Scene};
-use stage::Stage;
+use rooms::{Picture, Scene, State, Suite};
+use screens::Act;
+use stage::{Bubble, Stage};
 
-/// Where a bubble starts: right of the head, in columns from the desk's edge.
-const BUBBLE_X: i32 = 28;
-/// A desk in cells: whoever sits behind it, then two rows of text.
-pub(super) const DESK_HEIGHT: u16 = 10;
-/// A finished task keeps its desk, but only the desk.
-pub(super) const EMPTY_DESK_HEIGHT: u16 = 7;
-pub(super) const MIN_DESK_WIDTH: u16 = 50;
-pub(super) const MAX_DESK_WIDTH: u16 = 60;
-/// Viewports the open space needs; smaller ones keep the classic cards.
-const MIN_VIEWPORT: (u16, u16) = (54, 14);
-/// Ticks are tenths of a second.
-const TICKS_PER_FRAME: u64 = 3;
-const TICKS_PER_QUIP: u64 = 300;
+pub(in crate::lean::tui) use portrait::{Resident, resident};
+
+/// The column of a room where the tubes of its dependencies meet it, clear of
+/// the people below and of what they say.
+pub(super) const PORT_X: u16 = 25;
+/// Viewports a room with its walls needs; smaller ones keep the classic cards.
+const MIN_VIEWPORT: (u16, u16) = (MIN_ROOM + 2 * WALL, 14);
 
 pub(super) fn fits(viewport: Option<(u16, u16)>) -> bool {
     viewport.is_none_or(|(width, height)| width >= MIN_VIEWPORT.0 && height >= MIN_VIEWPORT.1)
-}
-
-/// Why somebody sits there the way they do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mood {
-    Working,
-    Asking,
-    Trouble,
-    Queued,
-    Idle,
-    Done,
-}
-
-impl Mood {
-    /// Something happens here, or should.
-    fn is_live(self) -> bool {
-        matches!(self, Self::Working | Self::Asking | Self::Trouble)
-    }
-}
-
-struct Person {
-    job: Job,
-    mood: Mood,
-    pose: Pose,
-    seed: u64,
-    frame: u64,
 }
 
 fn seed(key: &str) -> u64 {
@@ -79,93 +63,45 @@ fn seed(key: &str) -> u64 {
     }) >> 8
 }
 
-/// The office position of a stage: its role, and for a task the work's kind.
-fn job(view: &View, stage: &str) -> Job {
-    if let Some((id, reviewer)) = crate::lean::task_role(stage) {
-        if reviewer {
-            return Job::QualityInspector;
-        }
-        let kind = view
-            .tasks
-            .iter()
-            .find(|task| task.id == id)
-            .map_or("", |task| task.kind.as_str());
-        return match kind {
-            "options" => Job::Consultant,
-            "planning" | "orchestration" => Job::ProjectManager,
-            "architecture" => Job::Architect,
-            "code_quality" => Job::Janitor,
-            "testing" => Job::Tester,
-            "security_performance" => Job::Security,
-            "research" => Job::Intern,
-            "writing" => Job::Copywriter,
-            "analysis" => Job::Accountant,
-            "delivery" => Job::Warehouse,
-            "ui_design" => Job::Designer,
-            _ => Job::Developer,
-        };
-    }
-    match stage {
-        ORCHESTRATOR => Job::Manager,
-        crate::lean::COMMENT_ORCHESTRATOR => Job::Assistant,
-        crate::lean::PLANNER => Job::ProjectManager,
-        PLAN_REVIEWER => Job::HumanResources,
-        AUDITOR => Job::Auditor,
-        other if other.contains("architecture") => Job::Architect,
-        other if other.contains("test") => Job::Tester,
-        other if other.contains("analysis") || other.contains("dependencies") => Job::Accountant,
-        _ => Job::Intern,
+/// The columns for words above a room `width` columns wide.
+fn speech_columns(width: u16) -> usize {
+    usize::from(width.saturating_sub(4))
+}
+
+/// The most rows that whoever works on `unit` fills with words above a room
+/// `width` columns wide, once it is in focus.
+pub(super) fn speech_rows(view: &View, unit: &WorkUnit, width: u16) -> u16 {
+    let lines = talk::lines(&Brief::new(view, unit));
+    let rows = lines.iter().map(|speech| {
+        let columns = talk::columns(speech, speech_columns(width));
+        talk::rows(speech, columns, talk::TALL).len()
+    });
+    rows.max().unwrap_or(0) as u16
+}
+
+/// What `unit` asks of the user right now.
+pub(in crate::lean::tui) fn attention(view: &View, unit: &WorkUnit) -> Attention {
+    Brief::new(view, unit).attention()
+}
+
+/// Words about something of this attention outside of the rooms: a lit sign
+/// where the user is needed, as on the rooms themselves.
+pub(in crate::lean::tui) fn sign_style(attention: Attention) -> Style {
+    let signal = color(colors::signal(attention));
+    if attention.calls() {
+        Style::new()
+            .fg(color(colors::NIGHT))
+            .bg(signal)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(signal)
     }
 }
 
-fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
-    if unit.decisions(view) > 0 {
-        return Mood::Asking;
-    }
-    match unit.health(view) {
-        Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
-        Health::Working => Mood::Working,
-        Health::Problem => Mood::Trouble,
-        Health::Waiting => Mood::Queued,
-        Health::Idle => Mood::Idle,
-        Health::Done => Mood::Done,
-    }
-}
-
-/// What the running agent does, as far as its CLI shows it.
-fn doing_pose(view: &View, stage: &str, job: Job) -> Pose {
-    match view.doing.get(stage) {
-        Some(Doing::Thinking) => Pose::Thinking,
-        Some(Doing::Reading) => Pose::Reading,
-        Some(Doing::Searching) => Pose::Searching,
-        Some(Doing::Editing) => Pose::Typing,
-        Some(Doing::Running) => Pose::Watching,
-        Some(Doing::Browsing) => Pose::Browsing,
-        Some(Doing::Planning) => Pose::Noting,
-        Some(Doing::Talking) => Pose::Phoning,
-        // Not every CLI shows its tools: the role's usual work then.
-        None => match job {
-            Job::Manager | Job::Assistant => Pose::Phoning,
-            Job::ProjectManager | Job::Architect => Pose::Noting,
-            Job::HumanResources | Job::Auditor | Job::Intern => Pose::Reading,
-            Job::QualityInspector => Pose::Searching,
-            Job::Tester => Pose::Watching,
-            _ => Pose::Typing,
-        },
-    }
-}
-
-fn doing_label(doing: Doing) -> &'static str {
-    match doing {
-        Doing::Thinking => "thinking",
-        Doing::Reading => "reading files",
-        Doing::Searching => "searching the code",
-        Doing::Editing => "editing files",
-        Doing::Running => "running a command",
-        Doing::Browsing => "browsing the web",
-        Doing::Planning => "updating the plan",
-        Doing::Talking => "making a call",
-    }
+/// The task row behind a worker's or reviewer's stage.
+fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
+    let (id, _) = task_role(stage)?;
+    view.tasks.iter().find(|task| task.id == id)
 }
 
 fn color(rgb: Rgb) -> Color {
@@ -176,36 +112,69 @@ fn style(ink: Rgb, paper: Rgb) -> Style {
     Style::default().fg(color(ink)).bg(color(paper))
 }
 
-/// What the room of a session looks like: the same in every frame, another in
-/// another session.
-fn room_seed(view: &View) -> u64 {
+/// What the building of a session looks like: the same in every frame,
+/// another in another session.
+fn house_seed(view: &View) -> u64 {
     let session = view.session_branch.as_deref().or(view.plan.as_deref());
     seed(session.unwrap_or_default())
 }
 
-/// The light around one desk, its middle in pixels.
-struct Light {
-    x: i32,
-    y: i32,
-    colors: [Rgb; 3],
+/// A painted room and the step of the animation it shows.
+struct Painted {
+    scene: Scene,
+    step: i32,
+    picture: std::rc::Rc<Picture>,
+    used: bool,
 }
 
-/// One frame of the room.
+thread_local! {
+    /// The rooms of the last frame. A picture costs far more to paint than to
+    /// copy, and most of them do not change from one frame to the next.
+    static PAINTED: std::cell::RefCell<HashMap<String, Painted>> = Default::default();
+}
+
+/// The room `name` at `tick`. Where nobody works things move at half the pace.
+fn picture(name: String, scene: Scene, tick: i32) -> std::rc::Rc<Picture> {
+    let pace = if scene.state.is_live() || scene.state == State::Failed {
+        2
+    } else {
+        4
+    };
+    let step = (tick + scene.seed % pace) / pace;
+    PAINTED.with_borrow_mut(|painted| {
+        if let Some(known) = painted.get_mut(&name)
+            && known.step == step
+            && known.scene == scene
+        {
+            known.used = true;
+            return known.picture.clone();
+        }
+        let picture = std::rc::Rc::new(scene.paint(step * pace));
+        let room = Painted {
+            scene,
+            step,
+            picture: picture.clone(),
+            used: true,
+        };
+        painted.insert(name, room);
+        picture
+    })
+}
+
+/// Forgets the rooms that were not on screen since the last call.
+fn forget_unseen_rooms() {
+    PAINTED.with_borrow_mut(|painted| {
+        painted.retain(|_, room| std::mem::take(&mut room.used));
+    });
+}
+
+/// One frame of the building.
 pub(super) struct Room<'a> {
     graph: &'a Graph,
     view: &'a View,
     theme: &'a Theme,
     tick: u64,
     selected: &'a str,
-}
-
-/// Decoration with its top-left cell.
-#[derive(Debug, PartialEq, Eq)]
-struct Decoration {
-    scenes: Vec<(Scene, (i32, i32))>,
-    corners: Vec<(Corner, (i32, i32))>,
-    /// The row below the desks they pass, and what sets their pace.
-    passers: Vec<(Passer, i32, usize)>,
 }
 
 impl<'a> Room<'a> {
@@ -225,7 +194,11 @@ impl<'a> Room<'a> {
         }
     }
 
-    fn desks(&self) -> impl Iterator<Item = (&Node, &WorkUnit)> {
+    fn tick(&self) -> i32 {
+        (self.tick % 10_000_000) as i32
+    }
+
+    fn occupied(&self) -> impl Iterator<Item = (&'a Node, &'a WorkUnit)> {
         let expanded = self.graph.expanded.as_deref();
         self.graph
             .nodes
@@ -234,195 +207,413 @@ impl<'a> Room<'a> {
             .filter_map(|node| Some((node, self.graph.work.for_stage(&node.key)?)))
     }
 
-    /// Draws everything over a canvas that has only the graph's lines, and
-    /// perhaps an expanded card, on it.
-    pub(super) fn draw(&self, canvas: &mut Canvas) {
-        let lights = self.lights();
-        let pixels = Pixels::detect(|name| std::env::var(name).ok());
-        self.stage(canvas)
-            .show(canvas, |x, y| floor(&lights, x, y), pixels);
+    /// Draws everything over a canvas that is empty but for an expanded card.
+    pub(super) fn draw(&self, canvas: &mut Canvas, relations: Relations) {
+        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
+        self.stage(canvas, relations).show(canvas, pixels);
     }
 
-    /// Everything in the part of the room that `canvas` shows.
-    fn stage(&self, canvas: &Canvas) -> Stage {
+    /// Everything in the part of the building that `canvas` shows.
+    fn stage(&self, canvas: &Canvas, relations: Relations) -> Stage {
         let mut stage = Stage::new(canvas);
-        let width = i32::from(self.graph.width) * 2;
-        scene::wall(&mut stage, width, i32::from(self.graph.wall), self.tick);
-        let seen = |top: i32, rows: i32| {
-            let first = i32::from(canvas.origin_y);
-            top < first + i32::from(canvas.height) && first < top + rows
-        };
-        let pixel = |(x, y): (i32, i32)| (x * 2, y * 4);
-        let decoration = self.decoration();
-        for (passer, row, salt) in decoration.passers {
-            if seen(row - 5, 8) {
-                passer.draw(&mut stage, row * 4, width, salt, self.tick);
+        let seed = house_seed(self.view);
+        let building = &self.graph.building;
+        let size = (i32::from(self.graph.width), i32::from(self.graph.height));
+        // The sky goes on below a graph that ends above the viewport.
+        let size = (size.0, size.1.max(i32::from(canvas.height)));
+        let score = score(self.view);
+        site::Site::new(building, size, self.tick(), (seed & 0xffff) as i32, score)
+            .paint(&mut stage.art);
+        let briefs: Vec<_> = self
+            .occupied()
+            .map(|(node, unit)| (node, Brief::new(self.view, unit)))
+            .collect();
+        // Rooms step back only behind others where something goes on.
+        let busy = briefs
+            .iter()
+            .any(|(_, brief)| !brief.attention().is_quiet());
+        self.shared_rooms(&mut stage, seed as usize, busy);
+
+        let tenants = jobs::tenants(self.view, &self.graph.work.units, seed as usize % 10);
+        let mut states = HashMap::new();
+        let mut speakers = Vec::new();
+        for (node, brief) in &briefs {
+            states.insert(node.key.as_str(), brief.state);
+            if !stage.shows(node.y, node.height) {
+                continue;
             }
+            let Some(&(suite, look)) = tenants.get(brief.unit.card.as_str()) else {
+                continue;
+            };
+            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
+            let scene = Scene {
+                suite,
+                state: brief.state,
+                act: brief.act,
+                agent: look,
+                board: brief.board(),
+                seed: (crate::lean::tui::graph::office::seed(&node.key) & 0xffff) as i32,
+                height: i32::from(node.height - STRIP) * 4,
+                quiet,
+            };
+            let picture = picture(node.key.clone(), scene, self.tick());
+            let head = self.hang(&mut stage, &picture, suite, (node.x, node.y, node.width));
+            let front = colors::front(brief.attention(), quiet, picture.floor);
+            self.floor(&mut stage, node, front, quiet);
+            self.title(&mut stage, node, brief, front);
+            self.crew(&mut stage, node, brief, front);
+            speakers.push((*node, brief, head));
         }
-        for (index, (scene, at)) in (0..).zip(decoration.scenes) {
-            if seen(at.1, Scene::SIZE.1) {
-                // Nobody moves in step with the scene next door.
-                scene.draw(&mut stage, pixel(at), self.tick + index * 37);
+        self.tubes(&mut stage, relations, &states);
+        // Who matters most speaks first and gets the room to do so.
+        speakers.sort_by_key(|(node, brief, _)| {
+            (node.key != self.selected, !brief.attention().calls())
+        });
+        for (node, brief, head) in &speakers {
+            let selected = node.key == self.selected;
+            if selected {
+                self.focus(&mut stage.art, node);
             }
+            // Only a long story of the room in focus may cover the floor of
+            // another one, and never of one that needs the user.
+            let kept = speakers
+                .iter()
+                .filter(|(_, other, _)| !selected || other.attention().calls())
+                .map(|(other, ..)| Rect {
+                    y: other.y + other.height - STRIP,
+                    height: STRIP,
+                    ..Rect::new(other.x, 0, other.width, 0)
+                });
+            self.say(&mut stage, node, (brief, *head), kept);
         }
-        for (index, (corner, at)) in (0..).zip(decoration.corners) {
-            if seen(at.1, Corner::SIZE.1) {
-                corner.draw(&mut stage, pixel(at), self.tick + index * 23);
-            }
+        for (node, brief, _) in &speakers {
+            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
+            self.changes(&mut stage, node, brief, quiet);
         }
-        for (node, unit) in self.desks() {
-            if seen(i32::from(node.y), i32::from(node.height)) {
-                self.draw_desk(&mut stage, node, unit);
-            }
-        }
+        forget_unseen_rooms();
         stage
     }
 
-    fn lights(&self) -> Vec<Light> {
-        let mut lights = Vec::new();
-        for (node, unit) in self.desks() {
-            let colors = match mood(self.view, unit, &unit.active_stage(self.view).id.0) {
-                Mood::Working => colors::WORK_LIGHT,
-                Mood::Asking => colors::DECISION_LIGHT,
-                Mood::Trouble => colors::TROUBLE_LIGHT,
-                _ => continue,
-            };
-            lights.push(Light {
-                x: i32::from(node.x + node.width / 2) * 2,
-                y: i32::from(node.y) * 4 + 26,
-                colors,
-            });
+    /// Puts a room into the building, cut to `width` columns, and returns the
+    /// pixel column of the agent's head.
+    fn hang(
+        &self,
+        stage: &mut Stage,
+        picture: &Picture,
+        suite: Suite,
+        (x, y, width): (u16, u16, u16),
+    ) -> i32 {
+        let (left, top) = (i32::from(x) * 2, i32::from(y) * 4);
+        let shown = (i32::from(width) * 2).min(rooms::WIDTH);
+        let cut = suite.crop(rooms::WIDTH - shown);
+        stage.art.copy(&picture.art, cut, (left, top), shown);
+        for wall in [left - 1, left + shown] {
+            stage.art.rect(wall, top, 1, picture.art.height(), 0x0e1224);
         }
-        lights
+        left + picture.agent - cut
     }
 
-    /// What stands beside the desks. It is little on purpose: every third
-    /// free spot gets something, and few rows have somebody passing.
-    fn decoration(&self) -> Decoration {
-        let desks: Vec<Rect> = self
-            .graph
-            .nodes
-            .iter()
-            .filter(|node| node.visible)
-            .map(|node| Rect::new(node.x, node.y, node.width, node.height))
-            .collect();
-        let floor = (i32::from(self.graph.width), i32::from(self.graph.height));
-        let wall = i32::from(self.graph.wall);
-        let scenes = free_spots(&desks, floor, wall, Scene::SIZE);
-        let corners: Vec<_> = free_spots(&desks, floor, wall, Corner::SIZE)
-            .into_iter()
-            .filter(|&at| {
-                let mut wide = scenes.iter();
-                wide.all(|&other| !overlap((at, Corner::SIZE), (other, Scene::SIZE)))
-            })
-            .collect();
-        let seed = room_seed(self.view);
-        let mut dice = Dice::new(seed);
-        // Three is prime to ten: every scene comes up before one repeats.
-        let first = dice.roll(Scene::ALL.len());
-        let scenes: Vec<_> = scenes
-            .into_iter()
-            .step_by(3)
-            .enumerate()
-            .map(|(index, at)| (Scene::ALL[(first + index * 3) % Scene::ALL.len()], at))
-            .collect();
-        let first = dice.roll(Corner::ALL.len());
-        let corners = corners
-            .into_iter()
-            .skip(1)
-            .step_by(3)
-            .enumerate()
-            .map(|(index, at)| (Corner::ALL[(first + index) % Corner::ALL.len()], at))
-            .collect();
-        let mut rows: Vec<i32> = desks.iter().map(|desk| i32::from(desk.bottom())).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        let first = dice.roll(Passer::ALL.len());
-        let passers = rows
-            .into_iter()
-            // Nobody walks through a scene.
-            .filter(|row| {
-                let mut tops = scenes.iter().map(|(_, (_, top))| top);
-                tops.all(|top| row + 3 <= *top || row - 5 >= top + Scene::SIZE.1)
-            })
-            .step_by(3)
-            .enumerate()
-            .map(|(index, row)| {
-                let passer = Passer::ALL[(first + index) % Passer::ALL.len()];
-                (passer, row, dice.roll(1000))
-            })
-            .collect();
-        Decoration {
-            scenes,
-            corners,
-            passers,
-        }
-    }
-}
-
-fn overlap(
-    ((ax, ay), (aw, ah)): ((i32, i32), (i32, i32)),
-    ((bx, by), (bw, bh)): ((i32, i32), (i32, i32)),
-) -> bool {
-    ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
-}
-
-/// Places of `size` along both edges of the room that no desk comes near,
-/// from the top down.
-fn free_spots(
-    desks: &[Rect],
-    (width, height): (i32, i32),
-    top: i32,
-    size: (i32, i32),
-) -> Vec<(i32, i32)> {
-    let mut spots = Vec::new();
-    for x in [1, width - size.0 - 1] {
-        if x < 1 {
-            continue;
-        }
-        let mut y = top;
-        while y + size.1 <= height {
-            let blocked = desks
-                .iter()
-                .filter(|desk| {
-                    let at = (i32::from(desk.x) - 1, i32::from(desk.y) - 1);
-                    let area = (i32::from(desk.width) + 2, i32::from(desk.height) + 2);
-                    overlap(((x, y), size), (at, area))
-                })
-                .map(|desk| i32::from(desk.bottom()) + 1)
-                .max();
-            match blocked {
-                Some(below) => y = below,
-                None => {
-                    spots.push((x, y));
-                    y += size.1 + 1;
+    /// The rooms that belong to nobody: where people eat, meet and play.
+    fn shared_rooms(&self, stage: &mut Stage, seed: usize, quiet: bool) {
+        const SUITES: [Suite; 4] = [Suite::Canteen, Suite::PingPong, Suite::Standup, Suite::Copy];
+        let building = &self.graph.building;
+        let mut next = seed % SUITES.len();
+        for floor in &building.floors {
+            for &slot in &floor.vacant {
+                let lobby = !floor.captioned && slot == 0;
+                let suite = if lobby {
+                    Suite::Reception
+                } else {
+                    next += 1;
+                    SUITES[next % SUITES.len()]
+                };
+                if stage.shows(floor.y, floor.height) {
+                    self.shared_room(stage, (floor, slot), suite, quiet);
                 }
             }
         }
     }
-    spots.sort_unstable_by_key(|&(x, y)| (y, x));
-    spots.dedup();
-    spots
-}
 
-/// The floor at a pixel: dark tiles, and the light around live desks in
-/// three flat steps.
-fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
-    const REACH: (i32, i32) = (100, 34);
-    let nearest = lights
-        .iter()
-        .map(|light| {
-            let (dx, dy) = (x - light.x, y - light.y);
-            let share = |distance: i32, reach: i32| distance * distance * 100 / (reach * reach);
-            (share(dx, REACH.0) + share(dy, REACH.1), light)
-        })
-        .min_by_key(|(distance, _)| *distance);
-    match nearest {
-        Some((0..42, light)) => light.colors[0],
-        Some((42..70, light)) => light.colors[1],
-        Some((70..100, light)) => light.colors[2],
-        _ if (x.div_euclid(16) + y.div_euclid(16)) % 2 == 0 => colors::FLOOR,
-        _ => colors::TILE,
+    fn shared_room(
+        &self,
+        stage: &mut Stage,
+        (floor, slot): (&Floor, u16),
+        suite: Suite,
+        quiet: bool,
+    ) {
+        let building = &self.graph.building;
+        let scene = Scene {
+            suite,
+            state: State::Shared,
+            act: Act::Plan,
+            agent: &cast::LEAD,
+            board: props::Board {
+                tasks: score(self.view),
+                ..Default::default()
+            },
+            seed: i32::from(floor.y) * 7 + i32::from(slot) * 31,
+            height: i32::from(floor.height) * 4,
+            quiet,
+        };
+        let name = format!("floor:{}:{slot}", floor.y);
+        let picture = picture(name, scene, self.tick());
+        let at = (building.column(slot), floor.y, building.room);
+        self.hang(stage, &picture, suite, at);
+    }
+
+    /// The front of the floor a room stands on, between the same walls and of
+    /// the same material. Its edge catches the light of the room.
+    fn floor(&self, stage: &mut Stage, node: &Node, front: colors::Front, quiet: bool) {
+        const JOINT: i32 = 24;
+        let (left, width) = (i32::from(node.x) * 2, i32::from(node.width) * 2);
+        let top = i32::from(node.y + node.height - STRIP) * 4;
+        let height = i32::from(STRIP) * 4;
+        let art = &mut stage.art;
+        art.rect(left - 1, top, width + 2, height, 0x0e1224);
+        art.rect(left, top, width, height, front.paper);
+        let edge = colors::edge(front, quiet);
+        art.rect(left, top - 1, width, 1, edge);
+        let joint = art::shaded(front.paper, front.joints);
+        for x in (left + JOINT..left + width).step_by(JOINT as usize) {
+            art.rect(x, top, 1, height, joint);
+        }
+    }
+
+    /// The sign that hangs from the ceiling of a writer: how much it changed.
+    fn changes(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, quiet: bool) {
+        let Some(stat) = brief.task.and_then(|task| self.view.change_stat(task)) else {
+            return;
+        };
+        let words = change_words(stat);
+        let width = words.iter().map(|word| word.width() + 1).sum::<usize>() as u16 + 1;
+        let right = node.right().saturating_sub(2);
+        let sign = Rect::new(right.saturating_sub(width), node.y + 1, width, 1);
+        if sign.x <= node.x || stage.is_said_over(sign) {
+            return;
+        }
+        let dimmed = |color| {
+            if quiet {
+                art::mix(color, colors::NIGHT, 0.5)
+            } else {
+                color
+            }
+        };
+        let (x, y) = (i32::from(sign.x) * 2, i32::from(sign.y) * 4);
+        let (wide, frame) = (i32::from(width) * 2, dimmed(props::DARK_STEEL));
+        for wire in [x + 4, x + wide - 5] {
+            stage.art.rect(wire, y - 4, 1, 3, frame);
+        }
+        stage.art.rect(x - 1, y - 1, wide + 2, 6, frame);
+        stage.art.rect(x, y, wide, 4, colors::NIGHT);
+        let mut at = sign.x;
+        for (word, ink) in words
+            .iter()
+            .zip([colors::PAPER, colors::ADDED, colors::REMOVED])
+        {
+            let ink = style(dimmed(ink), colors::NIGHT);
+            stage.write((at, sign.y), format!(" {word}"), ink);
+            at += word.width() as u16 + 1;
+        }
+        stage.write((at, sign.y), " ", style(colors::PAPER, colors::NIGHT));
+    }
+
+    /// The upper row on the front of the floor: how the task stands, its title
+    /// and what came of it, or what the user can do about it.
+    fn title(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
+        let selected = node.key == self.selected;
+        let (left, row) = (node.x + 1, node.y + node.height - STRIP);
+        let width = usize::from(node.width) - 2;
+        let ink = |color: Rgb, bold: bool| {
+            let bold = if bold {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            };
+            style(color, front.paper).add_modifier(bold)
+        };
+        // A mark beside the title, for whoever cannot see the frame.
+        if selected {
+            let pointer = self.theme.glyphs().pointer;
+            stage.write((node.x, row), pointer, ink(front.title, true));
+        }
+        let action = brief.action();
+        let actionable = action.is_some();
+        // What to do stays whole, at the title's expense.
+        let share = if actionable { width * 2 / 3 } else { width / 3 };
+        let aside = action.unwrap_or_else(|| brief.result());
+        let aside = self.theme.fit(&aside, share);
+        let (sign, _) = brief.standing(self.theme);
+        let indent = sign.width() + 1;
+        let room = width.saturating_sub(indent + aside.width() + 2);
+        let title = self.theme.fit(&clean(&brief.unit.title), room);
+        let loud = selected || !brief.attention().is_quiet();
+        stage.write((left, row), sign, ink(front.state, true));
+        stage.write((left + indent as u16, row), title, ink(front.title, loud));
+        let at = left + width.saturating_sub(aside.width()) as u16;
+        let color = if actionable { front.state } else { front.dim };
+        stage.write((at, row), aside, ink(color, actionable));
+    }
+
+    /// The lower row: who is on it, what they do, and in which round and for
+    /// how long.
+    fn crew(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
+        const INDENT: u16 = 2;
+        let (left, row) = (node.x + 1 + INDENT, node.y + node.height - STRIP + 1);
+        let width = usize::from(node.width - 2 - INDENT);
+        let ink = |color: Rgb| style(color, front.paper);
+        let (_, state) = brief.standing(self.theme);
+        let role = brief.job.title();
+        // The state stays whole, at the expense of what was before.
+        let room = width.saturating_sub(role.width() + 3 + state.width() + 2);
+        let mut history = brief.history();
+        // The clock counts the agent's work: it stands still while the checks
+        // of a project run.
+        let checked = brief.task.is_some_and(|task| task.check.is_some());
+        if brief.attention().at_work() && !checked {
+            let worked = brief.unit.elapsed_ms(self.view);
+            let clock = super::super::flow_editor::format_clock_mm_ss(worked);
+            let dot = if history.is_empty() { "" } else { " · " };
+            let clocked = format!("{history}{dot}{clock}");
+            if clocked.width() <= room {
+                history = clocked;
+            }
+        }
+        let history = self.theme.fit(&history, room);
+        let state = self.theme.fit(&format!(" · {state}"), width - role.width());
+        let after = left + role.width() as u16;
+        stage.write((left, row), role, ink(front.dim));
+        stage.write((after, row), state, ink(front.state));
+        let at = left + width.saturating_sub(history.width()) as u16;
+        stage.write((at, row), history, ink(front.dim));
+    }
+
+    fn tubes(&self, stage: &mut Stage, relations: Relations, states: &HashMap<&str, State>) {
+        let nodes = self
+            .graph
+            .nodes
+            .iter()
+            .map(|node| (node.key.as_str(), node))
+            .collect();
+        let shown: Vec<_> = self
+            .graph
+            .edges
+            .iter()
+            .filter(|edge| relations.shows(edge, Some(self.selected)))
+            .filter_map(|edge| Some((edge, self.graph.edge_path(edge, &nodes)?)))
+            .collect();
+        tubes::paint(
+            &mut stage.art,
+            self.graph,
+            &shown,
+            states,
+            self.selected,
+            self.tick(),
+        );
+        for (edge, path) in &shown {
+            let (Some(label), Some(at)) = (&edge.label, self.graph.label_cell(edge, path)) else {
+                continue;
+            };
+            let glass = match edge.kind {
+                Kind::Mail { .. } => colors::MAIL_TUBE.glass,
+                _ => colors::REVIEW_TUBE.glass,
+            };
+            stage.write(at, label.as_str(), style(glass, colors::NIGHT));
+        }
+    }
+
+    /// The corners of a frame around the room in focus. They breathe, and
+    /// they leave the picture alone.
+    fn focus(&self, art: &mut art::Art, node: &Node) {
+        const BREATH: [i32; 8] = [2, 2, 3, 3, 4, 3, 3, 2];
+        const LENGTH: i32 = 11;
+        let out = BREATH[(self.tick as usize / 2) % BREATH.len()];
+        let (left, top) = (i32::from(node.x) * 2 - out, i32::from(node.y) * 4 - out);
+        let right = i32::from(node.right()) * 2 + out;
+        let bottom = i32::from(node.y + node.height) * 4 + out;
+        for (edge, color) in [(1, colors::NIGHT), (0, colors::FOCUS)] {
+            for x in [left, right - LENGTH] {
+                for y in [top, bottom - 2] {
+                    art.rect(x - edge, y - edge, LENGTH + 2 * edge, 2 + 2 * edge, color);
+                }
+            }
+            for x in [left, right - 2] {
+                for y in [top, bottom - LENGTH + 2] {
+                    let height = LENGTH - 2 + 2 * edge;
+                    art.rect(x - edge, y - edge, 2 + 2 * edge, height, color);
+                }
+            }
+        }
+    }
+
+    /// Whoever needs the user, or is in focus, keeps talking; the others take
+    /// turns, so that the building is lively and still readable. What was
+    /// asked for gets the most room: who is in focus tells the whole story.
+    fn say(
+        &self,
+        stage: &mut Stage,
+        node: &Node,
+        (brief, head): (&Brief<'_>, i32),
+        kept: impl Iterator<Item = Rect>,
+    ) {
+        /// Ticks of one round of talk, and how long a line stays in it.
+        const ROUND: u64 = 480;
+        const STAYS: u64 = 160;
+        /// Rows of a bubble on the wall of the room itself.
+        const INSIDE: usize = 4;
+        let turn = (self.tick + seed(&node.key) % ROUND) % ROUND;
+        let selected = node.key == self.selected;
+        let urgent = brief.attention().calls();
+        let works = brief.attention().at_work();
+        if !(selected || urgent || works && turn < STAYS) {
+            return;
+        }
+        let speech = talk::speech(brief, self.tick);
+        let rows = |columns, most| talk::rows(&speech, columns, most);
+        let most = match (selected, urgent) {
+            (true, _) => talk::TALL,
+            (_, true) => 5,
+            _ => talk::SMALL,
+        };
+        let wide = talk::columns(&speech, speech_columns(node.width));
+        let small = talk::COLUMNS.min(wide);
+        let floor = Rect::new(node.x, node.y, node.width, 1);
+        let above = usize::from(stage.free_above(floor, kept)).min(most);
+        let inside = INSIDE.min(most);
+        // Above the room, or on its back wall where that has more to give.
+        let mut places = [(wide, above, true), (small, inside, false)];
+        if above < rows(wide, most).len() && above * wide < inside * small {
+            places.swap(0, 1);
+        }
+        let top = i32::from(node.y);
+        let spoken = if selected || urgent {
+            usize::MAX
+        } else {
+            turn as usize * 3
+        };
+        for (columns, most, above) in places {
+            if most == 0 {
+                continue;
+            }
+            let rows = rows(columns, most);
+            let widest = rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
+            let last = i32::from(node.right()) - widest - 1;
+            let x = ((head + 14) / 2 + 1).min(last).max(i32::from(node.x) + 1);
+            let y = if above {
+                top - rows.len() as i32
+            } else {
+                top + 1
+            };
+            let bubble = Bubble {
+                at: (x, y),
+                mouth: head + 9,
+                rows,
+                colors: colors::bubble(brief.attention(), selected),
+                spoken,
+            };
+            if stage.bubble(bubble) {
+                return;
+            }
+        }
     }
 }
 

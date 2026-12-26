@@ -15,7 +15,7 @@ fn footer_hint_for(key: &str, width: usize, hint: impl Fn(usize) -> &'static str
         String::new()
     };
     let room = width.saturating_sub(UnicodeWidthStr::width(prefix.as_str()));
-    let rounds = key.contains(':');
+    let rounds = key.contains(':') || planning_specialist(key).is_some();
     let shown = |width: usize| {
         let mut hint = hint(width).to_owned();
         if !rounds {

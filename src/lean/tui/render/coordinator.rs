@@ -1,4 +1,19 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
+use crate::lean::tui::input_owner::Mode;
+
+const MODE_BADGE_WIDTH: u16 = 3;
+
+pub(in crate::lean::tui) fn clear_of_mode_badge(area: Rect, screen: Rect) -> Rect {
+    if area.bottom() < screen.bottom() {
+        return area;
+    }
+    let limit = screen.right().saturating_sub(MODE_BADGE_WIDTH);
+    Rect {
+        width: area.width.min(limit.saturating_sub(area.x)),
+        ..area
+    }
+}
 
 impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
@@ -6,6 +21,41 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn draw_with_theme(&mut self, frame: &mut Frame, theme: &Theme) {
+        self.draw_surfaces(frame, theme);
+        if frame.area().width >= view::MIN_TERM_WIDTH
+            && frame.area().height >= view::MIN_TERM_HEIGHT
+        {
+            self.draw_confirm(frame, theme);
+            self.paint_mode_badge(frame, theme);
+        }
+    }
+
+    fn paint_mode_badge(&self, frame: &mut Frame, theme: &Theme) {
+        let screen = frame.area();
+        let label = match self.mode() {
+            Mode::Navigation => "NAV",
+            Mode::Text => "TXT",
+            Mode::Pty => "PTY",
+        };
+        let area = Rect::new(
+            screen.right() - MODE_BADGE_WIDTH,
+            screen.bottom() - 1,
+            MODE_BADGE_WIDTH,
+            1,
+        );
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(label).style(
+                theme
+                    .accent()
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+            ),
+            area,
+        );
+    }
+
+    fn draw_surfaces(&mut self, frame: &mut Frame, theme: &Theme) {
+        self.composer_opener = None;
         self.now_click_targets.clear();
         self.inspector_hits.clear();
         self.inspector_area = Rect::default();
@@ -13,8 +63,14 @@ impl App {
         self.chrome_keys.clear();
         self.brand_actions.clear();
         self.workbench_tabs.clear();
+        if let Some(list) = &mut self.attention_list {
+            list.clear_hits();
+        }
         if let Some(diff) = &mut self.diff {
             diff.clear_file_picker();
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.invalidate_drawn();
         }
         self.direction_actions = None;
         self.direction_area = Rect::default();
@@ -34,6 +90,7 @@ impl App {
         self.sync_native_views();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
+            super::chrome::compact_attention_badge(frame, self, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
@@ -45,9 +102,16 @@ impl App {
         // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
-        if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
+        let config_project = self
+            .projects
+            .get(self.active_project)
+            .map(|project| project.path.clone())
+            .unwrap_or_else(|| std::path::PathBuf::from(&self.project));
+        let held = self.is_held(InputOwner::Config);
+        if let Some(editor) = self.config_editor.as_mut().filter(|e| e.visible) {
             self.text_selection = Default::default();
-            editor.draw_themed(frame, theme);
+            editor.held = held;
+            let shared = editor.draw_themed_for_project(frame, theme, Some(&config_project));
             // The editor covers every row it needs, so a queued decision shows
             // on the frame's last row, the one sign it waits while editing.
             if let Some(head) = head {
@@ -59,10 +123,12 @@ impl App {
                     theme,
                 );
             }
+            super::chrome::settings_attention_badge(frame, self, shared, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
+        super::chrome::compact_attention_badge(frame, self, theme);
         super::overlays::draw_remaining(self, frame, theme, head);
     }
 }
@@ -144,6 +210,7 @@ mod tests {
             KeyModifiers::CONTROL,
         ));
         app.input = InputBuffer::with_text("Retained draft 👩‍💻é");
+        app.navigation.focus = NavigationFocus::Composer;
         app.view.idle = false;
         app.view.activity = Some("Orchestrator is working".into());
         app.view.apply(
@@ -173,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn workbench_f5_targets_the_visible_agent_before_graph_and_audit() {
+    fn retry_key_targets_the_visible_agent_before_graph_and_audit() {
         for diff in [false, true] {
             for audit_retryable in [false, true] {
                 let mut app = App::test_app();
@@ -204,19 +271,19 @@ mod tests {
                 assert_eq!(app.selected, "worker:t1");
                 app.selected = ORCHESTRATOR.into();
                 app.key(event::KeyEvent::new(
-                    KeyCode::F(5),
+                    KeyCode::Char('u'),
                     event::KeyModifiers::NONE,
                 ));
-                let f5 = app.unblock.take();
+                let unblock = app.unblock.take();
                 let notice = app.notice.take();
                 if audit_retryable {
-                    assert!(f5.is_none(), "approved task has no recovery action");
+                    assert!(unblock.is_none(), "approved task has no recovery action");
                     assert_eq!(
                         notice.as_deref(),
                         Some("✗ no step is stopped; nothing to unblock")
                     );
                 } else {
-                    assert_eq!(f5.as_ref().unwrap().task, "t1");
+                    assert_eq!(unblock.as_ref().unwrap().task, "t1");
                 }
                 // Compare with the existing explicit Details action on the same target.
                 app.diff = None;
@@ -224,7 +291,7 @@ mod tests {
                     KeyCode::Char('u'),
                     event::KeyModifiers::NONE,
                 ));
-                assert_eq!(app.unblock, f5);
+                assert_eq!(app.unblock, unblock);
                 assert_eq!(app.notice, notice);
                 assert_eq!(app.input.text, "draft 👩‍💻 é");
             }
@@ -279,7 +346,7 @@ mod tests {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft");
         app.open_diff("worker:t1");
-        let project_key = event::KeyEvent::new(KeyCode::Char('g'), event::KeyModifiers::CONTROL);
+        let project_key = event::KeyEvent::new(KeyCode::Char('O'), event::KeyModifiers::NONE);
         app.key(project_key);
         assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Projects);
         app.key(event::KeyEvent::new(
@@ -506,10 +573,7 @@ mod tests {
         for (width, height) in [(80, 24), (160, 50)] {
             let mut app = App::test_app();
             app.input = InputBuffer::with_text("direction draft 👩‍💻é");
-            app.key(event::KeyEvent::new(
-                KeyCode::Char('k'),
-                KeyModifiers::CONTROL,
-            ));
+            app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(app.direction_input_area.y >= height - 8);
@@ -525,19 +589,13 @@ mod tests {
             );
             assert!(app.graph_area.unwrap().bottom() <= app.direction_area.y);
             if width == 160 {
-                let help = app
-                    .chrome_keys
-                    .iter()
-                    .find(|(_, code, _)| *code == KeyCode::F(1))
-                    .unwrap()
-                    .0;
+                assert!(
+                    app.chrome_keys
+                        .iter()
+                        .all(|(_, code, _)| *code != KeyCode::Char('?'))
+                );
                 let send = app.direction_actions.unwrap().0;
-                app.mouse(event::MouseEvent {
-                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                    column: help.x,
-                    row: help.y,
-                    modifiers: KeyModifiers::NONE,
-                });
+                app.show_help(Help::Chat);
                 assert!(app.help.is_some());
                 app.mouse(event::MouseEvent {
                     kind: event::MouseEventKind::Down(event::MouseButton::Left),
@@ -609,8 +667,9 @@ mod tests {
                 row: raise_first.y,
                 modifiers: KeyModifiers::NONE,
             });
+            let active = app.active_conversation_key();
             assert!(
-                !app.interview_forms[&app.conversation].sending,
+                !app.interview_forms[&active].sending,
                 "a first click on an option never posts"
             );
             terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -621,18 +680,15 @@ mod tests {
                 row: first.y,
                 modifiers: KeyModifiers::NONE,
             });
-            assert_eq!(app.interview_forms[&app.conversation].selected, 0);
+            assert_eq!(app.interview_forms[&active].selected, 0);
             assert!(
-                app.interview_forms[&app.conversation].sending,
+                app.interview_forms[&active].sending,
                 "the second click on the highlighted option posts its answer"
             );
             app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!app.interview_visible());
             assert_eq!(app.input.text, "direction draft 👩‍💻é");
-            assert_eq!(
-                app.interview_forms[&app.conversation].input.text,
-                "custom answer 👩‍💻é"
-            );
+            assert_eq!(app.interview_forms[&active].input.text, "custom answer 👩‍💻é");
             // Leaving the answer surface leaves the draft it was given, and the
             // keys go back to the composer, not to a surface over it.
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
@@ -781,14 +837,8 @@ mod tests {
         assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(4, 46)].symbol(), ":");
-        assert_eq!(buffer[(2, 48)].symbol(), "i");
-        assert!(
-            app.chrome_keys
-                .iter()
-                .any(|(rect, key, mods)| rect.height == 3
-                    && *key == KeyCode::Char('k')
-                    && mods.contains(KeyModifiers::CONTROL))
-        );
+        assert_eq!(buffer[(2, 48)].symbol(), ":");
+        assert!(app.composer_opener.is_some_and(|rect| rect.height == 3));
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),
             title: "Create PR".into(),

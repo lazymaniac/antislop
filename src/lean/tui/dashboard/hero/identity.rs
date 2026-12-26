@@ -52,7 +52,7 @@ impl Details {
         theme: &Theme,
         row: &super::super::super::view::TaskRow,
     ) -> Vec<Span<'static>> {
-        let state = status_label(&row.status).to_uppercase();
+        let state = taskinfo::state_label(row).to_uppercase();
         let round = taskinfo::round_shown(row.round).map_or_default(|round| format!(" {round}"));
         vec![
             Span::raw(" "),

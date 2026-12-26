@@ -162,6 +162,8 @@ impl<'a> Scheduler<'a> {
                 .lock()
                 .expect("task cancel mutex")
                 .contains_key(&task.id)
+            && !self.core.task_park_recovering(&task.id)
+            && !self.core.activity.manual_review_running(&task.id)
             && !self.core.store.scope_holds_task(&task.id).unwrap_or(true)
             && self.is_runnable(task, id)
     }
@@ -286,6 +288,9 @@ fn execute_task(
     lease: Option<crate::lean::core::worktree::cleanup::WorktreeLease<'_>>,
 ) {
     fail_task(core, conversation, &mut task, &cancel, lease);
+    for role in ["worker", "reviewer"] {
+        core.finish_recovered(conversation, &format!("{role}:{}", task.id));
+    }
     restart_agent(core, conversation, &task);
     core.queue_worktree_cleanup(&task.id);
 }

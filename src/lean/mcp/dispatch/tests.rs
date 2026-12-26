@@ -184,3 +184,42 @@ fn audit_and_plan_review_can_recover_a_mistyped_turn_and_record_their_findings()
         assert_eq!(data(call(&shared, &review))["recorded"], true);
     }
 }
+
+#[test]
+fn submit_reframing_ends_only_its_scoped_turn_and_replays_the_same_receipt() {
+    let shared = shared();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let mut state = shared.state.lock().unwrap();
+        state.role = "orchestrator".into();
+        state.interviewing = true;
+        let calls = calls.clone();
+        state.handler = Some(Arc::new(move |name, args| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let result = crate::lean::turn_result::tool_result(name, args)?;
+            Ok(json!({"recorded":true,"result":result}))
+        }));
+    }
+    let mut submission = json!({"name":"submit_reframing","arguments":{
+        "turn":"current-turn","expert_contrast":"Contrast","rawest_material":"None available",
+        "methods_and_tools":"Measure","independent_evidence":"None available","reframed_request":"Rewrite"
+    }});
+    assert_eq!(call(&shared, &submission)["isError"], true);
+    shared.state.lock().unwrap().reframing = true;
+    submission["arguments"]["turn"] = json!("stale-turn");
+    assert_eq!(call(&shared, &submission)["isError"], true);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    submission["arguments"]["turn"] = json!("current-turn");
+    for _ in 0..2 {
+        assert_eq!(data(call(&shared, &submission))["recorded"], true);
+    }
+    submission["arguments"]["reframed_request"] = json!("Another");
+    assert_eq!(call(&shared, &submission)["isError"], true);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let finished = shared.state.lock().unwrap().finished.clone().unwrap();
+    assert_eq!(
+        crate::lean::turn_result::TurnResult::decode(&finished.text).text(),
+        "Rewrite"
+    );
+}

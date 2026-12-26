@@ -1,4 +1,5 @@
 use super::super::decision_queue::HeadKeys;
+use super::super::input_owner::{InputOwner, Mode};
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -31,7 +32,10 @@ fn draw_plan(
         super::chrome::branded_area(app, frame, theme),
         head.is_some(),
     );
+    let area = super::chrome::notice_row(app, frame, area, theme);
+    let held = app.is_held(InputOwner::Plan);
     let plan = app.plan_view.as_mut().unwrap();
+    plan.held = held;
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
     plan.draw(frame, area, &app.view, theme);
@@ -185,16 +189,25 @@ fn draw_workbench(
         }
     }
     let native_input = presentation.native_input && !app.native_input_blocked();
+    let notice = super::super::taskinfo::terminal_notice(&app.view, &terminal_view_role);
+    let check_log = app.check_log(&terminal_view_role);
     if let Some(details) = &mut app.details {
-        draw_workbench_terminal(
-            frame,
-            areas.terminal,
-            details,
-            &terminal_view_role,
-            native_input,
-            historical_terminal,
-            theme,
-        );
+        if historical_terminal {
+            draw_historical_terminal(frame, areas.terminal, details, theme);
+        } else {
+            details.native_focus = native_input;
+            details.draw_workbench_terminal_for(
+                frame,
+                areas.terminal,
+                &terminal_view_role,
+                super::specialized_overview::TerminalStand {
+                    notice: notice.as_deref(),
+                    check_log: check_log.as_deref(),
+                    running: agent_runs(&app.view, &terminal_view_role),
+                },
+                theme,
+            );
+        }
         if presentation.tab == WorkbenchTab::Pty {
             app.text_area = Some(details.native_areas[0]);
             app.text_origin = 0;
@@ -204,15 +217,18 @@ fn draw_workbench(
         }
     }
     if let Some(notice) = &app.notice {
-        frame.render_widget(
-            Paragraph::new(theme.clean(notice)).style(theme.warning()),
-            Rect::new(
-                areas.footer.x,
-                areas.footer.bottom().saturating_sub(1),
-                areas.footer.width,
-                1,
-            ),
+        let row = Rect::new(
+            areas.footer.x,
+            areas.footer.bottom().saturating_sub(1),
+            areas.footer.width,
+            1,
         );
+        frame.render_widget(Clear, row);
+        frame.render_widget(
+            Paragraph::new(theme.clean(notice)).style(theme.card().patch(theme.warning())),
+            row,
+        );
+        app.chrome_keys.retain(|(hit, _, _)| !hit.intersects(row));
     }
     app.sync_native_views();
     true
@@ -236,21 +252,35 @@ fn draw_workbench_dock(
     if super::direction::keybar(app, frame, keys, theme, head) {
         return;
     }
+    if app.mode() == Mode::Pty {
+        super::chrome::keybar(
+            app,
+            frame,
+            keys,
+            &[
+                ("ctrl ] release", KeyCode::Char(']'), KeyModifiers::CONTROL),
+                ("shift ↑/↓ agent", KeyCode::Down, KeyModifiers::SHIFT),
+            ],
+            theme,
+        );
+        return;
+    }
     super::chrome::keybar(
         app,
         frame,
         keys,
         &[
-            ("ctrl b tasks", KeyCode::Char('b'), KeyModifiers::CONTROL),
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+            ("b tasks", KeyCode::Char('b'), KeyModifiers::NONE),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
             ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
             ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
-            ("p pin", KeyCode::Char('p'), KeyModifiers::NONE),
+            ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
             ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
         ],
         theme,
     );
@@ -273,31 +303,35 @@ fn details_match_terminal_owner(details: &super::super::Details, owner: &str) ->
         })
 }
 
-fn draw_workbench_terminal(
+fn agent_runs(view: &View, role: &str) -> bool {
+    let role = role.split_once("#r").map_or(role, |(role, _)| role);
+    view.agents.get(role).is_some_and(|agent| agent.running)
+        || view.tasks.iter().any(|row| {
+            row.uuid.as_deref().is_some_and(|uuid| {
+                role.strip_suffix(uuid).is_some_and(|prefix| {
+                    view.agents
+                        .get(&format!("{prefix}{}", row.id))
+                        .is_some_and(|agent| agent.running)
+                })
+            })
+        })
+}
+
+fn draw_historical_terminal(
     frame: &mut Frame,
     area: Rect,
     details: &mut super::super::Details,
-    role: &str,
-    native_input: bool,
-    historical: bool,
     theme: &Theme,
 ) {
-    if historical {
-        details.native_focus = false;
-        details.native_areas = [Rect::default(); 2];
-        frame.render_widget(
-            Paragraph::new(
-                theme.clean(
-                    "Historical PTY is read-only; no retained terminal snapshot is available.",
-                ),
-            )
-            .style(theme.dim()),
-            area,
-        );
-    } else {
-        details.native_focus = native_input;
-        details.draw_workbench_terminal_for(frame, area, role, theme);
-    }
+    details.native_focus = false;
+    details.native_areas = [Rect::default(); 2];
+    frame.render_widget(
+        Paragraph::new(
+            theme.clean("Historical PTY is read-only; no retained terminal snapshot is available."),
+        )
+        .style(theme.dim()),
+        area,
+    );
 }
 
 fn draw_workbench_list(
@@ -344,7 +378,7 @@ fn draw_workbench_list(
         };
         let label = if row.stage {
             let health = crate::lean::tui::graph::health(view, &row.key);
-            let status = if !view.execution_queue.contains_key(&row.key)
+            let status = if view.queued_position(&row.key).is_none()
                 && row.key == owner
                 && view.agents.get(&row.key).is_some_and(|agent| agent.running)
             {
@@ -391,7 +425,7 @@ fn draw_workbench_list(
             Rect::new(area.x, area.bottom() - 3, area.width, 1),
         );
         frame.render_widget(
-            Paragraph::new(theme.chrome("p · pin this terminal")).style(theme.dim()),
+            Paragraph::new(theme.chrome("P · pin this terminal")).style(theme.dim()),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
         );
     }
@@ -415,50 +449,51 @@ impl App {
         };
         // The row names the keys as they behave here and now, and it reads the
         // head's own claim so it can never promise a key the head took. Enter
-        // has three owners: the queued head answers with it while it holds the
-        // chat surface; a written draft still sends with it where the terminal
-        // cannot tell the two send chords apart, which is why the head left it
-        // alone; and wherever neither holds it, the canvas opens what it has
-        // selected. The option keys follow the head's `selection` claim.
+        // has two owners here: the queued head answers with it while it holds
+        // the chat surface, and otherwise the canvas opens what it has
+        // selected. A composer's own send is named by the composer's key row,
+        // drawn above. The option keys follow the head's `selection` claim.
         let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
         let confirm = if let Some(head) = head.filter(|_| claimed.confirm) {
             head.confirm_key
-        } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
-            ("enter send", KeyCode::Enter, KeyModifiers::NONE)
         } else {
             ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
-        super::chrome::keybar(
-            self,
-            frame,
-            footer,
-            &[
-                (
-                    if self.navigation.compact_secondary {
-                        "canvas"
-                    } else {
-                        "inspector"
-                    },
-                    KeyCode::Char('b'),
-                    KeyModifiers::CONTROL,
-                ),
-                (
-                    if claimed.selection {
-                        "↑ ↓ choice"
-                    } else {
-                        "↑ ↓ focus"
-                    },
-                    KeyCode::Down,
-                    KeyModifiers::NONE,
-                ),
-                confirm,
-                (pause, KeyCode::Char(' '), KeyModifiers::NONE),
-                ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
-                ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let inspector = if self.navigation.compact_secondary {
+            "b canvas"
+        } else {
+            "b inspector"
+        };
+        let mut hints = vec![
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+            ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+            (
+                if claimed.selection {
+                    super::direction::ARROW_CHOICE
+                } else {
+                    "↑ ↓ focus"
+                },
+                KeyCode::Down,
+                KeyModifiers::NONE,
+            ),
+            confirm,
+            (pause, KeyCode::Char(' '), KeyModifiers::NONE),
+        ];
+        if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
+            hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
+            hints.insert(2, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
+            let follow = if self.follows_work() {
+                "a next agent"
+            } else {
+                "a follow agents"
+            };
+            hints.insert(3, (follow, KeyCode::Char('a'), KeyModifiers::NONE));
+        }
+        let room = super::clear_of_mode_badge(footer, frame.area()).width;
+        super::direction::hold_enter(self, claimed, &mut hints, room);
+        super::chrome::keybar(self, frame, footer, &hints, theme);
     }
 
     pub(super) fn draw_main(
@@ -488,16 +523,10 @@ impl App {
         // The header counts every decision waiting for an answer, including a
         // dialog the dock cannot show because the orchestrator still holds it,
         // so a pending dialog is never invisible; the dock's own `1 of N` is
-        // the queue's count of what it can actually draw.
+        // the queue's count of what it can actually draw. The summary above
+        // the office takes its place when it tells of all of them.
         let pending = self.decisions_waiting();
         let status_area = super::chrome::brand(frame, identity, self, theme);
-        if pending > 0 && identity.height > 1 && identity.width >= 60 {
-            frame.render_widget(
-                Paragraph::new(theme.chrome(&decisions_waiting_text(pending)))
-                    .style(theme.decision()),
-                Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
-            );
-        }
         if has_outcome && let Some((title, text, tone)) = self.view.session_action_outcome() {
             let line = format!("{} · {}", title, view::clean_line(text));
             frame.render_widget(
@@ -506,7 +535,17 @@ impl App {
                 outcome_row,
             );
         }
-        self.draw_graph(frame, canvas, theme);
+        // A header taller than one row ends in a spacer, blank but for the
+        // decision count at its right end; an outcome row comes after it.
+        let spacer_above = identity.height > 1 && !has_outcome;
+        let told = self.draw_graph(frame, canvas, spacer_above, theme);
+        if pending > told && identity.height > 1 && identity.width >= 60 {
+            frame.render_widget(
+                Paragraph::new(theme.chrome(&decisions_waiting_text(pending)))
+                    .style(theme.decision()),
+                Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
+            );
+        }
         self.now_area = status_area;
 
         let (direction, keys) = super::direction::dock_areas(dock, head);

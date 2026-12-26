@@ -1,4 +1,5 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::core::orchestration::RecoveredReply;
 use crate::lean::core::orchestration::planning_context::{plan_snapshot, planning_scope_context};
 use crate::lean::core::orchestration::prompt_helpers::{format_messages, format_retained_history};
 use crate::lean::core::orchestration::unanswered::PendingOrchestration;
@@ -9,10 +10,12 @@ use prompt::{PlannerPrompt, planner_prompt_text};
 
 #[path = "planner_turn/prompt.rs"]
 mod prompt;
-use super::request_context::{RequestContext, SessionRequest};
+use super::request_context::{Origin, RequestContext, SessionRequest};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
+    /// The parked turn of an earlier daemon whose answer this applies.
+    recovered: Option<&'a str>,
     upto: u64,
     config: Arc<Config>,
     project: PathBuf,
@@ -36,11 +39,26 @@ impl Core {
         request: PendingOrchestration,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = self.planner_turn_context_for(conversation, request)?;
+        let context = self.planner_turn_context_for(conversation, request, None)?;
         let Some(answer) = self.run_planner_turn(&context, cancel)? else {
             return Ok(());
         };
-        self.handle_planner_answer(&context, &answer, cancel)
+        self.handle_planner_answer(&context, &answer, cancel)?;
+        self.store.finish_role_continuations(conversation, PLANNER)
+    }
+
+    pub(in crate::lean) fn recovered_planner_turn<'a>(
+        self: &Arc<Self>,
+        conversation: &'a str,
+        upto: u64,
+        turn: &'a str,
+    ) -> Result<RecoveredReply<'a>> {
+        let mut context = self.planner_turn_context(conversation, upto, Some(turn))?;
+        let core = self.clone();
+        Ok(Box::new(move |answer, cancel| {
+            context.config = core.config_snapshot();
+            core.handle_planner_answer(&context, answer, cancel)
+        }))
     }
 
     pub(in crate::lean) fn apply_planner_receipt(
@@ -50,7 +68,7 @@ impl Core {
         answer: &str,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = self.planner_turn_context(conversation, upto)?;
+        let context = self.planner_turn_context(conversation, upto, None)?;
         self.handle_planner_answer(&context, answer, cancel)
     }
 
@@ -58,6 +76,7 @@ impl Core {
         &self,
         conversation: &'a str,
         upto: u64,
+        recovered: Option<&'a str>,
     ) -> Result<PlannerTurnContext<'a>> {
         self.planner_turn_context_for(
             conversation,
@@ -67,6 +86,7 @@ impl Core {
                 recovery_origin: None,
                 assignment: None,
             },
+            recovered,
         )
     }
 
@@ -74,6 +94,7 @@ impl Core {
         &self,
         conversation: &'a str,
         request: PendingOrchestration,
+        recovered: Option<&'a str>,
     ) -> Result<PlannerTurnContext<'a>> {
         let upto = request.upto;
         let config = self.config_snapshot();
@@ -109,7 +130,16 @@ impl Core {
                 (latest_id.map(str::to_owned), None)
             }
         };
-        let asked = RequestContext::load(self, conversation, &request, plan_id.as_deref())?;
+        let asked = RequestContext::load(
+            self,
+            conversation,
+            &request,
+            plan_id.as_deref(),
+            Origin {
+                recovered,
+                ..Origin::default()
+            },
+        )?;
         let scope_context =
             planning_scope_context(self, conversation, plan_id.as_deref(), &requirements)?;
         let reviewed_draft = revision.is_none()
@@ -127,6 +157,7 @@ impl Core {
         };
         Ok(PlannerTurnContext {
             conversation,
+            recovered,
             upto,
             config,
             project,
@@ -237,9 +268,20 @@ impl Core {
                 addressed,
             } => {
                 let plan = self.submitted_graph(context.conversation, tasks, &keep);
-                record_planner_result(&self.store, context.conversation, plan.is_ok())?;
-                self.store
-                    .add_message(context.conversation, PLANNER_DRAFT, &document)?;
+                let drafted = match context.recovered {
+                    Some(turn) => {
+                        self.store
+                            .withdraw_unreviewed_drafts(context.conversation, turn)?;
+                        self.store
+                            .recorded_since_settling(turn, "message", Some(PLANNER_DRAFT))?
+                    }
+                    None => false,
+                };
+                if !drafted {
+                    record_planner_result(&self.store, context.conversation, plan.is_ok())?;
+                    self.store
+                        .add_message(context.conversation, PLANNER_DRAFT, &document)?;
+                }
                 self.handle_plan_answer(
                     PlanAnswer {
                         keep: &keep,
@@ -255,13 +297,17 @@ impl Core {
                 )
             }
             other => {
-                self.store
-                    .add_message(context.conversation, PLANNER, &other.text())?;
+                let author = match other {
+                    turn_result::TurnResult::Report { blocker: true, .. } => PLANNER_BLOCKER,
+                    _ => PLANNER,
+                };
                 self.emit_comment_reply(
                     context.conversation,
                     &context.request.full.comments.comments,
                     &other,
                 )?;
+                self.store
+                    .add_message(context.conversation, author, &other.text())?;
                 Ok(())
             }
         }
@@ -329,6 +375,7 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         upto_message: context.upto,
         recovery_origin: context.recovery_origin.clone(),
         assignment: context.assignment.clone(),
+        review_generation: None,
     }
 }
 
@@ -599,18 +646,25 @@ mod tests {
             .store
             .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
             .unwrap();
-        core.agent_tool(
-            &conversation,
-            PLANNER,
-            &turn.id,
-            "finish_turn",
-            &json!({
-                "text":"I need the exact target before I can write the correction.",
-                "blocker": true,
-                "resume_condition":"The user supplies the exact target of the correction.",
-            }),
-        )
-        .unwrap();
+        let context = core
+            .planner_turn_context(&conversation, request.seq, None)
+            .unwrap();
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "finish_turn",
+                &json!({
+                    "text":"I need the exact target before I can write the correction.",
+                    "blocker": true,
+                    "resume_condition":"The user supplies the exact target of the correction.",
+                }),
+            )
+            .unwrap();
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
         assert_eq!(
             core.store.latest_plan(&conversation).unwrap()[0].id,
             tasks[0].id
@@ -620,6 +674,19 @@ mod tests {
                 .latest_role_result(&conversation, PLANNER)
                 .unwrap()
                 .is_some()
+        );
+
+        let answer = serde_json::to_string(&result["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+            .unwrap();
+        let stops = core.attention().unwrap().items;
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].kind, AttentionKind::SessionStop);
+        assert_eq!(stops[0].role.as_deref(), Some(PLANNER));
+        assert_eq!(stops[0].status, "blocked");
+        assert_eq!(
+            stops[0].reason.as_deref(),
+            Some("I need the exact target before I can write the correction.")
         );
     }
 
@@ -668,7 +735,7 @@ mod tests {
             "a queued comment must not consume reviewer findings"
         );
         assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
-        let context = core.planner_turn_context(&id, upto).unwrap();
+        let context = core.planner_turn_context(&id, upto, None).unwrap();
         let prompt = planner_prompt(
             &core,
             &context,
@@ -781,7 +848,7 @@ mod tests {
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
-        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let context = core.planner_turn_context(&id, request.seq, None).unwrap();
         let turn = core
             .store
             .start_turn(&id, PLANNER, "fixture", request.seq, None)
@@ -876,7 +943,7 @@ mod tests {
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
-        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let context = core.planner_turn_context(&id, request.seq, None).unwrap();
         let submission = json!({
             "document": "# Settings screen\nOne contained task.",
             "team": "small-change",
@@ -1008,7 +1075,7 @@ mod tests {
         // Three revise rounds: every answer is accepted and every re-consult
         // produces a fresh report; the loop has no retry budget.
         for round in 1..=3u32 {
-            let context = core.planner_turn_context(&id, upto).unwrap();
+            let context = core.planner_turn_context(&id, upto, None).unwrap();
             let turn = core
                 .store
                 .start_turn(&id, PLANNER, "fixture", upto, None)
@@ -1080,7 +1147,7 @@ mod tests {
                 )
                 .unwrap();
             upto = reply.seq;
-            let next = core.planner_turn_context(&id, upto).unwrap();
+            let next = core.planner_turn_context(&id, upto, None).unwrap();
             let prompt = planner_prompt(
                 &core,
                 &next,

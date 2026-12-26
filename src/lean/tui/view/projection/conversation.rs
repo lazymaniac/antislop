@@ -56,6 +56,22 @@ pub(super) fn on_interview_question(
     }
 }
 
+pub(super) fn on_interview_reframing(
+    view: &mut View,
+    _event: &Value,
+    payload: &Value,
+    _key: String,
+    _turn: &str,
+) {
+    if let Some(text) = reframing_text(payload) {
+        view.system_card(
+            REFRAMING_HEADING,
+            text,
+            crate::lean::tui::theme::Tone::Active,
+        );
+    }
+}
+
 pub(super) fn on_session_started(
     view: &mut View,
     event: &Value,
@@ -372,13 +388,12 @@ fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
     if view.workflow_phase.as_deref() == Some("interview") && !view.user_decision {
         view.requirements_summary.clear();
     }
-    if view.user_decision
-        && view
-            .interview_question
-            .as_ref()
-            .is_some_and(|(_, question)| {
-                text.starts_with(&format!("Interview answer ({})\n", question.id))
-            })
+    if view
+        .interview_question
+        .as_ref()
+        .is_some_and(|(_, question)| {
+            text.starts_with(&format!("Interview answer ({})\n", question.id))
+        })
     {
         view.interview_question = None;
         view.user_decision = false;

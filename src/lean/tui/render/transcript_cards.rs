@@ -110,26 +110,21 @@ fn standard_card_rows(entry: &TranscriptCard, found: bool, width: u16, theme: &T
             branch,
             summary,
             actions,
-            selected,
             latest_result,
             ..
         } => {
             let branch_line = branch.as_ref().map_or_else(|| "Final branch: unavailable".to_owned(), |branch| format!("Final branch: {branch}\nReview: git diff main...{branch}\nContinue with the result: git switch {branch}"));
             let mut text = format!(
-                "{branch_line}\n\nWork summary: {summary}\nReports and retained evidence remain available in session history.\n\nNext action (press 1, 2 or 3):\n"
+                "{branch_line}\n\nWork summary: {summary}\nReports and retained evidence remain available in session history.\n"
             );
-            for (index, action) in actions.iter().enumerate() {
-                let label = view::session_action_name(action.kind);
-                text.push_str(&format!(
-                    "{} [{}] {}",
-                    if index == *selected { ">" } else { " " },
-                    index + 1,
-                    label
-                ));
+            for action in actions {
                 if let Some(result) = &action.result {
-                    text.push_str(&format!(" — {}", view::session_action_words(result)));
+                    text.push_str(&format!(
+                        "{}: {}\n",
+                        view::session_action_name(action.kind),
+                        view::session_action_words(result)
+                    ));
                 }
-                text.push('\n');
             }
             if let Some(result) = latest_result {
                 text.push_str(&format!("\n{result}"));
@@ -356,8 +351,6 @@ mod tests {
             "antislop/session/x",
             "Added the completion flow",
             "Create PR",
-            "Merge with main",
-            "Continue work",
             "failed: gh: authentication failed",
             "Reports and retained evidence",
         ] {
@@ -366,6 +359,8 @@ mod tests {
                 "missing {expected:?} from {text:?}"
             );
         }
+        // The choice itself belongs to the decision dock alone.
+        assert!(!text.contains("Continue work"), "{text:?}");
     }
 
     #[test]

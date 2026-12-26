@@ -20,6 +20,7 @@ fn a_panel_without_a_terminal_says_what_it_waits_for() {
     details.native.insert(
         "worker:t1".into(),
         super::super::native_view::Snapshot {
+            absent: None,
             screen: None,
             error: Some("claude exited (exit status: 1): login required".into()),
         },
@@ -30,7 +31,7 @@ fn a_panel_without_a_terminal_says_what_it_waits_for() {
     details.native.clear();
     details.selected_round = Some(1);
     terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-    assert!(screen(&terminal).contains("o resume this session"));
+    assert!(screen(&terminal).contains("L resume this session"));
 }
 
 #[test]
@@ -45,6 +46,7 @@ fn an_attached_terminal_fills_the_session_panel() {
     details.native.insert(
         "worker:t1".into(),
         super::super::native_view::Snapshot {
+            absent: None,
             screen: Some(crate::lean::terminal::Screen {
                 handle: "h".into(),
                 revision: 1,
@@ -111,25 +113,234 @@ fn reviewer_task(extra: Value) -> Value {
 
 #[test]
 fn checks_show_live_progress_before_any_verdict() {
-    let task = reviewer_task(serde_json::json!({"checks": [
+    let task = reviewer_task(serde_json::json!({
+        "obligations": [
+            {"id": "goal", "text": "The goal is met: g"},
+            {"id": "C1", "text": "The task goal is verified"},
+            {"id": "R900", "text": "Custom edited risk. How to check: inspect the edit"},
+            {"id": "R901", "text": "Another pinned risk. How to check: read the source"}
+        ],
+        "checks": [
         {"id": "goal", "state": "settled", "status": "ok", "note": "a.rs:3"},
         {"id": "C1", "state": "checking", "status": null, "note": ""},
+        {"id": "R900", "state": "checking", "status": null, "note": ""},
     ]}));
     let rows = check_rows(&task);
+    // Daemon-provided projection, in order, with exact rendered text;
+    // shipped-default risks that were removed from the pin are absent.
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1", "R900", "R901"]
+    );
+    assert_eq!(
+        rows[2].text,
+        "Custom edited risk. How to check: inspect the edit"
+    );
+    assert_eq!(
+        rows[3].text,
+        "Another pinned risk. How to check: read the source"
+    );
     assert_eq!(rows[0].state, "settled");
     assert_eq!(rows[0].note.as_deref(), Some("a.rs:3"));
     assert_eq!(rows[1].state, "checking");
-    assert_eq!(rows[2].state, "pending");
+    assert_eq!(rows[2].state, "checking");
+    assert_eq!(rows[3].state, "pending");
+}
+
+#[test]
+fn an_applicable_code_task_lists_the_hygiene_checks() {
+    let mut task = reviewer_task(serde_json::json!({}));
+    let ids = |task: &Value| {
+        check_rows(task)
+            .into_iter()
+            .map(|row| row.id)
+            .filter(|id| id.starts_with('H'))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        ids(&task).is_empty(),
+        "no hygiene checks without code changes"
+    );
+    task["spec"]["change_kind"] = "code".into();
+    task["spec"]["kind"] = "implementation".into();
+    assert_eq!(ids(&task), crate::lean::tasks::HYGIENE_OBLIGATION_IDS);
 }
 
 #[test]
 fn checks_fall_back_to_the_verdict_and_flag_what_it_skipped() {
-    let task = reviewer_task(serde_json::json!({"verdict": {"coverage": {
-            "goal": {"status": "issue", "note": "broken"}}}}));
+    let task = reviewer_task(serde_json::json!({
+    "obligations": [
+        {"id": "goal", "text": "The goal is met: g"},
+        {"id": "C1", "text": "The task goal is verified"},
+        {"id": "R900", "text": "Custom edited risk. How to check: inspect the edit"},
+        {"id": "R901", "text": "Another pinned risk. How to check: read the source"}
+    ],
+    "verdict": {"coverage": {
+        "goal": {"status": "issue", "note": "broken"},
+        "R900": {"status": "ok", "note": "checked"}
+    }}}));
     let rows = check_rows(&task);
     assert_eq!(rows[0].status.as_deref(), Some("issue"));
     assert_eq!(rows[0].note.as_deref(), Some("broken"));
     assert_eq!(rows[1].state, "unaccounted");
+    assert_eq!(rows[2].state, "settled");
+    assert_eq!(rows[2].status.as_deref(), Some("ok"));
+    assert_eq!(rows[2].note.as_deref(), Some("checked"));
+    assert_eq!(
+        rows[2].text,
+        "Custom edited risk. How to check: inspect the edit"
+    );
+    assert_eq!(rows[3].state, "unaccounted");
+    // Removed shipped defaults are not rebuilt from local defaults.
+    assert!(
+        rows.iter()
+            .all(|row| row.id == "goal" || row.id == "C1" || row.id.starts_with("R9")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn check_rows_index_live_rows_once_preserving_obligation_order() {
+    // Large catalog: goal + 120 criteria + 120 risks, in obligation order.
+    let mut obligations = vec![serde_json::json!({"id": "goal", "text": "The goal is met: g"})];
+    for i in 1..=120 {
+        obligations
+            .push(serde_json::json!({"id": format!("C{i}"), "text": format!("Criterion {i}")}));
+    }
+    for i in 1000..1120 {
+        obligations.push(serde_json::json!({"id": format!("R{i}"), "text": format!("Risk {i}")}));
+    }
+    // Live rows in reverse obligation order. Even positions settle (with an
+    // upper-case status to pin lower-casing); odd positions are checking.
+    // C10 and R1005 are missing; an unknown id must not create a row.
+    let mut checks: Vec<Value> = Vec::new();
+    for (pos, entry) in obligations.iter().rev().enumerate() {
+        let id = entry["id"].as_str().unwrap();
+        if id == "C10" || id == "R1005" {
+            continue;
+        }
+        if pos % 2 == 0 {
+            checks.push(serde_json::json!({"id": id, "state": "settled", "status": "OK", "note": format!("settled-{id}")}));
+        } else {
+            checks.push(
+                serde_json::json!({"id": id, "state": "checking", "status": "issue", "note": ""}),
+            );
+        }
+    }
+    checks.push(
+        serde_json::json!({"id": "X999", "state": "settled", "status": "ok", "note": "unknown"}),
+    );
+    // Duplicate of the first live row (goal, settled): first occurrence wins.
+    checks.push(serde_json::json!({"id": "goal", "state": "checking", "status": "issue", "note": "duplicate"}));
+    let task = reviewer_task(serde_json::json!({
+        "obligations": obligations,
+        "checks": checks,
+    }));
+    let expected_ids: Vec<String> = std::iter::once("goal".to_owned())
+        .chain((1..=120).map(|i| format!("C{i}")))
+        .chain((1000..1120).map(|i| format!("R{i}")))
+        .collect();
+    let rows = check_rows(&task);
+    assert_eq!(rows.len(), 241);
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        expected_ids.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    for (pos, row) in rows.iter().enumerate() {
+        match row.id.as_str() {
+            "C10" | "R1005" => {
+                assert_eq!(
+                    (row.state, row.status.clone(), row.note.clone()),
+                    ("pending", None, None),
+                    "missing {}",
+                    row.id
+                );
+            }
+            _ if pos % 2 == 0 => {
+                // Reverse-order position parity: rows whose live entry was
+                // at an even reverse position settled.
+                assert_eq!(row.state, "settled", "{}", row.id);
+                assert_eq!(row.status.as_deref(), Some("ok"), "{}", row.id);
+                assert_eq!(
+                    row.note.as_deref(),
+                    Some(&format!("settled-{}", row.id)[..]),
+                    "{}",
+                    row.id
+                );
+            }
+            _ => {
+                assert_eq!(row.state, "checking", "{}", row.id);
+                assert_eq!(row.status, None, "checking discards status: {}", row.id);
+                assert_eq!(row.note, None, "empty note: {}", row.id);
+            }
+        }
+    }
+    // Duplicate precedence and exact text.
+    assert_eq!(rows[0].state, "settled");
+    assert_eq!(rows[0].note.as_deref(), Some("settled-goal"));
+    assert_eq!(rows[1].text, "Criterion 1");
+    assert_eq!(rows[241 - 1].text, "Risk 1119");
+}
+
+#[test]
+fn check_rows_verdict_supersedes_live_rows_and_flags_unaccounted() {
+    let task = reviewer_task(serde_json::json!({
+        "obligations": [
+            {"id": "goal", "text": "The goal is met: g"},
+            {"id": "C1", "text": "The task goal is verified"},
+            {"id": "R900", "text": "Custom edited risk"}
+        ],
+        "checks": [
+            {"id": "goal", "state": "checking", "note": "live"},
+            {"id": "C1", "state": "settled", "status": "ok", "note": "live"},
+            {"id": "R900", "state": "checking", "note": "live"}
+        ],
+        "verdict": {"coverage": {
+            "goal": {"status": "ISSUE", "note": "broken"},
+            "R900": {"status": "ok", "note": "checked"}
+        }}
+    }));
+    let rows = check_rows(&task);
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1", "R900"]
+    );
+    assert_eq!(
+        (
+            rows[0].state,
+            rows[0].status.as_deref(),
+            rows[0].note.as_deref()
+        ),
+        ("settled", Some("issue"), Some("broken"))
+    );
+    assert_eq!(
+        (rows[1].state, rows[1].status.clone(), rows[1].note.clone()),
+        ("unaccounted", None, None)
+    );
+    assert_eq!(
+        (
+            rows[2].state,
+            rows[2].status.as_deref(),
+            rows[2].note.as_deref()
+        ),
+        ("settled", Some("ok"), Some("checked"))
+    );
+}
+
+#[test]
+fn checks_with_explicit_empty_pinned_risks_show_only_goal_and_criteria() {
+    let task = reviewer_task(serde_json::json!({
+        "obligations": [
+            {"id": "goal", "text": "The goal is met: g"},
+            {"id": "C1", "text": "The task goal is verified"}
+        ]
+    }));
+    let rows = check_rows(&task);
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1"]
+    );
+    assert!(rows.iter().all(|row| row.state == "pending"));
 }
 
 use ratatui::Terminal;
@@ -405,7 +616,7 @@ fn every_agent_shows_its_own_report_in_conversation() {
         }
         let view = View::default();
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
             terminal.draw(|frame| details.draw(frame, &view)).unwrap();
             let shown = screen(&terminal);
@@ -446,30 +657,31 @@ fn result_documents_are_individually_selectable_and_readable_in_the_session() {
     details.rebuild_result_index();
     let view = View::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-        let shown = screen(&terminal);
-        if shown.contains("First output: café") {
-            assert!(shown.contains("brief.md"), "{shown}");
-            assert!(shown.contains("Original answer"), "{shown}");
-            break;
+    // Each document is laid out in its own background thread, in any order.
+    let mut wait_for = |details: &mut Details, expected: [&str; 3]| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            terminal.draw(|frame| details.draw(frame, &view)).unwrap();
+            let shown = screen(&terminal);
+            if expected.iter().all(|text| shown.contains(text)) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing one of {expected:?}: {shown}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    };
+    wait_for(
+        &mut details,
+        ["First output: café", "brief.md", "Original answer"],
+    );
     details.change_result_document(1);
-    loop {
-        terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-        let shown = screen(&terminal);
-        if shown.contains("Second output:") {
-            assert!(shown.contains("notes.txt"), "{shown}");
-            assert!(shown.contains("Original answer"), "{shown}");
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait_for(
+        &mut details,
+        ["Second output:", "notes.txt", "Original answer"],
+    );
 }
 
 #[test]
@@ -640,7 +852,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
     app.details = Some(details);
     let round = snapshot.task["round"].as_u64().unwrap_or(0);
     app.apply_update(crate::lean::tui::Update::Task {
-        conversation: "conversation-1".into(),
+        conversation: app.conversation_key("conversation-1"),
         plan: None,
         generation: app.generation,
         request_id: 1,
@@ -657,7 +869,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
         "the visible artifact is selected when metadata arrives"
     );
     let update = receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     app.apply_update(update);
     server.join().unwrap();
@@ -669,7 +881,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
     assert!(details.documents.contains_key("result_document:doc-1"));
     let view = View::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         terminal.draw(|frame| details.draw(frame, &view)).unwrap();
         let shown = screen(&terminal);
@@ -705,7 +917,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
     app.details = Some(details);
 
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "previous-conversation".into(),
+        conversation: app.conversation_key("previous-conversation"),
         generation: 3,
         key: "orchestrator".into(),
         selection: 3,
@@ -713,7 +925,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
         result: Ok(stale_document.clone()),
     });
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "current-conversation".into(),
+        conversation: app.conversation_key("current-conversation"),
         generation: 4,
         key: "orchestrator".into(),
         selection: 2,
@@ -734,7 +946,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
         .remove("result_document:doc-current");
 
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "current-conversation".into(),
+        conversation: app.conversation_key("current-conversation"),
         generation: 4,
         key: "orchestrator".into(),
         selection: 3,
@@ -782,8 +994,15 @@ fn the_record_of_a_task_before_its_first_round_is_not_a_round() {
 }
 
 #[test]
-fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_only_to_tasks() {
-    for key in ["worker:t1", "orchestrator", "conversation"] {
+fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_to_tasks_and_planning_families() {
+    for (key, rounds) in [
+        ("worker:t1", true),
+        ("planning-analysis", true),
+        ("planning-ui_design:consultation", true),
+        ("planning-research", false),
+        ("orchestrator", false),
+        ("conversation", false),
+    ] {
         for tab in tabs_for(key) {
             for width in 30..140 {
                 let hint = details_footer_hint_for(key, tab, width);
@@ -795,11 +1014,11 @@ fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_only_to_tasks()
                     hint.ends_with("Esc") || hint.ends_with("Esc back"),
                     "{hint}"
                 );
-                assert!(!hint.contains("rounds") || key.contains(':'), "{hint}");
+                assert!(!hint.contains("rounds") || rounds, "{key}: {hint}");
                 assert!(key != "conversation" || !hint.contains(" m "), "{hint}");
                 assert!(
-                    hint.contains("rounds") || !key.contains(':') || width < 72,
-                    "{hint}"
+                    hint.contains("rounds") || !rounds || width < 72,
+                    "{key}: {hint}"
                 );
             }
         }

@@ -16,6 +16,13 @@ impl View {
         self.cards.get(index)
     }
 
+    pub(in crate::lean::tui) fn active_completion_seq(&self) -> Option<u64> {
+        match self.active_completion()? {
+            TranscriptCard::Completion { seq, .. } => Some(*seq),
+            _ => None,
+        }
+    }
+
     /// The same completion card, ready to record a choice on it.
     pub(in crate::lean::tui) fn active_completion_mut(&mut self) -> Option<&mut TranscriptCard> {
         let index = self.active_completion_index()?;
@@ -281,6 +288,9 @@ impl View {
 
     /// The agent key of a session role (`worker:<uuid>` → `worker:t1`).
     pub(in crate::lean::tui) fn agent_key(&self, role: &str) -> String {
+        if let Some(family) = planning_family(role) {
+            return family.to_owned();
+        }
         match role.split_once(':') {
             Some((who, uuid)) => match self.task_rows.get(uuid) {
                 Some(&row) => format!("{who}:{}", self.tasks[row].id),

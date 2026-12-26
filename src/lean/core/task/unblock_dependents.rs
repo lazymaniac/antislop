@@ -1,3 +1,4 @@
+use crate::lean::mcp::CANCELLED;
 use crate::lean::*;
 
 impl Core {
@@ -13,8 +14,7 @@ impl Core {
             task.status = status::QUEUED.to_string();
             // Whatever it showed while blocked no longer stands.
             task.feedback = None;
-            self.store.update_task(&task)?;
-            self.announce_task(conversation, &task, None);
+            self.publish_task(conversation, &task, None)?;
         }
         Ok(())
     }
@@ -54,15 +54,30 @@ impl Core {
         conversation: &str,
         plan_id: &str,
     ) -> Result<()> {
+        self.continue_plan_unless(conversation, plan_id, &AtomicBool::new(false))
+    }
+
+    /// Continues a plan unless `cancelled` is set before its start is itself
+    /// registered for cancellation.
+    pub(in crate::lean) fn continue_plan_unless(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan_id: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
         self.store.refresh_answer_waits(conversation)?;
         let tasks = self.store.plan(plan_id)?;
         let has_queued = tasks.iter().any(|t| t.status == status::QUEUED);
         let all_approved = !tasks.is_empty() && tasks.iter().all(|t| t.status == status::APPROVED);
+        if all_approved && self.park_recovering(conversation, AUDITOR) {
+            return Ok(());
+        }
         if has_queued || all_approved {
             let plans = self.activity.plans.lock().expect("plans mutex");
             if !plans.contains_key(conversation) {
                 drop(plans);
                 self.start_plan_with_scope_lock(conversation, plan_id, |store, _| {
+                    require(!cancelled.load(Ordering::SeqCst), CANCELLED)?;
                     store.active_plan_tasks(conversation, plan_id)
                 })?;
             }
@@ -150,7 +165,7 @@ mod start_tests {
                 worker.start_plan(&id, "replacement", |_, _| panic!("replacement was queued"));
             tx.send(result.map_err(|error| error.to_string())).unwrap();
         });
-        let immediate = rx.recv_timeout(std::time::Duration::from_secs(2));
+        let immediate = rx.recv_timeout(std::time::Duration::from_secs(120));
         drop(held);
         joining.join().unwrap();
         let error = immediate

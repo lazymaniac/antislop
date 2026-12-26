@@ -198,7 +198,13 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
     assert!(!worker.contains("read_planning_result"));
     assert!(worker.contains("ask the orchestrator with ask"));
     assert!(worker.contains("Never silently switch variants"));
-    let reviewer = reviewer_prompt("project", &tasks[1], "report", None);
+    let reviewer = reviewer_prompt(
+        "project",
+        &tasks[1],
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&tasks[1]),
+    );
     assert!(reviewer.contains("independently compare actual files and recorded checks"));
     assert!(reviewer.contains("the worker's declaration is not proof"));
     let plan = with_options(with_required_agents(vec![options_test_task(
@@ -208,8 +214,19 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
         .iter()
         .filter(|task| task.quality_gate && task.changes_code())
     {
-        let fresh = reviewer_prompt("project", gate, "report", None);
-        let resumed = reviewer_followup(gate, "updated report", None);
+        let fresh = reviewer_prompt(
+            "project",
+            gate,
+            "report",
+            None,
+            &crate::lean::risks::default_for_task(gate),
+        );
+        let resumed = reviewer_followup(
+            gate,
+            "updated report",
+            None,
+            &crate::lean::risks::default_for_task(gate),
+        );
         assert!(!fresh.contains("selected_approach"), "{fresh}");
         assert!(!resumed.contains("selected_approach"), "{resumed}");
         assert!(fresh.contains("Quality-gate review"), "{fresh}");
@@ -224,8 +241,19 @@ fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
     let prompt = worker_prompt("project", &without[0]);
     assert!(!prompt.contains("selected_approach"), "{prompt}");
     assert!(!prompt.contains("Never silently switch variants"));
-    let fresh = reviewer_prompt("project", &without[0], "report", None);
-    let resumed = reviewer_followup(&without[0], "report", None);
+    let fresh = reviewer_prompt(
+        "project",
+        &without[0],
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&without[0]),
+    );
+    let resumed = reviewer_followup(
+        &without[0],
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&without[0]),
+    );
     assert!(!fresh.contains("selected_approach"), "{fresh}");
     assert!(!resumed.contains("selected_approach"), "{resumed}");
     assert!(fresh.contains("writer chooses and justifies"), "{fresh}");
@@ -244,18 +272,35 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
         "id": "map", "title": "Map", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the storage code.",
         "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "f"}}))
     .unwrap();
-    let fresh = reviewer_prompt("project", &scout, "report", None);
-    let resumed = reviewer_followup(&scout, "report", None);
+    let fresh = reviewer_prompt(
+        "project",
+        &scout,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&scout),
+    );
+    let resumed = reviewer_followup(
+        &scout,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&scout),
+    );
     assert!(fresh.contains("not extra deliverables"), "{fresh}");
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let worker = worker_prompt("project", &scout);
     assert!(!worker.contains("not extra deliverables"));
-    for (id, risk) in crate::lean::risks::for_task(&scout) {
+    for (id, risk) in crate::lean::risks::default_for_task(&scout) {
         assert!(!worker.contains(&format!("- {id}:")), "{worker}");
         assert!(fresh.contains(&risk), "{fresh}");
     }
     scout.kind = WorkKind::Implementation;
-    let reviewer = reviewer_prompt("project", &scout, "report", None);
+    let reviewer = reviewer_prompt(
+        "project",
+        &scout,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(&scout),
+    );
     assert!(reviewer.contains("not extra deliverables"));
 
     let writer: TaskContract = serde_json::from_value(serde_json::json!({
@@ -269,11 +314,18 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
         .iter()
         .find(|t| t.kind == WorkKind::CodeQuality)
         .unwrap();
-    let small_ids: Vec<_> = crate::lean::risks::for_task(small_gate)
+    let small_ids: Vec<_> = crate::lean::risks::default_for_task(small_gate)
+        .into_iter()
         .map(|(id, _)| id)
         .collect();
     assert_eq!(small_ids, ["R181", "R183", "R184", "R186"]);
-    let small_reviewer = reviewer_prompt("project", small_gate, "report", None);
+    let small_reviewer = reviewer_prompt(
+        "project",
+        small_gate,
+        "report",
+        None,
+        &crate::lean::risks::default_for_task(small_gate),
+    );
     assert!(small_reviewer.contains("R181"), "{small_reviewer}");
     assert!(!small_reviewer.contains("R173"), "{small_reviewer}");
 
@@ -282,7 +334,8 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
         .iter()
         .find(|t| t.kind == WorkKind::CodeQuality)
         .unwrap();
-    let full_ids: Vec<_> = crate::lean::risks::for_task(full_gate)
+    let full_ids: Vec<_> = crate::lean::risks::default_for_task(full_gate)
+        .into_iter()
         .map(|(id, _)| id)
         .collect();
     assert!(full_ids.len() > small_ids.len());
@@ -402,7 +455,13 @@ fn options_keep_writer_instructions_in_reference_data_only() {
     assert_eq!(tasks[1].goal, writer.goal);
     for prompt in [
         worker_prompt(".", options),
-        reviewer_prompt(".", options, "selection", None),
+        reviewer_prompt(
+            ".",
+            options,
+            "selection",
+            None,
+            &crate::lean::risks::default_for_task(options),
+        ),
     ] {
         assert!(!prompt.contains("\nRun cargo test"));
     }

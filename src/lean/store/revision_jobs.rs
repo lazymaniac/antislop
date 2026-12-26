@@ -143,6 +143,23 @@ impl Store {
         Ok(count as usize)
     }
 
+    pub(in crate::lean) fn interrupted_revision_job(
+        &self,
+        plan: &str,
+    ) -> Result<Option<(String, PlanRevision)>> {
+        let job: Option<(String, String)> = self
+            .db()
+            .query_row(
+                "SELECT request_key,proposal FROM plan_revision_jobs
+                 WHERE plan_id=?1 AND status='interrupted' ORDER BY rowid DESC LIMIT 1",
+                [plan],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        job.map(|(key, proposal)| Ok((key, serde_json::from_str(&proposal)?)))
+            .transpose()
+    }
+
     pub fn interrupt_revision_jobs(&self) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;

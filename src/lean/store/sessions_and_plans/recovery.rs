@@ -91,7 +91,9 @@ pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>>
          WHERE status='running' AND (role IN ('orchestrator','comment-orchestrator')
              OR role='planner' AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id))
            AND NOT EXISTS(SELECT 1 FROM workflow_cancellations c
-                          WHERE c.owner_kind='turn' AND c.owner_id=turns.id)",
+                          WHERE c.owner_kind='turn' AND c.owner_id=turns.id)
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p
+                          WHERE p.turn_id=turns.id AND p.stage<>'settled')",
     )?;
     Ok(statement
         .query_map([], |row| row.get(0))?
@@ -136,8 +138,9 @@ pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
     record_completed_workflow_assignments(tx)?;
     tx.execute(
         "UPDATE turns SET status='interrupted',finished_ms=?1
-         WHERE status='running' AND NOT EXISTS(
-           SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)",
+         WHERE status='running'
+           AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.turn_id=turns.id AND p.stage<>'settled')",
         [now_ms()],
     )?;
     Ok(())
@@ -168,7 +171,9 @@ fn reconcile_receipts(tx: &Transaction<'_>) -> Result<()> {
     let receipted: Vec<String> = tx
         .prepare(
             "SELECT id FROM turns t WHERE status='running'
-             AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=t.id)",
+             AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=t.id)
+             AND NOT EXISTS(SELECT 1 FROM parked_turns p
+                            WHERE p.turn_id=t.id AND p.stage<>'settled')",
         )?
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?;
@@ -299,6 +304,8 @@ fn record_completed_workflow_assignments(tx: &Transaction<'_>) -> Result<()> {
             "SELECT a.owner_kind,a.owner_id,a.payload,a.request_key,a.binding,a.turn_id,a.event_floor
              FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
              WHERE t.status='done'
+               -- The result of a turn that parked is applied by its continuation.
+               AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.turn_id=t.id)
                AND a.owner_kind IN ('proposal','audit','queued_review','queued_audit','code_review','manual_review','repair')",
         )?;
         statement
@@ -379,7 +386,7 @@ fn manual_review_unapplied(
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turn_scopes s ON s.turn_id=?2 AND s.task_id=k.id
              WHERE k.id=?1 AND k.round=s.round AND k.status IN ('reviewing','needs_user')
-               AND json_extract(k.feedback,'$.manual_review_round')=k.round)
+               AND json_extract(k.feedback,'$.manual_review.round')=k.round)
            AND NOT EXISTS(SELECT 1 FROM events WHERE kind='task_recovery' AND seq>?3
                AND json_extract(payload,'$.task')=?1)",
         params![task, turn, floor],
@@ -400,8 +407,12 @@ fn repair_persisted(tx: &Transaction<'_>, task: &str, turn: &str) -> Result<bool
 }
 
 fn running_turn_rows(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    let mut statement =
-        tx.prepare("SELECT id FROM turns WHERE status='running' AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)")?;
+    let mut statement = tx.prepare(
+        "SELECT id FROM turns WHERE status='running'
+           AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p
+                          WHERE p.turn_id=turns.id AND p.stage<>'settled')",
+    )?;
     Ok(statement
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?)
@@ -418,7 +429,9 @@ fn record_turn_interruption(tx: &Transaction<'_>, turn: &str, details: &TurnDeta
 pub(super) fn unfinished_plans(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT conversation_id, plan_id FROM tasks
-         WHERE status IN ('queued','working','reviewing')",
+         WHERE status IN ('queued','working','reviewing')
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
     )?;
     Ok(statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -426,6 +439,25 @@ pub(super) fn unfinished_plans(tx: &Transaction<'_>) -> Result<Vec<(String, Stri
 }
 
 impl Store {
+    /// Queues the task whose recovered parked turn finished: the scheduler
+    /// that would have taken its result ended with the previous daemon.
+    pub(in crate::lean) fn requeue_recovered_task(&self, task: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let report: Option<Option<String>> = tx
+            .query_row(
+                "SELECT report FROM tasks WHERE id=?1 AND status IN ('working','reviewing')",
+                [task],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(report) = report {
+            self.mark_task_interrupted(&tx, task, report.as_deref(), false)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn mark_tasks_interrupted(&self, tx: &Transaction<'_>) -> Result<()> {
         for (id, report, task_status) in unfinished_task_rows(tx)? {
             self.mark_task_interrupted(tx, &id, report.as_deref(), task_status != "queued")?;
@@ -485,7 +517,10 @@ fn return_manual_review(tx: &Transaction<'_>, task: &str) -> Result<bool> {
         "UPDATE tasks SET status='needs_user',
              feedback=json_set(feedback,'$.reason',?2,'$.current_reason',?2)
          WHERE id=?1 AND status='reviewing'
-           AND json_extract(feedback,'$.manual_review_round')=round",
+           AND json_extract(feedback,'$.manual_review.round')=round
+           -- A review that parked is restored by its park.
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p
+                          WHERE p.task_id=tasks.id AND p.round=tasks.round)",
         params![
             task,
             "the manual snapshot review was interrupted before it finished"
@@ -528,7 +563,9 @@ fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult
 
 fn unfinished_task_rows(tx: &Transaction<'_>) -> Result<Vec<(String, Option<String>, String)>> {
     let mut statement = tx.prepare(
-        "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')",
+        "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
     )?;
     Ok(statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -615,6 +652,7 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
         feedback: None,
         freshness_token: None,
         checks: None,
+        obligations: None,
     }
 }
 

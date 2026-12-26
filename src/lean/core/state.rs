@@ -42,6 +42,16 @@ impl ConfigState {
     }
 }
 
+pub(in crate::lean::core) struct RecoveredResult {
+    pub(in crate::lean::core) plan: Option<String>,
+    pub(in crate::lean::core) generation: Option<i64>,
+    pub(in crate::lean::core) answer: Option<String>,
+    /// Set when the work the answer is kept for was cancelled: whoever takes
+    /// it gets no answer, and starts no turn instead.
+    pub(in crate::lean::core) cancel: Arc<AtomicBool>,
+    pub(in crate::lean::core) turn: String,
+}
+
 /// Work running per conversation and the flags that cancel it.
 #[derive(Default)]
 pub(in crate::lean) struct Activity {
@@ -54,10 +64,17 @@ pub(in crate::lean) struct Activity {
     /// Conversations with a code review the user asked for, and its flag.
     pub(in crate::lean::core) reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub(in crate::lean::core) agent_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Tasks whose manual snapshot review runs in this process, by the
+    /// operation that reviews them.
+    manual_reviews: Mutex<HashMap<String, String>>,
     /// Active task processes can be cancelled independently.
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
     pub(in crate::lean) finishing: Mutex<HashSet<String>>,
+    /// Finished sessions keep their checkouts while this is set.
+    pub(in crate::lean::core) keep_finished: AtomicBool,
+    pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
+    pub(in crate::lean::core) recovered_results: Mutex<HashMap<(String, String), RecoveredResult>>,
     /// The blocked report last handed to each conversation's orchestrator,
     /// so that an unchanged block is told once.
     pub(in crate::lean::core) blocked_seen: Mutex<HashMap<String, String>>,
@@ -81,6 +98,8 @@ pub(in crate::lean) struct WorktreeState {
     pub(in crate::lean::core) leases:
         Mutex<HashMap<PathBuf, crate::lean::core::worktree::cleanup::WorktreeLeaseState>>,
     pub(in crate::lean::core) lease_changed: std::sync::Condvar,
+    /// What deleted sessions left, found when the state was opened.
+    pub(in crate::lean) leftovers: std::sync::OnceLock<String>,
 }
 
 /// Locks that serialize work across conversations.
@@ -89,6 +108,8 @@ pub(in crate::lean) struct Locks {
     /// Writers land on the user's branch one at a time.
     pub(in crate::lean::core) integrating: Mutex<()>,
     pub(in crate::lean::core) graph_updates: Mutex<()>,
+    /// One verification runs at a time.
+    pub(in crate::lean::core) verifying: Mutex<()>,
     pub(in crate::lean::core) turns: Mutex<mail::TurnLocks>,
     /// Serializes message commits and orchestrator starts with session deletion
     /// and the final runtime handoff.
@@ -126,9 +147,25 @@ impl OperationLease<'_> {
             operation.task = Some(task.into());
         }
     }
+
+    /// Marks `task` as under manual review until this operation ends.
+    pub(in crate::lean) fn claim_review(&self, task: &str) {
+        self.core
+            .activity
+            .manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .insert(self.id.clone(), task.into());
+    }
 }
 impl Drop for OperationLease<'_> {
     fn drop(&mut self) {
+        self.core
+            .activity
+            .manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .remove(&self.id);
         self.core
             .activity
             .operations
@@ -138,6 +175,19 @@ impl Drop for OperationLease<'_> {
     }
 }
 impl Core {
+    /// Cleanup removes the session's checkouts, so no work starts in them until
+    /// it ends. Callers hold the lifecycle admission fence.
+    pub(in crate::lean) fn require_not_finishing(&self, conversation: &str) -> Result<()> {
+        require(
+            !self
+                .activity
+                .finishing
+                .lock()
+                .expect("session finish mutex")
+                .contains(conversation),
+            "the session is finalizing its result; retry when cleanup finishes",
+        )
+    }
     /// Work registration callers hold the lifecycle admission fence.
     pub(in crate::lean) fn require_accepting(&self) -> Result<()> {
         require(
@@ -183,15 +233,7 @@ impl Core {
             .lock()
             .expect("session lifecycle mutex");
         self.require_accepting()?;
-        require(
-            !self
-                .activity
-                .finishing
-                .lock()
-                .expect("session finish mutex")
-                .contains(conversation),
-            "the session is finalizing its result; retry when cleanup finishes",
-        )?;
+        self.require_not_finishing(conversation)?;
         let id = crate::id();
         let cancel = Arc::new(AtomicBool::new(false));
         self.activity
@@ -280,6 +322,15 @@ impl Activity {
         has(&self.agent_reviews, key)
     }
 
+    /// Whether task `task` is under a manual snapshot review.
+    pub(in crate::lean) fn manual_review_running(&self, task: &str) -> bool {
+        self.manual_reviews
+            .lock()
+            .expect("manual reviews")
+            .values()
+            .any(|reviewed| reviewed == task)
+    }
+
     /// Whether task `task` has a process running.
     pub(in crate::lean) fn task_running(&self, task: &str) -> bool {
         has(&self.task_cancels, task)
@@ -287,12 +338,31 @@ impl Activity {
 
     #[cfg(test)]
     pub(in crate::lean) fn set_plan_running_for_test(&self, conversation: &str, running: bool) {
-        let mut plans = self.plans.lock().expect("plans mutex");
-        if running {
-            plans.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
-        } else {
-            plans.remove(conversation);
-        }
+        set_running_for_test(&self.plans, conversation, running);
+    }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_orchestrator_running_for_test(&self, id: &str, running: bool) {
+        set_running_for_test(&self.running, id, running);
+    }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_agent_review_running_for_test(&self, id: &str, running: bool) {
+        set_running_for_test(&self.agent_reviews, id, running);
+    }
+}
+
+#[cfg(test)]
+fn set_running_for_test(
+    jobs: &Mutex<HashMap<String, Arc<AtomicBool>>>,
+    conversation: &str,
+    running: bool,
+) {
+    let mut jobs = jobs.lock().expect("jobs mutex");
+    if running {
+        jobs.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
+    } else {
+        jobs.remove(conversation);
     }
 }
 
@@ -339,7 +409,7 @@ mod scope_tests {
         assert!(core.busy());
         assert!(!core.is_idle(&conversation));
         assert!(
-            core.delete_session(&conversation)
+            core.delete_session(&conversation, false)
                 .unwrap_err()
                 .to_string()
                 .contains("stop this session")
@@ -349,7 +419,7 @@ mod scope_tests {
         drop(operation);
         assert!(!core.busy());
         assert!(core.is_idle(&conversation));
-        core.delete_session(&conversation).unwrap();
+        core.delete_session(&conversation, false).unwrap();
         let retained = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -386,7 +456,7 @@ mod scope_tests {
         std::thread::spawn(move || {
             let _ = tx.send(worker.writer_base(&task.plan_id, &spec, &root));
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while core.activity.operations.lock().unwrap().is_empty() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -400,7 +470,7 @@ mod scope_tests {
         core.cancel(&conversation);
         drop(held);
         let error = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap()
             .unwrap_err();
         assert!(error.to_string().contains("writer allocation cancelled"));

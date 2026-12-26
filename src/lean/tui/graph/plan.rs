@@ -191,7 +191,7 @@ impl PlanGraph {
                     "{} {} {}",
                     task.kind,
                     theme.glyphs().dot,
-                    super::super::view::status_label(&task.status)
+                    super::super::taskinfo::state_label(task)
                 ),
                 width,
             ),

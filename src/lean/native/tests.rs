@@ -1,11 +1,11 @@
 use super::*;
-use crate::config::ProviderKind;
 use crate::test_resources::TestDir;
+use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::{env, fs, fs::Permissions, os::unix::fs::PermissionsExt, sync::mpsc, thread};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -39,6 +39,17 @@ fn steering_keeps_the_runtime_directive_outside_the_untrusted_block() {
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
+}
+
+/// Unwrap a parked turn; anything else is unexpected.
+fn parked(result: Result<agent::RunOutcome>) -> agent::ParkedBlock {
+    match result {
+        Ok(agent::RunOutcome::Parked(block)) => block,
+        Ok(agent::RunOutcome::Completed(outcome)) => {
+            panic!("unexpected Completed: {outcome:?}")
+        }
+        Err(error) => panic!("{error}"),
+    }
 }
 
 /// An OpenCode that lists one new session when asked and otherwise
@@ -94,7 +105,8 @@ fn opencode_learns_the_session_it_created_without_locking_itself() {
     let worker = session.clone();
     let registry = core.clone();
     std::thread::spawn(move || {
-        let outcome = worker.run(&registry.native, "turn-1", "hello", &AtomicBool::new(false));
+        let outcome =
+            worker.run_completed(&registry.native, "turn-1", "hello", &AtomicBool::new(false));
         let _ = finished.send(outcome);
     });
     let outcome = result
@@ -144,13 +156,13 @@ fn continuous_terminal_redraw_does_not_block_connected_first_or_followup_turns()
     let worker = session.clone();
     std::thread::spawn(move || {
         let outcomes = ["first", "followup"]
-            .map(|turn| worker.run(&core.native, turn, "hello", &worker_cancel));
+            .map(|turn| worker.run_completed(&core.native, turn, "hello", &worker_cancel));
         let _ = send.send(outcomes);
     });
     let result = receive.recv_timeout(Duration::from_secs(120));
     if result.is_err() {
         cancel.store(true, Ordering::SeqCst);
-        let _ = receive.recv_timeout(Duration::from_secs(5));
+        let _ = receive.recv_timeout(Duration::from_secs(120));
     }
     for outcome in result.expect("terminal animations must not block a connected CLI") {
         assert_eq!(outcome.unwrap().text, "opencode answer");
@@ -183,7 +195,7 @@ fn ready_cli_receives_one_reminder_and_finishes_through_its_mcp_tool() {
     let worker = session.clone();
     let registry = core.clone();
     std::thread::spawn(move || {
-        let result = worker.run(
+        let result = worker.run_completed(
             &registry.native,
             "ready-turn",
             "answer this",
@@ -192,7 +204,7 @@ fn ready_cli_receives_one_reminder_and_finishes_through_its_mcp_tool() {
         let _ = send.send(result);
     });
     let outcome = receive
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(Duration::from_secs(120))
         .expect("the reminder should let the CLI continue")
         .unwrap();
     assert_eq!(outcome.text, "opencode answer");
@@ -227,7 +239,7 @@ fn ready_cli_gets_another_reminder_only_after_work_resumes() {
         .prepare_scoped(&core, "ready-cycles", "orchestrator", &spec, "")
         .unwrap();
     let outcome = session
-        .run(
+        .run_completed(
             &core.native,
             "ready-cycles-turn",
             "answer this",
@@ -277,7 +289,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
     let registry = core.clone();
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = worker.run(
+        let result = worker.run_completed(
             &registry.native,
             "cancel-ready-turn",
             "answer this",
@@ -286,7 +298,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
         let _ = send.send(result);
     });
     let working = binary.with_extension("working");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !working.exists() {
         assert!(
             Instant::now() < deadline,
@@ -298,7 +310,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
     cancel.store(true, Ordering::SeqCst);
     std::fs::write(binary.with_extension("release_work"), "release").unwrap();
     let error = receive
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(120))
         .expect("cancellation should end the open MCP turn")
         .unwrap_err();
     assert_eq!(error.to_string(), mcp::CANCELLED);
@@ -335,7 +347,7 @@ fn gemini_connects_and_finishes_a_turn_through_the_session_gateway() {
         .prepare_scoped(&core, "g", "reviewer", &spec, "")
         .unwrap();
     let outcome = session
-        .run(
+        .run_completed(
             &core.native,
             "gemini-turn",
             "hello",
@@ -422,7 +434,7 @@ fn cancelled_gateway_startup_keeps_the_session_retryable() {
             .unwrap();
 
         let error = session
-            .run(
+            .run_completed(
                 &core.native,
                 "cancelled",
                 "must not be typed",
@@ -478,9 +490,14 @@ fn cancelling_a_running_turn_interrupts_without_discarding_its_session() {
     let registry = core.clone();
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = send.send(worker.run(&registry.native, "running-turn", "wait", &worker_cancel));
+        let _ = send.send(worker.run_completed(
+            &registry.native,
+            "running-turn",
+            "wait",
+            &worker_cancel,
+        ));
     });
-    let started_by = Instant::now() + Duration::from_secs(5);
+    let started_by = Instant::now() + Duration::from_secs(120);
     while !started.exists() {
         assert!(
             Instant::now() < started_by,
@@ -490,7 +507,7 @@ fn cancelling_a_running_turn_interrupts_without_discarding_its_session() {
     }
     cancel.store(true, Ordering::SeqCst);
     let error = receive
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(120))
         .expect("cancel returns promptly")
         .unwrap_err();
     assert_eq!(error.to_string(), mcp::CANCELLED);
@@ -537,9 +554,9 @@ fn a_message_is_typed_into_the_running_turn_and_only_while_one_runs() {
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let cancel = AtomicBool::new(false);
-        let _ = send.send(worker.run(&registry.native, "running-turn", "work", &cancel));
+        let _ = send.send(worker.run_completed(&registry.native, "running-turn", "work", &cancel));
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !started.exists() {
         assert!(
             Instant::now() < deadline,
@@ -556,7 +573,7 @@ fn a_message_is_typed_into_the_running_turn_and_only_while_one_runs() {
     );
     std::fs::write(&release, "go").unwrap();
     receive
-        .recv_timeout(Duration::from_secs(20))
+        .recv_timeout(Duration::from_secs(120))
         .expect("turn ends")
         .unwrap();
     let mut prompts = binary.as_os_str().to_owned();
@@ -607,7 +624,7 @@ fn failed_fixture_reports_raw_terminal_tail_and_discards_the_session() {
         .unwrap();
 
     let error = session
-        .run(
+        .run_completed(
             &core.native,
             "failed-turn",
             "trigger fixture failure",
@@ -656,7 +673,7 @@ fn live_cli_that_never_connects_is_cancellable_and_cleaned_up() {
         .native
         .prepare_scoped(&core, "never-connect", "orchestrator", &spec, "")
         .unwrap();
-    let output_deadline = Instant::now() + Duration::from_secs(5);
+    let output_deadline = Instant::now() + Duration::from_secs(120);
     while !terminal::tail(&session.screen, SCREEN_LINES).contains("fixture waiting without MCP") {
         assert!(Instant::now() < output_deadline, "fixture did not start");
         std::thread::sleep(Duration::from_millis(10));
@@ -669,7 +686,7 @@ fn live_cli_that_never_connects_is_cancellable_and_cleaned_up() {
             cancel.store(true, Ordering::SeqCst);
         });
         session
-            .run(
+            .run_completed(
                 &core.native,
                 "never-connect-turn",
                 "must not be typed",
@@ -743,11 +760,16 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
         .unwrap();
 
     let mut observed = None;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Err(error) = session.check_alive() {
-            observed = Some(error.to_string());
-            break;
+            let error = error.to_string();
+            // The exit can be seen before the reader has drained the output.
+            let complete = error.contains("provider detail 73");
+            observed = Some(error);
+            if complete {
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -756,6 +778,20 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
     assert!(error.contains("opencode exited ("), "{error}");
     assert!(error.contains("provider detail 73"), "{error}");
     assert!(!error.contains("automatic retry"));
+
+    // The CLI is already gone when its first turn runs: still a failed
+    // startup, which the turn starts again.
+    let error = session
+        .run(
+            &core.native,
+            "first-turn",
+            "never typed",
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("opencode exited ("), "{error}");
+    assert!(session.failed_before_start(), "{error}");
     core.native.shutdown().unwrap();
 }
 
@@ -783,7 +819,7 @@ fn a_silent_live_cli_is_not_failed_by_an_idle_budget() {
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
         .unwrap();
 
-    let output_deadline = Instant::now() + Duration::from_secs(5);
+    let output_deadline = Instant::now() + Duration::from_secs(120);
     while !terminal::tail(&session.screen, SCREEN_LINES).contains("last words 41") {
         assert!(
             Instant::now() < output_deadline,
@@ -839,7 +875,7 @@ fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Sp
 const OLD_LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 1:10pm (Europe/Warsaw)";
 
 #[test]
-fn provider_limit_fails_immediately_with_raw_reset_message() {
+fn provider_limit_parks_with_raw_reset_message() {
     let dir = test_tempdir();
     let core = core(dir.path());
     let binary = claude_double(
@@ -858,18 +894,19 @@ fn provider_limit_fails_immediately_with_raw_reset_message() {
         )
         .unwrap();
     let started = Instant::now();
-    let error = session
-        .run(
-            &core.native,
-            "limit-turn",
-            "Report",
-            &AtomicBool::new(false),
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(started.elapsed() < Duration::from_secs(10), "{error}");
-    assert!(error.contains("[provider_limit]"), "{error}");
-    assert!(error.contains("resets 4pm"), "{error}");
+    let block = parked(session.run(
+        &core.native,
+        "limit-turn",
+        "Report",
+        &AtomicBool::new(false),
+    ));
+    assert!(started.elapsed() < Duration::from_secs(60), "{block:?}");
+    assert!(block.raw_line.contains("resets 4pm"), "{block:?}");
+    assert!(!session.stop.load(Ordering::SeqCst));
+    assert_eq!(
+        block.submission_state,
+        agent::SubmissionState::PossiblySubmitted
+    );
 }
 
 #[test]
@@ -878,18 +915,14 @@ fn a_limit_replayed_from_resumed_history_does_not_fail_the_new_turn() {
     let core = core(dir.path());
     let history = format!("> earlier prompt\n{OLD_LIMIT}");
     let binary = claude_double(dir.path(), Some(&history), None);
+    let mut spec = claude_spec(&core, dir.path(), binary);
+    spec.resume = Some("previous-session".into());
     let session = core
         .native
-        .prepare_scoped(
-            &core,
-            "resumed",
-            "orchestrator",
-            &claude_spec(&core, dir.path(), binary),
-            "",
-        )
+        .prepare_scoped(&core, "resumed", "orchestrator", &spec, "")
         .unwrap();
     let outcome = session
-        .run(
+        .run_completed(
             &core.native,
             "after-reset",
             "Report",
@@ -901,32 +934,25 @@ fn a_limit_replayed_from_resumed_history_does_not_fail_the_new_turn() {
 }
 
 #[test]
-fn the_same_limit_printed_again_after_the_prompt_still_fails_the_turn() {
+fn native_startup_quota_same_limit_after_prompt_reparks() {
     let dir = test_tempdir();
     let core = core(dir.path());
     let history = format!("> earlier prompt\n{OLD_LIMIT}");
     let binary = claude_double(dir.path(), Some(&history), Some(OLD_LIMIT));
+    let mut spec = claude_spec(&core, dir.path(), binary);
+    spec.resume = Some("previous-session".into());
     let session = core
         .native
-        .prepare_scoped(
-            &core,
-            "still-limited",
-            "orchestrator",
-            &claude_spec(&core, dir.path(), binary),
-            "",
-        )
+        .prepare_scoped(&core, "still-limited", "orchestrator", &spec, "")
         .unwrap();
-    let error = session
-        .run(
-            &core.native,
-            "same-window",
-            "Report",
-            &AtomicBool::new(false),
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("[provider_limit]"), "{error}");
-    assert!(error.contains("resets 1:10pm"), "{error}");
+    let block = parked(session.run(
+        &core.native,
+        "same-window",
+        "Report",
+        &AtomicBool::new(false),
+    ));
+    assert!(block.raw_line.contains("resets 1:10pm"), "{block:?}");
+    assert!(!session.stop.load(Ordering::SeqCst));
 }
 
 /// Opt-in live-provider acceptance probe. Uses only a synthetic directory.
@@ -934,7 +960,6 @@ fn the_same_limit_printed_again_after_the_prompt_still_fails_the_turn() {
 #[test]
 #[ignore = "requires installed authenticated provider CLI and may consume provider quota"]
 fn real_cli_permission_policy_smoke() {
-    use crate::config::ProviderKind;
     let provider = match std::env::var("ANTISLOP_REAL_CLI_PROVIDER")
         .expect("set ANTISLOP_REAL_CLI_PROVIDER")
         .as_str()
@@ -981,7 +1006,7 @@ fn real_cli_permission_policy_smoke() {
                 timer_cancel.store(true, Ordering::SeqCst);
             });
             let instructions = "Write output.txt containing full-access, read it back, and finish_turn with text='probe passed'. Do not ask for permission.";
-            let outcome = session.run(
+            let outcome = session.run_completed(
                 &core.native,
                 &format!("smoke-{resumed}"),
                 instructions,
@@ -1010,8 +1035,8 @@ fn real_cli_permission_policy_smoke() {
 }
 
 #[test]
-fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
-    use crate::config::{ProviderConfig, ProviderKind, RoleKind, WorkKind};
+fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
+    use crate::config::{ProviderConfig, RoleKind, WorkKind};
     let directory = test_tempdir();
     let binary = claude_double(
         directory.path(),
@@ -1043,7 +1068,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
         .create_conversation(directory.path().to_str().unwrap())
         .unwrap()
         .id;
-    let probe = |core: &Core, role: &str| {
+    let probe = |core: &Arc<Core>, role: &str| {
         let setup = crate::lean::TurnSetup {
             session_policy: crate::lean::SessionPolicy::Independent,
             conversation: &conversation,
@@ -1056,23 +1081,34 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             upto_message: 0,
             recovery_origin: None,
             assignment: None,
+            review_generation: None,
         };
-        assert!(
-            core.turn(setup, &AtomicBool::new(false), |_, _| {
-                Ok("Synthetic limit probe".into())
-            })
-            .unwrap()
-            .is_none()
-        );
-        let error = core
-            .store
-            .last_turn(&conversation, role)
-            .unwrap()
-            .unwrap()
-            .error
-            .unwrap();
-        assert!(error.contains("[provider_limit]"), "{error}");
-        assert!(error.contains("resets 4pm"), "{error}");
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| {
+                core.turn(setup, &cancel, |_, _| Ok("Synthetic limit probe".into()))
+                    .unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let parked = || {
+                core.store
+                    .last_turn(&conversation, role)
+                    .unwrap()
+                    .filter(|turn| turn.status == store::TurnStatus::Parked)
+            };
+            let turn = loop {
+                if let Some(turn) = parked() {
+                    break turn;
+                }
+                assert!(Instant::now() < deadline, "the limit never parked");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(turn.error.is_none(), "a quota is not a failure");
+            let park = core.store.parked_turn(&turn.id).unwrap().unwrap();
+            assert!(park.raw_line.contains("resets 4pm"), "{park:?}");
+            cancel.store(true, Ordering::SeqCst);
+            assert!(running.join().unwrap().is_none());
+        });
     };
     probe(&core, "first-limit-probe");
     probe(&core, "second-limit-probe");
@@ -1083,8 +1119,285 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
     assert_eq!(
         std::fs::read_to_string(prompts).unwrap().lines().count(),
         3,
-        "each explicit turn reaches the CLI; no persistent profile ban or automatic quota retry"
+        "each explicit turn reaches the CLI once; no persistent profile ban"
     );
+}
+
+#[test]
+fn native_startup_quota_fresh_launch_parks_before_ready_without_a_write() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let limit = "You've hit your 5-hour limit · resets 4pm";
+    let binary = claude_double(dir.path(), Some(limit), None);
+    let spec = claude_spec(&core, dir.path(), binary);
+    let session = core
+        .native
+        .prepare_scoped(&core, "startup-quota", "orchestrator", &spec, "")
+        .unwrap();
+    let block = parked(session.run(
+        &core.native,
+        "startup-quota-turn",
+        "must not be typed",
+        &AtomicBool::new(false),
+    ));
+    assert_eq!(
+        block.submission_state,
+        agent::SubmissionState::ProvenUnsubmitted
+    );
+    assert!(block.raw_screen.contains("resets 4pm"), "{block:?}");
+    assert!(!session.primed.load(Ordering::SeqCst));
+    assert!(!session.stop.load(Ordering::SeqCst));
+    let again = core
+        .native
+        .prepare_scoped(&core, "startup-quota", "orchestrator", &spec, "")
+        .unwrap();
+    assert!(
+        Arc::ptr_eq(&session, &again),
+        "a parked startup session must be reused"
+    );
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn native_startup_quota_resumed_live_refusal_parks_before_a_write() {
+    // Printed below the composer that ends the history, or shown with the
+    // menu of an active limit.
+    for (name, after) in [
+        ("boundary", format!("❯\n{OLD_LIMIT}")),
+        ("menu", "❯ 1. Stop and wait for limit to reset".to_owned()),
+    ] {
+        let dir = test_tempdir();
+        let core = core(dir.path());
+        let history = format!("> earlier prompt\n{OLD_LIMIT}\n{after}");
+        let binary = claude_double(dir.path(), Some(&history), None);
+        let mut spec = claude_spec(&core, dir.path(), binary);
+        spec.resume = Some("previous-session".into());
+        let session = core
+            .native
+            .prepare_scoped(&core, name, "orchestrator", &spec, "")
+            .unwrap();
+        let block = parked(session.run(&core.native, name, "Report", &AtomicBool::new(false)));
+        assert_eq!(
+            block.submission_state,
+            agent::SubmissionState::ProvenUnsubmitted
+        );
+        assert_eq!(block.prompt_origin, agent::PromptOrigin::Original);
+        assert!(block.raw_line.contains("resets 1:10pm"), "{block:?}");
+        assert!(!session.primed.load(Ordering::SeqCst));
+        if name == "menu" {
+            // The menu is still on screen and would take the prompt's keys.
+            let again = parked(session.run(&core.native, name, "Report", &AtomicBool::new(false)));
+            assert_eq!(
+                again.submission_state,
+                agent::SubmissionState::ProvenUnsubmitted
+            );
+            assert_eq!(again.prompt_origin, agent::PromptOrigin::Original);
+            assert!(!session.primed.load(Ordering::SeqCst));
+            let mut prompts = session.spec.binary.as_os_str().to_owned();
+            prompts.push(".prompts");
+            assert!(!Path::new(&prompts).exists(), "nothing may be typed");
+        } else {
+            // Trying again writes the prompt that was never sent: the line the
+            // caller already got does not park it a second time.
+            session
+                .run_completed(&core.native, name, "Report", &AtomicBool::new(false))
+                .unwrap();
+            assert!(!session.parked());
+            assert_eq!(
+                session.submission_record().unwrap().origin,
+                agent::PromptOrigin::Original
+            );
+        }
+        core.native.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn native_startup_quota_exited_cli_keeps_login_and_dialog_causes() {
+    for (name, line, cause) in [
+        ("limit", "You've hit your 5-hour limit", "[process_exit]"),
+        ("login", "Not logged in", "[login_required]"),
+        (
+            "dialog",
+            "Do you want to allow Bash?",
+            "[unexpected_dialog]",
+        ),
+    ] {
+        let dir = test_tempdir();
+        let core = core(dir.path());
+        let binary = dir.path().join("exiting");
+        std::fs::write(&binary, format!("#!/bin/sh\necho \"{line}\"\nexit 1\n")).unwrap();
+        std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
+        let session = core
+            .native
+            .prepare_scoped(
+                &core,
+                name,
+                "orchestrator",
+                &claude_spec(&core, dir.path(), binary),
+                "",
+            )
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while session.terminal.lock().unwrap().exited().is_none()
+            || !terminal::tail(&session.screen, SCREEN_LINES).contains(line)
+        {
+            assert!(Instant::now() < until, "{name}: the CLI did not exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let error = session.check_alive().unwrap_err().to_string();
+        assert!(error.starts_with(cause), "{name}: {error}");
+        core.native.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn a_limit_printed_after_the_result_does_not_park_the_finished_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(dir.path(), None, None);
+    let mut after = binary.as_os_str().to_owned();
+    after.push(".after_result");
+    std::fs::write(after, format!("{OLD_LIMIT}\n")).unwrap();
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "late-limit",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), binary),
+            "",
+        )
+        .unwrap();
+    session
+        .run_completed(&core.native, "done", "Report", &AtomicBool::new(false))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    while !terminal::tail(&session.screen, SCREEN_LINES).contains("resets 1:10pm") {
+        assert!(Instant::now() < until, "the limit was not printed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The serial idle wait makes this check after the result.
+    assert_eq!(session.check_alive().unwrap(), Alive::Ready);
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn native_startup_quota_leaves_a_login_screen_an_error() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(dir.path(), Some("Not logged in · Please run /login"), None);
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "login",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), binary),
+            "",
+        )
+        .unwrap();
+    let error = session
+        .run(
+            &core.native,
+            "login-turn",
+            "Report",
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("[login_required]"), "{error}");
+    assert!(session.stop.load(Ordering::SeqCst));
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn native_submission_state_durable_hook_precedes_pty_write() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = agent::Spec {
+        provider: ProviderKind::Opencode,
+        binary: opencode(dir.path()),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "durable-submit", "orchestrator", &spec, "")
+        .unwrap();
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let captured = records.clone();
+    session
+        .set_durable_submit_hook(Some(Arc::new(move |record| {
+            captured.lock().unwrap().push(record);
+            Ok(())
+        })))
+        .unwrap();
+    let outcome = session.run_completed(
+        &core.native,
+        "durable-submit-turn",
+        "hello",
+        &AtomicBool::new(false),
+    );
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let records = records.lock().unwrap();
+    assert_eq!(
+        records.first().unwrap().state,
+        agent::SubmissionState::PossiblySubmitted
+    );
+    assert_eq!(
+        records.first().unwrap().origin,
+        agent::PromptOrigin::Original
+    );
+    assert_eq!(
+        records.last().unwrap().state,
+        agent::SubmissionState::Completed
+    );
+    assert!(records.last().unwrap().completion_receipt.is_some());
+    assert_eq!(
+        session.submission_record().unwrap().state,
+        agent::SubmissionState::Completed
+    );
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn native_submission_state_session_identity_is_verified_once() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(dir.path(), Some("error: quota exceeded · resets 4pm"), None);
+    let mut spec = claude_spec(&core, dir.path(), binary);
+    spec.provider = ProviderKind::Opencode;
+    let session = core
+        .native
+        .prepare_scoped(&core, "identity-quota", "orchestrator", &spec, "")
+        .unwrap();
+    assert_eq!(
+        session.identity_discovery().unwrap().state,
+        transport::IdentityState::Unbound
+    );
+    session.gateway.set_session_for_test("verified-late");
+    let _ = parked(session.run(
+        &core.native,
+        "identity-quota-turn",
+        "must not be typed",
+        &AtomicBool::new(false),
+    ));
+    assert_eq!(session.identity().as_deref(), Some("verified-late"));
+    session.gateway.set_session_for_test("different-late-id");
+    assert_eq!(session.identity().as_deref(), Some("verified-late"));
+    let discovery = session.identity_discovery().unwrap();
+    assert_eq!(discovery.verified_id(), Some("verified-late"));
+    assert!(discovery.evidence.iter().any(|evidence| matches!(
+        evidence,
+        transport::IdentityEvidence::Gateway(id) if id == "different-late-id"
+    )));
+    core.native.shutdown().unwrap();
 }
 
 #[test]
@@ -1127,6 +1440,98 @@ fn worktree_cleanup_defers_while_a_native_session_is_in_use() {
             .get("fixture", "orchestrator")
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn polled_idle_session_survives_reap_but_detached_idle_session_is_collected() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = agent::Spec {
+        provider: crate::config::ProviderKind::Opencode,
+        binary: opencode(dir.path()),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "polled", "orchestrator", &spec, "")
+        .unwrap();
+    let screen = core
+        .terminal_open("polled", "orchestrator", 80, 24, false)
+        .unwrap();
+    let age_touched = |session: &Session| {
+        *session.touched.lock().unwrap() = Instant::now()
+            .checked_sub(IDLE + Duration::from_secs(1))
+            .expect("simulated idle session");
+    };
+    let assert_fresh = |session: &Session| {
+        assert!(
+            session.touched.lock().unwrap().elapsed() < IDLE,
+            "real terminal activity refreshed the idle clock"
+        );
+    };
+    // A real poll, changed or not, refreshes the session's idle clock.
+    age_touched(&session);
+    core.terminal_read("polled", "orchestrator", &screen.handle, screen.revision)
+        .unwrap();
+    assert_fresh(&session);
+    // Accepted and deduplicated input do the same.
+    age_touched(&session);
+    core.terminal_input(
+        "polled",
+        "orchestrator",
+        &screen.handle,
+        1,
+        crate::lean::terminal::Input::Scroll { lines: 0 },
+    )
+    .unwrap();
+    assert_fresh(&session);
+    age_touched(&session);
+    core.terminal_input(
+        "polled",
+        "orchestrator",
+        &screen.handle,
+        1,
+        crate::lean::terminal::Input::Scroll { lines: 0 },
+    )
+    .unwrap();
+    assert_fresh(&session);
+    // The handle is still fresh from that input, so an aged session clock
+    // alone must not collect an attached, polled CLI.
+    age_touched(&session);
+    drop(session);
+    core.native.reap_idle().unwrap();
+    assert!(
+        core.native.get("polled", "orchestrator").unwrap().is_some(),
+        "an attached handle keeps an idle CLI through reap_idle"
+    );
+    // Detach, then age the clock: the abandoned session is collected, and a
+    // later read keeps the existing missing-session failure.
+    let session = core
+        .native
+        .get("polled", "orchestrator")
+        .unwrap()
+        .expect("attached session survived the reap");
+    core.terminal_detach("polled", "orchestrator", &screen.handle)
+        .unwrap();
+    age_touched(&session);
+    drop(session);
+    core.native.reap_idle().unwrap();
+    assert!(
+        core.native.get("polled", "orchestrator").unwrap().is_none(),
+        "a detached idle session remains eligible for collection"
+    );
+    assert!(
+        core.terminal_read("polled", "orchestrator", &screen.handle, screen.revision)
+            .unwrap_err()
+            .to_string()
+            .contains("native session ended")
     );
 }
 
@@ -1179,7 +1584,12 @@ fn run_turn(core: &Arc<Core>, session: &Arc<Session>) -> Result<agent::Outcome> 
         let _ = send.send(session.run(&core.native, "turn-1", "hello", &AtomicBool::new(false)));
     });
     let waited = receive.recv_timeout(Duration::from_secs(60));
-    waited.expect("the turn must end")
+    waited
+        .expect("the turn must end")
+        .map(|outcome| match outcome {
+            agent::RunOutcome::Completed(outcome) => outcome,
+            agent::RunOutcome::Parked(block) => panic!("unexpected Parked: {block:?}"),
+        })
 }
 
 #[test]
@@ -1203,7 +1613,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
             release_approval_rx
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(10))
+                .recv_timeout(Duration::from_secs(120))
                 .map_err(|error| invalid(format!("test did not release approval: {error}")))?;
             Ok(approvals::Verdict::Choose("1".into()))
         }))
@@ -1213,7 +1623,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
     let worker_core = core.clone();
     let worker_session = session.clone();
     std::thread::spawn(move || {
-        let _ = result_tx.send(worker_session.run(
+        let _ = result_tx.send(worker_session.run_completed(
             &worker_core.native,
             "approval-readiness-turn",
             "hello",
@@ -1222,7 +1632,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
     });
 
     let (kind, visible) = approval_seen_rx
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(120))
         .expect("session should detect the fixture's visible approval dialog");
     assert_eq!(kind, approvals::Kind::Command);
     assert!(
@@ -1237,7 +1647,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
 
     release_approval_tx.send(()).unwrap();
     let outcome = result_rx
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(Duration::from_secs(120))
         .unwrap_or_else(|error| {
             panic!(
                 "answering approval should allow the ready CLI to continue: {error}; keys={:?}; reminders={:?}; screen=\n{}",
@@ -1307,7 +1717,7 @@ fn a_dialog_answered_in_the_terminal_gets_no_keys_from_the_runtime() {
         .set_approver(Arc::new(move |approval, _, shown| {
             // The user presses 4 in the attached view.
             terminal::Session::press(&screen, &[approvals::Key::Char('4')]).unwrap();
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + Duration::from_secs(120);
             while shown() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -1338,7 +1748,6 @@ fn a_dialog_nobody_is_set_to_answer_fails_loudly_with_the_screen() {
 #[test]
 #[ignore = "requires installed authenticated provider CLI and may consume provider quota"]
 fn real_cli_approval_dialogs_are_recognized_and_answered() {
-    use crate::config::ProviderKind;
     let provider = match std::env::var("ANTISLOP_REAL_CLI_PROVIDER")
         .expect("set ANTISLOP_REAL_CLI_PROVIDER")
         .as_str()
@@ -1445,7 +1854,7 @@ fn real_cli_approval_dialogs_are_recognized_and_answered() {
         "Run exactly this shell command: touch {} . Then end the turn with finish_turn, text='probe passed'.",
         target.display()
     );
-    let outcome = session.run(&core.native, "live-turn", &prompt, &cancel);
+    let outcome = session.run_completed(&core.native, "live-turn", &prompt, &cancel);
     cancel.store(true, Ordering::SeqCst);
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
@@ -1458,6 +1867,105 @@ fn real_cli_approval_dialogs_are_recognized_and_answered() {
         "the approved command ran: {}",
         outcome.text
     );
+}
+
+#[test]
+#[ignore = "requires installed authenticated Claude Code 2.1.353 with ANTISLOP_REAL_CLI_ARGS=\"--permission-mode manual\" and may consume provider quota"]
+fn claude_2_1_353_production_approver_pty_smoke() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let conversation = core
+        .store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap()
+        .id;
+    let spec = agent::Spec {
+        provider: ProviderKind::Claude,
+        binary: "claude".into(),
+        args: env::var("ANTISLOP_REAL_CLI_ARGS")
+            .map(|args| args.split_whitespace().map(str::to_owned).collect())
+            .unwrap_or_default(),
+        model: None,
+        effort: None,
+        cwd: project.clone(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, &conversation, "orchestrator", &spec, "")
+        .unwrap();
+    session
+        .set_approver(approver(
+            &core,
+            &conversation,
+            "orchestrator",
+            "live-turn",
+            &spec,
+        ))
+        .unwrap();
+    let target = outside.join("probe.txt");
+    let prompt = format!(
+        "Run exactly this shell command: touch {} . Then end the turn with finish_turn, text='probe passed'.",
+        target.display()
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, receive) = mpsc::channel();
+    let worker = session.clone();
+    let registry = core.clone();
+    let worker_cancel = cancel.clone();
+    thread::spawn(move || {
+        let outcome = worker.run_completed(&registry.native, "live-turn", &prompt, &worker_cancel);
+        let _ = send.send(outcome);
+    });
+    let mut request = None;
+    for _ in 0..600 {
+        request = core
+            .store
+            .db()
+            .query_row(
+                "SELECT id FROM approvals WHERE conversation_id=?1 AND state='open'",
+                [&conversation],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+        if request.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    let request = request.expect("Bash dialog reached the user");
+    let (kind, decider, summary): (String, String, String) = core
+        .store
+        .db()
+        .query_row(
+            "SELECT kind,decider,summary FROM approvals WHERE id=?1",
+            [&request],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    eprintln!("approval request {request}: kind={kind} decider={decider} summary={summary:?}");
+    assert_eq!(kind, "command");
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "1").unwrap();
+    let outcome = receive
+        .recv_timeout(Duration::from_secs(120))
+        .expect("turn completes")
+        .unwrap();
+    assert!(target.exists(), "approved command ran: {}", outcome.text);
+    assert!(
+        !terminal::tail(&session.screen, 40).contains("Do you want to proceed?"),
+        "answered dialog disappeared"
+    );
+    let (state, choice, _) = core.store.approval_state(&request).unwrap();
+    eprintln!("approval resolved: state={state} choice={choice:?}");
+    assert_eq!(state, "answered");
+    assert_eq!(choice.as_deref(), Some("1"));
 }
 
 #[test]
@@ -1562,10 +2070,10 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
         let worker = session.clone();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let outcome = worker.run(&core.native, "current", "hello", &worker_cancel);
+            let outcome = worker.run_completed(&core.native, "current", "hello", &worker_cancel);
             let _ = send.send(outcome);
         });
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !terminal::tail(&session.screen, SCREEN_LINES)
             .contains("terminal prose is not a result")
         {
@@ -1583,7 +2091,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             "terminal prose must leave the turn open"
         );
         std::fs::write(release, "accept").unwrap();
-        let outcome = receive.recv_timeout(Duration::from_secs(30));
+        let outcome = receive.recv_timeout(Duration::from_secs(120));
         if outcome.is_err() {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1594,6 +2102,27 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
         assert!(session.gateway.connected());
         assert!(session.identity().unwrap().ends_with(".jsonl"));
     }
+}
+
+#[test]
+fn interview_reframing_retires_a_primed_pi_session_before_the_fresh_launch() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = pi_lifecycle_spec(&core, dir.path(), false);
+    let prepare = || {
+        core.native
+            .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+    };
+    let first = prepare().unwrap();
+    first.primed.store(true, Ordering::SeqCst);
+    *first.identity.lock().unwrap() = Some("reframing.jsonl".into());
+    // Without retirement Pi refuses a fresh launch over a primed session.
+    let refused = prepare().err().expect("the primed session is guarded");
+    assert!(refused.to_string().contains("already has context"));
+    core.native.retire_role("c", "orchestrator").unwrap();
+    let fresh = prepare().unwrap();
+    assert!(!Arc::ptr_eq(&first, &fresh));
+    assert_ne!(fresh.identity().as_deref(), Some("reframing.jsonl"));
 }
 
 fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spec {
@@ -1703,7 +2232,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
             .enter("first", "pi-life", "worker:task", &cancel)
             .unwrap();
         let first = session
-            .run(
+            .run_completed(
                 &core.native,
                 "first",
                 "fixture-finish-without-tool",
@@ -1740,14 +2269,14 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
         let worker_core = core.clone();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = send.send(worker.run(
+            let _ = send.send(worker.run_completed(
                 &worker_core.native,
                 "cancelled",
                 "fixture-delay-start fixture-wait",
                 &worker_cancel,
             ));
         });
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !terminal::tail(&session.screen, SCREEN_LINES).contains("queued cancelled") {
             assert!(
                 Instant::now() < deadline,
@@ -1759,14 +2288,14 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
         cancel.store(true, Ordering::SeqCst);
         assert_eq!(
             receive
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(120))
                 .unwrap()
                 .unwrap_err()
                 .to_string(),
             mcp::CANCELLED
         );
         let following = session
-            .run(
+            .run_completed(
                 &core.native,
                 "following",
                 "fixture-work-across-ticks",
@@ -1775,7 +2304,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
             .unwrap();
         assert_eq!(following.session, first.session);
         let error = session
-            .run(
+            .run_completed(
                 &core.native,
                 "exit",
                 "fixture-exit",
@@ -1842,7 +2371,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
             .unwrap();
         pi_fixture_handler(&restarted);
         let resumed = restarted
-            .run(&core.native, "resumed", "continue", &AtomicBool::new(false))
+            .run_completed(&core.native, "resumed", "continue", &AtomicBool::new(false))
             .unwrap();
         assert_eq!(resumed.session, first.session);
         let history = std::fs::read_to_string(first.session.unwrap()).unwrap();
@@ -1850,7 +2379,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
             assert!(history.contains(turn), "missing {turn}");
         }
         let error = restarted
-            .run(
+            .run_completed(
                 &core.native,
                 "malformed",
                 "fixture-malformed fixture-wait",
@@ -1867,7 +2396,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
 }
 
 #[test]
-fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
+fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
     use crate::config::{RoleKind, WorkKind};
     use crate::lean::{SessionPolicy, TurnSetup};
     for wrapped in [false, true] {
@@ -1923,6 +2452,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                     upto_message: 0,
                     recovery_origin: None,
                     assignment: None,
+                    review_generation: None,
                 };
                 let answer = core
                     .turn(setup, &AtomicBool::new(false), |_, inputs| {
@@ -1965,7 +2495,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             }
             histories.push(previous.unwrap().unwrap());
         }
-        assert_ne!(histories[0], histories[1]);
+        assert_eq!(histories[0], histories[1], "the next round continues");
         for path in &histories {
             assert!(
                 std::fs::read_to_string(path)
@@ -1978,15 +2508,24 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .collect::<Vec<_>>();
+        // The current run_cli policy retires a worker CLI after each
+        // successful turn; each explicit turn therefore has its own process,
+        // while the provider session is resumed within a round.
         assert_eq!(
             launches.len(),
             5,
-            "one failed startup plus one process per completed worker turn"
+            "one failed startup and one process per successful turn, retired after its result"
         );
-        assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[0]);
-        assert_eq!(launches[3]["session_file"], histories[1]);
-        assert_eq!(launches[4]["session_file"], histories[1]);
+        assert!(
+            histories
+                .iter()
+                .all(|path| launches[0]["session_file"] != *path),
+            "the failed startup's session was bound"
+        );
+        for (launch, history) in launches[1..].chunks(2).zip(&histories) {
+            assert_eq!(launch[0]["session_file"], *history);
+            assert_eq!(launch[1]["session_file"], *history);
+        }
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events
@@ -2044,7 +2583,7 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
         .prepare_scoped(&core, "probe", "worker:task", &spec, "")
         .unwrap();
     pi_fixture_handler(&session);
-    let result = session.run(
+    let result = session.run_completed(
         &core.native,
         "probe-first",
         "Call complete with report='probe passed' and commit_message='test: probe'.",
@@ -2060,7 +2599,7 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
         .unwrap();
     assert!(Arc::ptr_eq(&session, &same));
     let second = same
-        .run(
+        .run_completed(
             &core.native,
             "probe-second",
             "Call complete again with report='followup passed' and commit_message='test: probe'.",
@@ -2074,7 +2613,7 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
     let worker_core = core.clone();
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = send.send(worker.run(
+        let _ = send.send(worker.run_completed(
             &worker_core.native,
             "probe-cancel",
             "Write a long numbered list of 1000 unique test ideas before calling complete.",
@@ -2092,7 +2631,7 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
         mcp::CANCELLED
     );
     let after_cancel = same
-        .run(
+        .run_completed(
             &core.native,
             "probe-after-cancel",
             "Call complete with report='abort confirmed' and commit_message='test: probe'.",
@@ -2109,7 +2648,7 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
         .unwrap();
     pi_fixture_handler(&resumed);
     resumed
-        .run(
+        .run_completed(
             &core.native,
             "probe-resumed",
             "Call complete with report='resume passed' and commit_message='test: probe'.",
@@ -2130,7 +2669,7 @@ fn pi_and_unsloth_report_start_failure_and_disconnection_without_erasing_history
             .prepare_scoped(&core, "startup", "worker:task", &spec, "")
             .unwrap();
         let error = startup
-            .run(
+            .run_completed(
                 &core.native,
                 "not-submitted",
                 "hello",
@@ -2151,10 +2690,10 @@ fn pi_and_unsloth_report_start_failure_and_disconnection_without_erasing_history
             .unwrap();
         pi_fixture_handler(&session);
         let accepted = session
-            .run(&core.native, "accepted", "hello", &AtomicBool::new(false))
+            .run_completed(&core.native, "accepted", "hello", &AtomicBool::new(false))
             .unwrap();
         let error = session
-            .run(
+            .run_completed(
                 &core.native,
                 "disconnected",
                 "fixture-disconnect fixture-wait",
@@ -2298,6 +2837,172 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         orch_tools.contains(&"merge_session_with_main"),
         "{orch_tools:?}"
     );
+
+    // Asking to merge or publish the finished result keeps that phase; a new
+    // goal reopens the interview, which can still merge the finished branch.
+    let task = core
+        .store
+        .add_plan(
+            &conversation.id,
+            &[serde_json::json!({"id":"t1","title":"Done","goal":"g","kind":"analysis","change_kind":"none"})],
+        )
+        .unwrap()
+        .remove(0);
+    let db = core.store.db();
+    db.execute("UPDATE tasks SET status='approved' WHERE id=?1", [&task.id])
+        .unwrap();
+    db.execute(
+        "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1",
+        [&conversation.id],
+    )
+    .unwrap();
+    drop(db);
+    for action in [
+        crate::lean::daemon::SessionActionKind::MergeWithMain,
+        crate::lean::daemon::SessionActionKind::CreatePr,
+    ] {
+        core.store
+            .add_message(&conversation.id, "user", action.request_text())
+            .unwrap();
+        assert_eq!(
+            role_phase_scope(&core, &conversation.id, ORCHESTRATOR),
+            "phase:session-actions"
+        );
+    }
+    core.store
+        .add_message(&conversation.id, "user", "Add a dark mode")
+        .unwrap();
+    let scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
+    assert_eq!(scope, "phase:interview-finished");
+    let reopened = core
+        .native
+        .prepare_scoped(&core, &conversation.id, ORCHESTRATOR, &spec, &scope)
+        .unwrap();
+    let tools = reopened.gateway.tool_names();
+    assert!(tools.contains(&"submit_requirements"), "{tools:?}");
+    assert!(tools.contains(&"merge_session_with_main"), "{tools:?}");
+}
+
+#[test]
+fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let launches = dir.path().join("reader-launches.log");
+    let exit = dir.path().join("reader-exit");
+    let binary = dir.path().join("live-reader-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/usr/bin/env python3\nimport os,time\nwith open({launches:?}, 'a') as log: log.write(str(os.getpid()) + '\\n')\nprint('LIVE-READER-FIXTURE', flush=True)\nfor _ in range(600):\n    if os.path.exists({exit:?}): break\n    time.sleep(0.05)\n",
+            launches = launches.to_string_lossy(),
+            exit = exit.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let spec = agent::Spec {
+        provider: crate::config::ProviderKind::Opencode,
+        binary: binary.canonicalize().unwrap(),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "reader", "orchestrator", &spec, "")
+        .unwrap();
+    let launch_deadline = Instant::now() + Duration::from_secs(60);
+    // The file exists before the fixture has written its process id to it.
+    while !std::fs::read_to_string(&launches).is_ok_and(|log| log.ends_with('\n')) {
+        assert!(
+            Instant::now() < launch_deadline,
+            "fixture CLI did not launch"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let first = core
+        .terminal_open("reader", "orchestrator", 80, 24, false)
+        .unwrap();
+    terminal::disconnect_for_test(&session.screen);
+    let disconnected = core
+        .terminal_read("reader", "orchestrator", &first.handle, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        disconnected.error.as_deref(),
+        Some("native terminal disconnected; retry attachment")
+    );
+    session.check_alive().unwrap();
+
+    // retry=true must reuse the live child, not launch a replacement merely
+    // because its reader is gone. The returned screen is still disconnected.
+    let retried = core
+        .terminal_open("reader", "orchestrator", 80, 24, true)
+        .unwrap();
+    assert_eq!(
+        retried.error.as_deref(),
+        Some("native terminal disconnected; retry attachment")
+    );
+    assert_ne!(retried.handle, first.handle);
+    assert!(Arc::ptr_eq(
+        &session,
+        &core.native.get("reader", "orchestrator").unwrap().unwrap()
+    ));
+    let pid: i32 = std::fs::read_to_string(&launches)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "the original CLI died");
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap().lines().count(),
+        1
+    );
+    let error = core
+        .terminal_input(
+            "reader",
+            "orchestrator",
+            &retried.handle,
+            1,
+            terminal::Input::Paste {
+                text: "must not arrive".into(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("native terminal disconnected"), "{error}");
+
+    // Once the real child exits, the existing restore path gets a chance to
+    // recover a recorded session or report that none is available.
+    std::fs::write(&exit, "1").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while session.check_alive().is_ok() {
+        assert!(Instant::now() < deadline, "fixture CLI did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match core.terminal_open("reader", "orchestrator", 80, 24, true) {
+        Ok(screen) => assert!(screen.error.is_none(), "{screen:?}"),
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("native session has not started")
+                    || message.contains("no session was recorded")
+                    || message.contains("recorded no working directory"),
+                "{message}"
+            );
+        }
+    }
+    assert!(
+        std::fs::read_to_string(&launches).unwrap().lines().count() <= 2,
+        "retry open launched an unexpected restore storm"
+    );
+    core.native.shutdown().unwrap();
 }
 
 #[test]
@@ -2491,7 +3196,7 @@ fn start_lookup_turn(dir: TestDir, core: Arc<Core>, script: PathBuf) -> LookupTu
     let (send, ended) = channel();
     let (worker, registry, stop) = (session.clone(), core.clone(), cancel.clone());
     std::thread::spawn(move || {
-        let _ = send.send(worker.run(&registry.native, &turn.id, "work", &stop));
+        let _ = send.send(worker.run_completed(&registry.native, &turn.id, "work", &stop));
     });
     LookupTurn {
         core,

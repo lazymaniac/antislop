@@ -4,6 +4,7 @@ use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::prompts;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard};
 
 pub(super) struct ReviewContext<'a> {
     pub(super) conversation: &'a str,
@@ -184,7 +185,7 @@ impl Core {
         self.cancel_affected_tasks(&affected);
         self.wait_for_affected_tasks(&affected, context.cancel)?;
         let source = self.locks.source(context.conversation);
-        let _source = source.lock().expect("conversation source scope");
+        let _source = self.hold_unreviewed(&source, &affected, context.cancel)?;
         require(!context.cancel.load(Ordering::SeqCst), "revision cancelled")?;
         require(
             self.store
@@ -233,7 +234,7 @@ impl Core {
             self.wait_for_affected_tasks(&affected, cancel)?;
         }
         let source = self.locks.source(conversation);
-        let _source = source.lock().expect("conversation source scope");
+        let _source = self.hold_unreviewed(&source, &affected, cancel)?;
         require(!cancel.load(Ordering::SeqCst), "revision cancelled")?;
         if is_accepted {
             self.checkpoint_revision_work(&affected)?;
@@ -311,18 +312,43 @@ impl Core {
         interrupted
     }
 
+    /// The source scope, once no affected task is under manual review: a
+    /// review uses its task's checkout without holding the scope.
+    fn hold_unreviewed<'a>(
+        &self,
+        source: &'a Mutex<()>,
+        affected: &BTreeSet<String>,
+        cancel: &AtomicBool,
+    ) -> Result<MutexGuard<'a, ()>> {
+        loop {
+            let held = source.lock().expect("conversation source scope");
+            if !self.under_review(affected) {
+                return Ok(held);
+            }
+            drop(held);
+            self.wait_for_affected_tasks(affected, cancel)?;
+        }
+    }
+
+    fn under_review(&self, affected: &BTreeSet<String>) -> bool {
+        affected
+            .iter()
+            .any(|id| self.activity.manual_review_running(id))
+    }
+
     fn wait_for_affected_tasks(
         &self,
         affected: &BTreeSet<String>,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        while self
-            .activity
-            .task_cancels
-            .lock()
-            .expect("task cancel mutex")
-            .keys()
-            .any(|id| affected.contains(id))
+        while self.under_review(affected)
+            || self
+                .activity
+                .task_cancels
+                .lock()
+                .expect("task cancel mutex")
+                .keys()
+                .any(|id| affected.contains(id))
         {
             require(!cancel.load(Ordering::SeqCst), "revision cancelled")?;
             std::thread::sleep(std::time::Duration::from_millis(25));

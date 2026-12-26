@@ -173,6 +173,8 @@ impl Store {
     pub fn interrupt_running_turns(&self) -> Result<Vec<String>> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        // A claimed park goes back to its owner before anything reads "running".
+        parked_turns::release_claims(&tx)?;
         let conversations = recovery::running_orchestrators(&tx)?;
         recovery::record_turn_interruptions(&tx)?;
         recovery::close_open_approvals(&tx)?;
@@ -199,6 +201,7 @@ impl Store {
         Ok(self.db().execute(
             "UPDATE tasks SET status='queued' WHERE conversation_id=?1 AND plan_id=?2
                AND (status IN ('coordinating','cancelled','failed','needs_user','skipped','waiting','queued','working','reviewing'))
+               AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled')
                AND NOT EXISTS(SELECT 1 FROM agent_questions q WHERE q.id=json_extract(tasks.feedback,'$.waiting_request') AND q.state IN ('pending','awaiting_user'))
                AND NOT EXISTS(SELECT 1 FROM agent_answer_waits w WHERE w.request=json_extract(tasks.feedback,'$.waiting_request') AND w.released=0)",
             params![conversation, plan_id],
@@ -213,6 +216,7 @@ impl Store {
     pub fn requeue_after_restart(&self, conversation: &str, plan_id: &str) -> Result<usize> {
         Ok(self.db().execute(
             "UPDATE tasks SET status='queued' WHERE conversation_id=?1 AND plan_id=?2 AND status='waiting'
+               AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled')
                AND NOT EXISTS (SELECT 1 FROM agent_questions q
                  WHERE q.id=json_extract(tasks.feedback,'$.waiting_request') AND q.state IN ('pending','awaiting_user'))
                AND NOT EXISTS(SELECT 1 FROM agent_answer_waits w WHERE w.request=json_extract(tasks.feedback,'$.waiting_request') AND w.released=0)",

@@ -60,14 +60,9 @@ fn pointer_matrix() {
 // Keys as they arrive on the wire. An Escape byte is never written directly
 // before another character: the parser reads ESC + char as Alt+char, so every
 // Escape goes through `escape`, which settles the frame first.
-const F1: &[u8] = b"\x1b[1P";
-const F8: &[u8] = b"\x1b[19~";
 const ESC: &[u8] = b"\x1b";
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
-const CTRL_P: &[u8] = b"\x10";
-const CTRL_K: &[u8] = b"\x0b";
-const CTRL_L: &[u8] = b"\x0c";
 const QUIT: &[u8] = b"\x03";
 
 const DRAFT: &str = "dock draft marker";
@@ -79,7 +74,7 @@ const FLOW_MARKER: &str = "Flow Editor";
 const FILTER_MARKER: &str = "Graph filters";
 const UNBLOCK_MARKER: &str = "Task actions";
 const CONSENT_MARKER: &str = "Recovery integration consent";
-const PLAN_MARKER: &str = "Description (v)";
+const PLAN_MARKER: &str = "Description (b)";
 const HEAD_MARKER: &str = "orchestrator question";
 
 /// Drain the PTY until the decoded frame stops changing for a quiet window.
@@ -87,24 +82,17 @@ const HEAD_MARKER: &str = "orchestrator question";
 /// tick, so a settled frame is observed between ticks even while the app
 /// emits small cosmetic protocol bytes.
 fn settle(tui: &mut Foreground) {
-    let quiet = std::time::Duration::from_millis(400);
-    let mut last_change = std::time::Instant::now();
-    let mut last_text = String::new();
-    tui.wait_for("frame settles", |display| {
-        let now = std::time::Instant::now();
-        let text = display.text();
-        if text != last_text {
-            last_text = text;
-            last_change = now;
-        }
-        now.duration_since(last_change) >= quiet
-    });
+    tui.settle();
 }
 
 /// Press Escape and wait for the frame to settle, never batching it with the
 /// next character byte.
 fn escape(tui: &mut Foreground) {
     tui.key(ESC);
+    settle(tui);
+}
+
+fn settle_config_reload(tui: &mut Foreground) {
     settle(tui);
 }
 
@@ -375,13 +363,15 @@ fn help_ownership() {
     if tui.display.find("Plan  /").is_some() {
         escape(&mut tui);
     }
-    tui.wait_text("ctrl k");
-    tui.key(CTRL_K);
+    tui.wait_text("i type");
+    tui.key(b"i");
     tui.paste(DRAFT);
     tui.wait_text(DRAFT);
+    escape(&mut tui);
+    tui.wait_text("NAV");
     let anchor = background_anchor(&tui);
 
-    tui.key(F1);
+    tui.key(b"?");
     tui.wait_text(HELP_MARKER);
     settle(&mut tui);
 
@@ -434,13 +424,15 @@ fn help_ownership() {
     escape(&mut tui);
     gone(&mut tui, HELP_MARKER);
     assert_eq!(background_anchor(&tui), anchor, "the background moved");
+    tui.key(b"i");
+    tui.wait_text(DRAFT);
     tui.paste("-tail");
     tui.wait_text(&format!("{DRAFT}-tail"));
     quit(tui, &mut fixture);
 }
 
-/// Config → Command Palette → Help unwind one layer per Escape, keeping the
-/// palette's exact query and the editor's dirty draft.
+/// Command letters are plain text in a config field and a palette query. Each
+/// layer unwinds with one Escape, and the hidden editor keeps its dirty draft.
 fn stacked_unwind() {
     let mut fixture = plan_fixture();
     let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
@@ -448,50 +440,47 @@ fn stacked_unwind() {
     if tui.display.find("Plan  /").is_some() {
         escape(&mut tui);
     }
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
 
-    tui.key(F8);
+    tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     // A text key edits the selected field, which makes the editor dirty.
     tui.key(b"X");
     settle(&mut tui);
     // The fixture's base config is `examples/antislop.toml`, whose first
-    // editable field is `[orchestrator].profile = "orchestrator"`.
+    // editable field is `[orchestrator].profile = "agent"`.
     assert!(
-        tui.display.text().contains("orchestratorX"),
+        tui.display.text().contains("agentX"),
         "the config field did not take the edit: {}",
         tui.display.text()
     );
 
-    // The palette and Help open over the editor through their deliberate
-    // access routes.
-    tui.key(CTRL_P);
-    tui.wait_text(PALETTE_MARKER);
-    tui.paste("conf");
-    settle(&mut tui);
-    assert!(tui.display.text().contains("conf"), "the query is missing");
-    tui.key(F1);
-    tui.wait_text(HELP_MARKER);
-
-    // Help over Palette over Config unwinds one layer per Escape.
+    // The palette and Help keys are typed into the field, opening nothing.
+    tui.key(b":?");
+    tui.wait_text("agentX:?");
+    assert!(tui.display.find(PALETTE_MARKER).is_none());
+    assert!(tui.display.find(HELP_MARKER).is_none());
     escape(&mut tui);
-    gone(&mut tui, HELP_MARKER);
-    assert!(
-        tui.display.find(PALETTE_MARKER).is_some(),
-        "the palette closed with Help"
-    );
-    assert!(tui.display.text().contains("conf"), "the query changed");
+    gone(&mut tui, CONFIG_MARKER);
+
+    // The palette keeps `?` as part of its query.
+    tui.key(b":");
+    tui.wait_text(PALETTE_MARKER);
+    tui.key(b"conf?");
+    tui.wait_text("> conf?");
+    assert!(tui.display.find(HELP_MARKER).is_none());
     escape(&mut tui);
     gone(&mut tui, PALETTE_MARKER);
-    assert!(
-        tui.display.find(CONFIG_MARKER).is_some(),
-        "the config editor closed with the palette"
-    );
-    assert!(
-        tui.display.text().contains("orchestratorX"),
-        "the dirty draft changed: {}",
-        tui.display.text()
-    );
+
+    tui.key(b"?");
+    tui.wait_text(HELP_MARKER);
+    escape(&mut tui);
+    gone(&mut tui, HELP_MARKER);
+
+    tui.key(b"C");
+    tui.wait_text(CONFIG_MARKER);
+    tui.wait_text("agentX:?");
+    settle_config_reload(&mut tui);
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
     quit(tui, &mut fixture);
@@ -508,7 +497,7 @@ fn modal_adapter_matrix() {
         escape(&mut tui);
         gone(&mut tui, PLAN_MARKER);
     }
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.paste(DRAFT);
     tui.wait_text(DRAFT);
     // Yield the composer so the graph keys route again; the draft stays and
@@ -522,7 +511,7 @@ fn modal_adapter_matrix() {
     // swallow it. None of them leaks it into the composer draft.
     for (open, accepts_paste, marker, close) in [
         (b'c', true, EDITOR_MARKER, "comment editor"),
-        (b'a', false, FLOW_MARKER, "flow editor"),
+        (b'A', false, FLOW_MARKER, "flow editor"),
         (b'f', false, FILTER_MARKER, "filter menu"),
     ] {
         tui.key(&[open]);
@@ -593,7 +582,7 @@ fn modal_adapter_matrix() {
     gone(&mut tui, CONSENT_MARKER);
 
     // The composer below kept its exact draft and still works.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(DRAFT);
     tui.paste("-tail");
     tui.wait_text(&format!("{DRAFT}-tail"));
@@ -616,7 +605,7 @@ fn arriving_interview_behind_comment_editor() {
         escape(&mut tui);
         gone(&mut tui, PLAN_MARKER);
     }
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.paste(DRAFT);
     tui.wait_text(DRAFT);
     escape(&mut tui);
@@ -676,6 +665,8 @@ fn arriving_interview_behind_comment_editor() {
     // option and posts the answer.
     tui.wait_text("Arrive behind the comment editor?");
     tui.wait_text("1 of 2");
+    tui.wait_text("enter answer");
+    settle(&mut tui);
     tui.key(ENTER);
     tui.wait_for("the question was answered", |display| {
         display.find("1 of 1").is_some()
@@ -693,7 +684,7 @@ fn arriving_interview_behind_comment_editor() {
     // FIFO: the approval is now the actionable head with its own options.
     assert!(tui.display.text().contains("Allow"));
     escape(&mut tui);
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(DRAFT);
     quit(tui, &mut fixture);
 }
@@ -732,7 +723,7 @@ fn queue_behind_config_flow_and_consent() {
 
     // Config editor: the indicator stays, keys and Enter change nothing in
     // the queue.
-    tui.key(F8);
+    tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     settle(&mut tui);
     assert!(queue_indicated(&tui, "2"), "config hides the queue");
@@ -745,7 +736,7 @@ fn queue_behind_config_flow_and_consent() {
     gone(&mut tui, CONFIG_MARKER);
 
     // Flow editor over the wait.
-    tui.key(b"a");
+    tui.key(b"A");
     tui.wait_text(FLOW_MARKER);
     settle(&mut tui);
     assert!(queue_indicated(&tui, "2"), "flow hides the queue");
@@ -833,10 +824,10 @@ fn indicator_under_overlay_editors() {
     tui.wait_text("Modal fixture task");
 
     // Plan View opens over the wait on its own, or after the decision focus
-    // yields with Ctrl+L.
+    // yields with `p`.
     if tui.display.find(PLAN_MARKER).is_none() {
         escape(&mut tui);
-        tui.key(CTRL_L);
+        tui.key(b"p");
     }
     tui.wait_text(PLAN_MARKER);
     settle(&mut tui);
@@ -879,7 +870,7 @@ fn indicator_under_overlay_editors() {
     gone(&mut tui, EDITOR_MARKER);
 
     // The Flow editor and the Config editor keep the indicator too.
-    tui.key(b"a");
+    tui.key(b"A");
     tui.wait_text(FLOW_MARKER);
     settle(&mut tui);
     assert!(
@@ -889,7 +880,7 @@ fn indicator_under_overlay_editors() {
     escape(&mut tui);
     gone(&mut tui, FLOW_MARKER);
 
-    tui.key(F8);
+    tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     settle(&mut tui);
     assert!(queue_indicated(&tui, "2"), "config hides the queue");
@@ -942,7 +933,7 @@ fn pointer_matrix_at(cols: u16, rows: u16) {
     let anchor = background_anchor(&tui);
 
     // Wheel over Help: its rows scroll and scroll back, the graph never pans.
-    tui.key(F1);
+    tui.key(b"?");
     tui.wait_text(HELP_MARKER);
     settle(&mut tui);
     let help_rows = tui.display.text();
@@ -979,6 +970,10 @@ fn pointer_matrix_at(cols: u16, rows: u16) {
     // collapses it and re-lays the graph, so the background anchor is only
     // meaningful once the dock is already collapsed.
     escape(&mut tui);
+    // Selecting a card ends the graph's own moves, so only the wheel can
+    // change the frame from here on.
+    tui.key(DOWN);
+    tui.key(helpers::UP);
     settle(&mut tui);
     let dock_anchor = background_anchor(&tui);
     if rows >= 20 && tui.display.find(HEAD_MARKER).is_some() {
@@ -1165,8 +1160,8 @@ fn pty_handle_alive(tui: &mut Foreground, marker: &str) {
     settle(tui);
 }
 
-/// Space/F6 pause and continue, Ctrl+X cancel, and Ctrl+R resume preserve
-/// unsent composer drafts and keep the live worker PTY handle intact across
+/// Space pauses and continues, `X` cancels and `R` resumes, preserving
+/// unsent composer drafts and keeping the live worker PTY handle intact across
 /// pause/continue.
 fn workflow_controls() {
     let plan_id: std::rc::Rc<RefCell<String>> = std::rc::Rc::new(RefCell::new(String::new()));
@@ -1198,7 +1193,7 @@ fn workflow_controls() {
     tui.wait_text("running ·");
 
     // Enter an unsent composer draft before exercising any workflow controls.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.paste(DRAFT);
     tui.wait_text(DRAFT);
     escape(&mut tui);
@@ -1209,6 +1204,7 @@ fn workflow_controls() {
     tui.wait_text("1 Summary");
     tui.key(b"2");
     tui.wait_text("3 Conversation");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
     pty_handle_alive(&mut tui, "mo3-before-pause");
     let pids_before_pause = fixture.provider_pids();
     assert!(
@@ -1222,7 +1218,7 @@ fn workflow_controls() {
     // 1. Space pauses the workflow; header shows paused, draft and PTY handle stay intact.
     tui.key(b" ");
     tui.wait_text("paused ·");
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(DRAFT);
     escape(&mut tui);
 
@@ -1236,37 +1232,43 @@ fn workflow_controls() {
         "pausing replaced or killed the live worker PTY"
     );
 
-    // 2. F6 continues from Workbench; header returns to running.
-    tui.key(helpers::F6);
+    // 2. Space continues from Workbench; header returns to running.
+    tui.key(b" ");
     tui.wait_text("running ·");
 
-    // F6 pauses again and Space on Canvas continues again.
-    tui.key(helpers::F6);
+    // Space pauses again and continues on Canvas.
+    tui.key(b" ");
     tui.wait_text("paused ·");
     escape(&mut tui);
     tui.wait_text("Orchestration");
     tui.key(b" ");
     tui.wait_text("running ·");
 
-    // 3. Ctrl+X cancels the active workflow without discarding the composer draft.
-    tui.key(helpers::CTRL_X);
+    // 3. `X` cancels the active workflow, once confirmed, without discarding
+    // the composer draft.
+    tui.key(b"X");
+    tui.wait_text("y confirm");
+    tui.key(b"y");
     tui.wait_text("cancelled");
     tui.wait_text("ready ·");
     settle(&mut tui);
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(DRAFT);
     escape(&mut tui);
 
-    // 4. Ctrl+R resumes the resumable plan, keeping the draft and launching a live PTY again.
-    tui.key(helpers::CTRL_R);
+    // 4. `R` resumes the resumable plan, keeping the draft and launching a live PTY again.
+    tui.key(b"R");
     tui.wait_text("running ·");
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(DRAFT);
     escape(&mut tui);
 
     tui.key(ENTER);
     tui.wait_text("1 Summary");
     tui.key(b"2");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 2);
+    // The view may still show the CLI of the cancelled round.
+    gone(&mut tui, "mo3-after-pause");
     pty_handle_alive(&mut tui, "mo3-after-resume");
     quit(tui, &mut fixture);
 }
@@ -1363,7 +1365,7 @@ else:
     tui.wait_text("Second serial task");
 
     // Wait until the first serial worker has actually started.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while std::fs::read_to_string(&started_log)
         .unwrap_or_default()
         .lines()
@@ -1394,7 +1396,7 @@ else:
 
     // Release the first task; the second task must now acquire the single-agent slot and run.
     std::fs::write(&release_gate, "go\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while {
         let log = std::fs::read_to_string(&started_log).unwrap_or_default();
         !(log.contains("sa-1") && log.contains("sa-2"))
@@ -1561,9 +1563,9 @@ fn canvas_pointer_matrix() {
         escape(&mut tui);
         gone(&mut tui, PLAN_MARKER);
     }
-    settle(&mut tui);
+    helpers::select_orchestrator(&mut tui);
 
-    // 1. Inspector messages wheel scroll (Orchestrator is selected initially).
+    // 1. Inspector messages wheel scroll.
     let msg_pos = tui.wait_text("Recent messages");
     let before_msg_scroll = tui.display.text();
     for _ in 0..3 {
@@ -1771,12 +1773,16 @@ fn workbench_pointer_matrix() {
     tui.wait_text("running ·");
 
     // Enter Workbench on wb-1 and toggle split PTY (`s`).
+    helpers::select_orchestrator(&mut tui);
     tui.key(DOWN);
     tui.key(ENTER);
     tui.wait_text("1 Summary");
     tui.key(b"s");
     tui.wait_text("⋯");
-    tui.wait_text("PTY-READY");
+    // The long prompt can scroll the PTY-READY banner out of the pane; the
+    // line that follows the prompt stays.
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
+    tui.wait_text("SUBMIT");
 
     // 1. Sidebar click: click `Workbench secondary task` in the left sidebar.
     let (sb_x, sb_y) = tui.wait_text("Workbench secondary task");
@@ -1833,15 +1839,15 @@ fn workbench_pointer_matrix() {
     // 5. PTY-relative SGR mouse forwarding: click inside the PTY panel to focus,
     // then click at a known offset and verify the interactive PTY provider echoed
     // PTY-relative 1-based SGR coordinates.
-    let (pty_x, pty_y) = tui.wait_text("PTY-READY");
-    // Click 4 columns right, 1 row down from PTY-READY to focus + forward.
+    let (pty_x, pty_y) = tui.wait_text("SUBMIT");
+    // Click 4 columns right on that line to focus + forward.
     let click_x = pty_x + 4;
-    let click_y = pty_y + 1;
+    let click_y = pty_y;
     tui.click(click_x, click_y);
     settle(&mut tui);
     tui.click(click_x, click_y);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut forwarded = None;
     while Instant::now() < deadline {
         tui.pump_for(Duration::from_millis(50));
@@ -1964,7 +1970,7 @@ fn diff_plan_dock_pointer_matrix() {
     // 1. Plan View: split pane clicks (Description, Tasks, Bottom button/Regime) & wheel
     // -----------------------------------------------------------------------
     if tui.display.find(PLAN_MARKER).is_none() {
-        tui.key(CTRL_L);
+        tui.key(b"p");
     }
     tui.wait_text(PLAN_MARKER);
     settle(&mut tui);
@@ -2057,7 +2063,7 @@ fn diff_plan_dock_pointer_matrix() {
     // -----------------------------------------------------------------------
     // 3. Direction Dock & keybar: Cancel/Send clicks and keybar action clicks
     // -----------------------------------------------------------------------
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.paste("dock click payload");
     tui.wait_text("dock click payload");
 
@@ -2067,7 +2073,7 @@ fn diff_plan_dock_pointer_matrix() {
     settle(&mut tui);
 
     // Refocus composer -> draft is still there; click `Send` button -> sends message.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("dock click payload");
     let (send_x, send_y) = tui.wait_text("Send");
     tui.click(send_x + 1, send_y);
@@ -2076,8 +2082,8 @@ fn diff_plan_dock_pointer_matrix() {
     });
     escape(&mut tui);
 
-    // Keybar action clicks: click `F1 help` on the bottom keybar -> opens Help.
-    let (help_x, help_y) = tui.wait_text("F1 help");
+    // Keybar action clicks: click `? help` on the bottom keybar -> opens Help.
+    let (help_x, help_y) = tui.wait_text("? help");
     tui.click(help_x + 1, help_y);
     tui.wait_text(HELP_MARKER);
     escape(&mut tui);

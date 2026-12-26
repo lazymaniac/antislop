@@ -1,3 +1,5 @@
+use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::core::worktree::paths::worktree_path;
 use crate::lean::prompts;
 use crate::lean::*;
 use rusqlite::params;
@@ -158,7 +160,7 @@ impl<'a> Repair<'a> {
 
     fn request_repair(&mut self, recovery_origin: Option<String>) -> Result<Option<String>> {
         let prompt = self.prompt();
-        self.record_attempt();
+        self.record_attempt()?;
         self.core
             .set_status(self.conversation, self.task, status::WORKING)?;
         self.worker_report(&prompt, recovery_origin)
@@ -236,7 +238,27 @@ impl<'a> Repair<'a> {
             .wait_for_question(self.conversation, self.task, &request, false)
     }
 
-    fn record_attempt(&mut self) {
+    fn record_attempt(&mut self) -> Result<()> {
+        // Only a turn started from here on can answer this repair.
+        let after_turn = self.core.store.newest_turn_position(self.conversation)?;
+        let round = self.task.round;
+        let feedback = self
+            .task
+            .feedback
+            .get_or_insert_with(|| json!({"round": round}));
+        feedback["repair_context"] = json!({
+            "base": self.context.base,
+            "onto": self.context.onto,
+            "change": self.context.change,
+            "files": self.context.files,
+            "outcome": self.context.outcome.name(),
+            "after_turn": after_turn,
+        });
+        self.save_context();
+        Ok(())
+    }
+
+    fn save_context(&mut self) {
         let round = self.task.round;
         let feedback = self
             .task
@@ -268,13 +290,15 @@ impl<'a> Repair<'a> {
     ) -> Result<Option<String>> {
         let worker = format!("worker:{}", self.task.id);
         let setup = self.worker_setup(worker, recovery_origin)?;
-        let Some(answer) = self.core.turn(setup, self.cancel, |_, inputs| {
-            let spec = inputs.task_contract(
-                self.spec,
-                crate::lean::agent_tools::turn_inputs::ReadFor::Work,
-            );
-            Ok(self.worker_prompt(prompt, &spec))
-        })?
+        let Some(answer) = self.core.turn_as(
+            TurnCaller::IntegrationRepair,
+            setup,
+            self.cancel,
+            |_, inputs| {
+                let spec = inputs.task_contract(self.spec, ReadFor::Work);
+                Ok(self.worker_prompt(prompt, &spec))
+            },
+        )?
         else {
             return Ok(None);
         };
@@ -308,6 +332,7 @@ impl<'a> Repair<'a> {
                 &self.task.id,
                 &serde_json::to_value(self.spec)?,
             )),
+            review_generation: None,
         })
     }
 
@@ -331,9 +356,21 @@ impl<'a> Repair<'a> {
         } else {
             serde_json::Map::new()
         };
+        if let Some(context) = self
+            .task
+            .feedback
+            .as_ref()
+            .and_then(|previous| previous.get("repair_context"))
+        {
+            feedback.insert("repair_context".into(), context.clone());
+        }
         feedback.insert("round".into(), json!(self.task.round));
         feedback.insert("integration_repairs".into(), json!(self.attempts));
         self.task.feedback = Some(serde_json::Value::Object(feedback));
+        if self.transplanted() {
+            self.save_context();
+            return self.core.store.update_task(self.task);
+        }
         match &self.context.repaired {
             Some(commit) => {
                 git::ok(self.worktree, &["reset", "--quiet", "--hard", commit])?;
@@ -343,7 +380,7 @@ impl<'a> Repair<'a> {
                     Some(git::commit_all(self.worktree, git::CommitPurpose::Repair)?);
             }
         }
-        self.record_attempt();
+        self.save_context();
         self.core.store.update_task(self.task)?;
         let result = git::transplant_repair(
             self.worktree,
@@ -353,7 +390,17 @@ impl<'a> Repair<'a> {
         )?;
         self.task.base = Some(self.context.onto.clone());
         self.task.result = Some(result);
+        if let Some(feedback) = &mut self.task.feedback {
+            feedback["repair_context"]["transplanted"] = json!(true);
+        }
         self.core.store.update_task(self.task)
+    }
+
+    fn transplanted(&self) -> bool {
+        self.task
+            .feedback
+            .as_ref()
+            .is_some_and(|feedback| feedback["repair_context"]["transplanted"] == true)
     }
 
     fn queue_review(&mut self) -> Result<()> {
@@ -441,6 +488,86 @@ fn repair_count(task: &Task) -> u64 {
         .as_ref()
         .and_then(|feedback| feedback["integration_repairs"].as_u64())
         .unwrap_or(0)
+}
+
+impl Core {
+    /// Applies the answer of the recovered repair turn `turn`. A stop during a
+    /// later repair leaves that repair's context on the task; the answer was
+    /// applied before it, so only the rest of a batch is still to do.
+    pub(in crate::lean) fn recover_integration_repair(
+        self: &Arc<Self>,
+        conversation: &str,
+        task: &mut Task,
+        turn: &str,
+        answer: Option<String>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+        let worktree = worktree_path(&self.state, task)?;
+        require(
+            worktree.exists(),
+            "integration repair worktree is missing; recover the task manually",
+        )?;
+        let context = task
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback.get("repair_context"))
+            .ok_or_else(|| {
+                Error::Invalid(
+                    "integration repair context is missing; recover the task manually".into(),
+                )
+            })?
+            .clone();
+        let after_turn = context["after_turn"]
+            .as_i64()
+            .ok_or_else(|| Error::Invalid("integration repair turn order is missing".into()))?;
+        if !self.store.turn_started_after(turn, after_turn)? {
+            if spec.integration_batch {
+                self.set_status(conversation, task, status::WORKING)?;
+                self.resume_batch_integration(conversation, task, None, cancel)?;
+            }
+            return Ok(());
+        }
+        let commit = |key: &str| {
+            context[key].as_str().map(str::to_owned).ok_or_else(|| {
+                Error::Invalid(format!("integration repair {key} commit is missing"))
+            })
+        };
+        let (base, onto, change) = (commit("base")?, commit("onto")?, commit("change")?);
+        let files: Vec<String> = serde_json::from_value(context["files"].clone())?;
+        let outcome = context["outcome"]
+            .as_str()
+            .and_then(Outcome::named)
+            .ok_or_else(|| Error::Invalid("integration repair outcome is missing".into()))?;
+        let attempts = repair_count(task).max(1);
+        let saved = RepairContext::of(task);
+        let mut repair = Repair {
+            core: self,
+            conversation,
+            task,
+            spec: &spec,
+            worktree: &worktree,
+            cancel,
+            context: RepairContext {
+                onto,
+                change: change.clone(),
+                files,
+                outcome,
+                base,
+                after: saved.as_ref().map_or(0, |saved| saved.after),
+                repaired: saved.and_then(|saved| saved.repaired),
+            },
+            attempts,
+        };
+        match answer {
+            Some(report) => repair.finish_repair_report(report)?,
+            None => repair.stop_repair()?,
+        }
+        if spec.integration_batch && task.status == status::WORKING {
+            self.resume_batch_integration(conversation, task, Some(&change), cancel)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

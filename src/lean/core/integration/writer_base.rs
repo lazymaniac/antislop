@@ -165,7 +165,7 @@ impl Core {
         Ok(())
     }
 
-    fn plan_base_path(&self, plan_id: &str) -> PathBuf {
+    pub(in crate::lean::core) fn plan_base_path(&self, plan_id: &str) -> PathBuf {
         self.state
             .join("plan-bases")
             .join(crate::hash(plan_id.as_bytes()))

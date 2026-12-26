@@ -30,6 +30,7 @@ impl Store {
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
         let approval_modes_schema: String = migration.query_row(
             "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
@@ -89,6 +90,7 @@ impl Store {
         Self::initialize_history(&transaction)?;
         Self::initialize_run_context(&transaction)?;
         transaction.execute_batch(include_str!("agent_runtime.sql"))?;
+        transaction.execute_batch(include_str!("review_risks.sql"))?;
         transaction.pragma_update(None, "user_version", SCHEMA)?;
         transaction.commit()?;
         Ok(())
@@ -185,6 +187,13 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    pub(in crate::lean) fn conversation_ids(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT id FROM conversations")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The latest recorded work goal, falling back to the first user request.
     pub fn conversation_goal(&self, conversation: &str) -> Result<String> {
         let db = self.db();
@@ -225,11 +234,19 @@ impl Store {
         )?;
         crate::require(exists, "session does not exist")?;
         let running: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')",
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))",
             [conversation],
             |row| row.get(0),
         )?;
         crate::require(!running, "stop this session's work before deleting it")?;
+        let images = tx
+            .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
+            .query_map([conversation], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        tx.execute(
+            "DELETE FROM interview_reframings WHERE conversation_id=?1",
+            [conversation],
+        )?;
         tx.execute("DELETE FROM result_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM agent_answer_waits WHERE request IN (SELECT id FROM agent_questions WHERE conversation_id=?1)", [conversation])?;
         tx.execute(
@@ -259,6 +276,9 @@ impl Store {
             "DELETE FROM conversation_sources WHERE conversation_id=?1",
             [conversation],
         )?;
+        tx.execute("DELETE FROM turn_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM task_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM task_review_risks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_result_sources WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR producer_task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_source_revisions WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
@@ -337,6 +357,9 @@ impl Store {
         tx.execute("DELETE FROM conversations WHERE id=?1", [conversation])?;
         tx.commit()?;
         self.content.remove_unreferenced(&mut db)?;
+        for image in images {
+            self.content.remove_image(&image)?;
+        }
         Ok(())
     }
 
@@ -504,7 +527,7 @@ impl Store {
         text: &str,
         seq: u64,
     ) -> Result<()> {
-        maybe_restart_workflow(tx, conversation, author, text)?;
+        maybe_restart_workflow(tx, conversation, author, text, seq)?;
         if author == "user" {
             self.record_scope_confirmation_answer(tx, conversation, text, seq)?;
         }
@@ -517,11 +540,18 @@ fn maybe_restart_workflow(
     conversation: &str,
     author: &str,
     text: &str,
+    seq: u64,
 ) -> Result<()> {
-    // An answer to an open decision continues the current goal.
+    // An answer to an open decision continues the current goal, and merging or
+    // publishing the finished result is not a new one.
+    use crate::lean::daemon::SessionActionKind;
     if author != "user"
         || text.starts_with(crate::lean::COMMENT_PREFIX)
         || text.starts_with("Interview answer (")
+        || matches!(
+            SessionActionKind::from_request_text(text),
+            Some(SessionActionKind::MergeWithMain | SessionActionKind::CreatePr)
+        )
     {
         return Ok(());
     }
@@ -531,7 +561,7 @@ fn maybe_restart_workflow(
             conversation,
             None,
             "workflow",
-            serde_json::json!({"phase":"interview","summary":""}),
+            serde_json::json!({"phase":"interview","summary":"","interview_entry":true,"source_seq":seq}),
         )?;
     }
     Ok(())
@@ -546,7 +576,7 @@ fn restart_completed_workflow(tx: &rusqlite::Transaction<'_>, conversation: &str
          WHERE conversation_id=?1 AND phase='implementation'
          AND EXISTS(SELECT 1 FROM tasks WHERE plan_id=(SELECT id FROM latest))
          AND NOT EXISTS(SELECT 1 FROM tasks WHERE plan_id=(SELECT id FROM latest) AND status<>'approved')
-         AND NOT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')
+         AND NOT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))
          AND COALESCE((SELECT json_extract(payload,'$.approved') FROM events
              WHERE conversation_id=?1 AND kind='audit' AND plan_id=(SELECT id FROM latest)
              ORDER BY seq DESC LIMIT 1),1)=1",

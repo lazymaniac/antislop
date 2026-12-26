@@ -307,6 +307,7 @@ fn validate_acceptance_criteria(task: &TaskContract) -> Result<()> {
         validate_task_id(&criterion.id)?;
         crate::require(
             criterion.id != GOAL_CHECK
+                && !is_hygiene_obligation_id(&criterion.id)
                 && !criterion.id.strip_prefix('R').is_some_and(|suffix| {
                     !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })

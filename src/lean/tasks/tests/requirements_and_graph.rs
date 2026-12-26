@@ -69,6 +69,7 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     assert!(prompt.contains("distinct outcomes have independently checkable owners"));
     assert!(prompt.contains("reject with a high finding naming the missing input"));
     assert!(prompt.contains("Intermediate code states"));
+    assert!(prompt.contains("Task size: reject a code task that combines outcomes"));
     // The dedicated evidence contract closes the prompt.
     assert!(prompt.contains("End with `review`"));
     assert!(prompt.trim_end().ends_with("Return `[]` when approved."));
@@ -179,6 +180,7 @@ fn selected_code_review_plan_review_reinforces_scope_and_no_write_graph() {
     assert!(initial.contains("Missing inputs: you cannot ask the user directly"));
     // A read-only graph never triggers the code-transition check.
     assert!(!initial.contains("Intermediate code states"));
+    assert!(!initial.contains("Task size:"));
     assert!(
         !plan_review_prompt(
             "/p",
@@ -355,7 +357,7 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
         assert!(prompt.contains("Task acceptance criteria:"));
         assert!(!prompt.contains("Your reviewer will check:"));
         assert!(!prompt.contains("read_planning_result"));
-        for (id, risk) in crate::lean::risks::for_kind(task.kind) {
+        for (id, risk) in crate::lean::risks::default_for_kind(task.kind) {
             assert!(!prompt.contains(&format!("- {id}:")), "{prompt}");
             assert!(!prompt.contains(&risk), "{prompt}");
         }
@@ -368,6 +370,9 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
             assert!(prompt.find(finding).unwrap() < goal_pos);
         }
         assert!(prompt.find("DEPENDENCY HISTORY").unwrap() < prompt.find("In complete,").unwrap());
-        assert_eq!(obligations(&task)[0].1, format!("The goal is met: {goal}"));
+        assert_eq!(
+            obligations_for(&task, crate::lean::risks::default_for_task(&task))[0].1,
+            format!("The goal is met: {goal}")
+        );
     }
 }

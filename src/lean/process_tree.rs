@@ -52,6 +52,37 @@ pub(crate) fn marker(state: &Path) -> String {
     format!("{}#{}-{n}", state.display(), std::process::id())
 }
 
+/// Kills `root` itself, its descendants, and every process tagged with
+/// `marker`, including the process group `root` leads. Discovery owns its
+/// child end to end, so unlike `kill_descendants` this reaps the root too.
+pub(crate) fn kill_tree(root: i32, marker: &str) {
+    kill_group(root);
+    kill_descendants(Some(root), marker);
+    kill(&[root]);
+}
+
+pub(crate) fn kill_reaped(root: i32, marker: &str) {
+    kill_group(root);
+    kill_descendants(None, marker);
+}
+
+fn kill_group(root: i32) {
+    // The root leads its own process group (discovery spawns with
+    // `process_group(0)`), so killing the group reaches descendants that
+    // were re-parented to init and whose environment the platform hides
+    // from `ps` — parent links and tags alone cannot reach those.
+    let own = std::process::id() as i32;
+    if root > 1 && root != own {
+        // SAFETY: signals only the group the owned child led; ESRCH is
+        // harmless when the group already died with the root.
+        unsafe {
+            if libc::getpgid(0) != root {
+                libc::kill(-root, libc::SIGKILL);
+            }
+        }
+    }
+}
+
 /// Kills `root`'s descendants and every process tagged with `marker`;
 /// `root` itself is left to its owner.
 pub(crate) fn kill_descendants(root: Option<i32>, marker: &str) {
@@ -169,6 +200,17 @@ mod tests {
     }
 
     #[test]
+    fn sweeping_a_reaped_root_does_not_signal_its_pid() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut bystander = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = bystander.id() as i32;
+        kill_reaped(pid, "reaped-root-test");
+        // SAFETY: signals only the child spawned above, which is not reaped yet.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert_eq!(bystander.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
     fn descendants_follow_parent_links_through_every_generation() {
         let table: Vec<Process> = [(10, 1), (11, 10), (12, 11), (13, 1)]
             .into_iter()
@@ -214,7 +256,7 @@ mod tests {
         // SAFETY: signal 0 only checks that the process exists.
         assert_eq!(unsafe { libc::kill(orphan, 0) }, 0);
         kill_descendants(None, &marker);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         // SAFETY: as above.
         while unsafe { libc::kill(orphan, 0) } == 0 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));

@@ -2,6 +2,8 @@ use super::*;
 use crate::lean::daemon::activation;
 use std::collections::BTreeSet;
 
+mod hold;
+
 /// Work the previous process left in flight.
 struct InterruptedWork {
     /// Conversations whose orchestrator turn was cut off.
@@ -12,10 +14,6 @@ struct InterruptedWork {
     running: Vec<String>,
 }
 
-const RESTART_HOLD_NOTICE: &str = "the daemon restarted while this session had work in progress; \
-     the session is paused so you can change the configuration first. \
-     Continue the session to resume the interrupted work";
-
 /// What a start does with work that the previous process left in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Startup {
@@ -23,7 +21,10 @@ pub enum Startup {
     Resume,
     /// Pause each conversation with interrupted work, so the user can change
     /// the configuration before any agent starts; continuing it resumes the
-    /// work with the configuration current at that moment.
+    /// work with the configuration current at that moment. A turn parked on a
+    /// provider limit keeps its launch settings, so it holds nothing and wakes
+    /// by itself. In a held conversation a reply it ends with is stored at
+    /// once; any other result is applied when the user continues.
     Hold,
 }
 
@@ -138,11 +139,7 @@ fn try_lock(lock: &std::fs::File) -> bool {
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
     native::recover(store, state)?;
     reap_orphaned_agents(store)?;
-    let running = store
-        .db()
-        .prepare("SELECT DISTINCT conversation_id FROM turns WHERE status='running' AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id) AND NOT EXISTS(SELECT 1 FROM workflow_cancellations c WHERE c.owner_kind='turn' AND c.owner_id=turns.id)")?
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
+    let running = store.conversations_with_unparked_turns()?;
     let cut_off = store.interrupt_running_turns()?;
     let plans = store.interrupt_unfinished_tasks()?;
     Ok(InterruptedWork {
@@ -173,6 +170,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         opened_ms: store::now_ms(),
         activity: Default::default(),
         revisions: Default::default(),
+        changes: Default::default(),
         worktrees: Default::default(),
         locks: Default::default(),
     });
@@ -203,6 +201,9 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     {
         eprintln!("antislop: settled task checkouts were not removed: {error}");
     }
+    if let Err(error) = core.report_leftovers() {
+        eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
+    }
     finish_interviews(core)?;
     // Confirm a runtime handoff before registering any plan runner. Otherwise
     // a runner can exit on the pending marker just as confirmation resumes it.
@@ -213,15 +214,22 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
         Vec::new()
     };
     if startup == Startup::Hold && !activation::pending(core) {
-        hold_interrupted_work(core, &interrupted, &runnable)?;
+        hold::hold_interrupted_work(core, &interrupted, &runnable)?;
     }
-    wake_planning(core)?;
+    if accepting {
+        core.restore_parks()?;
+    }
+    wake_where(core, awaits_planning)?;
     if accepting {
         let _restarting = core.locks.restarting.lock().expect("restart mutex");
         resume_reviews(core)?;
         resume_cut_off(core, &interrupted.cut_off)?;
         resume_interrupted(core, &runnable)?;
         resume_unfinished_final_audits(core)?;
+        // The fresh session a recorded reframing still waits for.
+        wake_where(core, |core, conversation| {
+            Ok(core.reframing_handoff_due(conversation)?.is_some())
+        })?;
         answer_pending_mail(core)?;
         core.replay_delivered_answers()?;
     }
@@ -251,50 +259,10 @@ fn awaits_planning(core: &Arc<Core>, conversation: &str) -> Result<bool> {
     Ok(core.store.workflow(conversation)?.planning() && core.unanswered(conversation)?.is_some())
 }
 
-/// Pauses every conversation whose work this start would otherwise resume,
-/// and tells the user why it waits.
-fn hold_interrupted_work(
-    core: &Arc<Core>,
-    interrupted: &InterruptedWork,
-    runnable: &[(String, String)],
-) -> Result<()> {
-    let mut held: BTreeSet<String> = interrupted.cut_off.iter().cloned().collect();
-    held.extend(interrupted.running.iter().cloned());
-    held.extend(
-        runnable
-            .iter()
-            .map(|(conversation, _)| conversation.clone()),
-    );
-    held.extend(core.store.pending_mail_conversations()?);
-    held.extend(
-        core.store
-            .pending_interruption_claims_all()?
-            .into_iter()
-            .map(|claim| claim.conversation_id),
-    );
+/// Wakes every conversation `due` selects, unless the user paused it.
+fn wake_where(core: &Arc<Core>, due: impl Fn(&Arc<Core>, &str) -> Result<bool>) -> Result<()> {
     for conversation in core.store.conversations()? {
-        if core.delivered_answers_pending(&conversation.id)?
-            || core
-                .unfinished_final_audit_plan(&conversation.id)?
-                .is_some()
-            || core.unfinished_plan_report_wake(&conversation.id)?
-        {
-            held.insert(conversation.id);
-        }
-    }
-    for conversation in held {
-        if core.store.paused(&conversation)? {
-            continue;
-        }
-        core.store.set_paused(&conversation, true)?;
-        core.notice(&conversation, RESTART_HOLD_NOTICE);
-    }
-    Ok(())
-}
-
-fn wake_planning(core: &Arc<Core>) -> Result<()> {
-    for conversation in core.store.conversations()? {
-        let pending = awaits_planning(core, &conversation.id)
+        let pending = due(core, &conversation.id)
             .and_then(|pending| Ok(pending && !core.store.paused(&conversation.id)?));
         match pending {
             Ok(true) => core.wake(&conversation.id),

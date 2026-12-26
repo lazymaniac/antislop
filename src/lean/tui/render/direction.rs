@@ -1,6 +1,6 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
 use super::super::decision_queue::{HeadKeys, QueueId, Subject};
-use super::super::input_owner::{InputKind, InputOwner};
+use super::super::input_owner::{InputKind, InputOwner, Mode};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
 use crate::lean::daemon::SessionActionResult;
@@ -35,6 +35,8 @@ const HEAD_ROWS: u16 = 3;
 /// Rows an expanded question form needs before its own padding is worth it;
 /// below this it paints compact, because padding would erase the only option.
 const FORM_ROWS: u16 = 5;
+/// The narrowest terminal whose option rows still carry their number.
+const NUMBERED_COLUMNS: u16 = 20;
 /// Stands in for an option label no decision offers, so the head line never
 /// reads as a dangling separator.
 const NO_OPTION: &str = "nothing to confirm";
@@ -238,8 +240,10 @@ impl ErrorScroll {
 /// hands it to every caller that asks about the head, so a long CLI summary is
 /// formatted once per draw rather than once per surface that looks.
 pub(in crate::lean::tui) struct Head {
+    /// 1-based position of this selected decision in the arrival-ordered queue.
+    position: usize,
     /// Decisions the dock can put in front of the user, the first of which is
-    /// this head, so the head line reads `1 of N`. A dialog still held by the
+    /// the default head, so the head line reads `position of N`. A dialog still held by the
     /// orchestrator is not in this count: it has no row to show, and only
     /// [`App::decisions_waiting`] reports it, in the header.
     waiting: usize,
@@ -284,15 +288,16 @@ impl Head {
     /// the confirm action and every other option a raise. `None` while nothing
     /// is queued.
     pub(in crate::lean::tui) fn docked(app: &App) -> Option<Self> {
-        let queue = app.decision_queue();
-        let head = queue.first()?;
+        let (head, position, waiting) = app.selected_decision_slot()?;
+        let head = &head;
         let failures: Vec<_> = app.completion_delivery_failures(&head.id).collect();
         if let Some(&(attempt, error)) = failures
             .iter()
             .find(|(attempt, _)| attempt.delivery_uncertain)
         {
             return Some(Self {
-                waiting: queue.len(),
+                position,
+                waiting,
                 raised: 0,
                 option: vec![Text::chrome(format!(
                     "{} · delivery uncertain",
@@ -329,9 +334,12 @@ impl Head {
             .filter(|_| keys.confirm || app.workbench_completion_holds_retry_keys())
             .map(|_| {
                 if needs_retry_arm {
-                    "Alt+R then Enter to retry"
+                    "Alt+R then Enter to retry".to_owned()
+                } else if app.enter_held() {
+                    let unbreakable_keys = format!("{}→Enter", raised + 1);
+                    format!("{unbreakable_keys} to retry")
                 } else {
-                    "Enter to retry"
+                    "Enter to retry".to_owned()
                 }
             });
         let offering = match head.subject {
@@ -403,11 +411,20 @@ impl Head {
                 || vec![Text::chrome(NO_OPTION)],
                 |(option, _)| option.clone(),
             );
+        // Options are numbered like the ones of an open question, and the digit
+        // raises the option it names. A minimum terminal keeps the columns.
+        let numbered = app.terminal_area.width >= NUMBERED_COLUMNS;
         let mut rows: Vec<_> = options
             .into_iter()
             .enumerate()
             .map(|(index, (_, label))| Row {
-                label,
+                label: if numbered {
+                    std::iter::once(Text::chrome(format!("{}. ", index + 1)))
+                        .chain(label)
+                        .collect()
+                } else {
+                    label
+                },
                 mark: if index == raised {
                     Mark::Raised
                 } else {
@@ -431,7 +448,7 @@ impl Head {
                 app.terminal_area,
                 DeliveryLabel::Retry {
                     action: view::session_action_name(attempt.action),
-                    hint: retry_hint,
+                    hint: retry_hint.as_deref(),
                 },
             ))
         } else {
@@ -446,7 +463,8 @@ impl Head {
             None
         };
         Some(Self {
-            waiting: queue.len(),
+            position,
+            waiting,
             raised,
             option,
             delivery_uncertain: false,
@@ -504,10 +522,18 @@ fn head_line(head: &Head, width: usize, theme: &Theme) -> String {
     // terminal's glyph set, and a CLI's words are sanitized and cut but keep
     // their own characters.
     let option = painted(&head.option, width, theme);
-    captioned_head_line(head.waiting, &option, width, theme, head.delivery_uncertain)
+    captioned_head_line(
+        head.position,
+        head.waiting,
+        &option,
+        width,
+        theme,
+        head.delivery_uncertain,
+    )
 }
 
 fn captioned_head_line(
+    position: usize,
     waiting: usize,
     option: &str,
     width: usize,
@@ -515,9 +541,9 @@ fn captioned_head_line(
     prioritize_option: bool,
 ) -> String {
     for marker in [
-        format!("{HEAD_LABEL} · 1 of {waiting} · "),
-        format!("{HEAD_MARKER} 1 of {waiting} · "),
-        format!("{HEAD_MARKER} 1/{waiting} "),
+        format!("{HEAD_LABEL} · {position} of {waiting} · "),
+        format!("{HEAD_MARKER} {position} of {waiting} · "),
+        format!("{HEAD_MARKER} {position}/{waiting} "),
     ] {
         let marker = theme.chrome(&marker);
         let room = width.saturating_sub(marker.width());
@@ -534,7 +560,7 @@ fn captioned_head_line(
     }
     // With no room left for the option, the position is the part that stays:
     // it is what tells the user another decision waits behind this one.
-    let position = theme.chrome(&format!("{HEAD_MARKER} 1/{waiting}"));
+    let position = theme.chrome(&format!("{HEAD_MARKER} {position}/{waiting}"));
     if position.width() <= width {
         return position;
     }
@@ -671,6 +697,52 @@ pub(in crate::lean::tui) fn footer_height(
 /// drift apart in wording.
 const ENTER_CONFIRM: (&str, KeyCode, KeyModifiers) =
     ("enter confirm", KeyCode::Enter, KeyModifiers::NONE);
+const ENTER_ANSWER: (&str, KeyCode, KeyModifiers) =
+    ("enter answer", KeyCode::Enter, KeyModifiers::NONE);
+
+/// What key rows call moving between the options of a decision.
+/// [`hold_enter`] finds those keys by these labels.
+pub(super) const ARROW_CHOICE: &str = "↑ ↓ choice";
+const TAB_CHOICES: &str = "tab choices";
+const TAB_CHOICE: &str = "tab choice";
+const CHOICE_LABELS: [&str; 3] = [ARROW_CHOICE, TAB_CHOICES, TAB_CHOICE];
+
+pub(super) fn hold_enter(
+    app: &App,
+    claim: HeadKeys,
+    keys: &mut Vec<(&str, KeyCode, KeyModifiers)>,
+    width: u16,
+) {
+    if !app.enter_held() {
+        return;
+    }
+    let confirms = keys
+        .iter()
+        .any(|key| *key == ENTER_CONFIRM || *key == ENTER_ANSWER);
+    let selects = confirms && (app.interview_visible() || claim.selection);
+    keys.retain(|key| {
+        let plain_enter = (key.1, key.2) == (KeyCode::Enter, KeyModifiers::NONE);
+        !(plain_enter || selects && CHOICE_LABELS.contains(&key.0))
+    });
+    if !selects {
+        return;
+    }
+    let digits_type_text = app.interview_visible()
+        && app
+            .live_question()
+            .is_some_and(|form| form.selected == form.question.options.len());
+    let full = if digits_type_text {
+        "↑/↓ or type, then Enter"
+    } else {
+        "↑/↓ or 1-9, then Enter"
+    };
+    let label = [full, "↑↓ → Enter"]
+        .into_iter()
+        .find(|label| label.width() <= usize::from(width))
+        .unwrap_or("↑↓→Enter");
+    let highlight_only_key = KeyCode::Down;
+    keys.insert(0, (label, highlight_only_key, KeyModifiers::NONE));
+}
 
 pub(super) fn keybar(
     app: &mut App,
@@ -688,51 +760,53 @@ pub(super) fn keybar(
             return true;
         }
     }
+    let room = super::clear_of_mode_badge(area, frame.area()).width;
     if app.input_owner(InputKind::Key) == InputOwner::Decision
         && let Some(head) = head
     {
-        super::chrome::keybar(
-            app,
-            frame,
-            area,
-            &[
-                ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
-                head.confirm_key,
-                ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let mut keys = vec![
+            (ARROW_CHOICE, KeyCode::Down, KeyModifiers::NONE),
+            head.confirm_key,
+            ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+        ];
+        hold_enter(app, head.keys, &mut keys, room);
+        super::chrome::keybar(app, frame, area, &keys, theme);
         return true;
     }
     if !editing(app) {
         return false;
     }
     let claim = head.map_or(HeadKeys::NONE, |head| head.keys);
-    let keys = if app.interview_visible() {
-        vec![
-            ("enter answer", KeyCode::Enter, KeyModifiers::NONE),
-            ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
+    let mut keys = if app.interview_visible() {
+        let mut keys = vec![
+            ENTER_ANSWER,
+            (TAB_CHOICES, KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-        ]
+        ];
+        if app.mode() == Mode::Navigation {
+            keys.push((": actions", KeyCode::Char(':'), KeyModifiers::NONE));
+            keys.push(("? help", KeyCode::Char('?'), KeyModifiers::NONE));
+            keys.push(("i type", KeyCode::Char('i'), KeyModifiers::NONE));
+        }
+        keys
     } else if claim.confirm {
-        // A queued decision holds Enter, so the hint says what the keys do now
-        // rather than promising a send the head has taken. The send keeps a
-        // chord of its own only where the terminal can tell it from Enter;
-        // where it cannot, the draft goes with Ctrl+S.
+        // A queued decision holds Enter, which it does only while the composer
+        // is empty, so the hint says what the keys do now rather than
+        // promising a send. It names the send chord this terminal reports:
+        // Ctrl+Enter where that differs from Enter, else Ctrl+S.
         let send = if app.enhanced_keyboard {
             ("ctrl enter send", KeyCode::Enter, KeyModifiers::CONTROL)
         } else {
             ("ctrl s send", KeyCode::Char('s'), KeyModifiers::CONTROL)
         };
-        // The head does not hold every key while a draft is written: the keys
-        // that name or move a highlighted option stay with the composer, so the
-        // hint names the one the head really has rather than promising a Tab
-        // the composer was given.
+        // An uncertain completion offers no option to move to, so the hint
+        // names the newline rather than promise a Tab the head does not take.
         let choice = if claim.selection {
-            ("tab choice", KeyCode::Tab, KeyModifiers::NONE)
+            (TAB_CHOICE, KeyCode::Tab, KeyModifiers::NONE)
         } else {
             ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT)
         };
@@ -741,7 +815,6 @@ pub(super) fn keybar(
             send,
             choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     } else {
         vec![
@@ -754,9 +827,9 @@ pub(super) fn keybar(
             ),
             ("ctrl t mode", KeyCode::Char('t'), KeyModifiers::CONTROL),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     };
+    hold_enter(app, claim, &mut keys, room);
     super::chrome::keybar(app, frame, area, &keys, theme);
     true
 }
@@ -765,6 +838,7 @@ pub(super) fn keybar(
 /// dock's rows. Such a surface has no dock of its own to draw, so this row is
 /// the only sign a decision waits while it is open.
 pub(super) fn paint_head_line(frame: &mut Frame, area: Rect, head: &Head, theme: &Theme) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let line = head_line(head, usize::from(area.width), theme);
     let width = line.width().min(usize::from(area.width));
     frame.render_widget(
@@ -804,6 +878,15 @@ pub(super) fn dock_areas(area: Rect, head: Option<&Head>) -> (Rect, Rect) {
     reserve_head_row(area, keybar)
 }
 
+fn paint_over_head_line(frame: &mut Frame, extension: Rect, text: &str, theme: &Theme) {
+    let row = Rect::new(extension.x, extension.y, extension.width, 1);
+    frame.render_widget(Clear, row);
+    frame.render_widget(
+        Paragraph::new(theme.fit(&theme.chrome(text), usize::from(row.width))).style(theme.error()),
+        row,
+    );
+}
+
 pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option<&Head>) {
     if claimed(app) || app.direction_area.is_empty() {
         return;
@@ -819,21 +902,35 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     let [extension, input_area] =
         Layout::vertical([Constraint::Length(extra), Constraint::Min(input)]).areas(area);
     draw_extension(app, frame, extension, head, theme);
+    let history_wait = app.question_history_wait();
+    let status_row_missing = input_area.height < 3;
+    if let Some(wait) = history_wait
+        && status_row_missing
+        && !extension.is_empty()
+    {
+        paint_over_head_line(frame, extension, wait, theme);
+    }
     if input_area.is_empty() {
         return;
     }
     if !editing(app) {
+        let failure = head
+            .and_then(|head| head.failure.as_deref())
+            .or(history_wait)
+            .or(app.notice.as_deref());
+        let prompt_only = failure.is_none();
         super::chrome::direction(
             frame,
             input_area,
             matches!(app.navigation.target, WorkbenchTarget::Session)
                 || app.navigation.screen == Screen::Graph,
-            head.and_then(|head| head.failure.as_deref())
-                .or(app.notice.as_deref()),
+            failure,
             theme,
         );
-        app.chrome_keys
-            .push((input_area, KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.composer_opener = Some(input_area);
+        if prompt_only {
+            super::chrome::keep_attention_mark(frame, app, input_area, theme);
+        }
         return;
     }
     let answering = app.interview_visible();
@@ -848,6 +945,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .saturating_sub(u16::from(input_area.width >= 6) * 4),
         input_area.height.saturating_sub(meta),
     );
+    let inner = super::clear_of_mode_badge(inner, frame.area());
     if inner.is_empty() {
         return;
     }
@@ -860,7 +958,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             "Answer to antislop".to_owned(),
             String::new(),
             form.error.clone().unwrap_or_else(|| {
-                if form.sending {
+                if let Some(wait) = history_wait {
+                    wait.into()
+                } else if form.sending {
                     "Sending answer…".into()
                 } else {
                     "Tab choices · type your own answer".into()
@@ -895,7 +995,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             })
             .unwrap_or(ORCHESTRATOR)
             .to_owned();
-        let images = app.image_drafts.get(&app.conversation).map_or(0, Vec::len);
+        let images = app
+            .image_drafts
+            .get(&app.active_conversation_key())
+            .map_or(0, Vec::len);
         // A failure that keeps the queue head unanswered outranks the chat
         // notice: the dock is asking the user to answer that decision, so it
         // says why the last answer did not land. The head carries it already,
@@ -903,6 +1006,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         let status = head
             .and_then(|head| head.failure.clone())
             .or_else(|| app.failed_send.clone())
+            .or_else(|| history_wait.map(str::to_owned))
             .or_else(|| app.notice.clone())
             .unwrap_or_else(|| {
                 if images > 0 {
@@ -933,7 +1037,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
     if meta > 0 {
         let buttons = input_area.width >= 45;
-        let reserve = if buttons { 20 } else { 0 };
+        let held = head.filter(|head| session && head.keys.confirm);
+        let confirm = held
+            .filter(|head| head.confirm_key == ENTER_CONFIRM && !app.enter_held())
+            .map(|_| theme.chrome("↵ confirm"));
+        let send_label = theme.chrome(if held.is_some() || app.enter_held() {
+            "Send"
+        } else {
+            "Send ↵"
+        });
+        let send_width = send_label.width() as u16 + 3;
+        let cancel_width = "Cancel".width() as u16 + 1;
+        let confirm_width = confirm.as_ref().map_or(0, |hint| hint.width() as u16 + 2);
+        let column = confirm_width + send_width + 1 + cancel_width + 2;
+        let reserve = if buttons { column + 1 } else { 0 };
         let label = if status.is_empty() {
             let dot = theme.glyphs().dot;
             if direct {
@@ -963,12 +1080,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             ),
         );
         if buttons {
-            let send = Rect::new(input_area.right() - 19, input_area.y, 9, 1);
-            let cancel = Rect::new(input_area.right() - 9, input_area.y, 7, 1);
-            frame.render_widget(
-                Paragraph::new(theme.chrome("Send ↵")).style(theme.accent()),
-                send,
+            let cancel = Rect::new(
+                input_area.right() - cancel_width - 2,
+                input_area.y,
+                cancel_width,
+                1,
             );
+            let send = Rect::new(cancel.x - 1 - send_width, input_area.y, send_width, 1);
+            if let Some(hint) = confirm {
+                frame.render_widget(
+                    Paragraph::new(hint).style(theme.text()),
+                    Rect::new(send.x - confirm_width, input_area.y, confirm_width, 1),
+                );
+            }
+            frame.render_widget(Paragraph::new(send_label).style(theme.accent()), send);
             frame.render_widget(Paragraph::new("Cancel").style(theme.dim()), cancel);
             if app.picker.is_none() && app.help.is_none() {
                 app.direction_actions = Some((send, cancel));
@@ -1059,7 +1184,7 @@ fn draw_extension(
                 frame,
                 head_row,
                 &Row {
-                    label: vec![Text::chrome("Review plan · Ctrl+L")],
+                    label: vec![Text::chrome("Review plan · p")],
                     action: Some(Action::Plan),
                     mark: Mark::Prompt,
                 },
@@ -1090,7 +1215,8 @@ fn draw_extension(
     );
     if head.question_body {
         let focused = app.interview_visible();
-        if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
+        let active = app.active_conversation_key();
+        if let Some(form) = app.interview_forms.get_mut(&active) {
             let raised = head.raised;
             // The form owns its own padding, which costs two of the rows a
             // minimum terminal can give; below that it paints compact.
@@ -1207,8 +1333,14 @@ fn draw_delivery_diagnostic(
         }
         let mut line = theme.chrome(line);
         if diagnostic.heading.len() == 1 {
-            line =
-                captioned_head_line(head.waiting, &line, usize::from(context.width), theme, true);
+            line = captioned_head_line(
+                head.position,
+                head.waiting,
+                &line,
+                usize::from(context.width),
+                theme,
+                true,
+            );
         }
         frame.render_widget(
             Paragraph::new(line).style(theme.decision()),
@@ -1265,6 +1397,7 @@ fn draw_diagnostic(
     area: Rect,
     explanation: [Option<&'static str>; 2],
 ) -> u16 {
+    let area = super::clear_of_mode_badge(area, frame.area());
     if area.is_empty() {
         return 0;
     }
@@ -1301,9 +1434,11 @@ fn draw_diagnostic(
     } else {
         ["Alt+↑/↓", "Alt↑↓", "↑/↓"]
     };
-    let hint_width = cues[0].width() as u16;
-    let inline_hint =
-        area.height == 1 && area.width > hint_width + 1 && rows(area.width).nth(1).is_some();
+    let cue = cues
+        .into_iter()
+        .find(|cue| usize::from(area.width) >= cue.width() + 5);
+    let hint_width = cue.map_or(0, |cue| cue.width() as u16);
+    let inline_hint = area.height == 1 && cue.is_some() && rows(area.width).nth(1).is_some();
     let wrap_width = area.width - if inline_hint { hint_width + 1 } else { 0 };
     let (mut visible, more) = {
         let mut rows = rows(wrap_width).skip(offset);

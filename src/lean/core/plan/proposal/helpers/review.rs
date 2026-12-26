@@ -137,6 +137,13 @@ impl Core {
             PLAN_REVIEWER,
             &tasks::plan_rejected(&verdict.findings),
         )?;
+        self.retire_draft_once_planner_was_told(plan)
+    }
+
+    /// Must follow the planner's message: a stop before it rejects the draft again.
+    fn retire_draft_once_planner_was_told(&self, plan: &str) -> Result<()> {
+        self.store
+            .set_plan_status(plan, status::PROPOSED, status::REVISED)?;
         Ok(())
     }
 }

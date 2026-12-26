@@ -10,6 +10,15 @@ pub(super) enum Listed {
     NoAnswer,
 }
 
+impl Listed {
+    pub(super) fn found(self) -> Option<String> {
+        match self {
+            Self::One(id) => Some(id),
+            Self::Several | Self::NoAnswer => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) enum Lookups {
     #[default]
@@ -72,18 +81,25 @@ impl Session {
             }
             None => Listed::NoAnswer,
         };
-        if let Listed::One(id) = &listed
-            && let Ok(mut identity) = self.identity.lock()
-        {
-            identity.get_or_insert_with(|| id.clone());
+        if let Listed::One(id) = &listed {
+            self.remember_identity(Some(id.clone()));
         }
         listed
+    }
+
+    /// Keeps the first identity learned: a later one never replaces it.
+    pub(super) fn remember_identity(&self, found: Option<String>) {
+        if let Some(id) = found
+            && let Ok(mut identity) = self.identity.lock()
+        {
+            identity.get_or_insert(id);
+        }
     }
 
     /// OpenCode does not announce its session. The one created in this
     /// directory since the process started, and not owned by another live
     /// session, is ours; with several candidates none is guessed.
-    fn opencode_session(&self, claimed: &[String], cancel: &AtomicBool) -> Listed {
+    pub(super) fn opencode_session(&self, claimed: &[String], cancel: &AtomicBool) -> Listed {
         self.list_sessions(cancel)
             .and_then(|output| self.matching_session(&output, claimed))
             .unwrap_or(Listed::NoAnswer)

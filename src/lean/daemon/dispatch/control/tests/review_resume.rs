@@ -610,7 +610,7 @@ fn keeps_an_unpublished_code_review(refused: &str) {
         .unwrap();
     continue_session(&fixture);
     wait_for("the failed publication was not reported", || {
-        notices(&fixture, "could not publish the code review") == 1
+        notices(&fixture, "could not store the code review") == 1
     });
     settled(&fixture);
     assert!(claims(&fixture).contains(&"code_review".into()));

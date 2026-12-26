@@ -11,6 +11,7 @@ use errors::redact_error;
 pub use errors::{OUTPUT, clip, clip_tail};
 
 use crate::config::ProviderKind;
+use crate::{Result, invalid};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -39,6 +40,49 @@ pub struct Outcome {
 }
 
 const GRACE: Duration = Duration::from_secs(3);
+
+/// Where a prompt is in its transport lifecycle.  These states are
+/// deliberately conservative: a missing gateway call or a quiet terminal is
+/// never proof that a prompt was not written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionState {
+    ProvenUnsubmitted,
+    PossiblySubmitted,
+    Accepted,
+    Completed,
+}
+
+/// The original prompt and a later continuation (for example a re-run after
+/// a park) have different duplicate-work semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptOrigin {
+    Original,
+    Continuation,
+}
+
+/// A fresh provider-limit stop: the turn was not completed, but the CLI
+/// is still live and the limit may clear at `reset_at_ms` (or, when the
+/// provider names no parseable reset time, by polling).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedBlock {
+    pub reset_at_ms: Option<i64>,
+    pub raw_line: String,
+    pub raw_screen: String,
+    /// The transport state at the refusal, including whether any PTY write
+    /// was attempted. What a wake may type is decided by the durable
+    /// submission record, not by this copy.
+    pub submission_state: SubmissionState,
+    pub submission_evidence: Vec<String>,
+    pub prompt_origin: PromptOrigin,
+}
+
+/// What one `Session::run` produced: a completed turn, or a fresh
+/// provider limit that parked it without ending the session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunOutcome {
+    Completed(Outcome),
+    Parked(ParkedBlock),
+}
 
 /// Ends the process group of a turn left running by a daemon that died, if
 /// `pid` still is that turn's CLI: a group leader running `provider`, started
@@ -150,6 +194,10 @@ pub fn name(provider: ProviderKind) -> &'static str {
     }
 }
 
+pub(crate) fn provider(name: &str) -> Result<ProviderKind> {
+    serde_json::from_value(name.into()).map_err(|_| invalid(format!("unknown provider {name}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::store::now_ms;
@@ -157,6 +205,22 @@ mod tests {
     use super::*;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::Command;
+
+    #[test]
+    fn a_recorded_provider_name_reads_back_as_its_provider() {
+        for kind in [
+            ProviderKind::Agy,
+            ProviderKind::Codex,
+            ProviderKind::Claude,
+            ProviderKind::Gemini,
+            ProviderKind::Opencode,
+            ProviderKind::Pi,
+        ] {
+            assert_eq!(provider(name(kind)).unwrap(), kind);
+        }
+        let error = provider("nobody").unwrap_err().to_string();
+        assert!(error.contains("unknown provider nobody"), "{error}");
+    }
 
     #[test]
     fn persisted_diagnostics_keep_causes_and_redact_credentials() {

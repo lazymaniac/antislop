@@ -1,11 +1,12 @@
 //! Workbench, Task Sidebar, Tabs, Split PTY, Rounds, Session Overview & TaskInfo E2E cases
 //! (`UI-WB-001`..`UI-WB-009` plus gap cases `UI-WB-010`, `UI-WB-011`).
 
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        ALT_ENTER, BACKSPACE, CTRL_C, CTRL_K, CTRL_O, CTRL_P, CTRL_T, CTRL_W, CTRL_X, ENTER, ESC,
-        F5, F6, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, ALT_ENTER, BACKSPACE, CTRL_C, ENTER, ESC, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone,
+        open_writable, quit, settle, wait_for_prompt_read,
     },
     providers::install_interactive_pty_provider,
 };
@@ -84,10 +85,9 @@ cases! {
     );
 }
 
-const CTRL_B: &[u8] = b"\x02";
-const CTRL_D: &[u8] = b"\x04";
-const CTRL_U: &[u8] = b"\x15";
-const CTRL_RBRACKET: &[u8] = b"\x1d";
+// The enhanced-keyboard encoding: a bare 0x1d decodes as Ctrl+5, which native
+// input forwards to the CLI.
+const CTRL_RBRACKET: &[u8] = b"\x1b[93;5u";
 const SHIFT_UP: &[u8] = b"\x1b[1;2A";
 const SHIFT_DOWN: &[u8] = b"\x1b[1;2B";
 const ALT_UP: &[u8] = b"\x1b[1;3A";
@@ -297,8 +297,8 @@ fn entry_role_and_session_workbench() {
     tui.wait_text("Gamma Report / reviewer");
     escape(&mut tui);
 
-    // 5. Ctrl+T opens Session Workbench (conversation target).
-    tui.key(CTRL_T);
+    // 5. `w` opens Session Workbench (conversation target).
+    tui.key(b"w");
     tui.wait_text("SESSION TASKS");
     tui.wait_text("Session / orchestrator");
 
@@ -350,10 +350,10 @@ fn sidebar_navigation_overlay_and_stepping() {
     tui.wait_text("SESSION TASKS");
     tui.wait_text("Unit One / worker");
 
-    // Ctrl+W cycles Worker <-> Reviewer within the same work unit (never jumping to Unit Two).
-    tui.key(CTRL_W);
+    // `W` cycles Worker <-> Reviewer within the same work unit (never jumping to Unit Two).
+    tui.key(b"W");
     tui.wait_text("Unit One / reviewer");
-    tui.key(CTRL_W);
+    tui.key(b"W");
     tui.wait_text("Unit One / worker");
 
     // Shift+Down steps to the next stage (reviewer of Unit One), then to Unit Two.
@@ -370,10 +370,10 @@ fn sidebar_navigation_overlay_and_stepping() {
     tui.click(ux, uy + 2);
     tui.wait_text("Unit Two / worker");
 
-    // Ctrl+B hides sidebar at >= 120 cols, Ctrl+B restores it.
-    tui.key(CTRL_B);
+    // `b` hides sidebar at >= 120 cols, `b` restores it.
+    tui.key(b"b");
     gone(&mut tui, "SESSION TASKS");
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
 
     // Resize to narrow (< 90 cols): sidebar auto-collapses.
@@ -381,15 +381,15 @@ fn sidebar_navigation_overlay_and_stepping() {
     gone(&mut tui, "SESSION TASKS");
     tui.wait_text("Goal for Unit Two");
 
-    // Ctrl+B opens full-width sidebar overlay; Enter selects and auto-collapses overlay.
-    tui.key(CTRL_B);
+    // `b` opens full-width sidebar overlay; Enter selects and auto-collapses overlay.
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
     tui.key(UP);
     tui.key(ENTER);
     gone(&mut tui, "SESSION TASKS");
 
     // Open overlay again and press Esc to dismiss cleanly back to content.
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
     escape(&mut tui);
     gone(&mut tui, "SESSION TASKS");
@@ -497,8 +497,8 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     tui.wait_text("No torn writes on crash");
     tui.wait_text("Directory fsync after rename");
 
-    // Switch to Worker 1 Summary via Ctrl+W: shows goal & provider/metrics in tab strip.
-    tui.key(CTRL_W);
+    // Switch to Worker 1 Summary via `W`: shows goal & provider/metrics in tab strip.
+    tui.key(b"W");
     tui.wait_text("Make storage writes atomic across crashes");
     tui.wait_text("codex");
 
@@ -761,42 +761,66 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.wait_text("Other Task Summary");
 
     // Start the interactive PTY provider on orchestrator by sending a message.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"start pty");
     tui.key(ENTER);
-    // Exit composer before pressing Ctrl+T so Ctrl+T opens Session Workbench rather than cycling delivery mode.
+    // Exit composer before pressing `w` so it opens Session Workbench instead of being typed.
     escape(&mut tui);
-    tui.key(CTRL_T);
+    // A quiet frame does not prove Escape was handled on a loaded host; an
+    // unread Escape would also merge with `w` into one chord.
+    gone(&mut tui, "enter send");
+    tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
     tui.wait_text("TERMINAL FOLLOWS");
 
     // Press `t` to focus live PTY native input.
     tui.key(b"t");
-    settle(&mut tui);
-    let (_, _, cursor_visible) = tui.display.cursor();
-    assert!(
-        cursor_visible,
-        "hardware cursor should be visible while native PTY is focused"
+    tui.wait_for(
+        "hardware cursor visible while native PTY is focused",
+        |display| display.cursor().2,
     );
     // The provider's one-shot PTY-READY banner can be scrolled out of the
     // pane by the long "start pty" turn prompt paste, so prove the live PTY
     // handle with a fresh paste echo instead (same pattern as modals.rs).
+    let events = root_dir.borrow().join("pty-events.log");
+    wait_for_prompt_read(&mut tui, &events, "start pty");
+    // The daemon presses Enter a moment after its paste. Keys typed before
+    // that Enter is read could share one read with it.
+    tui.wait_for("provider read the turn's submit", |_| {
+        std::fs::read_to_string(&events).is_ok_and(|log| log.lines().any(|line| line == "SUBMIT"))
+    });
     tui.paste("pty-live-marker");
     tui.wait_text("PASTE:pty-live-marker");
 
-    // Every key (normal chars, Esc, Ctrl+C, F5, F6, Ctrl+P, Ctrl+X, bracketed paste)
+    // Every key (normal chars, command keys, Esc, Ctrl+C and
+    // other chords, bracketed paste)
     // must be forwarded exclusively to the CLI — never intercepted by TUI shortcuts.
-    tui.key(b"hello");
-    tui.wait_text("KEY:o");
+    // One key per provider read: a loaded host would otherwise batch them.
+    for key in ["h", "e", "l", "l", "o"] {
+        let line = format!("KEY:{key}");
+        let seen = std::fs::read_to_string(&events)
+            .unwrap()
+            .lines()
+            .filter(|logged| *logged == line)
+            .count();
+        tui.key(key.as_bytes());
+        tui.wait_for(&line, |_| {
+            std::fs::read_to_string(&events)
+                .is_ok_and(|log| log.lines().filter(|logged| *logged == line).count() > seen)
+        });
+    }
     tui.key(ESC);
     tui.wait_text("KEY:ESC");
     tui.key(CTRL_C);
     tui.wait_text("KEY:CTRL_C");
-    tui.key(F5);
-    tui.key(F6);
-    tui.key(CTRL_P);
-    tui.key(CTRL_X);
+    tui.key(b"u");
+    tui.key(b" ");
+    tui.key(b":");
+    tui.key(b"X");
+    for retired_chord in [b"\x1b[15~".as_slice(), b"\x1b[17~", b"\x10", b"\x18"] {
+        tui.key(retired_chord);
+    }
     tui.paste("pasted-pty-marker");
     tui.wait_text("PASTE:pasted-pty-marker");
 
@@ -835,8 +859,8 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(SHIFT_DOWN);
     // Exits native input and steps to Orchestrator / Plan reviewer -> step to Other Task Summary.
     tui.wait_text("1 Summary");
-    // 4. Pin the orchestrator terminal with `p`, then switch to Other Task Summary.
-    tui.key(b"p");
+    // 4. Pin the orchestrator terminal with `P`, then switch to Other Task Summary.
+    tui.key(b"P");
     settle(&mut tui);
     let (ox, oy) = tui.wait_text("Other Task Summary");
     tui.click(ox, oy + 2);
@@ -853,9 +877,21 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b"z");
     tui.wait_text("PASTE:pasted-pty-marker");
 
-    // Cleanly stop the interactive PTY provider before fixture teardown.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
+    // Stop through the real PTY input path. The fixture writes its event log
+    // before writing the screen frame, so the log is a durable exit signal and
+    // no persistent sentinel makes a restored provider exit again.
+    tui.key(b"t");
+    settle(&mut tui);
+    tui.paste("PTY_EXIT");
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
+    });
+    // The cleared view keeps native-input mode, so Ctrl+] still owns the exit
+    // and must come before the frontend's own quit key.
+    tui.wait_text("this session has ended");
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
 
     quit(tui, &mut fixture);
 }
@@ -940,7 +976,7 @@ fn split_ratio_clamping_and_dynamic_dock() {
     // Alt+Up / Alt+Down and dynamic Direction Dock expansion with multi-line composer.
     tui.key(ALT_UP);
     tui.key(ALT_DOWN);
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"line one");
     tui.key(ALT_ENTER);
     tui.key(b"line two");
@@ -1096,12 +1132,10 @@ fn conversation_feed_search_comments_and_documents() {
     tui.key(b"3");
     tui.wait_text("Chronological message number");
 
-    // Scrolling: gg (top), Ctrl+D, PgDn, Ctrl+U, PgUp, G / End (bottom).
+    // Scrolling: gg (top), PgDn, PgUp, G / End (bottom).
     tui.key(b"gg");
     settle(&mut tui);
-    tui.key(CTRL_D);
     tui.key(PAGE_DOWN);
-    tui.key(CTRL_U);
     tui.key(PAGE_UP);
     tui.key(END);
     tui.key(b"G");
@@ -1140,7 +1174,7 @@ fn conversation_feed_search_comments_and_documents() {
     tui.click(cx, cy);
     settle(&mut tui);
 
-    // Comment mutations: `r` (resolve), `o` (reopen), `x` (delete) persisting durably in DB.
+    // Comment mutations: `r` (resolve), `r` (reopen), `d` (delete) persisting durably in DB.
     let cid = *comment_id.borrow() as i64;
     let db_status = |fixture: &Fixture| -> String {
         fixture
@@ -1154,9 +1188,12 @@ fn conversation_feed_search_comments_and_documents() {
     tui.wait_for("comment resolved in DB", |_| {
         db_status(&fixture) == "resolved"
     });
-    tui.key(b"o");
+    tui.wait_text("t1 worker · resolved");
+    tui.key(b"r");
     tui.wait_for("comment reopened in DB", |_| db_status(&fixture) == "open");
-    tui.key(b"x");
+    tui.key(b"d");
+    tui.wait_text("y confirm");
+    tui.key(b"y");
     tui.wait_for("comment deleted in DB", |_| {
         db_status(&fixture) == "deleted"
     });
@@ -1231,8 +1268,8 @@ fn historical_rounds_readonly_and_pty_guards() {
     tui.key(b"2");
     tui.wait_text("Historical PTY is read-only; no retained terminal snapshot is available.");
 
-    // Attempt to send a message on historical Round 1 via `a` -> must NOT open agent composer or send.
-    tui.key(b"a");
+    // Attempt to send a message on historical Round 1 via `i` -> must NOT open agent composer or send.
+    tui.key(b"i");
     settle(&mut tui);
     assert_eq!(fixture.sent_count("should not send"), 0);
 
@@ -1260,14 +1297,15 @@ fn native_input_rejected_recovery_and_retry() {
     );
 
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
     tui.wait_text("Orchestrator");
 
     // Start the interactive PTY provider on orchestrator.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"start pty");
     tui.key(ENTER);
     escape(&mut tui);
-    tui.key(CTRL_T);
+    tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
     tui.wait_text("TERMINAL FOLLOWS");
@@ -1278,29 +1316,85 @@ fn native_input_rejected_recovery_and_retry() {
     // The startup PTY-READY banner can be buried by the "start pty" turn
     // prompt paste, so sync on a fresh paste echo that proves the session's
     // PTY handle is live before killing it.
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    wait_for_prompt_read(&mut tui, &exit_log, "start pty");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
     tui.paste("recovery-probe");
     tui.wait_text("PASTE:recovery-probe");
 
-    // Terminate the provider process via sentinel so the daemon rejects incoming PTY input.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
-    // Give daemon a brief moment to close the PTY session handle, then paste text while still focused.
-    tui.pump_for(Duration::from_millis(250));
-    tui.paste("recovered-pty-draft");
-
-    // Native input exits automatically, surfaces recovery notice, and recovers text into composer draft.
-    tui.wait_for("native input recovery or exit", |display| {
-        display.find("recovered-pty-draft").is_some()
-            || display
-                .find("Native input could not be confirmed")
-                .is_some()
-            || display.find("native session has not started").is_some()
+    // Exit through the actual PTY input path rather than relying on a frame
+    // which the worker may clear before it is rendered. There is deliberately
+    // no persistent exit sentinel for a restored provider to inherit.
+    tui.paste("PTY_EXIT");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
     });
+    // The worker clears the unusable attachment and exposes its empty,
+    // error-free waiting state.
+    tui.wait_text("this session has ended");
 
-    // Leave composer if opened and test manual `r` retry without panic or kill loop.
-    escape(&mut tui);
-    tui.key(b"r");
+    // Stale scrolling and text typed into the ended terminal change nothing on
+    // screen: no notice, no error and no composer taking over the terminal.
+    let silent = |tui: &Foreground, step: &str| {
+        for unexpected in [
+            "recovered-pty-draft",
+            "could not be confirmed",
+            "terminal is not ready",
+            "native terminal disconnected",
+            "unknown or detached",
+            "native session ended",
+        ] {
+            assert!(
+                tui.display.find(unexpected).is_none(),
+                "{step}: unexpected {unexpected:?}:\n{}",
+                tui.display.text()
+            );
+        }
+    };
+    let (px, py) = tui.wait_text("this session has ended");
+    tui.mouse(65, px, py, true);
+    tui.paste("recovered-pty-draft");
+    tui.pump_for(Duration::from_millis(500));
+    silent(&tui, "rejected input");
+    tui.wait_text("this session has ended");
+
+    // Ctrl+] leaves the terminal; the manual retry stays quiet as well.
+    tui.key(CTRL_RBRACKET);
     settle(&mut tui);
+    tui.key(b"T");
+    settle(&mut tui);
+    silent(&tui, "manual retry");
+
+    // The next orchestrator turn starts a fresh CLI and the view attaches to
+    // it. The recovered text is never replayed into it.
+    let restarted = "restart pty";
+    tui.key(b"i");
+    tui.key(restarted.as_bytes());
+    tui.key(ENTER);
+    escape(&mut tui);
+    wait_for_prompt_read(&mut tui, &exit_log, restarted);
+    tui.key(b"T");
+    settle(&mut tui);
+    tui.key(b"t");
+    settle(&mut tui);
+    tui.paste("reattached-probe");
+    tui.wait_text("PASTE:reattached-probe");
+    silent(&tui, "reattached");
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
+
+    // The orchestrator's explicit composer holds the text, unsent.
+    tui.key(SHIFT_DOWN);
+    settle(&mut tui);
+    tui.key(b"i");
+    tui.wait_text("recovered-pty-draft");
+    let log = std::fs::read_to_string(&exit_log).unwrap();
+    assert!(
+        !log.contains("recovered-pty-draft"),
+        "recovered text must not be replayed:\n{log}"
+    );
+    assert_eq!(fixture.sent_count("recovered-pty-draft"), 0);
+    escape(&mut tui);
 
     quit(tui, &mut fixture);
 }
@@ -1406,8 +1500,7 @@ fn per_target_and_conversation_state_isolation() {
     tui.key(ENTER);
     tui.wait_text("Filter: alpha-search-token");
 
-    // Switch to Task Beta One via Shift+Down (steps through reviewer:t-a then worker:t-b).
-    tui.key(SHIFT_DOWN);
+    // Switch to Task Beta One via Shift+Down; the reviewers have no sidebar row yet, so it is one step.
     tui.key(SHIFT_DOWN);
     tui.wait_text("Task Beta One / worker");
     tui.key(b"3");
@@ -1419,10 +1512,10 @@ fn per_target_and_conversation_state_isolation() {
         tui.display.text()
     );
 
-    // Switch to Session 2 via Ctrl+O picker (type filter + Enter).
-    tui.key(CTRL_O);
-    tui.wait_text("Second Session Scope");
-    tui.key(b"Second Session");
+    // Switch to Session 2 via `o` picker (type filter + Enter).
+    tui.key(b"o");
+    tui.wait_text("second session scope");
+    tui.key(b"second session");
     tui.key(ENTER);
     tui.wait_text(second_title);
     assert!(
@@ -1430,16 +1523,22 @@ fn per_target_and_conversation_state_isolation() {
         "Session 1 query bled into Session 2"
     );
 
-    // Switch back to Session 1 via Ctrl+O picker.
-    tui.key(CTRL_O);
-    tui.wait_text("Workbench E2E scope");
-    tui.key(b"Workbench E2E");
+    // Switch back to Session 1 via `o` picker.
+    tui.key(b"o");
+    tui.wait_text("workbench e2e scope");
+    tui.key(b"workbench e2e");
     tui.key(ENTER);
     tui.wait_text("Task Beta One / worker");
 
     // Step back to Task Alpha One -> restores exact Conversation tab & search query!
+    // A reviewer that never ran has no row, so one step can be enough.
+    settle(&mut tui);
     tui.key(SHIFT_UP);
-    tui.key(SHIFT_UP);
+    tui.wait_text("Task Alpha One / ");
+    settle(&mut tui);
+    if tui.display.find("Task Alpha One / worker").is_none() {
+        tui.key(SHIFT_UP);
+    }
     tui.wait_text("Task Alpha One / worker");
     tui.wait_text("Filter: alpha-search-token");
 
@@ -1464,8 +1563,10 @@ fn session_completion_overview_and_plan_review_dock() {
                 .unwrap();
         });
         let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-        tui.wait_text("Orchestration");
-        tui.key(CTRL_T);
+        // The waiting decision holds the keys until Esc leaves it.
+        tui.wait_text("All deliverables verified and ready.");
+        escape(&mut tui);
+        tui.key(b"w");
         tui.wait_text("Session completion");
         tui.wait_text("Final branch: antislop/session/done-branch");
         tui.wait_text("Create PR");
@@ -1509,12 +1610,12 @@ fn session_completion_overview_and_plan_review_dock() {
         // Close the auto-opened Plan View to return to the Workbench.
         escape(&mut tui);
         gone(&mut tui, "Plan CTA Witness");
-        // Open Session Workbench (Ctrl+T) and switch to Conversation (`3`).
-        tui.key(CTRL_T);
+        // Open Session Workbench (`w`) and switch to Conversation (`3`).
+        tui.key(b"w");
         tui.wait_text("3 Conversation");
         tui.key(b"3");
         settle(&mut tui);
-        let (bx, by) = tui.wait_text("Review plan · Ctrl+L");
+        let (bx, by) = tui.wait_text("Review plan · p");
         gone(&mut tui, "Review & accept proposed plan");
         gone(&mut tui, "Attachments · drop or paste image");
         tui.click(bx, by);

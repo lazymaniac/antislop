@@ -13,6 +13,22 @@ type EncodedPlanTaskRow = (
     Option<String>,
 );
 
+/// What a writer's change is measured between, as long as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct ChangeBasis {
+    pub task: String,
+    status: String,
+    base: String,
+    result: Option<String>,
+}
+
+impl ChangeBasis {
+    /// Whether nobody is at work on the change right now.
+    pub fn settled(&self) -> bool {
+        self.status != crate::lean::tasks::status::WORKING
+    }
+}
+
 fn task_generation(db: &rusqlite::Connection, task: &str) -> Result<i64> {
     Ok(db
         .query_row(
@@ -172,6 +188,26 @@ impl Store {
         self.plan_on_connection(&self.db(), plan_id)
     }
 
+    /// The writers of the newest plan that have started.
+    pub(in crate::lean) fn change_bases(&self, conversation: &str) -> Result<Vec<ChangeBasis>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT id,status,base,result FROM tasks
+             WHERE conversation_id=?1 AND base IS NOT NULL AND plan_id=(
+                 SELECT plan_id FROM tasks WHERE conversation_id=?1
+                 ORDER BY created_ms DESC, rowid DESC LIMIT 1)",
+        )?;
+        let rows = statement.query_map([conversation], |row| {
+            Ok(ChangeBasis {
+                task: row.get(0)?,
+                status: row.get(1)?,
+                base: row.get(2)?,
+                result: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(in crate::lean) fn active_plan_tasks(
         &self,
         conversation: &str,
@@ -243,6 +279,7 @@ impl Store {
                 .transpose()?,
             freshness_token: None,
             checks: None,
+            obligations: None,
         })
     }
 

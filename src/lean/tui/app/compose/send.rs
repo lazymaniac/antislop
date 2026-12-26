@@ -35,7 +35,7 @@ pub(super) fn comment_text(editor: &Editor, view: &view::View) -> String {
 pub(super) struct CommentSend {
     pub(super) client: Client,
     pub(super) updates: UpdateSender,
-    pub(super) conversation: String,
+    pub(super) conversation: ConversationKey,
     pub(super) operation_id: String,
     pub(super) plan: Option<String>,
     pub(super) generation: u64,
@@ -88,7 +88,7 @@ impl CommentSend {
             .and_then(|action| {
                 recover(
                     &self.client,
-                    &self.conversation,
+                    &self.conversation.conversation,
                     plan,
                     task,
                     action,
@@ -103,7 +103,7 @@ impl CommentSend {
         let reason = Some(self.text.trim().to_owned()).filter(|text| !text.is_empty());
         self.client.call(&Request::Conversation(
             crate::lean::daemon::ConversationRequest::Reject {
-                conversation: self.conversation.clone(),
+                conversation: self.conversation.conversation.clone(),
                 operation_id: Some(self.operation_id.clone()),
                 plan: plan.to_owned(),
                 reason,
@@ -115,7 +115,7 @@ impl CommentSend {
     fn execute_comment(&self) -> Result<Value> {
         self.client.call(&Request::Conversation(
             crate::lean::daemon::ConversationRequest::Comment {
-                conversation: self.conversation.clone(),
+                conversation: self.conversation.conversation.clone(),
                 operation_id: Some(self.operation_id.clone()),
                 plan: self.plan.clone(),
                 target: self.editor.target.clone(),
@@ -133,7 +133,7 @@ impl CommentSend {
 }
 
 pub(super) struct AgentMessageTarget {
-    pub(super) conversation: String,
+    pub(super) conversation: ConversationKey,
     pub(super) recipient: String,
     pub(super) addressed: String,
     pub(super) plan: Option<String>,
@@ -165,7 +165,7 @@ impl AgentMessageSend {
             self.client
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::Send {
-                        conversation: self.target.conversation.clone(),
+                        conversation: self.target.conversation.conversation.clone(),
                         operation_id: Some(self.operation.clone()),
                         text: self.text.clone(),
                         to: Some("all".into()),
@@ -178,7 +178,7 @@ impl AgentMessageSend {
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::SendToAgent {
                         message: crate::lean::store::AgentMessage {
-                            conversation: self.target.conversation.clone(),
+                            conversation: self.target.conversation.conversation.clone(),
                             plan: self.target.plan,
                             recipient: self.target.addressed,
                             operation_id: self.operation.clone(),

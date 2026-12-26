@@ -114,9 +114,7 @@ fn start_writer(
     std::thread::spawn(move || {
         while let Ok(bytes) = rx.recv() {
             if let Err(error) = writer.write_all(&bytes) {
-                if let Some(state) = state.upgrade() {
-                    state.lock().expect("terminal").error = Some(error.to_string());
-                }
+                mark_disconnected(&state, Some(error.to_string()));
                 break;
             }
         }
@@ -135,11 +133,15 @@ fn read_terminal(mut reader: Box<dyn Read + Send>, state: std::sync::Weak<Mutex<
         let Some(shared) = state.upgrade() else {
             break;
         };
-        if !update_terminal(&shared, &mut graphemes, &mut filter, &buffer[..count]) {
-            break;
+        if let Err(error) = update_terminal(&shared, &mut graphemes, &mut filter, &buffer[..count])
+        {
+            // The CLI is still alive and a reattach would reuse this session,
+            // so this stays a visible error without the recovery marker.
+            record_error(&state, error);
+            return;
         }
     }
-    disconnect_terminal(&state);
+    mark_disconnected(&state, None);
 }
 
 fn read_chunk(reader: &mut dyn Read, buffer: &mut [u8]) -> Option<usize> {
@@ -154,23 +156,63 @@ fn update_terminal(
     graphemes: &mut GraphemeStream,
     filter: &mut Filter,
     bytes: &[u8],
-) -> bool {
+) -> std::result::Result<(), String> {
     let mut state = state.lock().expect("terminal");
-    if let Err(error) = graphemes.feed(&mut state.term, &filter.feed(bytes)) {
-        state.error = Some(error.to_string());
-        return false;
-    }
+    graphemes
+        .feed(&mut state.term, &filter.feed(bytes))
+        .map_err(|error| error.to_string())?;
     state.revision = state.revision.wrapping_add(1);
     state.output = std::time::Instant::now();
-    true
+    Ok(())
 }
 
-fn disconnect_terminal(state: &std::sync::Weak<Mutex<State>>) {
+/// Records that the PTY was lost, with the marker views recover from.
+fn mark_disconnected(state: &std::sync::Weak<Mutex<State>>, cause: Option<String>) {
+    let marker = "native terminal disconnected; retry attachment";
+    let error = match cause {
+        Some(cause) => format!("{marker}: {cause}"),
+        None => marker.into(),
+    };
+    record_error(state, error);
+}
+
+/// Stops the terminal with an error. The first one wins, and the revision bump
+/// shows it to viewers that poll an otherwise unchanged screen.
+fn record_error(state: &std::sync::Weak<Mutex<State>>, error: String) {
     if let Some(state) = state.upgrade() {
         let mut state = state.lock().expect("terminal");
-        state
-            .error
-            .get_or_insert_with(|| "native terminal disconnected; retry attachment".into());
+        state.error.get_or_insert(error);
         state.revision = state.revision.wrapping_add(1);
     }
+}
+
+/// Runs the real reader loop over output supplied by the test.
+#[cfg(test)]
+pub(super) fn read_output_for_test(state: &Arc<Mutex<State>>, output: Vec<u8>) {
+    read_terminal(
+        Box::new(std::io::Cursor::new(output)),
+        Arc::downgrade(state),
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn disconnect_for_test(state: &Arc<Mutex<State>>) {
+    mark_disconnected(&Arc::downgrade(state), None);
+}
+
+/// Runs the real writer thread against a PTY that rejects the write.
+#[cfg(test)]
+pub(super) fn fail_writer_for_test(state: &Arc<Mutex<State>>) {
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("injected write failure"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    start_writer(Box::new(Broken), rx, Arc::downgrade(state));
+    tx.send(vec![b'x']).expect("writer thread");
 }

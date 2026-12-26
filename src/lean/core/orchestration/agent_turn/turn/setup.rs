@@ -24,33 +24,30 @@ pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'
         .lock()
         .expect("session lifecycle mutex");
     core.require_accepting()?;
-    let provider = profile_provider(&setup.profile);
-    let (resume, decision) = resume_session(core, &setup, &provider)?;
+    let start = TurnStart::new(core, setup)?;
     let (inbox, history_mail) = pending_inbox(
         core,
-        setup.conversation,
-        &setup.role,
-        setup.upto_message,
-        setup.recovery_origin.as_deref(),
+        start.setup.conversation,
+        &start.setup.role,
+        start.setup.upto_message,
+        start.setup.recovery_origin.as_deref(),
     )?;
-    let comments = pending_comments(core, setup.conversation, &setup.role, setup.upto_message)?;
-    let turn = core.store.start_turn_with_assignment(
-        setup.conversation,
-        &setup.role,
-        &provider,
-        setup.upto_message,
-        setup.plan_id.as_deref(),
-        setup.assignment.clone(),
-        setup.recovery_origin.as_deref(),
+    let comments = pending_comments(
+        core,
+        start.setup.conversation,
+        &start.setup.role,
+        start.setup.upto_message,
     )?;
-    if setup.recovery_origin.is_none() {
+    let turn = register_turn(core, &start)?;
+    if start.setup.recovery_origin.is_none() {
         core.store.supersede_interruptions(
-            setup.conversation,
-            &setup.role,
-            setup.assignment.as_ref(),
+            start.setup.conversation,
+            &start.setup.role,
+            start.setup.assignment.as_ref(),
         )?;
     }
     drop(lifecycle);
+    let setup = start.setup;
     attribute_inbox(core, setup.conversation, &inbox, &turn.id)?;
     Ok(TurnState {
         session_policy: setup.session_policy,
@@ -60,14 +57,88 @@ pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'
         cwd: setup.cwd,
         add_dirs: setup.add_dirs,
 
-        provider,
-        resume,
-        decision,
+        provider: start.provider,
+        resume: start.resume,
+        decision: start.decision,
+        handoff: start.handoff,
+        replace_session: start.replace_session,
         inbox,
         history_mail,
         comments,
+        upto_message: setup.upto_message,
         turn,
     })
+}
+
+struct TurnStart<'a> {
+    setup: TurnSetup<'a>,
+    provider: String,
+    resume: Option<String>,
+    decision: Option<rounds::ResumeDecision>,
+    handoff: bool,
+    replace_session: bool,
+}
+
+impl<'a> TurnStart<'a> {
+    fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
+        let provider = profile_provider(&setup.profile);
+        let (recorded, decision) = resume_session(core, &setup, &provider)?;
+        let (resume, handoff, replace_session) =
+            core.interview_session(setup.conversation, &setup.role, recorded)?;
+        // The interview may refuse the session an interrupted turn recorded.
+        let decision = decision.filter(|decision| {
+            resume.is_some() || matches!(decision, rounds::ResumeDecision::Fresh { .. })
+        });
+        Ok(Self {
+            setup,
+            provider,
+            resume,
+            decision,
+            handoff,
+            replace_session,
+        })
+    }
+}
+
+/// Register reviewer turns against the generation pinned by the caller.
+fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
+    let setup = &start.setup;
+    let Some((task_id, true)) = task_role(&setup.role) else {
+        return core.store.start_turn_with_assignment(
+            setup.conversation,
+            &setup.role,
+            &start.provider,
+            setup.upto_message,
+            setup.plan_id.as_deref(),
+            setup.assignment.clone(),
+            setup.recovery_origin.as_deref(),
+        );
+    };
+    let request = |expected_generation| store::ReviewTurnRequest {
+        conversation: setup.conversation,
+        task: task_id,
+        provider: &start.provider,
+        upto_message: setup.upto_message,
+        plan_id: setup.plan_id.as_deref(),
+        expected_generation,
+    };
+    let origin = store::ReviewTurnOrigin {
+        assignment: setup.assignment.as_ref(),
+        recovery_origin: setup.recovery_origin.as_deref(),
+    };
+    if let Some(generation) = setup.review_generation {
+        return core
+            .store
+            .start_review_turn_from(request(generation), None, origin);
+    }
+    let task = core
+        .store
+        .task_by_id(task_id)?
+        .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
+    let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+    let candidate = core.review_risk_candidate(&spec)?;
+    core.store
+        .start_review_turn_from(request(task.input_generation), Some(&candidate), origin)
 }
 
 fn pending_inbox(

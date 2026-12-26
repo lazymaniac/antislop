@@ -10,18 +10,21 @@ mod audit;
 mod plan_view;
 pub(super) use audit::PlanReportContext;
 
-use super::super::request_context::RequestContext;
+use super::super::request_context::{Origin, RequestContext};
 use super::super::unanswered::PendingOrchestration;
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
     role: String,
+    /// The parked turn of an earlier daemon whose answer this applies.
+    recovered: Option<&'a str>,
     upto: u64,
     request: RequestContext,
     config: Arc<Config>,
     project: PathBuf,
     workflow: store::Workflow,
     interviewing: bool,
+    finished_session: bool,
     graph: Vec<Task>,
     graph_json: String,
     scope_context: Option<String>,
@@ -30,6 +33,7 @@ pub(super) struct OrchestrationContext<'a> {
     plan_report: Option<PlanReportContext>,
     recovery_origin: Option<String>,
     assignment: Option<store::WorkflowAssignment>,
+    handoff: Option<serde_json::Value>,
 }
 
 pub(super) enum ExecutionDecision {
@@ -41,6 +45,7 @@ pub(super) fn prepare<'a>(
     core: &Core,
     conversation: &'a str,
     upto: u64,
+    recovered: Option<&'a str>,
 ) -> Result<OrchestrationContext<'a>> {
     prepare_request(
         core,
@@ -51,6 +56,7 @@ pub(super) fn prepare<'a>(
             recovery_origin: None,
             assignment: None,
         },
+        recovered,
     )
 }
 
@@ -58,14 +64,27 @@ pub(super) fn prepare_request<'a>(
     core: &Core,
     conversation: &'a str,
     pending: PendingOrchestration,
+    recovered: Option<&'a str>,
 ) -> Result<OrchestrationContext<'a>> {
     let upto = pending.upto;
+    let handoff = core
+        .reframing_handoff(conversation)?
+        .map(|record| record.payload);
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
     let interviewing = view.workflow.interviewing();
     let plan_id = view.graph.first().map(|task| task.plan_id.as_str());
-    let request = RequestContext::load(core, conversation, &pending, plan_id)?;
+    let request = RequestContext::load(
+        core,
+        conversation,
+        &pending,
+        plan_id,
+        Origin {
+            handoff: handoff.as_ref(),
+            recovered,
+        },
+    )?;
     let decision = if interviewing {
         None
     } else {
@@ -99,11 +118,13 @@ pub(super) fn prepare_request<'a>(
     Ok(OrchestrationContext {
         conversation,
         role: pending.role,
+        recovered,
         upto,
         request,
         config,
         project,
         interviewing,
+        finished_session: core.store.has_finished_goal(conversation)?,
         workflow: view.workflow,
         graph: view.graph,
         graph_json: view.graph_json,
@@ -113,6 +134,7 @@ pub(super) fn prepare_request<'a>(
         plan_report,
         recovery_origin: pending.recovery_origin,
         assignment: pending.assignment,
+        handoff,
     })
 }
 
@@ -159,6 +181,7 @@ fn turn_setup<'a>(context: &OrchestrationContext<'a>) -> TurnSetup<'a> {
         upto_message: context.upto,
         recovery_origin: context.recovery_origin.clone(),
         assignment: context.assignment.clone(),
+        review_generation: None,
     }
 }
 
@@ -167,6 +190,7 @@ fn render_prompt(
     context: &OrchestrationContext<'_>,
     session: SessionContext,
     inputs: &mut TurnInputs,
+    reframing: bool,
 ) -> Result<String> {
     let request = context
         .request
@@ -182,11 +206,14 @@ fn render_prompt(
             graph: &context.graph,
             graph_json: &context.graph_json,
             interviewing: context.interviewing,
+            finished_session: context.finished_session,
             workflow: &context.workflow,
             scope_context: context.scope_context.as_deref(),
             decision: context.decision.as_ref(),
             pending_questions: &context.pending_questions,
             plan_report: context.plan_report.as_ref(),
+            reframing,
+            handoff: context.handoff.as_ref(),
         },
         inputs,
     ))
@@ -199,7 +226,12 @@ pub(super) fn ask(
 ) -> Result<Option<String>> {
     let setup = turn_setup(context);
     core.turn(setup, cancel, |session, inputs| {
-        render_prompt(core, context, session, inputs)
+        // A read failure leaves the ordinary instructions; dispatch still
+        // enforces the gate and reports the error.
+        let reframing = core
+            .reframing_eligible(context.conversation)
+            .unwrap_or(false);
+        render_prompt(core, context, session, inputs, reframing)
     })
 }
 

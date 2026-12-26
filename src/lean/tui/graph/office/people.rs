@@ -1,833 +1,766 @@
-//! The people of the office: who each role is, how they look, and the pose
-//! that shows what their agent is doing.
+//! How people and the office cat are drawn. Everybody has exactly two arms,
+//! whatever they do with them.
 
-use super::pixmap::{Pixmap, Rgb};
+use super::art::{Art, Paint, glow, lit, mix, noise};
+use super::cast::{Look, Outfit};
+use super::pixmap::Rgb;
 
-/// The office position an agent's role maps to.
+/// What somebody is seen doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::lean::tui::graph) enum Job {
-    Manager,
-    Assistant,
-    ProjectManager,
-    HumanResources,
-    Developer,
-    Consultant,
-    Architect,
-    Janitor,
-    Tester,
-    Security,
-    Intern,
-    Copywriter,
-    Accountant,
-    Warehouse,
-    Designer,
-    QualityInspector,
-    Auditor,
+pub(super) enum Pose {
+    /// At a desk, on a chair.
+    Type,
+    /// The same on a gym ball.
+    Ball,
+    /// At a standing desk.
+    StandType,
+    /// On a bar stool.
+    Stool,
+    /// Feet on the desk, keyboard on the lap.
+    FeetUp,
+    Beanbag,
+    Sofa,
+    /// On the floor, legs crossed.
+    Floor,
+    Read,
+    Sip,
+    SipSeated,
+    Think,
+    /// Arms folded, watching a command run.
+    Watch,
+    Sleep,
+    Wave,
+    Phone,
+    Panic,
+    Point,
+    Clipboard,
+    Magnify,
+    Solder,
+    Carry,
+    Mop,
+    Talk,
+    Laugh,
+    Walk,
+    Stand,
 }
 
-impl Job {
+impl Pose {
     #[cfg(test)]
-    pub(in crate::lean::tui::graph) const ALL: [Self; 17] = [
-        Self::Manager,
-        Self::Assistant,
-        Self::ProjectManager,
-        Self::HumanResources,
-        Self::Developer,
-        Self::Consultant,
-        Self::Architect,
-        Self::Janitor,
-        Self::Tester,
-        Self::Security,
-        Self::Intern,
-        Self::Copywriter,
-        Self::Accountant,
-        Self::Warehouse,
-        Self::Designer,
-        Self::QualityInspector,
-        Self::Auditor,
+    pub(super) const ALL: [Self; 27] = [
+        Self::Type,
+        Self::Ball,
+        Self::StandType,
+        Self::Stool,
+        Self::FeetUp,
+        Self::Beanbag,
+        Self::Sofa,
+        Self::Floor,
+        Self::Read,
+        Self::Sip,
+        Self::SipSeated,
+        Self::Think,
+        Self::Watch,
+        Self::Sleep,
+        Self::Wave,
+        Self::Phone,
+        Self::Panic,
+        Self::Point,
+        Self::Clipboard,
+        Self::Magnify,
+        Self::Solder,
+        Self::Carry,
+        Self::Mop,
+        Self::Talk,
+        Self::Laugh,
+        Self::Walk,
+        Self::Stand,
     ];
 
-    /// The title on the desk's name plate; at most 20 columns.
-    pub(in crate::lean::tui::graph) fn title(self) -> &'static str {
-        match self {
-            Self::Manager => "Regional Manager",
-            Self::Assistant => "Asst. to the Manager",
-            Self::ProjectManager => "Project Manager",
-            Self::HumanResources => "Human Resources",
-            Self::Developer => "Developer",
-            Self::Consultant => "Consultant",
-            Self::Architect => "Architect",
-            Self::Janitor => "Janitor",
-            Self::Tester => "QA Tester",
-            Self::Security => "Security Guard",
-            Self::Intern => "Intern",
-            Self::Copywriter => "Copywriter",
-            Self::Accountant => "Accountant",
-            Self::Warehouse => "Warehouse",
-            Self::Designer => "Designer",
-            Self::QualityInspector => "Quality Inspector",
-            Self::Auditor => "Corporate Auditor",
-        }
+    /// How high above the floor somebody sits; `None` for whoever stands.
+    fn seat(self, tick: i32) -> Option<i32> {
+        Some(match self {
+            Self::Type | Self::Read | Self::SipSeated | Self::Think | Self::Watch => 9,
+            Self::Sleep => 9,
+            Self::Ball if (tick >> 2) % 4 == 1 => 11,
+            Self::Ball => 10,
+            Self::FeetUp | Self::Sofa => 8,
+            Self::Beanbag => 4,
+            Self::Floor => 3,
+            Self::Stool => 15,
+            _ => return None,
+        })
+    }
+
+    fn types(self) -> bool {
+        matches!(
+            self,
+            Self::Type | Self::Ball | Self::StandType | Self::Stool
+        )
+    }
+
+    fn excited(self) -> bool {
+        matches!(self, Self::Wave | Self::Panic | Self::Laugh)
     }
 }
 
-/// What the person is seen doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::lean::tui::graph) enum Pose {
-    Typing,
-    Reading,
-    Searching,
-    /// Watching a command run.
-    Watching,
-    Browsing,
-    Noting,
-    Phoning,
-    Thinking,
-    HandUp,
-    Panicking,
-    Sipping,
-    Sleeping,
-    Laughing,
-    Yelling,
-    /// Something funny on the phone.
-    Video,
-    /// The chair is empty: gone home, or to the kitchen.
-    Away,
+/// Somebody in the middle of something.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Person<'a> {
+    pub(super) look: &'a Look,
+    pub(super) pose: Pose,
+    pub(super) tick: i32,
+    /// Keeps two people from blinking and moving in step.
+    pub(super) seed: i32,
+    /// Looks to the left.
+    pub(super) flip: bool,
+    pub(super) mug: Option<Rgb>,
+    /// The color of the book or box in their hands.
+    pub(super) item: Option<Rgb>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hair {
-    Slick,
-    Parted,
-    Messy,
-    Buzz,
-    Bald,
-    Bob,
-    Bun,
-    Curly,
-    Ponytail,
-    Spiky,
+impl<'a> Person<'a> {
+    pub(super) fn new(look: &'a Look, pose: Pose, tick: i32) -> Self {
+        Self {
+            look,
+            pose,
+            tick,
+            seed: 0,
+            flip: false,
+            mug: None,
+            item: None,
+        }
+    }
+
+    /// Paints them with the left edge of the head at `x` and the feet on the
+    /// row `y`.
+    pub(super) fn stand(&self, art: &mut Art, x: i32, y: i32) {
+        let sketch = Sketch::new(self).draw();
+        let left = if self.flip {
+            x - (sketch.width() - HEAD - SHOULDER)
+        } else {
+            x - SHOULDER
+        };
+        art.put_figure(&sketch, (left, y - FEET), self.flip);
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Gear {
-    None,
-    Headphones,
-    Cap,
-    HardHat,
-    Visor,
-    Beret,
-}
+/// Columns of a head.
+const HEAD: i32 = 14;
+/// Where the shoulder and the feet are on a sketch.
+const SHOULDER: i32 = 26;
+const FEET: i32 = 54;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Face {
-    Plain,
-    Glasses,
-    Beard,
-    Moustache,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Top {
-    Suit,
-    ShirtAndTie,
-    Hoodie,
-    Cardigan,
-    Turtleneck,
-    Vest,
-    Overalls,
-    Polo,
-}
-
-struct Style {
-    hair: Hair,
-    hair_color: Rgb,
+/// The hues of the skin, the clothes and the shoes.
+struct Hues {
     skin: Rgb,
-    gear: Gear,
-    face: Face,
-    top: Top,
-    color: Rgb,
-    accent: Rgb,
+    skin_dark: Rgb,
+    sleeve: Rgb,
+    sleeve_dark: Rgb,
+    pants: Rgb,
+    pants_dark: Rgb,
+    pants_light: Rgb,
+    shoes: Rgb,
 }
 
-const SKIN: [Rgb; 5] = [0xf2c79b, 0xe0a878, 0xc68642, 0x8d5a34, 0xf6d5b5];
-const HAIR: [Rgb; 6] = [0x2a1d17, 0x5a3825, 0xd9a441, 0x1c1c22, 0xa8481f, 0x7a4a2a];
-
-fn style(job: Job, seed: u64) -> Style {
-    use {Face as F, Gear as G, Hair as H, Job as J, Top as T};
-    let of = |n: usize, shift: u32| ((seed >> shift) % n as u64) as usize;
-    // Roles that appear many times differ in more than the color of the hair.
-    let casual = [H::Messy, H::Bob, H::Buzz, H::Curly, H::Ponytail, H::Spiky][of(6, 7)];
-    let bearded = matches!(casual, H::Messy | H::Buzz | H::Spiky);
-    let face = match of(4, 11) {
-        0 => F::Glasses,
-        1 | 2 if bearded => F::Beard,
-        _ => F::Plain,
-    };
-    let (hair, gear, face, top, color, accent) = match job {
-        J::Manager => (H::Slick, G::None, F::Plain, T::Suit, 0x3c4a74, 0xc8393b),
-        J::Assistant => (
-            H::Parted,
-            G::None,
-            F::Glasses,
-            T::ShirtAndTie,
-            0xc9a23a,
-            0x6b3f22,
-        ),
-        J::ProjectManager => (H::Bun, G::None, F::Glasses, T::Cardigan, 0x8a5fc0, 0xf2e6ff),
-        J::HumanResources => (
-            H::Buzz,
-            G::None,
-            F::Plain,
-            T::ShirtAndTie,
-            0xb9ad93,
-            0x7d8a6a,
-        ),
-        J::Developer => {
-            let colors = [0x2f8f6b, 0x3a6ea8, 0xa8503a, 0x5b5f6e];
-            (
-                casual,
-                G::Headphones,
-                face,
-                T::Hoodie,
-                colors[of(4, 15)],
-                0xf08a3c,
-            )
+impl Hues {
+    fn new(look: &Look) -> Self {
+        let night = 0x1a0f38;
+        let sleeve = match look.outfit {
+            Outfit::Vest { shirt, .. } => mix(shirt, night, 0.2),
+            _ => mix(look.top, night, 0.2),
+        };
+        Self {
+            skin: look.skin,
+            skin_dark: mix(look.skin, 0x7a2f4a, 0.28),
+            sleeve,
+            sleeve_dark: mix(sleeve, night, 0.28),
+            pants: look.pants,
+            pants_dark: mix(look.pants, 0x100828, 0.32),
+            pants_light: mix(look.pants, 0xffffff, 0.14),
+            shoes: look.shoes,
         }
-        J::Consultant => (
-            H::Slick,
-            G::None,
-            F::Beard,
-            T::Turtleneck,
-            0x33363f,
-            0x8f98a8,
-        ),
-        J::Architect => (
-            H::Bob,
-            G::None,
-            F::Glasses,
-            T::Turtleneck,
-            0x24506e,
-            0x9fd0e8,
-        ),
-        J::Janitor => (
-            H::Messy,
-            G::Cap,
-            F::Moustache,
-            T::Overalls,
-            0x4a78b8,
-            0xd8d2c0,
-        ),
-        J::Tester => (casual, G::None, face, T::Polo, 0xc2577a, 0xffe3ec),
-        J::Security => (
-            H::Buzz,
-            G::Cap,
-            F::Moustache,
-            T::ShirtAndTie,
-            0x3d4f66,
-            0x1b2430,
-        ),
-        J::Intern => (
-            H::Spiky,
-            G::None,
-            F::Plain,
-            T::ShirtAndTie,
-            0xdfe7ef,
-            0x3fa7d6,
-        ),
-        J::Copywriter => (
-            H::Ponytail,
-            G::None,
-            F::Glasses,
-            T::Cardigan,
-            0xb5603c,
-            0xf3e3c8,
-        ),
-        J::Accountant => (
-            H::Bald,
-            G::Visor,
-            F::Glasses,
-            T::ShirtAndTie,
-            0xe4e0d2,
-            0x3f7d4e,
-        ),
-        J::Warehouse => (H::Buzz, G::HardHat, F::Beard, T::Vest, 0xe8772e, 0xf6f08a),
-        J::Designer => (
-            H::Bob,
-            G::Beret,
-            F::Plain,
-            T::Turtleneck,
-            0x1f9e93,
-            0xf6c945,
-        ),
-        J::QualityInspector => (H::Curly, G::None, face, T::Cardigan, 0xd08a2e, 0xfff3d6),
-        J::Auditor => (H::Bald, G::None, F::Moustache, T::Suit, 0x5a2f3c, 0xd9c27a),
-    };
-    let hair_color = match job {
-        J::Auditor | J::Accountant => 0xb9bcc4,
-        J::Designer => 0xe0559b,
-        J::Assistant => 0x4a2f1c,
-        _ => HAIR[of(HAIR.len(), 0)],
-    };
-    Style {
-        hair,
-        hair_color,
-        skin: SKIN[of(SKIN.len(), 3)],
-        gear,
-        face,
-        top,
-        color,
-        accent,
     }
 }
 
-pub(super) fn shade(color: Rgb, percent: u32) -> Rgb {
-    [16, 8, 0].into_iter().fold(0, |out, shift| {
-        out | ((((color >> shift) & 0xff) * percent / 100).min(255) << shift)
+struct Sketch<'a> {
+    art: Art,
+    person: &'a Person<'a>,
+    hues: Hues,
+    tick: i32,
+    seat: Option<i32>,
+    hip: i32,
+    /// The top of the shoulders.
+    chest: i32,
+    lean: i32,
+    head: (i32, i32),
+}
+
+impl<'a> Sketch<'a> {
+    fn new(person: &'a Person<'a>) -> Self {
+        let pose = person.pose;
+        let tick = person.tick + person.seed * 3;
+        let seat = pose.seat(tick);
+        let hip = FEET - seat.unwrap_or(8);
+        let bounces = match pose {
+            Pose::Walk => (tick >> 1) % 2,
+            Pose::Panic | Pose::Laugh => (tick >> 1) % 2,
+            _ => 0,
+        };
+        let lean = match pose {
+            Pose::FeetUp => 7,
+            Pose::Beanbag => 5,
+            Pose::Watch => 2,
+            _ => 0,
+        };
+        let chest = hip - 10 - bounces;
+        let asleep = pose == Pose::Sleep;
+        let head = (
+            SHOULDER - lean + if asleep { 4 } else { 0 },
+            chest - if asleep { 9 } else { 13 },
+        );
+        Self {
+            art: Art::new(72, 56),
+            hues: Hues::new(person.look),
+            person,
+            tick,
+            seat,
+            hip,
+            chest,
+            lean,
+            head,
+        }
+    }
+
+    fn draw(mut self) -> Art {
+        self.legs();
+        self.far_arm();
+        torso(
+            &mut self.art,
+            (SHOULDER, self.chest),
+            self.person.look,
+            self.lean,
+        );
+        if matches!(self.person.look.outfit, Outfit::LabCoat { .. }) && self.seat.is_none() {
+            self.art.rect(SHOULDER, self.hip, 4, 4, 0xe0e2ec);
+            self.art.rect(SHOULDER + 9, self.hip, 3, 4, 0xc0c4d4);
+        }
+        self.face();
+        self.near_arm();
+        self.art
+    }
+
+    fn legs(&mut self) {
+        let (hip, tick) = (self.hip, self.tick);
+        let Hues {
+            pants,
+            pants_dark,
+            pants_light,
+            shoes,
+            ..
+        } = self.hues;
+        let sole = mix(shoes, 0, 0.35);
+        let far_shoe = mix(shoes, 0, 0.3);
+        let (x, art) = (SHOULDER, &mut self.art);
+        match (self.person.pose, self.seat) {
+            (Pose::FeetUp, _) => {
+                art.line((x + 4, hip - 2), (x + 23, hip - 5), pants, 4);
+                art.line((x + 4, hip - 2), (x + 23, hip - 5), pants_light, 1);
+                art.rect(x + 25, hip - 10, 3, 7, shoes);
+                art.rect(x + 25, hip - 10, 3, 1, mix(shoes, 0xffffff, 0.3));
+            }
+            (Pose::Beanbag, _) => {
+                art.line((x + 3, hip - 1), (x + 13, hip - 6), pants_dark, 4);
+                art.line((x + 15, hip - 6), (x + 18, FEET - 4), pants_dark, 3);
+                art.rect(x + 18, FEET - 2, 5, 2, far_shoe);
+                art.line((x + 3, hip), (x + 11, hip - 5), pants, 4);
+                art.line((x + 13, hip - 5), (x + 15, FEET - 3), pants, 3);
+                art.rect(x + 15, FEET - 1, 5, 2, shoes);
+            }
+            (Pose::Floor, _) => {
+                art.rect(x - 3, FEET - 4, 19, 4, pants);
+                art.rect(x - 3, FEET - 4, 19, 1, pants_light);
+                art.rect(x + 2, FEET - 2, 10, 1, pants_dark);
+                art.rect(x - 4, FEET - 2, 3, 2, shoes);
+                art.rect(x + 14, FEET - 2, 4, 2, shoes);
+            }
+            (pose, Some(_)) => {
+                let knee = x + 12;
+                let ground = if pose == Pose::Stool { FEET - 5 } else { FEET };
+                art.rect(x + 1, hip - 2, 12, 5, pants);
+                art.rect(x + 1, hip - 2, 12, 1, pants_light);
+                art.rect(knee - 4, hip + 2, 3, ground - hip - 4, pants_dark);
+                art.rect(knee - 4, ground - 2, 5, 2, far_shoe);
+                art.rect(knee - 1, hip + 1, 4, ground - hip - 3, pants);
+                art.rect(knee + 2, hip + 1, 1, ground - hip - 3, pants_dark);
+                art.rect(knee - 1, ground - 2, 6, 2, shoes);
+                art.rect(knee - 1, ground - 1, 6, 1, sole);
+            }
+            (pose, None) => {
+                let stride = match pose {
+                    Pose::Walk => [0, 3, 0, -3][((tick >> 1) % 4) as usize],
+                    _ => 0,
+                };
+                let near = (x + 7, stride, pants, shoes);
+                for (left, step, leg, shoe) in [(x + 2, -stride, pants_dark, far_shoe), near] {
+                    art.line((left, hip), (left + step, FEET - 6), leg, 4);
+                    art.rect(left + step, FEET - 2, 6, 2, shoe);
+                    art.rect(left + step, FEET - 1, 6, 1, mix(shoe, 0, 0.35));
+                }
+                art.rect(x + 1, hip, 11, 2, pants);
+            }
+        }
+    }
+
+    /// An arm from the shoulder over the elbow to the hand, relative to the
+    /// shoulders.
+    fn arm(&mut self, joints: [(i32, i32); 3], far: bool) {
+        let hues = &self.hues;
+        let (sleeve, skin) = if far {
+            (hues.sleeve_dark, hues.skin_dark)
+        } else {
+            (hues.sleeve, hues.skin)
+        };
+        let forearm = if self.person.look.outfit.bares_arms() {
+            skin
+        } else {
+            sleeve
+        };
+        let [shoulder, elbow, hand] = joints.map(|(x, y)| (SHOULDER + x, self.chest + y));
+        self.art.line(shoulder, elbow, sleeve, 3);
+        self.art.line(elbow, hand, forearm, 3);
+        self.art.rect(hand.0 + 1, hand.1, 3, 3, skin);
+    }
+
+    fn far_arm(&mut self) {
+        let step = self.tick % 2;
+        match self.person.pose {
+            Pose::Panic => self.arm([(9, 2), (15, -1), (12, -9 - step)], true),
+            Pose::Carry => self.arm([(8, 2), (11, 4), (16, 3)], true),
+            pose if pose.types() => self.arm([(8, 2), (11, 5), (16, 5 - step)], true),
+            _ => {}
+        }
+    }
+
+    fn near_arm(&mut self) {
+        let (x, y) = (SHOULDER, self.chest);
+        let (skin, tick) = (self.hues.skin, self.tick);
+        let step = tick % 2;
+        let sway = [0, 1, 2, 1][((tick >> 1) % 4) as usize];
+        match self.person.pose {
+            pose if pose.types() => self.arm([(2, 2), (6, 6), (13, 5 - step)], false),
+            Pose::FeetUp => {
+                self.arm([(-3, 3), (1, 7), (7, 7 - step)], false);
+                self.art.rect(x + 8, y + 9, 10, 1, 0xe8ecf4);
+                self.art.rect(x + 8, y + 10, 10, 1, 0x6a7090);
+            }
+            pose @ (Pose::Beanbag | Pose::Sofa | Pose::Floor) => {
+                let (dx, dy, back) = match pose {
+                    Pose::Beanbag => (6, 6, 3),
+                    Pose::Sofa => (7, 7, 0),
+                    _ => (7, 8, 0),
+                };
+                let (left, top) = (x + dx, y + dy);
+                self.art.rect(left, top, 11, 1, 0xc8ccd8);
+                self.art
+                    .line((left + 11, top - 1), (left + 13, top - 8), 0x8a90b0, 2);
+                self.art.rect(left + 11, top - 7, 1, 6, glow(0x9fe8ff));
+                self.arm([(2 - back, 3), (2, 6), (7 + step, dy - 3)], false);
+            }
+            Pose::Read => self.book(),
+            Pose::Sip | Pose::SipSeated => {
+                let up = if tick % 70 < 20 { 6 } else { 0 };
+                let mug = self.person.mug.unwrap_or(0xf4f0e4);
+                self.arm([(2, 2), (6, 6), (10, 2 - up)], false);
+                self.art.rect(x + 12, y - up, 5, 5, mug);
+                self.art.rect(x + 17, y + 1 - up, 1, 3, mug);
+                self.art.rect(x + 13, y + 2 - up, 2, 1, 0xe0644c);
+            }
+            Pose::Think => {
+                self.arm([(3, 2), (8, 5), (8, -2)], false);
+                self.art.rect(self.head.0 + 8, self.head.1 + 11, 3, 3, skin);
+            }
+            Pose::Watch => {
+                let (sleeve, dark) = (self.hues.sleeve, self.hues.sleeve_dark);
+                self.art.line((x + 1, y + 3), (x + 4, y + 6), sleeve, 3);
+                self.art.rect(x + 3, y + 5, 10, 3, sleeve);
+                self.art.rect(x + 3, y + 7, 10, 1, dark);
+                self.art.rect(x + 12, y + 4, 3, 3, skin);
+            }
+            Pose::Wave => {
+                let dark = self.hues.sleeve_dark;
+                self.art.line((x + 9, y + 2), (x + 13, y + 6), dark, 3);
+                self.art.rect(x + 11, y + 8, 3, 3, skin);
+                self.arm([(0, 2), (-5, -2), (sway - 7, -10)], false);
+                for (finger, top) in [(-7, -13), (-5, -13), (-3, -12)] {
+                    self.art.rect(x + finger + sway, y + top, 1, 3, skin);
+                }
+            }
+            Pose::Phone => {
+                let (hx, hy) = self.head;
+                self.arm([(3, 2), (8, 4), (9, -3)], false);
+                self.art.rect(hx + 11, hy + 5, 3, 8, 0x22223a);
+                self.art.rect(hx + 11, hy + 6, 1, 5, glow(0x7ff0c8));
+                self.art.rect(x + 9, y - 3, 3, 3, skin);
+            }
+            Pose::Panic => self.arm([(1, 2), (-5, -1), (-3, -9 - step)], false),
+            Pose::Point => {
+                let up = (tick >> 3) % 2;
+                self.arm([(3, 2), (10, 0), (14, -6 - up)], false);
+                self.art
+                    .line((x + 17, y - 6 - up), (x + 23, y - 12 - up), 0xe8d8a8, 1);
+            }
+            Pose::Clipboard => self.clipboard(),
+            Pose::Magnify => {
+                let up = (tick >> 3) % 3;
+                self.arm([(4, 2), (10, 2), (13, up - 4)], false);
+                self.art.disc(x + 19, y - 8 + up, 4, 4, 0xd8dce8);
+                self.art.disc(x + 19, y - 8 + up, 3, 3, glow(0xc8f0ff));
+                self.art.rect(x + 17, y - 10 + up, 2, 1, glow(0xffffff));
+                self.art
+                    .line((x + 16, y - 4 + up), (x + 14, y - 2 + up), 0x8a5236, 2);
+            }
+            Pose::Solder => {
+                let (hx, hy) = self.head;
+                self.arm([(3, 2), (8, 6), (12, 4 - sway)], false);
+                self.art
+                    .line((x + 15, y + 5 - sway), (x + 20, y + 7 - sway), 0xe0644c, 2);
+                self.art.rect(x + 21, y + 8 - sway, 1, 1, glow(0xfff0a0));
+                self.art.rect(hx + 5, hy + 6, 9, 4, 0x2a2a40);
+                self.art.rect(hx + 6, hy + 7, 3, 2, 0x6ae0c0);
+                self.art.rect(hx + 10, hy + 7, 3, 2, 0x6ae0c0);
+            }
+            Pose::Sleep => {
+                self.art.rect(x + 4, y + 5, 15, 3, self.hues.sleeve);
+                self.art.rect(x + 18, y + 5, 3, 3, skin);
+            }
+            Pose::Carry => {
+                let box_color = self.person.item.unwrap_or(0xc8965c);
+                self.arm([(2, 2), (5, 6), (11, 6)], false);
+                self.art.boxed(x + 13, y - 4, 13, 11, box_color);
+                self.art.rect(x + 18, y - 4, 3, 11, 0xe8c890);
+                self.art.rect(x + 12, y + 4, 3, 3, skin);
+            }
+            pose @ (Pose::Talk | Pose::Laugh) => {
+                let gesture = if pose == Pose::Talk {
+                    [0, 2, 4, 2][((tick >> 2) % 4) as usize]
+                } else {
+                    0
+                };
+                self.arm([(3, 2), (8, 5), (12, 3 - gesture)], false);
+                if let Some(mug) = self.person.mug {
+                    self.art.rect(x - 4, y + 4, 4, 5, mug);
+                    self.art
+                        .line((x + 1, y + 3), (x - 1, y + 6), self.hues.sleeve_dark, 3);
+                }
+            }
+            Pose::Mop => {
+                let push = [0, 3, 6, 3][((tick >> 2) % 4) as usize];
+                let half = push >> 1;
+                self.arm([(3, 2), (8, 4), (12 + half, 2)], false);
+                self.art.line(
+                    (x + 14 + half, y - 6),
+                    (x + 18 + push, FEET - 3),
+                    0xe0c090,
+                    1,
+                );
+                self.art.rect(x + 13 + push, FEET - 3, 11, 3, 0xf0ece4);
+                self.art.rect(x + 13 + push, FEET - 1, 11, 1, 0x9fb4c8);
+            }
+            _ => {
+                self.art
+                    .line((x + 1, y + 2), (x, y + 7), self.hues.sleeve, 3);
+                self.art.rect(x, y + 9, 3, 3, skin);
+            }
+        }
+    }
+
+    fn book(&mut self) {
+        let (x, y) = (SHOULDER, self.chest);
+        let cover = self.person.item.unwrap_or(0xc2453e);
+        self.arm([(2, 2), (6, 6), (11, 3)], false);
+        self.art.rect(x + 13, y - 2, 9, 8, cover);
+        self.art.rect(x + 14, y - 2, 7, 7, 0xf6eedc);
+        self.art.rect(x + 17, y - 2, 1, 7, 0xc8b89c);
+        for row in 0..3 {
+            self.art.rect(x + 15, y - 1 + row * 2, 2, 1, 0x9a90a0);
+            self.art.rect(x + 18, y - 1 + row * 2, 2, 1, 0x9a90a0);
+        }
+        self.art.rect(x + 12, y + 3, 3, 3, self.hues.skin);
+    }
+
+    fn clipboard(&mut self) {
+        let (x, y) = (SHOULDER, self.chest);
+        self.arm([(2, 2), (6, 6), (10, 5)], false);
+        self.art.rect(x + 12, y - 2, 9, 11, 0xa8683c);
+        self.art.rect(x + 13, y - 1, 7, 9, 0xf8f4e8);
+        self.art.rect(x + 15, y - 3, 3, 2, 0xc8ccd8);
+        for (row, mark) in (0..).zip([0x3fae6a, 0x3fae6a, 0xe0483c]) {
+            self.art.rect(x + 14, y + 1 + row * 2, 1, 1, mark);
+            self.art.rect(x + 16, y + 1 + row * 2, 3, 1, 0x8a90a8);
+        }
+        self.art.rect(x + 11, y + 5, 3, 3, self.hues.skin);
+    }
+
+    fn face(&mut self) {
+        let look = self.person.look;
+        let pose = self.person.pose;
+        let (x, y) = self.head;
+        let rows = look.head;
+        let top = y + 14 - rows.len() as i32;
+        let art = &mut self.art;
+        art.rect(x + 4, y + 12, 5, 2, self.hues.skin_dark);
+        art.stamp(x, top, rows, |letter| ink(look, letter));
+
+        let letters = |wanted: u8| {
+            (0..).zip(rows).flat_map(move |(row, line)| {
+                (0..)
+                    .zip(line.bytes())
+                    .filter(move |(_, letter)| *letter == wanted)
+                    .map(move |(column, _)| (column, row))
+            })
+        };
+        let eyes: Vec<(i32, i32)> = letters(b'e').collect();
+        let upper = |eye: &(i32, i32)| eyes.contains(&(eye.0, eye.1 + 1));
+        let blinks = pose == Pose::Sleep || (self.tick + self.person.seed * 11) % 47 < 2;
+        if blinks {
+            for eye in &eyes {
+                let color = if upper(eye) {
+                    look.skin
+                } else {
+                    mix(look.skin, 0x3a1a30, 0.6)
+                };
+                art.set(x + eye.0, top + eye.1, color);
+            }
+        } else if matches!(pose, Pose::Wave | Pose::Panic) {
+            // Wide open: the white shows.
+            for eye in &eyes {
+                art.set(x + eye.0 - 1, top + eye.1, 0xffffff);
+            }
+        }
+        let speaks = matches!(pose, Pose::Talk | Pose::Phone) && (self.tick >> 2) % 3 != 0;
+        if (pose.excited() || speaks)
+            && let Some((column, row)) = letters(b'm').next()
+        {
+            art.rect(x + column, top + row, 3, 2, 0x6a1a2c);
+            if matches!(pose, Pose::Laugh | Pose::Wave) {
+                art.rect(x + column, top + row, 3, 1, 0xffffff);
+            }
+        }
+        if let Some(color) = look.headphones {
+            art.line((x + 1, top + 4), (x + 4, top - 1), 0x2a2a40, 2);
+            art.rect(x + 4, top - 2, 6, 2, 0x2a2a40);
+            art.rect(x + 4, top - 2, 6, 1, 0x5a5a7a);
+            art.rect(x, top + 6, 4, 6, color);
+            art.rect(x, top + 6, 1, 6, mix(color, 0, 0.35));
+            art.rect(x + 1, top + 7, 1, 3, mix(color, 0xffffff, 0.5));
+        }
+    }
+}
+
+/// The color of a letter of a head.
+fn ink(look: &Look, letter: u8) -> Option<Rgb> {
+    let night = 0x120a28;
+    Some(match letter {
+        b'h' => look.hair,
+        b'H' => mix(look.hair, night, 0.42),
+        b'i' => mix(look.hair, 0xffe8c8, 0.38),
+        b's' => look.skin,
+        b'S' => mix(look.skin, 0x7a2f4a, 0.3),
+        b'l' => mix(look.skin, 0xffffff, 0.45),
+        b'b' => mix(look.skin, 0xe8506a, 0.34),
+        b'B' => mix(look.hair, night, 0.45),
+        b'e' => 0x1e1830,
+        b'm' => mix(look.skin, 0x7a2030, 0.62),
+        b'c' => look.hat,
+        b'C' => mix(look.hat, night, 0.4),
+        b'n' => look.hat_light,
+        b'g' => look.glasses,
+        b'G' => look.glass,
+        b'w' => look.lens,
+        b'k' => look.strap,
+        _ => return None,
     })
 }
 
-/// 16x16: ears at the sides, the eyes in rows 6 to 9.
-const HEAD: [&str; 16] = [
-    "................",
-    "................",
-    "...ssssssssss...",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    ".SssssssssssssS.",
-    ".SssssssssssssS.",
-    "..ssssssssssss..",
-    "..sssssSSsssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "...ssssssssss...",
-    "....SSSSSSSS....",
-    "......SSSS......",
-];
-
-fn hair_art(hair: Hair) -> &'static [&'static str] {
-    match hair {
-        Hair::Slick => &[
-            "....hhhhhhhhh...",
-            "..hhhhhhhhhhhh..",
-            ".hhhHHhhhhhhhhh.",
-            ".hhHhhhhhhhhhhh.",
-            ".hh..hhhhhhhhhh.",
-            ".hh.........hhh.",
-            ".h...........hh.",
-        ],
-        Hair::Parted => &[
-            "...hhhhHHhhhh...",
-            ".hhhhhhHHhhhhhh.",
-            ".hhhhhh..hhhhhh.",
-            ".hhhhh....hhhhh.",
-            ".hhhh......hhhh.",
-            ".hh..........hh.",
-            ".hh..........hh.",
-            ".hh..........hh.",
-        ],
-        Hair::Messy => &[
-            "..h.hhh.hhh.hh..",
-            ".hhhhhhhhhhhhhh.",
-            "hhhhhHhhhhhHhhhh",
-            ".hhhhhhhhhhhhhh.",
-            ".hhh.hhh.hh.hhh.",
-            ".hh...h......hh.",
-            ".h............h.",
-        ],
-        Hair::Buzz => &[
-            "................",
-            "....hhhhhhhh....",
-            "..hhhhhhhhhhhh..",
-            "..hhhhhhhhhhhh..",
-            "..h..........h..",
-            "..h..........h..",
-        ],
-        Hair::Bald => &[
-            "................",
-            "................",
-            ".....ww.........",
-            "....w...........",
-            ".h............h.",
-            ".hh..........hh.",
-            ".hh..........hh.",
-            ".hh..........hh.",
-            ".hh..........hh.",
-        ],
-        Hair::Bob => &[
-            "...hhhhhhhhhh...",
-            ".hhhhhhhhhhhhhh.",
-            "hhhhhhhhhhhhhhhh",
-            "hhhhHhhhhhhhhhhh",
-            "hhh..hhhhhhhhhhh",
-            "hhh.......hhhhhh",
-            "hh...........hhh",
-            "hh............hh",
-            "hh............hh",
-            "hh............hh",
-            "hhh..........hhh",
-            "hhh..........hhh",
-            "hhhh........hhhh",
-            ".hh..........hh.",
-        ],
-        Hair::Bun => &[
-            "......hhhh......",
-            ".....hhHHhh.....",
-            "...hhhhhhhhhh...",
-            "..hhhhhhhhhhhh..",
-            ".hhhhHhhhhHhhhh.",
-            ".hh..........hh.",
-            ".h............h.",
-        ],
-        Hair::Curly => &[
-            "..hhhhhhhhhhhh..",
-            ".hhHhhhHhhhHhhh.",
-            "hhhhhhhhhhhhhhhh",
-            "hHhhhHhhhHhhhhHh",
-            "hhhhhhhhhhhhhhhh",
-            "hhh.hh....hh.hhh",
-            "hHh..........hHh",
-            "hhh..........hhh",
-            "hhh..........hhh",
-            "hHh..........hHh",
-            ".hh..........hh.",
-        ],
-        Hair::Ponytail => &[
-            "...hhhhhhhhhh...",
-            "..hhhhhhhhhhhhh.",
-            ".hhhHhhhhhhhhhhh",
-            ".hhhhhhhhhhhhhhh",
-            ".hh....hhhhhhhhh",
-            ".h.........hhhHh",
-            "..............hh",
-            "..............hh",
-            "..............hh",
-            "..............hh",
-            "..............hh",
-            "..............h.",
-        ],
-        Hair::Spiky => &[
-            "..h..hh..hh..h..",
-            "..hh.hhh.hhh.hh.",
-            ".hhhhhhhhhhhhhh.",
-            ".hhhhhhhhhhhhhh.",
-            "..hhhhhhhhhhhh..",
-            "..h.h.hh.h.h.h..",
-        ],
-    }
-}
-
-/// 26 columns; the last row repeats down to the desk.
-fn top_art(top: Top) -> &'static [&'static str] {
-    match top {
-        Top::Suit => &[
-            "........ccwwaawwcc........",
-            "....ccccccwwaawwcccccc....",
-            "..cccccccccwaawccccccccc..",
-            ".ccccccccccCaaCcccccccccc.",
-            ".cccCcccccccaacccccccCccc.",
-            "ccccCcccccccaacccccccCcccc",
-            "ccccCccccccCaaCccccccCcccc",
-            "ccccCcccccccCCcccccccCcccc",
-        ],
-        Top::ShirtAndTie => &[
-            "........wwcwaawcww........",
-            "....ccccccccaacccccccc....",
-            "..ccccccccccaacccccccccc..",
-            ".cccccccccccaaccccccccccc.",
-            ".cccCcccccccaacccccccCccc.",
-            "ccccCccccccaaaaccccccCcccc",
-            "ccccCccccccaaaaccccccCcccc",
-            "ccccCcccccccaacccccccCcccc",
-        ],
-        Top::Hoodie => &[
-            "......CCCCCCCCCCCCCC......",
-            "....cCCCcccccccccCCCCc....",
-            "..ccccCCCcccccccCCCccccc..",
-            ".cccccccwCCCCCCCwcccccccc.",
-            ".cccCcccwcccccccwccccCccc.",
-            "ccccCcccwcccccccwccccCcccc",
-            "ccccCccccccccccccccccCcccc",
-        ],
-        Top::Cardigan => &[
-            "........ccaaaaaacc........",
-            "....ccccccaaaaaacccccc....",
-            "..cccccccccaaaaccccccccc..",
-            ".ccccccccccaaaacccccccccc.",
-            ".cccCccccccCaaCccccccCccc.",
-            "ccccCccccccCaaCccccccCcccc",
-            "ccccCcccccccCwcccccccCcccc",
-            "ccccCcccccccCccccccccCcccc",
-        ],
-        Top::Turtleneck => &[
-            ".........CccccccC.........",
-            "....ccccccCCCCCCcccccc....",
-            "..cccccccccccccccccccccc..",
-            ".cccccccccccccccccccccccc.",
-            ".cccCccccccccccccccccCccc.",
-            "ccccCccccccccccccccccCcccc",
-        ],
-        Top::Vest => &[
-            "........ggcccccccg........",
-            "....ggaacccccccccaaggg....",
-            "..ggggaacccccccccaaggggg..",
-            ".gggggaacccccccccaagggggg.",
-            ".gggCgaacccccccccaagggCgg.",
-            "ggggCgaaaaaaaaaaaaaagCgggg",
-            "ggggCgaaaaaaaaaaaaaagCgggg",
-            "ggggCgaacccccccccaagCgggg.",
-        ],
-        Top::Overalls => &[
-            "........aaaaaaaaaa........",
-            "....aaccaaaaaaaaaaccaa....",
-            "..aaaaccaaaaaaaaaaccaaaa..",
-            ".aaaaaccaaaaaaaaaaccaaaaa.",
-            ".aaaCaccccccccccccccaCaaa.",
-            "aaaaCawccccccccccccwaCaaaa",
-            "aaaaCaccccCCCCCCccccaCaaaa",
-            "aaaaCaccccCccccCccccaCaaaa",
-        ],
-        Top::Polo => &[
-            "........aaaassaaaa........",
-            "....ccccccaassaacccccc....",
-            "..ccccccccccaacccccccccc..",
-            ".cccccccccccaaccccccccccc.",
-            ".cccCccccccccccccccccCccc.",
-            "ccccCccccccccccccccccCcccc",
-        ],
-    }
-}
-
-/// Where the 16-pixel head of a seated person sits in the sprite.
-const HEAD_AT: (i32, i32) = (18, 2);
-const TORSO_AT: (i32, i32) = (13, 17);
-
-/// Draws the person above the desk line; `frame` counts animation steps.
-pub(super) fn seated(picture: &mut Pixmap, job: Job, pose: Pose, seed: u64, frame: u64) {
-    let style = style(job, seed);
-    let (hx, mut hy) = HEAD_AT;
-    if pose == Pose::Sleeping {
-        // The head sinks a whole cell row, so its colors stay in their cells.
-        hy += 8;
-    }
-    torso(picture, TORSO_AT, 12, &style);
-    head(picture, (hx, hy), &style, pose, seed, frame);
-    arms(picture, &style, pose, frame);
-}
-
-fn torso(picture: &mut Pixmap, (x, y): (i32, i32), rows: usize, style: &Style) {
-    let art = top_art(style.top);
-    let ink = |letter| match letter {
-        b'c' => Some(style.color),
-        b'C' => Some(shade(style.color, 72)),
-        b'a' => Some(style.accent),
-        b'w' => Some(0xf4f6f8),
-        b'g' => Some(0x4a5568),
-        b's' => Some(style.skin),
-        _ => None,
-    };
-    for row in 0..rows {
-        let line = art[row.min(art.len() - 1)];
-        picture.stamp((x, y + row as i32), &[line], ink);
-    }
-}
-
-fn head(
-    picture: &mut Pixmap,
-    (x, y): (i32, i32),
-    style: &Style,
-    pose: Pose,
-    seed: u64,
-    frame: u64,
-) {
-    let shadow = shade(style.skin, 78);
-    picture.stamp((x, y), &HEAD, |letter| match letter {
-        b's' => Some(style.skin),
-        b'S' => Some(shadow),
-        _ => None,
-    });
-    if style.face == Face::Beard {
-        let beard = shade(style.hair_color, 90);
-        picture.stamp(
-            (x, y + 9),
-            &[
-                "..h..........h..",
-                "..hh........hh..",
-                "..hhhhhhhhhhhh..",
-                "..hhhh....hhhh..",
-                "...hhhhhhhhhh...",
-                "....hhhhhhhh....",
-            ],
-            |letter| (letter == b'h').then_some(beard),
-        );
-    }
-    let dark = 0x1d1a22;
-    eyes(picture, (x, y), style, pose, seed, frame);
-    let mouth = match pose {
-        Pose::Panicking => (6, 3),
-        Pose::Laughing => (8, 3),
-        Pose::Yelling => (8, 2 + (frame % 2) as i32 * 2),
-        Pose::Video => (6, 1),
-        Pose::Phoning if frame.is_multiple_of(2) => (3, 2),
-        Pose::HandUp | Pose::Sleeping => (2, 2),
-        _ => (4, 1),
-    };
-    let color = if pose == Pose::Thinking {
-        shadow
-    } else {
-        0x8c3b35
-    };
-    picture.rect(
-        (x + 8 - mouth.0 / 2, y + 12 - i32::from(mouth.1 > 3)),
-        mouth,
-        color,
-    );
-    if matches!(pose, Pose::Laughing | Pose::Yelling) {
-        picture.rect((x + 5, y + 12 - i32::from(mouth.1 > 3)), (6, 1), 0xf4f6f8);
-    }
-    if style.face == Face::Moustache {
-        picture.rect((x + 4, y + 11), (8, 1), shade(style.hair_color, 85));
-        picture.rect((x + 3, y + 12), (2, 1), shade(style.hair_color, 85));
-        picture.rect((x + 11, y + 12), (2, 1), shade(style.hair_color, 85));
-    }
-    picture.stamp((x, y), hair_art(style.hair), |letter| match letter {
-        b'h' => Some(style.hair_color),
-        b'H' => Some(shade(style.hair_color, 70)),
-        b'w' => Some(shade(style.skin, 115)),
-        _ => None,
-    });
-    if style.face == Face::Glasses {
-        for left in [x + 3, x + 9] {
-            picture.rect((left, y + 5), (4, 1), dark);
-            picture.rect((left, y + 10), (4, 1), dark);
-            picture.rect((left - 1, y + 6), (1, 4), dark);
-            picture.rect((left + 4, y + 6), (1, 4), dark);
+/// The upper body with what is worn on it, `lean` pixels tilted back.
+fn torso(art: &mut Art, (x, y): (i32, i32), look: &Look, lean: i32) {
+    const WIDTHS: [i32; 10] = [8, 11, 12, 12, 12, 12, 12, 11, 11, 11];
+    let top = look.top;
+    let dark = mix(top, 0x1a0f38, 0.36);
+    let light = mix(top, 0xfff0d8, 0.26);
+    let wide = if look.wide { 2 } else { 0 };
+    // The left edge of a row: the shoulders lean furthest.
+    let edge = |row: i32| x - (lean * (9 - row) + 4) / 9;
+    for (row, width) in (0..).zip(WIDTHS) {
+        let narrow = [2, 1].get(row as usize).copied().unwrap_or(0);
+        let left = edge(row) + narrow - wide / 2;
+        art.rect(left, y + row, width + wide, 1, top);
+        art.rect(left, y + row, 1, 1, light);
+        art.rect(left + width + wide - 3, y + row, 3, 1, dark);
+        if row < 2 {
+            art.rect(left + wide / 2 + 1, y + row, width - 5, 1, light);
         }
     }
-    gear(picture, (x, y), style);
-}
-
-fn eyes(
-    picture: &mut Pixmap,
-    (x, y): (i32, i32),
-    style: &Style,
-    pose: Pose,
-    seed: u64,
-    frame: u64,
-) {
-    let dark = 0x1d1a22;
-    let closed = matches!(pose, Pose::Sleeping | Pose::Sipping)
-        // A blink now and then, not everyone at once.
-        || frame.wrapping_add(seed).is_multiple_of(19);
-    let brow = shade(style.hair_color, 80);
-    let worried = matches!(pose, Pose::HandUp | Pose::Panicking);
-    for (index, left) in [x + 4, x + 10].into_iter().enumerate() {
-        if pose == Pose::Laughing {
-            // Eyes pressed shut: two little roofs.
-            let ink = shade(style.skin, 35);
-            picture.rect((left, y + 7), (2, 1), ink);
-            picture.set(left - 1, y + 8, ink);
-            picture.set(left + 2, y + 8, ink);
-            continue;
+    let white = |color: Rgb, share: f32| mix(color, 0xffffff, share);
+    match look.outfit {
+        Outfit::Hoodie { cord } => {
+            art.rect(edge(0) + 1, y - 1, 10, 2, dark);
+            art.rect(edge(0) + 3, y, 6, 1, mix(top, 0x120a28, 0.55));
+            art.rect(edge(2) + 5, y + 1, 1, 4, cord);
+            art.rect(edge(2) + 8, y + 1, 1, 3, cord);
+            art.rect(edge(6) + 3, y + 6, 7, 3, dark);
+            art.rect(edge(6) + 3, y + 6, 7, 1, mix(top, 0x120a28, 0.5));
         }
-        if closed {
-            picture.rect((left, y + 8), (2, 1), shade(style.skin, 45));
-            continue;
-        }
-        if style.face != Face::Glasses {
-            let lift = i32::from(worried);
-            let inner = if index == 0 { left + 1 } else { left };
-            picture.rect((left - i32::from(index == 0), y + 5), (3, 1), brow);
-            picture.set(inner, y + 5 - lift, brow);
-        }
-        if pose == Pose::Yelling {
-            let (out, inn) = if index == 0 {
-                (left - 1, left + 1)
-            } else {
-                (left + 1, left - 1)
-            };
-            picture.rect((out.min(left), y + 4), (2, 1), 0x2a1512);
-            picture.rect((inn.min(left), y + 5), (2, 1), 0x2a1512);
-        }
-        picture.rect((left, y + 6), (2, 4), 0xffffff);
-        let (column, row) = match pose {
-            Pose::Thinking => (1, 0),
-            Pose::Reading | Pose::Noting => ((frame / 2 % 2) as i32, 2),
-            Pose::Typing | Pose::Watching | Pose::Browsing => (1, 1),
-            Pose::Phoning => (0, 1),
-            _ => (1 - index as i32, 1),
-        };
-        picture.rect((left + column, y + 6 + row), (1, 2), dark);
-    }
-}
-
-fn gear(picture: &mut Pixmap, (x, y): (i32, i32), style: &Style) {
-    match style.gear {
-        Gear::None => {}
-        Gear::Headphones => {
-            picture.rect((x + 3, y - 1), (10, 1), 0x3a3f4b);
-            picture.rect((x + 1, y), (3, 1), 0x3a3f4b);
-            picture.rect((x + 12, y), (3, 1), 0x3a3f4b);
-            for side in [x - 1, x + 14] {
-                picture.rect((side, y + 1), (2, 5), 0x3a3f4b);
-                picture.rect((side, y + 6), (3, 5), style.accent);
+        Outfit::Tee { logo } => {
+            if let Some(logo) = logo {
+                art.rect(edge(4) + 5, y + 3, 4, 4, logo);
+                art.rect(edge(4) + 6, y + 4, 2, 2, 0xffffff);
+                art.rect(edge(0) + 4, y, 5, 1, mix(look.skin, 0x7a2f4a, 0.2));
             }
         }
-        Gear::Cap => {
-            picture.rect((x + 2, y - 1), (12, 4), shade(style.color, 80));
-            picture.rect((x + 1, y + 2), (14, 1), shade(style.color, 80));
-            picture.rect((x, y + 3), (16, 1), shade(style.color, 50));
-            picture.rect((x + 7, y), (2, 2), 0xf0c848);
+        Outfit::Flannel => {
+            for row in 1..10 {
+                for column in 0..13 {
+                    let (warp, weft) = (column % 4 == 1, row % 3 == 1);
+                    if warp || weft {
+                        let color = if warp && weft {
+                            0x3a1428
+                        } else {
+                            mix(top, 0x2a1030, 0.45)
+                        };
+                        art.set(edge(row) + column - 1, y + row, color);
+                    }
+                }
+            }
+            art.rect(edge(3) + 6, y, 3, 10, 0xe8e0d0);
+            art.rect(edge(3) + 8, y, 1, 10, 0xb8a8a0);
         }
-        Gear::HardHat => {
-            picture.rect((x + 3, y - 1), (10, 2), 0xf5c518);
-            picture.rect((x + 2, y + 1), (12, 2), 0xf5c518);
-            picture.rect((x + 7, y - 2), (2, 5), 0xffe27a);
-            picture.rect((x, y + 3), (16, 1), 0xc99a10);
+        Outfit::Suspenders { strap } => {
+            art.rect(edge(1) + 3, y, 2, 10, strap);
+            art.rect(edge(1) + 9, y, 2, 10, strap);
+            art.rect(edge(0) + 5, y, 3, 1, 0xb83a3a);
         }
-        Gear::Visor => {
-            picture.rect((x + 2, y + 2), (12, 1), 0x2c5e3a);
-            picture.rect((x, y + 3), (16, 2), 0x55b873);
+        Outfit::Denim { shirt } => {
+            art.rect(edge(1) + 4, y, 6, 10, shirt);
+            art.rect(edge(4) + 5, y + 3, 3, 3, 0xe84a8a);
+            art.rect(edge(1) + 4, y, 1, 10, white(top, 0.35));
+            art.set(edge(4) + 2, y + 4, 0xffe080);
+            art.set(edge(5) + 2, y + 6, 0xff6a5a);
         }
-        Gear::Beret => {
-            picture.rect((x + 1, y - 1), (13, 3), 0xc23b4b);
-            picture.rect((x, y + 1), (16, 2), 0xa52f3e);
-            picture.rect((x + 9, y - 2), (2, 1), 0xa52f3e);
+        Outfit::Blazer { shirt, badge } => {
+            art.rect(edge(0) + 5, y, 4, 2, shirt);
+            art.rect(edge(2) + 5, y + 2, 3, 2, shirt);
+            art.rect(edge(4) + 6, y + 4, 2, 2, shirt);
+            art.line((edge(0) + 4, y), (edge(5) + 6, y + 6), dark, 1);
+            art.line((edge(0) + 9, y), (edge(5) + 7, y + 6), dark, 1);
+            art.set(edge(7) + 7, y + 8, 0xffe0a0);
+            if let Some(badge) = badge {
+                art.line((edge(0) + 5, y + 1), (edge(5) + 4, y + 5), badge, 1);
+                art.rect(edge(5) + 3, y + 6, 3, 3, 0xf6f4ec);
+                art.rect(edge(5) + 3, y + 6, 3, 1, badge);
+            }
+        }
+        Outfit::Vest { shirt, tie } => {
+            art.rect(edge(0) + 5, y, 4, 2, shirt);
+            art.rect(edge(2) + 6, y + 2, 2, 2, shirt);
+            art.rect(edge(1), y + 1, 2, 8, shirt);
+            art.rect(edge(1) + 10, y + 1, 2, 8, mix(shirt, 0x1a0f38, 0.3));
+            art.rect(edge(0) + 5, y, 1, 2, tie);
+            art.rect(edge(0) + 8, y, 1, 2, tie);
+            art.rect(edge(0) + 6, y + 1, 2, 1, tie);
+            for row in [4, 6, 8] {
+                art.rect(edge(row) + 3, y + row, 1, 1, light);
+            }
+        }
+        Outfit::LabCoat { shirt } => {
+            art.rect(edge(1) + 5, y, 4, 10, shirt);
+            art.line((edge(0) + 4, y), (edge(5) + 5, y + 6), 0xc0c4d4, 1);
+            art.rect(edge(6) + 2, y + 5, 3, 1, 0xb0b4c8);
+            art.rect(edge(4) + 2, y + 3, 1, 2, 0x3f6ab8);
+            art.rect(edge(4) + 4, y + 3, 1, 2, 0xd8433e);
+        }
+        Outfit::Scarf { scarf } => {
+            art.rect(edge(0) + 1, y - 1, 10, 3, scarf);
+            art.rect(edge(0) + 1, y - 1, 10, 1, white(scarf, 0.3));
+            art.rect(edge(2) + 3, y + 2, 3, 6, scarf);
+            art.rect(edge(2) + 3, y + 4, 3, 1, white(scarf, 0.4));
+            art.rect(edge(2) + 3, y + 7, 3, 1, white(scarf, 0.4));
+        }
+        Outfit::Turtleneck => {
+            art.rect(edge(0) + 3, y - 2, 7, 3, white(top, 0.14));
+            art.rect(edge(0) + 3, y, 7, 1, dark);
+            art.rect(edge(4) + 7, y + 3, 1, 2, 0xffd860);
+        }
+        Outfit::Cardigan { shirt } => {
+            art.rect(edge(1) + 5, y, 4, 10, shirt);
+            art.rect(edge(1) + 4, y + 1, 1, 9, dark);
+            art.set(edge(5) + 9, y + 4, 0x8a5a3c);
+            art.set(edge(5) + 9, y + 7, 0x8a5a3c);
+        }
+        Outfit::Sweater { stripe } => {
+            for row in [2, 5, 8] {
+                art.rect(edge(row), y + row, 12, 1, stripe);
+            }
+            art.rect(edge(0) + 3, y, 6, 1, stripe);
+        }
+        Outfit::Shirt { tie, badge } => {
+            art.rect(edge(0) + 4, y, 5, 1, 0xffffff);
+            art.rect(edge(2) + 6, y + 1, 2, 7, tie);
+            art.rect(edge(2) + 6, y + 1, 1, 7, white(tie, 0.3));
+            art.line((edge(0) + 4, y), (edge(5) + 3, y + 5), badge, 1);
+            art.rect(edge(5) + 2, y + 6, 3, 3, 0xf6f4ec);
+            art.rect(edge(5) + 2, y + 6, 3, 1, badge);
+        }
+        Outfit::TrackSuit { stripe } => {
+            art.rect(edge(0) + 3, y - 1, 7, 2, stripe);
+            art.rect(edge(1) + 6, y + 1, 1, 9, stripe);
+            art.rect(edge(3) + 8, y + 3, 3, 1, stripe);
+        }
+        Outfit::Hawaii => {
+            for row in 1..10 {
+                for column in 0..12 {
+                    let flower = noise(column * 7 + row * 13) % 11;
+                    if let Some(color) = [0xffd860, 0xff8a6a, 0xf4fff0].get(flower as usize) {
+                        art.set(edge(row) + column, y + row, *color);
+                    }
+                }
+            }
+            art.rect(edge(0) + 5, y, 3, 3, look.skin);
         }
     }
 }
 
-pub(super) fn mug(picture: &mut Pixmap, (x, y): (i32, i32), color: Rgb) {
-    picture.rect((x, y), (5, 5), color);
-    picture.rect((x + 1, y), (3, 1), 0x5b3420);
-    picture.set(x - 1, y + 1, color);
-    picture.set(x - 2, y + 2, color);
-    picture.set(x - 1, y + 3, color);
-}
-
-/// Arms, hands and what they hold. The desk is drawn later and hides
-/// whatever hangs below its edge.
-fn arms(picture: &mut Pixmap, style: &Style, pose: Pose, frame: u64) {
-    let step = (frame % 2) as i32;
-    let sleeve = shade(style.color, 86);
-    let skin = style.skin;
-    let hand = |picture: &mut Pixmap, at| picture.rect(at, (4, 3), skin);
-    match pose {
-        Pose::Typing | Pose::Browsing | Pose::Watching | Pose::Thinking | Pose::Noting => {
-            picture.rect((17, 26), (18, 2), 0x23262e);
-            for x in (18..34).step_by(2) {
-                picture.set(x, 26, 0x4b515e);
-            }
-        }
-        _ => {}
+/// The office cat. Its feet stand on the row `y`.
+pub(super) fn cat(art: &mut Art, (x, y): (i32, i32), coat: Rgb, asleep: bool, tick: i32) {
+    let dark = mix(coat, 0x20123a, 0.38);
+    let pink = 0xe08090;
+    if asleep {
+        let breath = (tick >> 3) % 2;
+        art.rect(x + 1, y - 4 - breath, 13, 4 + breath, coat);
+        art.rect(x + 3, y - 5 - breath, 9, 1, coat);
+        art.rect(x + 10, y - 7, 7, 6, coat);
+        art.set(x + 10, y - 8, coat);
+        art.set(x + 16, y - 8, coat);
+        art.rect(x + 11, y - 4, 2, 1, dark);
+        art.rect(x + 14, y - 4, 2, 1, dark);
+        art.set(x + 13, y - 3, pink);
+        art.rect(x, y - 2, 9, 2, dark);
+        art.rect(x + 3, y - 4 - breath, 1, 2, dark);
+        art.rect(x + 6, y - 4 - breath, 1, 2, dark);
+        return;
     }
-    match pose {
-        Pose::Typing => {
-            picture.rect((15, 23), (5, 3), sleeve);
-            picture.rect((32, 23), (5, 3), sleeve);
-            hand(picture, (19, 23 + step));
-            hand(picture, (29, 24 - step));
-        }
-        Pose::Browsing => {
-            picture.rect((15, 23), (5, 3), sleeve);
-            hand(picture, (19, 24));
-            picture.rect((33, 23), (4, 3), sleeve);
-            picture.rect((35, 26), (4, 2), 0xe6e9ee);
-            hand(picture, (35 + step, 23));
-        }
-        Pose::Watching => {
-            // Arms folded: nothing to do until the command ends.
-            picture.rect((16, 21), (20, 4), sleeve);
-            picture.rect((16, 23), (20, 1), shade(style.color, 60));
-            hand(picture, (15, 20));
-            hand(picture, (33, 22));
-        }
-        Pose::Reading => {
-            picture.rect((18, 18), (16, 11), 0xf3f1e7);
-            for (row, width) in [(20, 12), (22, 10), (24, 12), (26, 7)] {
-                picture.rect((20, row), (width, 1), 0x9aa0a8);
-            }
-            hand(picture, (15, 22));
-            hand(picture, (33, 22));
-        }
-        Pose::Searching => {
-            // A magnifier over one eye, which grows behind the glass.
-            let x = 26 + step;
-            picture.rect((x, 6), (8, 8), 0x3a3f4b);
-            picture.rect((x + 1, 7), (6, 6), 0xd8f0ff);
-            picture.rect((x + 3, 9), (3, 3), 0x1d1a22);
-            picture.rect((x + 8, 14), (2, 5), 0x8a5a2b);
-            picture.rect((x + 9, 19), (4, 8), sleeve);
-            hand(picture, (x + 8, 17));
-        }
-        Pose::Noting => {
-            picture.rect((26, 22), (9, 6), 0xf7e27a);
-            picture.rect((27, 24), (5, 1), 0xa8903a);
-            hand(picture, (32 + step, 23));
-            picture.rect((31 + step, 20), (1, 4), 0x2c6fd1);
-            hand(picture, (19, 24));
-        }
-        Pose::Phoning => {
-            picture.rect((33, 8), (3, 8), 0x23262e);
-            picture.rect((32, 7), (2, 3), 0x23262e);
-            picture.rect((32, 14), (2, 3), 0x23262e);
-            hand(picture, (34, 11));
-            picture.rect((35, 14), (4, 9), sleeve);
-        }
-        Pose::Thinking => {
-            hand(picture, (27, 16));
-            picture.rect((29, 19), (4, 4), sleeve);
-            picture.rect((31, 22), (5, 5), sleeve);
-            hand(picture, (19, 24));
-        }
-        Pose::HandUp => {
-            let y = 3 - step;
-            picture.rect((9, y + 5), (5, 16), style.color);
-            picture.rect((9, y + 5), (1, 16), shade(style.color, 72));
-            picture.rect((9, y + 1), (5, 4), skin);
-            picture.rect((9, y - 1), (1, 2), skin);
-            picture.rect((11, y - 2), (1, 3), skin);
-            picture.rect((13, y - 1), (1, 2), skin);
-        }
-        Pose::Panicking => {
-            for (arm, palm) in [(11, 15), (37, 33)] {
-                picture.rect((arm, 7), (4, 14), style.color);
-                hand(picture, (palm, 4 + step));
-            }
-        }
-        Pose::Sipping => {
-            mug(picture, (23, 14), 0xf0f3f7);
-            picture.rect((28, 15), (3, 4), skin);
-            picture.rect((30, 18), (5, 6), sleeve);
-        }
-        Pose::Sleeping => {
-            picture.rect((13, 24), (26, 4), sleeve);
-            hand(picture, (17, 25));
-        }
-        Pose::Laughing => {
-            hand(picture, (22, 24 + step));
-            picture.rect((15, 23), (7, 3), sleeve);
-            picture.rect((33, 23), (5, 3), sleeve);
-            hand(picture, (31, 25 - step));
-        }
-        Pose::Yelling => {
-            picture.rect((14, 22), (5, 4), sleeve);
-            hand(picture, (16, 25));
-            picture.rect((36, 9 + step), (4, 12), sleeve);
-            hand(picture, (36, 6 + step));
-        }
-        Pose::Video => {
-            picture.rect((23, 20), (7, 8), 0x23262e);
-            picture.rect(
-                (24, 21),
-                (5, 6),
-                [0x59c2ff, 0xf07178, 0xaad94c][(frame / 3 % 3) as usize],
-            );
-            hand(picture, (20, 24));
-            hand(picture, (29, 24));
-        }
-        Pose::Away => {}
-    }
+    let tail = i32::from((tick >> 2) % 4 >= 2);
+    art.rect(x + 1, y - 7, 7, 7, coat);
+    art.rect(x + 1, y - 13, 8, 6, coat);
+    art.rect(x + 1, y - 15, 2, 2, coat);
+    art.rect(x + 7, y - 15, 2, 2, coat);
+    art.set(x + 2, y - 14, pink);
+    art.set(x + 7, y - 14, pink);
+    let eyes = if tick % 47 < 2 { dark } else { 0x2a4a3a };
+    art.rect(x + 3, y - 11, 1, 2, eyes);
+    art.rect(x + 7, y - 11, 1, 2, eyes);
+    art.set(x + 5, y - 9, pink);
+    art.rect(x + 3, y - 6, 4, 5, lit(coat, 0.35));
+    art.rect(x - 2, y - 2 - tail * 3, 3, 2 + tail * 3, dark);
+    art.rect(x - 3, y - 6 - tail * 2, 2, 4, dark);
 }

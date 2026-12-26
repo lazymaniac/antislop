@@ -1,5 +1,6 @@
 use crate::lean::*;
 use rusqlite::OptionalExtension;
+mod delete;
 mod finish;
 
 #[derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -341,6 +342,13 @@ impl Core {
     fn session_worktree_path(&self, conversation: &str) -> PathBuf {
         self.state
             .join("session-worktrees")
+            .join(crate::hash(conversation.as_bytes()))
+    }
+
+    /// The checkout where conflicts of this session's merge into main are resolved.
+    pub(in crate::lean) fn session_merge_path(&self, conversation: &str) -> PathBuf {
+        self.state
+            .join("session-merges")
             .join(crate::hash(conversation.as_bytes()))
     }
 

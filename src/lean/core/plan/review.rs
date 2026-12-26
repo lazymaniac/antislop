@@ -76,7 +76,7 @@ impl Core {
         self.turn_inner(setup, cancel, prompt)
     }
 
-    fn review_outcome(
+    pub(super) fn review_outcome(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,
@@ -128,5 +128,6 @@ fn review_setup<'a>(
         upto_message: upto,
         recovery_origin: None,
         assignment: None,
+        review_generation: None,
     }
 }

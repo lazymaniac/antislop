@@ -2,6 +2,9 @@ use super::*;
 use crate::lean::tui::view::Agent;
 use serde_json::json;
 
+mod building;
+mod pictures;
+
 fn office() -> Theme {
     Theme::new(true, false).with_office(true)
 }
@@ -86,147 +89,299 @@ fn text(view: &View, viewport: (u16, u16), tick: u64) -> String {
     paint(view, viewport, ORCHESTRATOR, tick).lines().join("\n")
 }
 
-/// The colors of a station's sprite: what moves there, moves here.
-fn sprite(view: &View, key: &str, tick: u64) -> String {
-    let viewport = (170, 60);
-    let graph = graph(view, viewport);
-    let node = graph.node(key).unwrap();
-    let mut canvas = paint(view, viewport, ORCHESTRATOR, tick);
-    let mut cells = String::new();
-    for y in node.y..node.y + node.height {
-        for x in node.x..node.x + BUBBLE_X as u16 {
-            cells += &format!("{:?}", canvas.cell(x, y));
-        }
-    }
-    cells
+/// The brief of the unit whose card is `key`.
+fn with_brief<T>(view: &View, key: &str, read: impl Fn(&Brief<'_>) -> T) -> T {
+    let units = crate::lean::tui::work_units::WorkUnits::new(view);
+    read(&Brief::new(view, units.for_stage(key).unwrap()))
 }
 
-#[test]
-fn every_line_fits_the_narrowest_bubble_and_every_title_its_plate() {
-    let width = desk::BUBBLE_COLUMNS;
-    assert!(BUBBLE_X as usize + width + 2 <= usize::from(MIN_DESK_WIDTH) + 8);
-    for line in quips::all() {
-        let rows = wrap(line, width);
-        assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
-        assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
-    }
-    for job in Job::ALL {
-        assert!(job.title().width() + 2 <= BUBBLE_X as usize);
-    }
+/// Everything the person of `key` says in turn.
+fn says(view: &View, key: &str) -> String {
+    with_brief(view, key, |brief| {
+        let mut lines: Vec<String> = (0..12)
+            .map(|turn| talk::speech(brief, turn * 400).join(" / "))
+            .collect();
+        lines.sort();
+        lines.dedup();
+        lines.join("\n")
+    })
 }
 
-#[test]
-fn everybody_has_an_office_job_and_shows_what_the_agent_does() {
-    let view = team();
-    let shown = text(&view, (170, 60), 0);
-    for expected in [
-        "Regional Manager",
-        "Project Manager",
-        "Developer",
-        "QA Tester",
-        "Copywriter",
-        "editing files",
-        "claude · opus",
-    ] {
-        assert!(shown.contains(expected), "{expected}: {shown}");
-    }
-    // Another activity is another pose, at the same moment.
-    let mut reading = team();
-    reading.doing.insert("worker:office".into(), Doing::Reading);
-    assert_ne!(
-        sprite(&view, "worker:office", 0),
-        sprite(&reading, "worker:office", 0)
+/// The reviewer of the task `office` settles `check`.
+fn judge(view: &mut View, check: &str, status: &str) {
+    view.apply(
+        &json!({"seq": 51, "kind": "check", "plan_id": "p", "payload": {
+        "id": "office", "task": "uuid", "check": check, "status": status}}),
     );
 }
 
+/// The task `office` in round 3: `fine` holds, `broken` came back.
+fn repair(view: &mut View) {
+    let meta = view.task_meta.entry("office".into()).or_default();
+    meta.acceptance_criteria = [("fine", "The door opens"), ("broken", "The lamp is lit")]
+        .map(|(id, text)| crate::lean::tasks::AcceptanceCriterion {
+            id: id.into(),
+            text: text.into(),
+        })
+        .into();
+    view.apply(
+        &json!({"seq": 50, "kind": "task", "plan_id": "p", "payload": {
+        "id": "office", "task": "uuid", "status": "reviewing", "round": 2}}),
+    );
+    for (check, status) in [("fine", "ok"), ("broken", "issue")] {
+        judge(view, check, status);
+    }
+    set(view, "office", "working", true);
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    task.unwrap().round = 3;
+}
+
 #[test]
-fn who_works_moves() {
+fn everybody_has_a_job_of_a_development_team_and_shows_what_the_agent_does() {
     let view = team();
-    let moves = |key: &str| {
-        let still = sprite(&view, key, 0);
-        (1..8).any(|frame| sprite(&view, key, frame * TICKS_PER_FRAME) != still)
+    let shown = text(&view, (170, 60), 0);
+    for expected in [
+        "Tech Lead",
+        "Project Manager",
+        "Research Engineer",
+        "Software Engineer",
+        "QA Engineer",
+        "Technical Writer",
+        "editing files",
+        "Technical Writer · queued",
+        // Who failed says what to press.
+        "u unblocks",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // A reviewer's work does not read like a worker's.
+    let mut review = team();
+    set(&mut review, "office", "reviewing", false);
+    let agent = review.agents.get("worker:office").unwrap().clone();
+    let running = Agent {
+        running: true,
+        ..agent
     };
-    assert!(moves("worker:office"));
-    assert!(moves(ORCHESTRATOR));
+    review.agents.insert("reviewer:office".into(), running);
+    review
+        .doing
+        .insert("reviewer:office".into(), Doing::Searching);
+    let shown = text(&review, (170, 60), 0);
+    let sign = office().glyphs().reviewer;
+    assert!(
+        shown.contains(&format!("{sign} Draw the office")),
+        "{shown}"
+    );
+    let state = "Code Reviewer · searching the code";
+    assert!(shown.contains(state), "{shown}");
+}
+
+#[test]
+fn every_title_fits_the_plate_of_the_narrowest_room_and_leaves_the_state_room() {
+    let mut titles = std::collections::HashSet::new();
+    for job in jobs::Job::ALL {
+        assert!(job.title().width() <= 21, "{job:?}");
+        assert!(
+            titles.insert(job.title()),
+            "{job:?} is called like another job"
+        );
+    }
+}
+
+#[test]
+fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
+    let mut view = team();
+    repair(&mut view);
+    let said = says(&view, "worker:office");
+    assert!(
+        said.contains("I am fixing / broken: The lamp is lit"),
+        "{said}"
+    );
+    assert!(!said.contains("fine:"), "{said}");
+    let said = says(&view, "worker:docs");
+    assert!(said.contains("I wait for office / and checks."), "{said}");
+    let failed = view.tasks.iter_mut().find(|task| task.id == "checks");
+    failed.unwrap().reason = Some("529 overloaded".into());
+    assert_eq!(says(&view, "worker:checks"), "529 overloaded");
+    assert!(says(&view, ORCHESTRATOR).contains("checks is stuck."));
+    ask(&mut view);
+    let said = says(&view, "worker:office");
+    assert!(
+        said.contains("I stop here until you decide: / cargo test"),
+        "{said}"
+    );
+    // Another activity, other words and another screen.
+    let mut reading = team();
+    reading.doing.insert("worker:office".into(), Doing::Reading);
+    assert_ne!(
+        says(&team(), "worker:office"),
+        says(&reading, "worker:office")
+    );
+    let act = |view: &View| with_brief(view, "worker:office", |brief| brief.act);
+    assert_ne!(act(&team()), act(&reading));
+}
+
+#[test]
+fn a_room_says_when_the_limit_that_parked_its_agent_resets() {
+    let mut view = team();
+    let shown = |view: &View| {
+        with_brief(view, "worker:office", |brief| {
+            brief.standing(&office()).1.to_owned()
+        })
+    };
+    for (role, status, seq) in [
+        ("worker:office", "working", 50),
+        ("reviewer:office", "reviewing", 60),
+    ] {
+        set(&mut view, "office", status::WAITING, false);
+        view.apply(&json!({"seq": seq, "kind": "turn_parked", "turn_id": role,
+            "payload": {"role": role}}));
+        assert_eq!(shown(&view), "parked");
+        assert_eq!(
+            says(&view, "worker:office"),
+            "My usage limit is reached, / reset time unknown — polling."
+        );
+        let action = with_brief(&view, "worker:office", |brief| brief.action());
+        assert_eq!(action, None, "it wakes by itself");
+        set(&mut view, "office", status, false);
+        view.apply(
+            &json!({"seq": seq + 1, "kind": "turn_waking", "turn_id": role,
+            "payload": {"role": role}}),
+        );
+        assert_ne!(shown(&view), "parked");
+        view.agents.get_mut(role).unwrap().running = false;
+    }
+}
+
+#[test]
+fn what_stands_below_a_room_is_not_said_in_it_again() {
+    let mut repairing = team();
+    repair(&mut repairing);
+    let mut asking = team();
+    ask(&mut asking);
+    let mut waiting = team();
+    set(&mut waiting, "office", "waiting", false);
+    let mut failed = team();
+    set(&mut failed, "office", "failed", false);
+    for view in [&mut waiting, &mut failed] {
+        let task = view.tasks.iter_mut().find(|task| task.id == "office");
+        task.unwrap().reason = Some("the oven is on fire".into());
+    }
+    let mut queued = team();
+    set(&mut queued, "office", "queued", false);
+    for view in [team(), repairing, asking, waiting, failed, queued] {
+        let (first, second) = front(&view, "worker:office");
+        let below = format!("{first} {second}").to_lowercase();
+        for line in says(&view, "worker:office").split(['\n', '/']) {
+            let line = line.trim().trim_end_matches(['.', ':']).to_lowercase();
+            assert!(
+                !line.is_empty() && !below.contains(&line),
+                "{line}: {below}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nothing_said_is_wider_than_its_bubble() {
+    let mut view = team();
+    repair(&mut view);
+    let long = "Zażółć gęślą jaźń 東京 👩‍💻 ".repeat(6);
+    for task in &mut view.tasks {
+        task.title.clone_from(&long);
+        task.reason = Some(long.clone());
+    }
+    for key in [
+        ORCHESTRATOR,
+        "worker:office",
+        "worker:checks",
+        "worker:docs",
+    ] {
+        for (columns, most) in [(20, 1), (talk::COLUMNS, 3), (talk::WIDE, talk::TALL)] {
+            for turn in 0..12 {
+                with_brief(&view, key, |brief| {
+                    let speech = talk::speech(brief, turn * 400);
+                    let rows = talk::rows(&speech, columns, most);
+                    assert!((1..=most).contains(&rows.len()), "{key}: {rows:?}");
+                    assert!(
+                        rows.iter().all(|row| row.width() <= columns),
+                        "{key}: {rows:?}"
+                    );
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn the_board_and_the_strip_show_how_far_the_checks_are() {
+    use props::Note;
+    let mut view = team();
+    repair(&mut view);
+    let board = |view: &View| with_brief(view, "worker:office", |brief| brief.board());
+    // The goal is the third check, and nobody has judged it yet.
+    assert_eq!(
+        board(&view).notes,
+        [Note::Passed, Note::InRepair, Note::Open]
+    );
+    assert_eq!(board(&view).round, 3);
+    let (first, second) = front(&view, "");
+    assert!(first.trim_end().ends_with("✓ 1/3"), "{first}");
+    assert!(second.contains(" round 3 · "), "{second}");
+    // However many checks there are, what did not hold is on the board.
+    for index in 0..40 {
+        judge(&mut view, &format!("c{index}"), "ok");
+    }
+    judge(&mut view, "broken", "issue");
+    let notes = board(&view).notes;
+    assert!(
+        notes.len() <= 8 && notes.contains(&Note::InRepair),
+        "{notes:?}"
+    );
 }
 
 #[test]
 fn lines_stay_long_enough_to_be_read() {
-    let view = team();
-    let bubble = |tick| {
-        // Letters only: the pixel art around the bubbles moves all the time.
-        let mut shown = text(&view, (170, 60), tick);
-        shown.retain(|ch| ch.is_ascii_alphabetic());
-        shown
-    };
-    // Six desks change their line at their own time, about every 30 seconds.
-    let minute: Vec<_> = (0..60).map(|second| bubble(second * 10)).collect();
-    let changes = minute.windows(2).filter(|pair| pair[0] != pair[1]).count();
-    assert!((1..=12).contains(&changes), "{changes} changes in a minute");
-}
-
-#[test]
-fn arrows_reach_the_desk_next_door() {
-    let view = team();
-    for viewport in [(70, 40), (118, 44), (170, 60), (240, 80)] {
-        let graph = graph(&view, viewport);
-        let go = |from: &str, dx, dy| graph.neighbour(from, dx, dy);
-        let desks: Vec<&Node> = graph.nodes.iter().filter(|node| node.visible).collect();
-        let overlap = |a: (u16, u16), b: (u16, u16)| a.0.max(b.0) < a.1.min(b.1);
-        for from in &desks {
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let Some(to) = go(&from.key, dx, dy) else {
-                    continue;
-                };
-                let to = graph.node(&to).unwrap();
-                // Nobody sits between here and there.
-                for other in &desks {
-                    if [&from.key, &to.key].contains(&&other.key) {
-                        continue;
-                    }
-                    let skipped = if dx == 0 {
-                        other.y > from.y.min(to.y) && other.y < from.y.max(to.y)
-                    } else {
-                        other.x > from.x.min(to.x)
-                            && other.x < from.x.max(to.x)
-                            && overlap(
-                                (from.y, from.y + from.height),
-                                (other.y, other.y + other.height),
-                            )
-                    };
-                    assert!(!skipped, "{viewport:?}: {} skips {}", from.key, other.key);
+    let mut view = team();
+    repair(&mut view);
+    for key in ["worker:office", ORCHESTRATOR] {
+        with_brief(&view, key, |brief| {
+            let said = |tick| talk::speech(brief, tick);
+            let mut last = None;
+            let mut changes = Vec::new();
+            for tick in 0..6000 {
+                let line = Some(said(tick));
+                if line != last {
+                    changes.push(tick);
+                    last = line;
                 }
             }
-        }
+            // Ticks are tenths of a second.
+            let stays = changes[1..].windows(2).map(|pair| pair[1] - pair[0]);
+            assert!(
+                stays.clone().all(|ticks| ticks >= 200),
+                "{key}: {changes:?}"
+            );
+            assert!(changes.len() > 3, "{key} always says the same: {changes:?}");
+        });
     }
-    let graph = graph(&view, (118, 44));
-    let go = |from: &str, dx, dy| graph.neighbour(from, dx, dy);
-    assert_eq!(
-        go(ORCHESTRATOR, 1, 0).as_deref(),
-        Some(crate::lean::PLANNER)
-    );
-    assert_eq!(go(ORCHESTRATOR, 0, 1).as_deref(), Some("worker:map"));
-    assert_eq!(go("worker:office", 1, 0).as_deref(), Some("worker:checks"));
-    assert_eq!(go("worker:checks", -1, 0).as_deref(), Some("worker:office"));
-    assert_eq!(go("worker:checks", 0, -1).as_deref(), Some("worker:map"));
-    assert_eq!(go("worker:checks", 0, 1).as_deref(), Some("worker:docs"));
 }
 
 #[test]
-fn a_viewport_without_room_for_a_desk_keeps_the_cards() {
+fn a_viewport_without_room_for_a_room_keeps_the_cards() {
     let view = team();
     let graph = graph(&view, (40, 12));
     assert!(!graph.office);
     let shown = text(&view, (40, 12), 0);
-    assert!(!shown.contains("Regional Manager"), "{shown}");
+    assert!(!shown.contains("Tech Lead"), "{shown}");
 }
 
 #[test]
-fn what_an_agent_does_reaches_its_desk_only_in_its_own_conversation() {
+fn what_an_agent_does_reaches_its_room_only_in_its_own_conversation() {
     use crate::lean::tui::{App, contracts::Update};
     let mut app = App::test_app();
     let update = |app: &App, conversation: &str, doing| Update::Doing {
-        conversation: conversation.into(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         roles: [(ORCHESTRATOR.to_owned(), doing)].into(),
     };
@@ -235,6 +390,158 @@ fn what_an_agent_does_reaches_its_desk_only_in_its_own_conversation() {
     app.apply_update(own);
     app.apply_update(other);
     assert_eq!(app.view.doing.get(ORCHESTRATOR), Some(&Doing::Browsing));
+}
+
+/// The writer of the task `office` changed this much.
+fn change(view: &mut View, files: u64, added: u64, removed: u64) {
+    let stat = crate::lean::git::ChangeStat {
+        files,
+        added,
+        removed,
+    };
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    task.unwrap().uuid = Some("uuid-office".into());
+    view.changes.insert("uuid-office".into(), stat);
+}
+
+#[test]
+fn a_room_tells_how_much_its_writer_changed() {
+    let mut view = team();
+    let shown = |view: &View| text(view, (170, 60), 0);
+    assert!(!shown(&view).contains(" files +"), "nothing is known yet");
+    change(&mut view, 0, 0, 0);
+    assert!(!shown(&view).contains("0 files"), "nothing is no news");
+    change(&mut view, 4, 120, 36);
+    assert_eq!(shown(&view).matches(" 4 files +120 −36 ").count(), 1);
+    change(&mut view, 1, 12_345, 0);
+    assert!(shown(&view).contains(" 1 file +12.3k −0 "));
+    // Words in the room itself come first: the sign is whole or not there.
+    ask(&mut view);
+    let graph = graph(&view, (118, 44));
+    let node = graph.node("worker:office").unwrap();
+    let mut canvas = Canvas::new_window(0, node.y - 1, 118, 20);
+    let relations = Relations::default();
+    graph.render_with(&view, &mut canvas, relations, &node.key, &office(), 0);
+    let shown = canvas.lines().join("\n");
+    assert!(shown.contains("I stop here until you decide:"), "{shown}");
+    assert!(!shown.contains("12.3k") || shown.contains(" 1 file +12.3k −0 "));
+}
+
+#[test]
+fn counted_changes_reach_only_their_own_conversation() {
+    use crate::lean::tui::{App, contracts::Update};
+    let mut app = App::test_app();
+    let stat = crate::lean::git::ChangeStat {
+        files: 2,
+        added: 3,
+        removed: 1,
+    };
+    let own = app.active_conversation_key();
+    let mut other = own.clone();
+    other.conversation = "other".into();
+    for (conversation, tasks) in [
+        (own, [("uuid".to_owned(), stat)].into()),
+        (other, [].into()),
+    ] {
+        app.apply_update(Update::Changes {
+            conversation,
+            generation: app.generation,
+            tasks,
+        });
+    }
+    assert_eq!(app.view.changes.get("uuid"), Some(&stat));
+}
+
+/// The project's own checks are at `step` with the result of `office`.
+fn check(view: &mut View, step: crate::lean::tui::view::CheckStep) {
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    task.unwrap().check = Some(crate::lean::tui::view::ProjectCheck {
+        step,
+        since_ms: None,
+    });
+    view.agents.get_mut("worker:office").unwrap().running = false;
+}
+
+fn running(command: &str, at_base: bool) -> crate::lean::tui::view::CheckStep {
+    crate::lean::tui::view::CheckStep::Running {
+        command: command.into(),
+        position: 2,
+        total: 3,
+        at_base,
+        log: "check.log".into(),
+    }
+}
+
+#[test]
+fn who_handed_in_waits_for_ci_while_the_project_checks_run() {
+    use crate::lean::tui::view::CheckStep;
+    let mut view = team();
+    check(&mut view, running("make test", false));
+    let shown = text(&view, (118, 44), 0);
+    assert!(
+        shown.contains("Software Engineer · project checks"),
+        "{shown}"
+    );
+    let mut said = |step| {
+        check(&mut view, step);
+        says(&view, "worker:office")
+    };
+    for (command, own) in [
+        ("make test", "The tests are running."),
+        (
+            "./mvnw -q -B -DskipTests package",
+            "The project is building.",
+        ),
+        (
+            "./cargo.sh clippy --all-targets",
+            "The linter reads every line.",
+        ),
+        ("./cargo.sh fmt --check", "CI looks for crooked lines."),
+        ("python3 hologram.py check", "I wait for CI."),
+    ] {
+        let said = said(running(command, false));
+        assert!(
+            said.contains(&format!("{own} / 2 of 3: {command}")),
+            "{said}"
+        );
+        assert!(said.contains("I wait for CI."), "{said}");
+        assert!(said.lines().count() >= 3, "always the same: {said}");
+    }
+    // Nobody says a script aloud, but it still tells what it does.
+    let script = "if [ -f tests/run_parallel.py ]; then python3 tests/run_parallel.py; else ./cargo.sh test; fi";
+    let told = said(running(script, false));
+    assert!(
+        told.contains("The tests are running. / Check 2 of 3."),
+        "{told}"
+    );
+    assert!(!told.contains("python3"), "{told}");
+    let told = said(running("make test", true));
+    assert!(
+        told.contains("Is that my fault?") && !told.contains("I wait"),
+        "{told}"
+    );
+    let told = said(CheckStep::Waiting);
+    assert!(told.contains("I am in line for CI."), "{told}");
+    assert!(told.lines().count() >= 3, "{told}");
+    // A check that runs already goes on while the session is paused.
+    view.paused = true;
+    assert!(says(&view, "worker:office").contains("I am in line for CI."));
+}
+
+#[test]
+fn a_check_command_is_told_by_its_first_telling_word() {
+    use talk::ci::Kind;
+    for (command, kind) in [
+        ("uv run --extra dev ruff check src tests", Some(Kind::Lint)),
+        ("python3 -m compileall -q .", Some(Kind::Build)),
+        ("npm run test:unit", Some(Kind::Test)),
+        ("make deps && make test", Some(Kind::Test)),
+        ("sh scripts/lint.sh", Some(Kind::Lint)),
+        ("bash -n install.sh", None),
+        ("", None),
+    ] {
+        assert_eq!(Kind::of(command), kind, "{command}");
+    }
 }
 
 #[test]
@@ -261,191 +568,36 @@ fn the_app_shows_the_office_in_its_graph_even_in_a_small_terminal() {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(shown.contains(" Developer "), "{width}x{height}: {shown}");
-        assert!(shown.contains("editing files"), "{width}x{height}");
+        assert!(
+            shown.contains("Software Engineer · editing files"),
+            "{width}x{height}: {shown}"
+        );
     }
 }
 
-const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (240, 80)];
+/// Moves the task `id` to `status`, its worker running or not.
+fn set(view: &mut View, id: &str, status: &str, running: bool) {
+    let task = view.tasks.iter_mut().find(|task| task.id == id).unwrap();
+    task.status = status.into();
+    if let Some(agent) = view.agents.get_mut(&format!("worker:{id}")) {
+        agent.running = running;
+    }
+}
 
-/// The pixels of a whole room, before they become cells.
-fn stage(view: &View, viewport: (u16, u16), selected: &str, tick: u64) -> (Graph, Stage) {
+/// What stands below the room of the task `office`: the task with what came of
+/// it, then who is on it and how it goes.
+fn front(view: &View, selected: &str) -> (String, String) {
+    let viewport = (170, 60);
     let graph = graph(view, viewport);
-    let canvas = Canvas::new(graph.width, graph.height.max(viewport.1));
-    let stage = Room::new(&graph, view, &office(), tick, selected).stage(&canvas);
-    (graph, stage)
-}
-
-fn blank_stage((columns, rows): (i32, i32)) -> Stage {
-    Stage::new(&Canvas::new(columns as u16, rows as u16))
-}
-
-fn painted(stage: &Stage, (columns, rows): (i32, i32)) -> Vec<Option<Rgb>> {
-    let size = (columns as usize * 2, rows as usize * 4);
-    (0..size.1)
-        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
-        .map(|(x, y)| stage.back.get(x, y))
-        .collect()
-}
-
-/// Every decoration at one moment, each on a stage of its own.
-fn decorations(tick: u64) -> Vec<(String, Vec<Option<Rgb>>)> {
-    let mut shown = Vec::new();
-    for scene in Scene::ALL {
-        let mut stage = blank_stage(Scene::SIZE);
-        scene.draw(&mut stage, (0, 0), tick);
-        shown.push((format!("{scene:?}"), painted(&stage, Scene::SIZE)));
-    }
-    for corner in Corner::ALL {
-        let mut stage = blank_stage(Corner::SIZE);
-        corner.draw(&mut stage, (0, 0), tick);
-        shown.push((format!("{corner:?}"), painted(&stage, Corner::SIZE)));
-    }
-    let hall = (100, 12);
-    for passer in Passer::ALL {
-        let mut stage = blank_stage(hall);
-        passer.draw(&mut stage, 30, hall.0 * 2, 60, tick);
-        shown.push((format!("{passer:?}"), painted(&stage, hall)));
-    }
-    shown
-}
-
-fn linear(rgb: Rgb) -> [f64; 3] {
-    [16, 8, 0].map(|shift| {
-        let part = f64::from((rgb >> shift) & 0xff) / 255.0;
-        if part <= 0.04045 {
-            part / 12.92
-        } else {
-            ((part + 0.055) / 1.055).powf(2.4)
-        }
-    })
-}
-
-fn luminance([r, g, b]: [f64; 3]) -> f64 {
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/// WCAG contrast.
-fn contrast(a: Rgb, b: Rgb) -> f64 {
-    let (a, b) = (luminance(linear(a)), luminance(linear(b)));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// CIE L*a*b* of a linear color.
-fn lab([r, g, b]: [f64; 3]) -> [f64; 3] {
-    let curve = |part: f64| {
-        if part > 0.008856 {
-            part.cbrt()
-        } else {
-            7.787 * part + 16.0 / 116.0
-        }
+    let node = graph.node("worker:office").unwrap();
+    let mut canvas = paint(view, viewport, selected, 0);
+    let mut row = |y| {
+        (node.x..node.right())
+            .map(|x| Canvas::glyph(canvas.cell(x, y).unwrap()).to_owned())
+            .collect::<String>()
     };
-    let x = curve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
-    let y = curve(luminance([r, g, b]));
-    let z = curve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
-    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let squares = a.into_iter().zip(b).map(|(a, b)| (a - b).powi(2));
-    squares.sum::<f64>().sqrt()
-}
-
-/// What people without one kind of cone see (Machado et al. 2009).
-fn simulated(rgb: Rgb, kind: usize) -> [f64; 3] {
-    const MATRIX: [[[f64; 3]; 3]; 3] = [
-        [
-            [0.152286, 1.052583, -0.204868],
-            [0.114503, 0.786281, 0.099216],
-            [-0.003882, -0.048116, 1.051998],
-        ],
-        [
-            [0.367322, 0.860646, -0.227968],
-            [0.280085, 0.672501, 0.047413],
-            [-0.011820, 0.042940, 0.968881],
-        ],
-        [
-            [1.255528, -0.076749, -0.178779],
-            [-0.078411, 0.930809, 0.147602],
-            [0.004733, 0.691367, 0.303900],
-        ],
-    ];
-    let color = linear(rgb);
-    MATRIX[kind].map(|row| {
-        let parts = row.into_iter().zip(color);
-        parts.map(|(a, b)| a * b).sum::<f64>().clamp(0.0, 1.0)
-    })
-}
-
-const DESKS: [(&str, colors::Desk); 5] = [
-    ("needs me", colors::NEEDS_ME_DESK),
-    ("failed", colors::FAILED_DESK),
-    ("working", colors::WORKING_DESK),
-    ("waiting", colors::WAITING_DESK),
-    ("done", colors::DONE_DESK),
-];
-
-#[test]
-fn everything_behind_the_desks_uses_a_small_dim_palette() {
-    assert!(colors::ROOM.len() <= 24);
-    let allowed: std::collections::HashSet<Rgb> = colors::ROOM.into();
-    let check = |what: &str, pixels: Vec<Option<Rgb>>| {
-        for color in pixels.into_iter().flatten() {
-            assert!(allowed.contains(&color), "{what} uses {color:06x}");
-        }
-    };
-    for tick in 0..100 {
-        for (name, pixels) in decorations(tick) {
-            check(&name, pixels);
-        }
-    }
-    let view = team();
-    for viewport in VIEWPORTS {
-        let (graph, stage) = stage(&view, viewport, ORCHESTRATOR, 0);
-        let size = (graph.width.into(), graph.height.max(viewport.1).into());
-        check("the room", painted(&stage, size));
-    }
-    // Whoever sits at a desk can always be told from the room.
-    let loudest = colors::ROOM.map(|color| contrast(color, colors::FLOOR));
-    let loudest = loudest.into_iter().fold(0.0, f64::max);
-    for (name, desk) in DESKS {
-        let desk = contrast(desk.text, desk.front).max(contrast(desk.front, colors::FLOOR));
-        assert!(desk > loudest, "{name}: {desk:.1} against {loudest:.1}");
-    }
-}
-
-/// How much the desk of the task `office` differs from the bare floor, in
-/// steps of lightness, on average over a while.
-fn pull(status: &str, selected: bool) -> f64 {
-    let mut view = team();
-    if status == "asking" {
-        ask(&mut view);
-    } else {
-        let task = view.tasks.iter_mut().find(|task| task.id == "office");
-        task.unwrap().status = status.into();
-        let agent = view.agents.get_mut("worker:office").unwrap();
-        agent.running = status == "working";
-    }
-    let selected = if selected { "worker:office" } else { "" };
-    let bare = lab(linear(colors::FLOOR));
-    let ticks = [0, 45, 230, 410, 770, 1150];
-    let sum: f64 = ticks
-        .into_iter()
-        .map(|tick| {
-            let (graph, stage) = stage(&view, (170, 60), selected, tick);
-            let node = graph.node("worker:office").unwrap();
-            // The frame of a selection stands one cell out.
-            let (left, top) = (usize::from(node.x - 1) * 2, usize::from(node.y) * 4);
-            let (width, height) = (usize::from(node.width + 2) * 2, 44);
-            let pixels =
-                (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
-            let differences = pixels
-                .filter_map(|(x, y)| stage.front.get(x, y))
-                .map(|color| distance(lab(linear(color)), bare));
-            differences.sum::<f64>() / (width * height) as f64
-        })
-        .sum();
-    sum / ticks.len() as f64
+    let bottom = node.y + node.height;
+    (row(bottom - 2), row(bottom - 1))
 }
 
 /// The agent of the task `office` waits for an answer.
@@ -459,161 +611,153 @@ fn ask(view: &mut View) {
 }
 
 #[test]
-fn attention_goes_to_decisions_first_then_to_work_and_last_to_the_room() {
-    let needs_me = pull("asking", false);
-    let failed = pull("failed", false);
-    let working = pull("working", false);
-    let selected = pull("queued", true);
-    let waiting = pull("queued", false);
-    let done = pull("approved", false);
-    let order = [needs_me, failed, working, selected, waiting, done];
-    assert!(order.is_sorted_by(|a, b| a > b), "{order:.1?}");
-    let bare = lab(linear(colors::FLOOR));
-    for (name, pixels) in (0..90).step_by(9).flat_map(decorations) {
-        let count = pixels.len() as f64;
-        let differences = pixels.into_iter().flatten();
-        let room = differences
-            .map(|color| distance(lab(linear(color)), bare))
-            .sum::<f64>()
-            / count;
-        assert!(room < done, "{name} {room:.1} against {done:.1}");
-    }
-}
-
-#[test]
-fn states_differ_without_color_and_for_color_blind_eyes() {
-    // In words and signs.
-    let mut asking = team();
-    ask(&mut asking);
-    let shown = text(&asking, (170, 60), 0) + &text(&team(), (170, 60), 0);
+fn what_to_act_on_outranks_what_holds_the_work_back() {
     let theme = office();
-    let states = [
-        ("!", "needs your decision"),
-        (theme.status_glyph(Health::Working.name()), "editing files"),
-        (theme.status_glyph(Health::Problem.name()), "failed"),
-        (theme.status_glyph(Health::Idle.name()), "queued"),
-        (theme.status_glyph(Health::Done.name()), "done"),
-    ];
-    let signs: std::collections::HashSet<_> = states.iter().map(|(sign, _)| *sign).collect();
-    assert_eq!(signs.len(), states.len(), "{states:?}");
-    for (sign, words) in states {
-        let state = format!("{sign} {words}");
-        assert!(shown.contains(&state), "{state}: {shown}");
-    }
-    // And in color, for people without one kind of cone. Waiting and done are
-    // nearly the same to them: there the sign, the word and the person count.
-    for kind in 0..3 {
-        for (index, (name, desk)) in DESKS.iter().enumerate() {
-            for (other_name, other) in &DESKS[index + 1..4.max(index + 1)] {
-                let seen = |desk: &colors::Desk| {
-                    [desk.plate.1, desk.front].map(|color| lab(simulated(color, kind)))
-                };
-                let (one, two) = (seen(desk), seen(other));
-                let apart = distance(one[0], two[0]).max(distance(one[1], two[1]));
-                assert!(apart >= 15.0, "{name}, {other_name}: {apart:.0}");
-            }
-        }
-    }
-}
-
-#[test]
-fn everything_written_on_a_desk_is_readable() {
-    for (name, desk) in DESKS {
-        for (ink, paper) in [
-            (desk.text, desk.front),
-            (desk.dim, desk.front),
-            (desk.state, desk.front),
-            desk.plate,
-        ] {
-            let contrast = contrast(ink, paper);
-            assert!(contrast >= 4.5, "{name}: {ink:06x} has {contrast:.1}");
-        }
-    }
-}
-
-#[test]
-fn every_decoration_moves_and_stays_on_its_spot() {
-    let start = decorations(0);
-    let later: Vec<_> = (1..60).map(decorations).collect();
-    for (index, (name, still)) in start.iter().enumerate() {
-        let moves = later.iter().filter(|shown| &shown[index].1 != still);
-        assert!(moves.count() > 5, "{name} stands still");
-    }
-    // Drawn far from the edges, nothing leaves the box it was given.
-    let outside = |size: (i32, i32), draw: &dyn Fn(&mut Stage, u64)| {
-        for tick in 0..100 {
-            let hall = (size.0 + 20, size.1 + 10);
-            let mut stage = blank_stage(hall);
-            draw(&mut stage, tick);
-            for y in 0..hall.1 * 4 {
-                for x in 0..hall.0 * 2 {
-                    let inside =
-                        (20..20 + size.0 * 2).contains(&x) && (20..20 + size.1 * 4).contains(&y);
-                    if !inside && stage.back.get(x as usize, y as usize).is_some() {
-                        return Some((tick, x - 20, y - 20));
-                    }
-                }
-            }
-        }
-        None
+    let paused = theme.glyphs().paused;
+    let failed = theme.glyphs().failed;
+    let mut view = team();
+    let mut says = |change: &dyn Fn(&mut View), sign: &str, state: &str, aside: &str| {
+        change(&mut view);
+        let (first, second) = front(&view, "");
+        let title = format!("{sign} Draw the office");
+        assert!(first.contains(&title), "{title}: {first}");
+        assert!(first.contains(aside), "{state}, {aside}: {first}");
+        let state = format!("Software Engineer · {state}");
+        assert!(second.contains(&state), "{state}: {second}");
     };
-    for scene in Scene::ALL {
-        let left = outside(Scene::SIZE, &|stage, tick| {
-            scene.draw(stage, (20, 20), tick)
-        });
-        assert_eq!(left, None, "{scene:?}");
-    }
-    for corner in Corner::ALL {
-        let left = outside(Corner::SIZE, &|stage, tick| {
-            corner.draw(stage, (20, 20), tick)
-        });
-        assert_eq!(left, None, "{corner:?}");
-    }
+    says(&|view| view.paused = true, paused, "paused", "");
+    says(
+        &|view| {
+            view.paused = false;
+            view.execution_queue.insert("worker:office".into(), 2);
+        },
+        "2 ⏸",
+        "in line",
+        "",
+    );
+    says(
+        &|view| {
+            view.execution_queue.clear();
+            view.task_meta.entry("office".into()).or_default().deferred = true;
+        },
+        paused,
+        "held",
+        "",
+    );
+    // A stopped task says so even when held.
+    says(
+        &|view| set(view, "office", "failed", false),
+        failed,
+        "failed",
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "needs_user", false),
+        "!",
+        "needs you",
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "coordinating", false),
+        paused,
+        "blocked",
+        "with orchestrator",
+    );
+    says(&ask, "!", "needs your decision", "answer below");
+    says(
+        &|view| {
+            view.approvals.clear();
+            view.task_meta.get_mut("office").unwrap().deferred = false;
+            set(view, "office", "waiting", false);
+        },
+        paused,
+        "waiting",
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "cancelled", false),
+        "–",
+        "cancelled",
+        "",
+    );
+    says(
+        &|view| set(view, "office", "approved", false),
+        theme.glyphs().done,
+        "done",
+        "",
+    );
 }
 
 #[test]
-fn decoration_is_sparse_keeps_its_distance_and_differs_between_sessions() {
-    let theme = office();
-    let mut sessions = std::collections::HashSet::new();
-    for (session, viewport) in ["alpha", "beta", "gamma"]
-        .into_iter()
-        .flat_map(|session| VIEWPORTS.map(|viewport| (session, viewport)))
-    {
-        let mut view = team();
-        view.session_branch = Some(session.into());
-        let graph = graph(&view, viewport);
-        let room = |tick| Room::new(&graph, &view, &theme, tick, "").decoration();
-        let shown = room(0);
-        assert_eq!(shown, room(500));
-        let desks: Vec<_> = graph.nodes.iter().filter(|node| node.visible).collect();
-        let count = shown.scenes.len() + shown.corners.len() + shown.passers.len();
-        assert!(count <= desks.len(), "{viewport:?}: {shown:?}");
-        let areas = shown.scenes.iter().map(|(_, at)| (*at, Scene::SIZE));
-        let areas = areas.chain(shown.corners.iter().map(|(_, at)| (*at, Corner::SIZE)));
-        for area in areas {
-            for desk in &desks {
-                let at = (i32::from(desk.x), i32::from(desk.y));
-                let size = (i32::from(desk.width), i32::from(desk.height));
-                assert!(!overlap(area, (at, size)), "{viewport:?} {}", desk.key);
-            }
-        }
-        if viewport == (240, 80) {
-            sessions.insert(format!("{shown:?}"));
-        }
+fn the_room_offers_u_only_where_it_reaches_what_stopped() {
+    use crate::lean::tui::view::TaskMeta;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut view = team();
+    view.apply(
+        &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
+        "tasks": [
+            {"id": "opt", "title": "Weigh the looks", "goal": "g", "kind": "options",
+                "depends_on": [], "change_kind": "none"},
+            {"id": "office", "title": "Draw the office", "goal": "g", "kind": "implementation",
+                "depends_on": ["opt"], "change_kind": "code"},
+        ]}}),
+    );
+    view.task_meta.insert(
+        "opt".into(),
+        TaskMeta {
+            options_for: Some("office".into()),
+            ..TaskMeta::default()
+        },
+    );
+    view.plan = Some("p".into());
+    view.agents.clear();
+    view.doing.clear();
+    set(&mut view, "opt", "failed", false);
+    set(&mut view, "office", "queued", false);
+    let (first, second) = front(&view, "worker:office");
+    assert!(second.contains("failed"), "{second}");
+    // `u` would open the queued owner: say how to get to the failed stage.
+    assert!(first.contains("Tab to Solutions Engineer · u"), "{first}");
+    assert!(!first.contains("u unblocks"), "{first}");
+    // Those keys do reach it.
+    let mut app = crate::lean::tui::App::test_app();
+    app.view = std::mem::take(&mut view);
+    app.navigation.screen = crate::lean::tui::Screen::Graph;
+    app.navigation.background_focus = crate::lean::tui::contracts::Focus::Graph;
+    app.selected = "worker:office".into();
+    for code in [KeyCode::Tab, KeyCode::Char('u')] {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
-    assert_eq!(sessions.len(), 3);
+    assert_eq!(app.unblock.take().map(|open| open.task), Some("opt".into()));
+    view = std::mem::take(&mut app.view);
+
+    set(&mut view, "opt", "approved", false);
+    set(&mut view, "office", "failed", false);
+    let (first, _) = front(&view, "worker:office");
+    assert!(first.contains("u unblocks"), "{first}");
 }
 
 #[test]
-fn only_the_selected_desk_has_a_frame() {
-    let view = team();
-    let (graph, stage) = stage(&view, (118, 44), "worker:map", 0);
-    for node in graph.nodes.iter().filter(|node| node.visible) {
-        let corner = (
-            usize::from(node.x) * 2 - 1,
-            usize::from(node.y + node.height) * 4 - 1,
-        );
-        let framed = stage.front.get(corner.0, corner.1) == Some(colors::TEXT);
-        assert_eq!(framed, node.key == "worker:map", "{}", node.key);
+fn a_stopped_final_audit_offers_its_retry() {
+    let mut view = team();
+    for id in ["map", "office", "checks", "docs"] {
+        set(&mut view, id, "approved", false);
     }
+    view.apply(
+        &json!({"seq": 80, "kind": "turn_started", "plan_id": "p", "payload": {
+        "role": "auditor", "provider": "claude"}}),
+    );
+    view.apply(
+        &json!({"seq": 81, "kind": "turn_finished", "plan_id": "p", "payload": {
+        "role": "auditor", "status": "failed", "error": "audit CLI crashed"}}),
+    );
+    assert!(view.audit_retryable());
+    let viewport = (170, 60);
+    let graph = graph(&view, viewport);
+    let node = graph.node(AUDITOR).unwrap();
+    let mut canvas = paint(&view, viewport, AUDITOR, 0);
+    let row: String = (node.x..node.right())
+        .map(|x| Canvas::glyph(canvas.cell(x, node.y + node.height - 2).unwrap()).to_owned())
+        .collect();
+    assert!(row.contains("u unblocks"), "{row}");
 }

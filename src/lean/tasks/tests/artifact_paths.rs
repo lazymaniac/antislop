@@ -33,7 +33,13 @@ fn explicit_ignored_reports_are_valid_without_code_gates() {
         }
         assert_eq!(tasks[0].outputs, [output]);
         let worker = worker_turn_prompt("project", &tasks[0], None, "");
-        let reviewer = reviewer_prompt("project", &tasks[0], "Report", None);
+        let reviewer = reviewer_prompt(
+            "project",
+            &tasks[0],
+            "Report",
+            None,
+            &crate::lean::risks::default_for_task(&tasks[0]),
+        );
         assert!(worker.contains("Only declared artifact outputs reach the reviewer"));
         assert!(reviewer.contains(output));
         assert!(reviewer.contains("Inspect declared artifact outputs directly"));
@@ -78,21 +84,42 @@ fn reviewer_rules_match_whether_the_task_can_change_the_tree() {
     };
     let rerun = "keep it open until the same scenario has new evidence showing it passes";
     let report = "once the updated report corrects the finding, list its id in `resolved`";
-    let report_prompt = reviewer_prompt("project", &task("none", "analysis"), "Report", None);
+    let report_prompt = reviewer_prompt(
+        "project",
+        &task("none", "analysis"),
+        "Report",
+        None,
+        &crate::lean::risks::default_for_task(&task("none", "analysis")),
+    );
     assert!(
         report_prompt.contains(report) && !report_prompt.contains(rerun),
         "{report_prompt}"
     );
-    let delivery_prompt =
-        reviewer_prompt("project", &task("code", "implementation"), "Report", None);
+    let delivery_prompt = reviewer_prompt(
+        "project",
+        &task("code", "implementation"),
+        "Report",
+        None,
+        &crate::lean::risks::default_for_task(&task("code", "implementation")),
+    );
     assert!(
         delivery_prompt.contains(rerun) && !delivery_prompt.contains(report),
         "{delivery_prompt}"
     );
     // Resumed follow-up turns omit duplicated rule constants.
     for followup in [
-        reviewer_followup(&task("none", "analysis"), "Report", None),
-        reviewer_followup(&task("code", "implementation"), "Report", None),
+        reviewer_followup(
+            &task("none", "analysis"),
+            "Report",
+            None,
+            &crate::lean::risks::default_for_task(&task("none", "analysis")),
+        ),
+        reviewer_followup(
+            &task("code", "implementation"),
+            "Report",
+            None,
+            &crate::lean::risks::default_for_task(&task("code", "implementation")),
+        ),
     ] {
         assert!(
             !followup.contains(rerun) && !followup.contains(report),

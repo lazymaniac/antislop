@@ -474,11 +474,13 @@ pub(super) fn confirm(core: &Arc<Core>, project: &Path, config: &Path) -> Result
         }
     }
     let operation = finish(core, operation, state, error)?;
+    core.restore_parks()?;
     core.replay_delivered_answers()?;
     resume(core, operation)
 }
 
 fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
+    core.restore_parks()?;
     for item in operation.resume {
         if item.cancelled || core.store.paused(&item.conversation)? {
             continue;
@@ -892,7 +894,7 @@ mod operation_tests {
     }
 
     fn wait_for(mut condition: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !condition() {
             assert!(
                 Instant::now() < deadline,

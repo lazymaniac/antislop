@@ -2,6 +2,7 @@ use super::{
     ControlRequest, ConversationRequest, HistoryRequest, Request, SessionActionKind,
     SessionActionResult, SessionRequest, TerminalRequest, WireRequest,
 };
+use crate::lean::AttentionSnapshot;
 use serde_json::json;
 
 #[test]
@@ -86,6 +87,14 @@ fn grouped_requests_keep_the_tagged_wire_shape() {
 }
 
 #[test]
+fn a_healthy_attention_snapshot_has_no_failures_key() {
+    let healthy = json!({"items":[],"watermark":7,"complete":true});
+    let snapshot: AttentionSnapshot = serde_json::from_value(healthy.clone()).unwrap();
+    assert!(snapshot.failures.is_empty());
+    assert_eq!(serde_json::to_value(&snapshot).unwrap(), healthy);
+}
+
+#[test]
 fn session_action_results_preserve_success_raw_failure_and_missing_inputs() {
     let cases = [
         (
@@ -167,7 +176,7 @@ mod fixtures;
 #[test]
 fn every_operation_matches_frozen_messages_in_both_directions() {
     let fixtures = fixtures::fixtures();
-    assert_eq!(fixtures.len(), 59);
+    assert_eq!(fixtures.len(), 60);
     let mut operations = std::collections::BTreeSet::new();
     for fixture in fixtures {
         let expected = fixture.expected;

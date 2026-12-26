@@ -15,6 +15,9 @@ pub enum TurnResult {
         addressed: Option<Vec<u64>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audit_response: Option<AuditReply>,
+        /// The turn ended on a blocker it cannot get past.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        blocker: bool,
     },
     /// A task graph from `submit_plan`, already checked in the turn.
     Plan {
@@ -31,6 +34,16 @@ pub enum TurnResult {
     /// A question for the user from `ask_user`, its id given by the runtime.
     Question {
         question: interview::Question,
+    },
+    /// A one-per-entry interview reframing from `submit_reframing`: the
+    /// agent supplies the checks and rewrite; the runtime derives the
+    /// conversation, turn, source boundary and entry identity.
+    Reframing {
+        expert_contrast: String,
+        rawest_material: String,
+        methods_and_tools: String,
+        independent_evidence: String,
+        reframed_request: String,
     },
     /// The interview's requirements summary from `submit_requirements`.
     Requirements {

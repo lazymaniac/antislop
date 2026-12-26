@@ -1,8 +1,8 @@
 use super::*;
 
-struct FinishLease<'a> {
-    core: &'a Core,
-    conversation: &'a str,
+pub(super) struct FinishLease<'a> {
+    pub(super) core: &'a Core,
+    pub(super) conversation: &'a str,
 }
 
 impl Drop for FinishLease<'_> {
@@ -78,7 +78,19 @@ impl Core {
             .is_none())
     }
 
+    /// Leave finished sessions as they are from now on, so that whoever reads a
+    /// result in its checkout does not race the cleanup that runs every second.
+    pub fn keep_finished_sessions(&self) {
+        self.activity
+            .keep_finished
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub(in crate::lean) fn finish_idle_sessions(self: &Arc<Self>) {
+        let keep = &self.activity.keep_finished;
+        if keep.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let conversations = match self.store.conversations() {
             Ok(rows) => rows,
             Err(error) => {
@@ -234,21 +246,7 @@ impl Core {
         if !self.native.retire_conversation(&conversation.id)? {
             return Ok(());
         }
-        let all_tasks = {
-            let ids = self
-                .store
-                .db()
-                .prepare("SELECT id FROM tasks WHERE conversation_id=?1")?
-                .query_map([&conversation.id], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids.iter()
-                .map(|id| {
-                    self.store
-                        .task_by_id(id)?
-                        .ok_or_else(|| Error::Invalid("session task disappeared".into()))
-                })
-                .collect::<Result<Vec<_>>>()?
-        };
+        let all_tasks = self.store.tasks_of_conversation(Some(&conversation.id))?;
         let project = PathBuf::from(&conversation.project);
         let completed_tasks = self.store.plan(&plan)?;
         let summary = self.session_completion_summary(&completed_tasks)?;
@@ -317,6 +315,24 @@ impl Core {
             summaries.push(format!("{title}: {summary}"));
         }
         Ok(crate::lean::tasks::bound(&summaries.join("\n"), 2_000))
+    }
+
+    /// Commit result files the session checkout still holds, so a merge before
+    /// the session is finalized delivers all of them.
+    pub(in crate::lean) fn preserve_session_result(&self, conversation: &str) -> Result<()> {
+        if self.persisted_session_branch(conversation)?.is_none() {
+            return Ok(());
+        }
+        let record = self.load_session_branch(conversation)?;
+        if !record.worktree.exists() {
+            return Ok(());
+        }
+        let tasks = self.store.latest_plan(conversation)?;
+        let before = git::head(&record.worktree)?;
+        if self.preserve_final_result(&record, &tasks)? != before {
+            git::ok(&record.worktree, &["reset", "--quiet"])?;
+        }
+        Ok(())
     }
 
     fn preserve_final_result(&self, record: &SessionBranch, tasks: &[Task]) -> Result<String> {

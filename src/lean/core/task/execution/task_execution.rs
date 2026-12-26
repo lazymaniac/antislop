@@ -1,8 +1,11 @@
 use crate::lean::core::integration::RepairContext;
 use crate::lean::core::worktree::cleanup::WorktreeLease;
+use crate::lean::mcp::CANCELLED;
 use crate::lean::prompts;
+use crate::lean::store::parked_turns::{Continuation, ParkedTurn};
 use crate::lean::*;
 use rusqlite::params;
+use std::collections::BTreeSet;
 
 mod review;
 mod rounds;
@@ -134,6 +137,74 @@ impl Prepared {
     }
 }
 
+impl Core {
+    pub(in crate::lean) fn recover_task_execution(
+        self: &Arc<Self>,
+        conversation: &str,
+        task: &mut Task,
+        parked: &ParkedTurn,
+        answer: String,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let owner = parked
+            .task
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("parked task turn has no task scope".into()))?;
+        require(
+            task.id == owner.id
+                && task.input_generation == owner.generation
+                && task.round == owner.round,
+            "the parked task generation or round changed; recover the current task instead",
+        )?;
+        let reviewer = match parked.continuation {
+            Continuation::TaskReview { .. } => true,
+            Continuation::TaskWorker { .. } => false,
+            _ => {
+                return Err(Error::Invalid(
+                    "parked task turn has no ordinary worker/reviewer continuation".into(),
+                ));
+            }
+        };
+        let lease = self.recovered_lease(task, cancel)?;
+        Execution::new(self, conversation, task, cancel, lease)?.recover(
+            owner.round,
+            answer,
+            reviewer,
+        )
+    }
+
+    /// Goes on with the final integration after a recovered repair. `repaired`
+    /// is the change that repair resolved, when its answer was applied just now.
+    pub(in crate::lean) fn resume_batch_integration(
+        self: &Arc<Self>,
+        conversation: &str,
+        task: &mut Task,
+        repaired: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let lease = self.recovered_lease(task, cancel)?;
+        Execution::new(self, conversation, task, cancel, lease)?.resume_batch(repaired)
+    }
+
+    fn recovered_lease(
+        self: &Arc<Self>,
+        task: &Task,
+        cancel: &AtomicBool,
+    ) -> Result<Option<WorktreeLease<'_>>> {
+        let (needs_lease, mut lease) = self.try_task_worktree_lease(task)?;
+        if needs_lease && lease.is_none() {
+            if let Some(path) = self.task_worktree_path(task)? {
+                require(
+                    self.wait_for_worktree_available(&[path].into(), cancel),
+                    CANCELLED,
+                )?;
+            }
+            lease = self.try_task_worktree_lease(task)?.1;
+        }
+        Ok(lease)
+    }
+}
+
 impl<'a> Execution<'a> {
     pub(super) fn new(
         core: &'a Arc<Core>,
@@ -192,12 +263,7 @@ impl<'a> Execution<'a> {
         {
             return Ok(());
         }
-        for round in state.first_round.. {
-            if !self.run_round(round, &mut state)? {
-                return Ok(());
-            }
-        }
-        self.exhausted()
+        self.run_rounds(state.first_round, &mut state)
     }
 
     fn drop_superseded_resume_hints(&mut self) -> Result<()> {
@@ -225,12 +291,8 @@ impl<'a> Execution<'a> {
     }
 
     fn run_batch_integration(&mut self) -> Result<()> {
-        let worktree = self.worktree.clone().ok_or_else(|| {
-            Error::Invalid("final integration task has no writer worktree".into())
-        })?;
-        let base = self
-            .core
-            .initial_plan_anchor(&self.task.plan_id, &self.project)?;
+        let worktree = self.batch_worktree()?;
+        let base = self.batch_anchor()?;
         if !self.assemble_batch(&worktree, &base)? {
             return Ok(());
         }
@@ -239,13 +301,52 @@ impl<'a> Execution<'a> {
             "Integrated all accepted code task results after their producers completed.".into(),
         );
         self.core.store.update_task(self.task)?;
+        self.land_batch(&worktree)
+    }
+
+    /// A producer's repair assembles the rest, which skips what is already
+    /// batched and then lands. Without one, a complete batch has only the final
+    /// landing left and keeps the report it has.
+    fn resume_batch(&mut self, repaired: Option<&str>) -> Result<()> {
+        if let Some(change) = repaired
+            && self.mark_repaired_producer(change)?
+        {
+            return self.run_batch_integration();
+        }
+        if self.batch_assembled(&self.batched_producers())? {
+            return self.land_batch(&self.batch_worktree()?);
+        }
+        self.run_batch_integration()
+    }
+
+    fn batch_assembled(&self, completed: &BTreeSet<String>) -> Result<bool> {
+        for id in &self.spec.depends_on {
+            if completed.contains(id) {
+                continue;
+            }
+            let spec: TaskContract = serde_json::from_value(self.producer(id)?.spec)?;
+            if spec.change_kind() == tasks::ChangeKind::Code {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn producer(&self, id: &str) -> Result<Task> {
+        self.core
+            .store
+            .task_in_plan_by_id(&self.task.plan_id, id)?
+            .ok_or_else(|| Error::Invalid(format!("missing producer {id}")))
+    }
+
+    fn land_batch(&mut self, worktree: &Path) -> Result<()> {
         loop {
             self.core.integrate(
                 self.conversation,
                 self.task,
                 &self.spec,
                 &self.project,
-                &worktree,
+                worktree,
                 &self.config,
                 self.cancel,
             )?;
@@ -255,17 +356,55 @@ impl<'a> Execution<'a> {
         }
     }
 
-    fn assemble_batch(&mut self, worktree: &Path, base: &str) -> Result<bool> {
-        let completed: std::collections::BTreeSet<String> = self
-            .task
+    fn batch_worktree(&self) -> Result<PathBuf> {
+        self.worktree
+            .clone()
+            .ok_or_else(|| Error::Invalid("final integration task has no writer worktree".into()))
+    }
+
+    fn batch_anchor(&self) -> Result<String> {
+        self.core
+            .initial_plan_anchor(&self.task.plan_id, &self.project)
+    }
+
+    fn batched_producers(&self) -> BTreeSet<String> {
+        self.task
             .feedback
             .as_ref()
             .and_then(|feedback| feedback["batch_completed"].as_array())
             .into_iter()
             .flatten()
             .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect();
-        let mut next_completed = completed;
+            .collect()
+    }
+
+    fn record_batched(&mut self, base: &str, completed: &BTreeSet<String>) -> Result<()> {
+        self.task.base = Some(base.to_owned());
+        self.task.feedback.get_or_insert_with(|| json!({}))["batch_completed"] = json!(completed);
+        self.core.store.update_task(self.task)
+    }
+
+    /// Marks the producer whose result is `change` as batched. False when the
+    /// change is no producer's: the final landing conflicted.
+    fn mark_repaired_producer(&mut self, change: &str) -> Result<bool> {
+        let mut completed = self.batched_producers();
+        let mut found = false;
+        for id in &self.spec.depends_on {
+            if self.producer(id)?.result.as_deref() != Some(change) {
+                continue;
+            }
+            found = true;
+            if completed.insert(id.clone()) {
+                let base = self.batch_anchor()?;
+                self.record_batched(&base, &completed)?;
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    fn assemble_batch(&mut self, worktree: &Path, base: &str) -> Result<bool> {
+        let mut next_completed = self.batched_producers();
         let producer_ids = self.spec.depends_on.clone();
         for producer_id in &producer_ids {
             if next_completed.contains(producer_id) {
@@ -275,11 +414,7 @@ impl<'a> Execution<'a> {
                 !self.cancel.load(Ordering::SeqCst),
                 "final integration cancelled",
             )?;
-            let producer = self
-                .core
-                .store
-                .task_in_plan_by_id(&self.task.plan_id, producer_id)?
-                .ok_or_else(|| Error::Invalid(format!("missing producer {producer_id}")))?;
+            let producer = self.producer(producer_id)?;
             require(
                 producer.status == status::APPROVED,
                 &format!("producer {producer_id} is not accepted"),
@@ -326,11 +461,8 @@ impl<'a> Execution<'a> {
                     "accepted code producer {producer_id} has no recorded result and was not accepted with no changes"
                 )));
             }
-            self.task.base = Some(base.to_owned());
             next_completed.insert(producer_id.clone());
-            self.task.feedback.get_or_insert_with(|| json!({}))["batch_completed"] =
-                json!(next_completed);
-            self.core.store.update_task(self.task)?;
+            self.record_batched(base, &next_completed)?;
         }
         Ok(true)
     }
@@ -925,7 +1057,7 @@ mod integration_batch_tests {
             let directory = tempfile::tempdir().unwrap();
             let (core, conversation, mut task) = reader_task(directory.path());
             let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
-            let coverage = tasks::obligations(&spec)
+            let coverage = tasks::review_obligations(&spec, &[])
                 .into_iter()
                 .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
                 .collect::<Map<_, _>>();

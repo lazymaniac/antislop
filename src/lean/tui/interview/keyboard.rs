@@ -1,4 +1,4 @@
-use super::Form;
+use super::{EMPTY_ANSWER, Form};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl Form {
@@ -32,6 +32,7 @@ impl Form {
     fn key_global(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::Esc {
             self.visible = false;
+            self.summoned = false;
             return true;
         }
         if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
@@ -83,7 +84,7 @@ impl Form {
             self.question.options[self.selected].label.clone()
         };
         if answer.is_empty() {
-            self.error = Some("Enter your answer first.".into());
+            self.error = Some(EMPTY_ANSWER.into());
             None
         } else {
             Some(self.answer_message(&answer))
