@@ -8,7 +8,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::process::Command;
 
-fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
+pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     assert!(
