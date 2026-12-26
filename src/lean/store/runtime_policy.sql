@@ -143,3 +143,39 @@ CREATE TABLE IF NOT EXISTS interview_reframings(
 CREATE INDEX IF NOT EXISTS interview_reframings_by_conversation ON interview_reframings(conversation_id, state);
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;
+
+-- One row per turn that ever parked. Unsettled rows own their (conversation, role)
+-- scope; a settled row is the turn's terminal receipt.
+CREATE TABLE IF NOT EXISTS parked_turns(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ conversation_id TEXT NOT NULL, plan_id TEXT, role TEXT NOT NULL,
+ task_id TEXT, round INTEGER, generation INTEGER, prior_task_status TEXT,
+ stage TEXT NOT NULL CHECK(stage IN ('parked','claimed','settled')),
+ claim TEXT, reset_at_ms INTEGER, raw_line TEXT NOT NULL, raw_screen TEXT NOT NULL,
+ attempts INTEGER NOT NULL, context TEXT NOT NULL CHECK(json_valid(context)),
+ receipt TEXT CHECK(receipt IS NULL OR json_valid(receipt)), updated_ms INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS parked_turns_owner
+ ON parked_turns(conversation_id,role) WHERE stage<>'settled';
+CREATE INDEX IF NOT EXISTS parked_turns_by_task
+ ON parked_turns(task_id) WHERE stage<>'settled';
+-- A settled park whose result its caller has not applied yet, recorded with the
+-- receipt and removed once applied. `touched_ms` tells which daemon owns it.
+CREATE TABLE IF NOT EXISTS parked_continuations(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ touched_ms INTEGER NOT NULL);
+-- Attempt 0 is the original prompt; later attempts are continuations.
+CREATE TABLE IF NOT EXISTS turn_submissions(
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, attempt INTEGER NOT NULL,
+ phase INTEGER NOT NULL CHECK(phase BETWEEN 0 AND 3), prompt TEXT NOT NULL,
+ evidence TEXT NOT NULL, receipt TEXT, updated_ms INTEGER NOT NULL,
+ PRIMARY KEY(turn_id,attempt));
+CREATE TABLE IF NOT EXISTS turn_launches(
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+ evidence TEXT NOT NULL CHECK(json_valid(evidence)), recorded_ms INTEGER NOT NULL,
+ UNIQUE(turn_id,evidence));
+
+-- Marks a pause that a daemon restart set; a pause without a marker is the
+-- user's. The cascade also removes the marker when an older binary, which does
+-- not know this table, deletes the pause.
+CREATE TABLE IF NOT EXISTS restart_holds(
+ conversation_id TEXT PRIMARY KEY REFERENCES pauses(conversation_id) ON DELETE CASCADE);

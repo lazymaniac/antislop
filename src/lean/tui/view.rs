@@ -29,8 +29,8 @@ pub(super) use presentation::{
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
-    session_action_words, status_label, target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, park_reset_label,
+    session_action_name, session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use projection::session_action_message;
 
@@ -819,14 +819,7 @@ impl View {
         if is_planning_family(key) {
             return self.latest_family_round(key);
         }
-        self.agents.get(key).map_or(0, |agent| {
-            let turns = u64::from(agent.turns);
-            if agent.running {
-                turns
-            } else {
-                turns.saturating_sub(1)
-            }
-        })
+        self.agents.get(key).map_or(0, Agent::latest_round)
     }
 
     pub fn agent_live_clock(&self, key: &str, ascii: bool) -> Option<String> {

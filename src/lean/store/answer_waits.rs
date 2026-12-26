@@ -157,7 +157,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute("UPDATE agent_answer_waits SET released=1 WHERE released=0 AND request IN (SELECT id FROM agent_questions WHERE conversation_id=?1 AND state='answered') AND ((disposition='wait_for_revision' AND EXISTS(SELECT 1 FROM plan_revision_jobs j WHERE j.id=target AND j.status='applied')) OR (disposition='wait_for_dependency' AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=target AND t.status='approved')))",[conversation])?;
-        tx.execute("UPDATE tasks SET status='queued',feedback=json_set(coalesce(feedback,'{}'),'$.current_reason',NULL) WHERE conversation_id=?1 AND status='waiting' AND json_extract(feedback,'$.waiting_request') IN (SELECT request FROM agent_answer_waits WHERE released=1)",[conversation])?;
+        tx.execute("UPDATE tasks SET status='queued',feedback=json_set(coalesce(feedback,'{}'),'$.current_reason',NULL) WHERE conversation_id=?1 AND status='waiting' AND json_extract(feedback,'$.waiting_request') IN (SELECT request FROM agent_answer_waits WHERE released=1) AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled')",[conversation])?;
         tx.execute("UPDATE agent_answer_waits SET released=2 WHERE released=1 AND request IN (SELECT json_extract(feedback,'$.waiting_request') FROM tasks WHERE conversation_id=?1 AND status='queued')",[conversation])?;
         tx.commit()?;
         Ok(())

@@ -1820,6 +1820,53 @@ fn distinct_specialist_families_unknown_roles_and_tasks_stay_separate() {
 }
 
 #[test]
+fn a_parked_planning_attempt_hides_no_sibling_at_work() {
+    let family = "planning-architecture";
+    let mut view = View::default();
+    let mut seq = 0;
+    let mut apply = |view: &mut View, turn: &str, kind: &str, payload: serde_json::Value| {
+        seq += 1;
+        let mut payload = payload;
+        payload["role"] = json!(format!("{family}:{turn}"));
+        view.apply(&planning_event(seq, 1000 + seq as i64, turn, kind, payload));
+    };
+    for turn in ["a", "b"] {
+        apply(&mut view, turn, "turn_started", json!({"provider": turn}));
+    }
+    let shown = |view: &View| {
+        let agent = &view.agents[family];
+        (
+            agent.provider.clone(),
+            agent.running,
+            agent.parked.is_some(),
+        )
+    };
+    apply(&mut view, "b", "turn_parked", json!({}));
+    assert_eq!(shown(&view), ("a".into(), true, false));
+    assert_eq!(health(&view, family), Health::Working);
+    apply(&mut view, "a", "turn_parked", json!({}));
+    assert_eq!(shown(&view), ("b".into(), false, true));
+    assert_eq!(health(&view, family), Health::Waiting);
+    assert_eq!(view.live_planning_attempts(family), 2);
+
+    apply(&mut view, "a", "turn_waking", json!({}));
+    assert_eq!(shown(&view), ("a".into(), true, false));
+    apply(&mut view, "a", "turn_finished", json!({"status": "done"}));
+    assert_eq!(shown(&view), ("b".into(), false, true));
+    apply(
+        &mut view,
+        "b",
+        "turn_finished",
+        json!({"status": "cancelled"}),
+    );
+    assert_eq!(
+        (view.agents[family].running, &view.agents[family].parked),
+        (false, &None)
+    );
+    assert_eq!(view.live_planning_attempts(family), 0);
+}
+
+#[test]
 fn overlapping_planning_attempts_keep_the_newest_state() {
     use crate::lean::tui::work_units::WorkUnits;
 

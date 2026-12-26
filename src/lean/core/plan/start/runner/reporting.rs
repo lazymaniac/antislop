@@ -40,7 +40,8 @@ impl Core {
         if crate::lean::daemon::activation::draining(self) {
             return;
         }
-        let tasks = self.store.plan(plan_id).unwrap_or_default();
+        let mut tasks = self.store.plan(plan_id).unwrap_or_default();
+        tasks.retain(|task| !self.task_park_recovering(&task.id));
         let Some(report) = stopped_report(&tasks) else {
             return;
         };

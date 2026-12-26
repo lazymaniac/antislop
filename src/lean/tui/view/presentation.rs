@@ -1,6 +1,19 @@
 use super::*;
 use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
+
+pub fn park_reset_label(reset_at_ms: Option<i64>) -> String {
+    reset_at_ms
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .map_or_else(
+            || "reset time unknown — polling".into(),
+            |at| {
+                let at = at.to_zoned(TimeZone::system());
+                format!("resets at {}", at.strftime("%Y-%m-%d %H:%M %Z"))
+            },
+        )
+}
 
 /// A human name for a comment's target.
 pub fn target_name(target: &str) -> String {

@@ -1,17 +1,6 @@
 use super::*;
 
-pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
-    match &work.req.action {
-        RecoveryAction::IntegrateWithConsent => integrate::apply(core, work),
-        RecoveryAction::ReviewManualSnapshot => manual::apply(core, work),
-        RecoveryAction::KeepOnBranch => keep_branch(core, work),
-        RecoveryAction::RetryWithGuidance => retry(core, work),
-        RecoveryAction::RestartAgent => restart(core, work),
-        RecoveryAction::CancelTask => cancel(core, work),
-    }
-}
-
-fn keep_branch(core: &Core, work: &mut RecoveryWork) -> Result<()> {
+pub(super) fn keep_branch(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     let branch = worktree_branch(&core.state, &work.task)?;
     work.preserved_branch = Some(branch.clone());
     let notice = format!("change preserved on branch {branch}; working tree untouched");
@@ -35,7 +24,7 @@ fn keep_branch(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     )
 }
 
-fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
+pub(super) fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     if !core.activity.plan_running(&work.req.conversation) {
         core.preflight_plan_start(&work.req.conversation, &work.req.plan)?;
     }
@@ -51,7 +40,7 @@ fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     Ok(())
 }
 
-fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
+pub(super) fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     if !core.activity.plan_running(&work.req.conversation) {
         core.preflight_plan_start(&work.req.conversation, &work.req.plan)?;
     }
@@ -68,7 +57,7 @@ fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     Ok(())
 }
 
-fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
+pub(super) fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     work.task.status = status::CANCELLED.into();
     work.task.verdict = None;
     let notice = "task cancelled; its outstanding requirements remain unsatisfied".to_string();

@@ -403,6 +403,7 @@ mod tests {
                             inbox: vec![],
                             history_mail: Default::default(),
                             comments: vec![],
+                            upto_message: 0,
                             turn,
                         };
                         let spec = agent::Spec {
@@ -607,6 +608,7 @@ mod tests {
                     inbox: vec![],
                     history_mail: Default::default(),
                     comments: vec![],
+                    upto_message: 0,
                     turn,
                 };
                 // The reviewing roles carry their boundary the way production
@@ -753,6 +755,7 @@ mod tests {
                 inbox: vec![],
                 history_mail: Default::default(),
                 comments: vec![],
+                upto_message: 0,
                 turn,
             };
             let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
@@ -819,6 +822,7 @@ mod tests {
             inbox: vec![],
             history_mail: Default::default(),
             comments: vec![],
+            upto_message: 0,
             turn,
         };
         let mut spec = spec_at(&project);

@@ -494,6 +494,7 @@ impl Core {
             RUNTIME
         };
         let _ = self.store.add_message(owner, author, &text);
+        self.finish_recovered(owner, PLAN_REVIEWER);
         self.wake(owner);
     }
 

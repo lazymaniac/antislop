@@ -203,6 +203,12 @@ impl WorkUnit {
                     .map(|(_, stage)| stage)
             })
             .or_else(|| {
+                self.stages.iter().find(|stage| {
+                    let agent = view.agents.get(&stage.id.0);
+                    agent.is_some_and(|agent| agent.parked.is_some())
+                })
+            })
+            .or_else(|| {
                 if self.task.is_some() {
                     self.stages.iter().find(|stage| stage.id.0 == self.card)
                 } else {

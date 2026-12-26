@@ -258,6 +258,9 @@ fn waiting(brief: &Brief<'_>) -> Speech {
     if brief.is_held() {
         return tell("Press H and I go on.");
     }
+    if let Some(parked) = brief.parked() {
+        return say("My usage limit is reached,", format!("{parked}."));
+    }
     if let Some(task) = brief.task.filter(|task| task.status == status::WAITING) {
         return tell(task.reason.as_deref().unwrap_or("I have to wait."));
     }

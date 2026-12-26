@@ -322,11 +322,11 @@ fn record_message_and_wake(
         !operation.cancel.load(Ordering::SeqCst),
         "message wake cancelled",
     )?;
-    wake_locked(core, conversation);
+    wake_locked(core, conversation, &AtomicBool::new(false));
     Ok(message)
 }
 
-fn wake_locked(core: &Arc<Core>, conversation: &str) {
+fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     if daemon::activation::pending(core)
         || core.state.join("stopped").exists()
         || core
@@ -335,12 +335,17 @@ fn wake_locked(core: &Arc<Core>, conversation: &str) {
             .lock()
             .expect("session finish mutex")
             .contains(conversation)
+        || core.recovered_park_holds_orchestration(conversation)
     {
         return;
     }
     let Some(cancel) = core.activity.start_orchestrator(conversation) else {
         return;
     };
+    if cancelled.load(Ordering::SeqCst) {
+        core.stop_orchestrator(conversation);
+        return;
+    }
     let core = core.clone();
     let conversation = conversation.to_owned();
     std::thread::spawn(move || core.orchestrate(&conversation, &cancel));
@@ -352,6 +357,15 @@ struct PlanProposal<'a> {
     scope: Option<&'a str>,
     config: &'a Config,
     specs: &'a [TaskContract],
+}
+
+/// Who runs a turn, where the role alone does not say how to go on with its
+/// result: repair and manual review reuse the task's worker and reviewer roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lean) enum TurnCaller {
+    Role,
+    IntegrationRepair,
+    ManualReview,
 }
 
 #[derive(Clone, Debug)]

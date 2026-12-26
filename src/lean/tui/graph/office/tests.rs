@@ -221,6 +221,38 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
 }
 
 #[test]
+fn a_room_says_when_the_limit_that_parked_its_agent_resets() {
+    let mut view = team();
+    let shown = |view: &View| {
+        with_brief(view, "worker:office", |brief| {
+            brief.standing(&office()).1.to_owned()
+        })
+    };
+    for (role, status, seq) in [
+        ("worker:office", "working", 50),
+        ("reviewer:office", "reviewing", 60),
+    ] {
+        set(&mut view, "office", status::WAITING, false);
+        view.apply(&json!({"seq": seq, "kind": "turn_parked", "turn_id": role,
+            "payload": {"role": role}}));
+        assert_eq!(shown(&view), "parked");
+        assert_eq!(
+            says(&view, "worker:office"),
+            "My usage limit is reached, / reset time unknown — polling."
+        );
+        let action = with_brief(&view, "worker:office", |brief| brief.action());
+        assert_eq!(action, None, "it wakes by itself");
+        set(&mut view, "office", status, false);
+        view.apply(
+            &json!({"seq": seq + 1, "kind": "turn_waking", "turn_id": role,
+            "payload": {"role": role}}),
+        );
+        assert_ne!(shown(&view), "parked");
+        view.agents.get_mut(role).unwrap().running = false;
+    }
+}
+
+#[test]
 fn what_stands_below_a_room_is_not_said_in_it_again() {
     let mut repairing = team();
     repair(&mut repairing);

@@ -112,6 +112,12 @@ impl<'a> Brief<'a> {
         held(self.view, self.unit)
     }
 
+    /// When the provider limit that parked the agent resets.
+    pub(super) fn parked(&self) -> Option<&'a str> {
+        let parked = self.view.agents.get(self.stage)?.parked.as_deref()?;
+        Some(parked.strip_prefix("parked — ").unwrap_or(parked))
+    }
+
     /// The task whose round and checks the room shows: the unit's own, also
     /// while somebody still compares the options for it.
     fn subject(&self) -> Option<&'a TaskRow> {
@@ -245,6 +251,8 @@ impl<'a> Brief<'a> {
             State::Done => (sign(health), "done"),
             _ if self.is_held() => (paused, "held"),
             _ if let Some(task) = checked => (sign(health), taskinfo::state_label(task)),
+            // A parked agent leaves its task waiting, but goes on by itself.
+            _ if self.parked().is_some() => (paused, "parked"),
             _ if status == status::WAITING => (paused, "waiting"),
             State::Waiting if view.paused => (paused, "paused"),
             _ if view.queued_position(self.stage).is_some() => {
@@ -304,7 +312,8 @@ impl<'a> Brief<'a> {
             return Some("u unblocks".into());
         }
         if self.state != State::Failed {
-            let waits = self.task.is_some_and(|task| task.status == status::WAITING);
+            let waits = self.parked().is_none()
+                && self.task.is_some_and(|task| task.status == status::WAITING);
             return waits.then(|| "u unblocks".into());
         }
         if self.stop() == Stop::Coordinating {
