@@ -1,6 +1,6 @@
 //! A CLI's own error that no rule recognises.
 
-use super::{continuation, rejected_request, screen_blocks};
+use super::{message_rows, rejected_request, screen_blocks};
 use crate::config::ProviderKind;
 
 pub(in crate::lean::native) struct UnrecognisedError {
@@ -20,11 +20,7 @@ pub(in crate::lean::native) fn unrecognised_error(
     let start = rows
         .iter()
         .rposition(|row| is_marked_error(provider, row))?;
-    let first = rows[start].trim();
-    let wrapped = rows[start + 1..]
-        .iter()
-        .map_while(|row| continuation(provider, first, row, row.trim().to_owned()));
-    let parts: Vec<String> = std::iter::once(first.to_owned()).chain(wrapped).collect();
+    let parts: Vec<String> = message_rows(provider, &rows[start..]).collect();
     let ends_the_output = start + parts.len() == rows.len();
     (ends_the_output && !is_recognised(provider, &rows[start..])).then(|| UnrecognisedError {
         first_row: rows[start].to_owned(),

@@ -2970,6 +2970,22 @@ impl<'a> Shown<'a> {
         }
     }
 
+    fn of_single_profile(provider: ProviderKind, screen: &'a str) -> Self {
+        Self {
+            detect: false,
+            ..Self::new(provider, screen)
+        }
+    }
+
+    /// The output above the input box of `screen` is there before the prompt.
+    fn replayed(provider: ProviderKind, screen: &'a str) -> Self {
+        let (history, input_box) = split_at_input_box(screen);
+        Self {
+            history: Some(history),
+            ..Self::new(provider, input_box)
+        }
+    }
+
     fn session(&self, core: &Arc<Core>, root: &Path, name: &str) -> (PathBuf, Arc<Session>) {
         let dir = root.join(name);
         fs::create_dir(&dir).unwrap();
@@ -3140,22 +3156,17 @@ fn a_recorded_codex_lost_connection_is_a_block_also_when_wrapped() {
 fn a_codex_lost_connection_that_is_not_the_end_of_the_turn_is_not_a_block() {
     let codex = ProviderKind::Codex;
     let screen = captured!("codex/unavailable-real-stream-closed");
-    let (history, input_box) = screen.split_at(screen.find('─').unwrap());
     let message =
         "■ stream disconnected before completion: stream closed before response.completed";
     let followed = boxed(&format!("{message}\nThe next answer."), "›", FOOTER);
     let worked_on = boxed(&format!("{message}\n• Ran cargo test"), "›", FOOTER);
-    let replayed = Shown {
-        history: Some(history),
-        ..Shown::new(codex, input_box)
-    };
     let waiting = captured!("codex/none-real-waiting-for-network");
     let reason = "■ stream disconnected before completion: stream closed";
     assert_raw_errors(&[("followed", Shown::new(codex, &followed), reason)]);
     assert_no_blocks(&[
         ("waiting-for-network", Shown::new(codex, waiting)),
         ("worked-on", Shown::new(codex, &worked_on)),
-        ("replayed", replayed),
+        ("replayed", Shown::replayed(codex, screen)),
     ]);
 }
 
@@ -3199,8 +3210,12 @@ fn a_message_right_before_the_error_is_not_work() {
     ]);
 }
 
+fn split_at_input_box(screen: &str) -> (&str, &str) {
+    screen.split_at(screen.find('─').unwrap())
+}
+
 fn with_error_above_box(screen: &str, error: &str) -> String {
-    let (output, input_box) = screen.split_at(screen.find('─').unwrap());
+    let (output, input_box) = split_at_input_box(screen);
     format!("{output}{error}\n{input_box}")
 }
 
@@ -3243,10 +3258,7 @@ fn an_input_box_screen_without_a_final_error_or_a_fallback_is_not_a_block() {
     let followed = boxed(&prose, "❯", FOOTER);
     let dialog = boxed(WRAPPED_GATEWAY_ERROR, "❯ 1. Yes", "  2. No");
     let other_box = boxed(WRAPPED_GATEWAY_ERROR, "Choose a model", FOOTER);
-    let off = Shown {
-        detect: false,
-        ..Shown::new(claude, captured!("claude/unavailable-real-internal"))
-    };
+    let off = Shown::of_single_profile(claude, captured!("claude/unavailable-real-internal"));
     let reason = "∷ API Error: 529 Overloaded.";
     assert_raw_errors(&[("followed", Shown::new(claude, &followed), reason)]);
     assert_no_blocks(&[
@@ -3258,22 +3270,16 @@ fn an_input_box_screen_without_a_final_error_or_a_fallback_is_not_a_block() {
 
 #[test]
 fn an_error_from_before_the_prompt_above_an_input_box_is_not_a_block() {
-    let replayed = |provider, screen: &'static str| {
-        let (history, input_box) = screen.split_at(screen.find('─').unwrap());
-        Shown {
-            history: Some(history),
-            ..Shown::new(provider, input_box)
-        }
-    };
-    let claude = captured!("claude/unavailable-real-internal");
-    let codex = captured!("codex/unavailable-real-503");
+    let (claude, codex) = (ProviderKind::Claude, ProviderKind::Codex);
+    let internal = captured!("claude/unavailable-real-internal");
+    let busy = captured!("codex/unavailable-real-503");
     let refused = captured!("claude/unavailable-real-connection-refused");
     let limited = captured!("claude/unavailable-real-rate-limit");
     assert_no_blocks(&[
-        ("claude-replayed", replayed(ProviderKind::Claude, claude)),
-        ("codex-replayed", replayed(ProviderKind::Codex, codex)),
-        ("refused-replayed", replayed(ProviderKind::Claude, refused)),
-        ("429-replayed", replayed(ProviderKind::Claude, limited)),
+        ("claude-replayed", Shown::replayed(claude, internal)),
+        ("codex-replayed", Shown::replayed(codex, busy)),
+        ("refused-replayed", Shown::replayed(claude, refused)),
+        ("429-replayed", Shown::replayed(claude, limited)),
     ]);
 }
 
@@ -3302,10 +3308,7 @@ fn a_followed_unprefixed_or_single_profile_network_failure_is_not_a_block() {
     let followed = |error| boxed(&format!("{error}\n⏺ Connected again."), "❯", FOOTER);
     let (refused, limited) = (followed(REFUSED), followed(CAPACITY_429));
     let tool = boxed("  ⎿  Request timed out", "❯", FOOTER);
-    let off = |screen| Shown {
-        detect: false,
-        ..Shown::new(claude, screen)
-    };
+    let off = |screen| Shown::of_single_profile(claude, screen);
     assert_no_blocks(&[
         ("refused-followed", Shown::new(claude, &refused)),
         ("429-followed", Shown::new(claude, &limited)),
@@ -3395,33 +3398,22 @@ fn a_replayed_followed_or_tool_gateway_failure_is_not_a_block() {
     let (gateway, slow) = (followed(BAD_GATEWAY), followed(SLOW_ANSWER));
     let tool = SLOW_ANSWER.replacen('∷', "  ⎿ ", 1);
     let tool = boxed(&tool, "❯", FOOTER);
-    let replayed = |screen: &'static str| {
-        let (history, input_box) = screen.split_at(screen.find('─').unwrap());
-        Shown {
-            history: Some(history),
-            ..Shown::new(claude, input_box)
-        }
-    };
     let gateway_screen = captured!("claude/unavailable-real-bad-gateway");
     let slow_screen = captured!("claude/unavailable-real-request-timed-out");
     assert_no_blocks(&[
         ("5xx-followed", Shown::new(claude, &gateway)),
         ("timeout-followed", Shown::new(claude, &slow)),
         ("tool-timeout", Shown::new(claude, &tool)),
-        ("5xx-replayed", replayed(gateway_screen)),
-        ("timeout-replayed", replayed(slow_screen)),
+        ("5xx-replayed", Shown::replayed(claude, gateway_screen)),
+        ("timeout-replayed", Shown::replayed(claude, slow_screen)),
     ]);
 }
 
 #[test]
 fn a_single_profile_gateway_failure_is_not_a_block() {
-    let cases = GATEWAY_SCREENS.map(|(name, screen, _)| {
-        let off = Shown {
-            detect: false,
-            ..Shown::new(ProviderKind::Claude, screen)
-        };
-        (name, off)
-    });
+    let claude = ProviderKind::Claude;
+    let cases =
+        GATEWAY_SCREENS.map(|(name, screen, _)| (name, Shown::of_single_profile(claude, screen)));
     assert_no_blocks(&cases);
 }
 
@@ -3456,13 +3448,10 @@ fn a_429_with_the_servers_own_text_above_the_input_box_is_a_block() {
 #[test]
 fn a_single_profile_429_with_the_servers_own_text_is_not_a_block() {
     let screens = server_429_screens();
-    let cases = screens.each_ref().map(|(name, screen)| {
-        let off = Shown {
-            detect: false,
-            ..Shown::new(ProviderKind::Claude, screen)
-        };
-        (*name, off)
-    });
+    let claude = ProviderKind::Claude;
+    let cases = screens
+        .each_ref()
+        .map(|(name, screen)| (*name, Shown::of_single_profile(claude, screen)));
     assert_no_blocks(&cases);
 }
 
@@ -3513,15 +3502,10 @@ fn a_server_text_that_is_not_claudes_last_message_is_not_a_block() {
 fn a_replayed_or_still_retried_server_text_is_not_a_block() {
     let claude = ProviderKind::Claude;
     let recorded = captured!("claude/unavailable-real-server-429");
-    let (history, input_box) = recorded.split_at(recorded.find('─').unwrap());
-    let replayed = Shown {
-        history: Some(history),
-        ..Shown::new(claude, input_box)
-    };
     let retrying = captured!("claude/none-real-retrying-rate-limit");
     let retrying = with_error_above_box(retrying, SERVER_429);
     assert_no_blocks(&[
-        ("replayed", replayed),
+        ("replayed", Shown::replayed(claude, recorded)),
         ("retrying", Shown::new(claude, &retrying)),
     ]);
 }
@@ -3545,21 +3529,13 @@ fn a_recorded_expired_or_rejected_login_ends_the_turn() {
 fn a_replayed_followed_or_single_profile_login_failure_is_not_a_block() {
     let claude = ProviderKind::Claude;
     let expired = captured!("claude/login-real-expired");
-    let (history, input_box) = expired.split_at(expired.find('─').unwrap());
-    let replayed = Shown {
-        history: Some(history),
-        ..Shown::new(claude, input_box)
-    };
     let below = |line| boxed(&format!("{EXPIRED_LOGIN}\n{line}"), "❯", FOOTER);
     let (continued, followed) = (below("  is what it printed"), below("⏺ Signed in."));
-    let off = |screen| Shown {
-        detect: false,
-        ..Shown::new(claude, screen)
-    };
+    let off = |screen| Shown::of_single_profile(claude, screen);
     let reason = "∷ Please run /login · API Error: 401";
     assert_raw_errors(&[("continued", Shown::new(claude, &continued), reason)]);
     assert_no_blocks(&[
-        ("replayed", replayed),
+        ("replayed", Shown::replayed(claude, expired)),
         ("followed", Shown::new(claude, &followed)),
         ("off-expired", off(expired)),
         (

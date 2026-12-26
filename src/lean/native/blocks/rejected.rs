@@ -1,10 +1,9 @@
 use super::matcher::matches_whole_shape;
 use super::shapes::CLAUDE_SERVER_429;
-use super::{BlockCause, ProviderBlock, collapsed_within_limit, continuation};
+use super::{
+    BlockCause, MOST_ROWS_OF_A_MESSAGE, ProviderBlock, collapsed_within_limit, message_rows,
+};
 use crate::config::ProviderKind;
-use std::iter;
-
-const MOST_ROWS: usize = 6;
 
 pub(in crate::lean::native) fn rejected_request(
     provider: ProviderKind,
@@ -21,25 +20,17 @@ pub(in crate::lean::native) fn rejected_request(
 }
 
 fn message_at(rows: &[&str]) -> Option<(ProviderBlock, usize)> {
-    let first = *rows.first().filter(|row| row.starts_with('∷'))?;
-    let wrapped: Vec<String> = rows[1..]
-        .iter()
-        .take(MOST_ROWS)
-        .map_while(|row| continuation(ProviderKind::Claude, first, row, row.trim().to_owned()))
+    rows.first().filter(|row| row.starts_with('∷'))?;
+    let parts: Vec<String> = message_rows(ProviderKind::Claude, rows)
+        .take(MOST_ROWS_OF_A_MESSAGE + 1)
         .collect();
-    let length = wrapped.len() + 1;
-    if length > MOST_ROWS {
+    if parts.len() > MOST_ROWS_OF_A_MESSAGE {
         return None;
     }
-    let message = iter::once(first.to_owned())
-        .chain(wrapped)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let message = parts.join(" ");
     let matched = collapsed_within_limit(&message)?;
     matches_whole_shape(CLAUDE_SERVER_429, &matched).then(|| {
-        (
-            ProviderBlock::new(BlockCause::Unavailable, &message),
-            length,
-        )
+        let block = ProviderBlock::new(BlockCause::Unavailable, &message);
+        (block, parts.len())
     })
 }

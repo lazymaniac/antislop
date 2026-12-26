@@ -178,7 +178,7 @@ impl Session {
             stop_baseline: Mutex::new(None),
             fallback_available: AtomicBool::new(false),
             block: Mutex::new(None),
-            prompt_lines: Mutex::new(None),
+            prompted: Mutex::new(None),
             approver: Mutex::new(None),
             touched: Mutex::new(Instant::now()),
         })

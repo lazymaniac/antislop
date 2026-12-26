@@ -12,6 +12,7 @@ use antislop::lean::{
 };
 use common::{wait_until, wait_until_or};
 use serde_json::{Value, json};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -161,7 +162,7 @@ impl Fixture {
             toml: String::new(),
         };
         let project = fixture.project();
-        std::fs::create_dir(&project).unwrap();
+        fs::create_dir(&project).unwrap();
         common::initialize_git_project(&project);
         let codex = fixture.install("codex");
         let agy = fixture.install("agy");
@@ -204,15 +205,15 @@ impl Fixture {
     }
 
     fn leave(&self, name: &str, suffix: &str, text: &str) {
-        std::fs::write(self.beside(name, suffix), text).unwrap();
+        fs::write(self.beside(name, suffix), text).unwrap();
     }
 
     fn take(&self, name: &str, suffix: &str) {
-        std::fs::remove_file(self.beside(name, suffix)).unwrap();
+        fs::remove_file(self.beside(name, suffix)).unwrap();
     }
 
     fn records(&self, name: &str, suffix: &str) -> Vec<Value> {
-        std::fs::read_to_string(self.beside(name, suffix))
+        fs::read_to_string(self.beside(name, suffix))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -374,52 +375,43 @@ fn finishes_on_fallback_from(
     fixture
 }
 
+/// One worker turn whose primary shows `screen` after its only prompt, finishing
+/// on the fallback.
+fn moves_to_the_fallback(primary: &str, screen: &str, cause: &str) {
+    let fixture = finishes_on_fallback_from(
+        primary,
+        |fixture| fixture.leave(primary, ".after_prompt", screen),
+        cause,
+    );
+    assert_eq!(fixture.prompts(primary).len(), 1, "{primary}: {screen}");
+}
+
 #[test]
 fn a_worker_out_of_quota_finishes_on_the_fallback() {
-    finishes_on_fallback(
-        |fixture| fixture.leave("claude-primary", ".after_prompt", QUOTA),
-        "quota",
-    );
+    moves_to_the_fallback("claude-primary", QUOTA, "quota");
 }
 
 #[test]
 fn a_worker_that_is_logged_out_finishes_on_the_fallback() {
-    finishes_on_fallback(
-        |fixture| fixture.leave("claude-primary", ".after_prompt", LOGIN),
-        "login",
-    );
+    moves_to_the_fallback("claude-primary", LOGIN, "login");
 }
 
 #[test]
 fn a_worker_whose_provider_stays_overloaded_finishes_on_the_fallback() {
-    let fixture = finishes_on_fallback(
-        |fixture| fixture.leave("claude-primary", ".after_prompt", OVERLOAD),
-        "unavailable",
-    );
-    assert_eq!(fixture.prompts("claude-primary").len(), 1);
+    moves_to_the_fallback("claude-primary", OVERLOAD, "unavailable");
 }
 
 #[test]
 fn an_overload_shown_above_an_input_box_moves_the_worker_to_the_fallback() {
     for (primary, screen) in BOXED_OVERLOADS {
-        let fixture = finishes_on_fallback_from(
-            primary,
-            |fixture| fixture.leave(primary, ".after_prompt", screen),
-            "unavailable",
-        );
-        assert_eq!(fixture.prompts(primary).len(), 1, "{primary}");
+        moves_to_the_fallback(primary, screen, "unavailable");
     }
 }
 
 #[test]
 fn a_worker_whose_provider_cannot_be_reached_finishes_on_the_fallback() {
     for (primary, screen) in UNREACHABLE_SCREENS {
-        let fixture = finishes_on_fallback_from(
-            primary,
-            |fixture| fixture.leave(primary, ".after_prompt", screen),
-            "unavailable",
-        );
-        assert_eq!(fixture.prompts(primary).len(), 1, "{primary}");
+        moves_to_the_fallback(primary, screen, "unavailable");
     }
 }
 
@@ -427,56 +419,53 @@ fn a_worker_whose_provider_cannot_be_reached_finishes_on_the_fallback() {
 fn a_codex_worker_that_loses_the_connection_finishes_on_the_fallback() {
     let screen =
         include_str!("fixtures/provider_blocks/codex/unavailable-real-stream-closed-screen.txt");
-    let fixture = finishes_on_fallback_from(
-        "codex-primary",
-        |fixture| fixture.leave("codex-primary", ".after_prompt", screen),
-        "unavailable",
-    );
-    assert_eq!(fixture.prompts("codex-primary").len(), 1);
+    moves_to_the_fallback("codex-primary", screen, "unavailable");
 }
 
 #[test]
 fn a_refused_connection_or_a_429_moves_the_worker_to_the_fallback() {
     for screen in NETWORK_FAILURES {
-        let fixture = finishes_on_fallback(
-            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
-            "unavailable",
-        );
-        assert_eq!(fixture.prompts("claude-primary").len(), 1, "{screen}");
+        moves_to_the_fallback("claude-primary", screen, "unavailable");
     }
 }
 
 #[test]
 fn a_failure_behind_a_gateway_moves_the_worker_to_the_fallback() {
     for screen in GATEWAY_FAILURES {
-        let fixture = finishes_on_fallback(
-            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
-            "unavailable",
-        );
-        assert_eq!(fixture.prompts("claude-primary").len(), 1, "{screen}");
+        moves_to_the_fallback("claude-primary", screen, "unavailable");
     }
 }
 
 #[test]
 fn an_expired_login_moves_the_worker_to_the_fallback() {
-    let fixture = finishes_on_fallback(
-        |fixture| fixture.leave("claude-primary", ".after_prompt", EXPIRED_LOGIN),
-        "login",
-    );
-    assert_eq!(fixture.prompts("claude-primary").len(), 1);
+    moves_to_the_fallback("claude-primary", EXPIRED_LOGIN, "login");
 }
 
-/// A worker without a fallback is shown `screen` and keeps running.
 #[test]
 fn a_spend_limit_or_an_empty_credit_balance_moves_the_worker_to_the_fallback() {
     for screen in OUT_OF_CREDITS {
-        finishes_on_fallback(
-            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
-            "quota",
-        );
+        moves_to_the_fallback("claude-primary", screen, "quota");
     }
 }
 
+fn keeps_running(fixture: &Fixture, core: &Core, conversation: &str, primary: &str) {
+    wait_until("the worker never got its prompt", || {
+        !fixture.prompts(primary).is_empty()
+    });
+    thread::sleep(Duration::from_secs(2));
+    let screen = fs::read_to_string(fixture.beside(primary, ".after_prompt")).unwrap();
+    assert_eq!(task(core, conversation).status, "working", "{screen}");
+    assert!(switches(core, conversation).is_empty(), "{screen}");
+    assert_eq!(fixture.turns("worker")[0].0, "running", "{screen}");
+    cancel(core, conversation);
+}
+
+fn cancel(core: &Core, conversation: &str) {
+    core.cancel(conversation);
+    wait_until("the cancel never settled", || core.is_idle(conversation));
+}
+
+/// A worker without a fallback is shown `screen` and keeps running.
 fn keeps_running_alone(screen: &str) {
     let (fixture, mut config) = Fixture::new(&["claude-primary"]);
     route_worker(&mut config, "claude-primary");
@@ -484,16 +473,7 @@ fn keeps_running_alone(screen: &str) {
     let core = fixture.open(config);
     let conversation = conversation(&fixture, &core);
     execute(&core, &conversation);
-
-    wait_until("the worker never got its prompt", || {
-        !fixture.prompts("claude-primary").is_empty()
-    });
-    thread::sleep(Duration::from_secs(2));
-    assert_eq!(task(&core, &conversation).status, "working", "{screen}");
-    assert!(switches(&core, &conversation).is_empty(), "{screen}");
-    assert_eq!(fixture.turns("worker")[0].0, "running", "{screen}");
-    core.cancel(&conversation);
-    wait_until("the cancel never settled", || core.is_idle(&conversation));
+    keeps_running(&fixture, &core, &conversation, "claude-primary");
 }
 
 #[test]
@@ -527,16 +507,8 @@ fn an_overload_from_before_the_prompt_keeps_the_profile() {
         let core = fixture.open(config);
         let conversation = conversation(&fixture, &core);
         execute(&core, &conversation);
-
-        wait_until("the worker never got its prompt", || {
-            !fixture.prompts(primary).is_empty()
-        });
-        thread::sleep(Duration::from_secs(2));
-        assert_eq!(task(&core, &conversation).status, "working", "{primary}");
-        assert!(switches(&core, &conversation).is_empty(), "{primary}");
+        keeps_running(&fixture, &core, &conversation, primary);
         assert_eq!(fixture.launches("agy-backup"), 0, "{primary}");
-        core.cancel(&conversation);
-        wait_until("the cancel never settled", || core.is_idle(&conversation));
     }
 }
 
@@ -546,7 +518,7 @@ fn a_worker_that_fails_at_startup_is_restarted_once_and_then_switched() {
         |fixture| fixture.leave("claude-primary", ".exit_at_startup", "5"),
         "start_failed",
     );
-    let exits = std::fs::read_to_string(fixture.beside("claude-primary", ".startup_exits"));
+    let exits = fs::read_to_string(fixture.beside("claude-primary", ".startup_exits"));
     assert_eq!(exits.unwrap().lines().count(), 2);
 }
 
@@ -560,7 +532,7 @@ fn a_worker_whose_cli_is_missing_finishes_on_the_fallback() {
     // session to continue.
     core.pause(&conversation, true).unwrap();
     execute(&core, &conversation);
-    std::fs::remove_file(fixture.path("claude-primary")).unwrap();
+    fs::remove_file(fixture.path("claude-primary")).unwrap();
     core.pause(&conversation, false).unwrap();
 
     let task = settle(&core, &conversation);
@@ -837,8 +809,7 @@ fn an_approval_dialog_and_a_cancel_keep_the_profile() {
             wait_until("no approval was requested", || {
                 !events(core, conversation, "approval_requested").is_empty()
             });
-            core.cancel(conversation);
-            wait_until("the cancel never settled", || core.is_idle(conversation));
+            cancel(core, conversation);
         },
     );
 }
@@ -855,8 +826,7 @@ fn a_cancelled_turn_keeps_its_profile() {
         |fixture| fixture.leave("claude-primary", ".hold", ""),
         |fixture, core, conversation| {
             wait_until_holding(fixture, "claude-primary");
-            core.cancel(conversation);
-            wait_until("the cancel never settled", || core.is_idle(conversation));
+            cancel(core, conversation);
         },
     );
 }
@@ -870,7 +840,7 @@ fn a_limit_reached_while_the_daemon_stops_keeps_the_profile() {
         },
         |fixture, core, conversation| {
             wait_until_holding(fixture, "claude-primary");
-            std::fs::write(fixture.state().join("stopped"), "").unwrap();
+            fs::write(fixture.state().join("stopped"), "").unwrap();
             fixture.take("claude-primary", ".hold");
             wait_until("the turn never ended", || {
                 fixture.turns("worker")[0].0 != "running" && core.is_idle(conversation)
@@ -1128,7 +1098,7 @@ fn start_daemon(
     message: &str,
     environment: impl FnOnce(&mut Command),
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
-    std::fs::write(fixture.path("antislop.toml"), toml).unwrap();
+    fs::write(fixture.path("antislop.toml"), toml).unwrap();
     let daemon_guard = common::DaemonStateGuard(fixture.state());
     common::runtime_environment(&fixture.project());
     common::assert_test_socket(Path::new("../state"), &fixture.project());
@@ -1241,7 +1211,7 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
     let toml = routed_to_primary(&toml, &[IMPLEMENTATION]);
-    std::fs::remove_file(fixture.path("claude-primary")).unwrap();
+    fs::remove_file(fixture.path("claude-primary")).unwrap();
     let _daemon = start_daemon(&fixture, toml, "message-one", |_| {});
     let client = Client::at(&fixture.state());
     wait_until("the orchestrator never answered", || {
@@ -1343,9 +1313,9 @@ fn refused_by_doctor(
 /// own without Agy's bridge, and Gemini settings that are not antislop's.
 fn without_setup(fixture: &Fixture, gemini: bool) -> impl Fn(&mut Command) {
     let home = fixture.path("home");
-    std::fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&home).unwrap();
     let settings = fixture.path("gemini-settings.json");
-    std::fs::write(&settings, "{}").unwrap();
+    fs::write(&settings, "{}").unwrap();
     move |command| {
         command
             .env("HOME", &home)
@@ -1426,8 +1396,8 @@ fn an_agy_without_its_bridge_leaves_the_work_to_the_fallback_until_it_is_registe
 
     // The user registers the bridge; the running daemon sees it on the next turn.
     let config = fixture.path("home").join(".gemini/config");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
         config.join("mcp_config.json"),
         r#"{"mcpServers":{"antislop":{}}}"#,
     )
@@ -1781,7 +1751,7 @@ fn a_handoff_survives_a_block(
 fn an_interview_handoff_survives_a_block_before_its_session_claim() {
     let (fixture, ..) = a_handoff_survives_a_block(".exit_at_startup", "1", "start_failed");
     // The handoff is not restarted on the same profile.
-    let exits = std::fs::read_to_string(fixture.beside("claude-primary", ".startup_exits"));
+    let exits = fs::read_to_string(fixture.beside("claude-primary", ".startup_exits"));
     assert_eq!(exits.unwrap().lines().count(), 1);
     assert_eq!(fixture.prompts("claude-primary").len(), 1);
 }
@@ -1824,7 +1794,7 @@ fn an_orchestrator_with_every_profile_blocked_reports_once_and_answers_later() {
         core.is_idle(&conversation) && fixture.turns("orchestrator").len() == 2
     });
     // Nothing starts the refused turn again by itself.
-    std::thread::sleep(Duration::from_secs(2));
+    thread::sleep(Duration::from_secs(2));
     assert!(core.is_idle(&conversation));
     assert_eq!(fixture.turns("orchestrator").len(), 2);
     assert_eq!(fixture.launches("claude-primary"), 1);

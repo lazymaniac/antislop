@@ -7,6 +7,7 @@ use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
 use layout::{Judged, judge, last_messages, server_text_at_end};
+use std::thread;
 
 mod layout;
 mod unrecognised;
@@ -27,8 +28,8 @@ impl Session {
         if let Ok(mut block) = self.block.lock() {
             *block = None;
         }
-        if let Ok(mut lines) = self.prompt_lines.lock() {
-            *lines = None;
+        if let Ok(mut prompted) = self.prompted.lock() {
+            *prompted = None;
         }
     }
 
@@ -39,7 +40,7 @@ impl Session {
             for line in terminal::buffer(&self.screen).lines() {
                 *lines.entry(line.to_owned()).or_default() += 1;
             }
-            *self.prompt_lines.lock().map_err(invalid)? = Some(Prompted {
+            *self.prompted.lock().map_err(invalid)? = Some(Prompted {
                 lines,
                 unrecognised: None,
             });
@@ -63,7 +64,7 @@ impl Session {
     /// terminal already held then is left blank, so that it still ends a
     /// message; `None` before a prompt.
     fn fresh_output(&self) -> Option<String> {
-        let mut earlier = self.prompt_lines.lock().ok()?.as_ref()?.lines.clone();
+        let mut earlier = self.prompted.lock().ok()?.as_ref()?.lines.clone();
         let buffer = terminal::scrollback_rows_text(&self.screen);
         let fresh: Vec<&str> = buffer
             .lines()
@@ -124,7 +125,7 @@ impl Session {
     /// The block of a Pi run, from the error its adapter reports as final. Pi's
     /// screen is never read.
     fn pi_block(&self) -> Option<ProviderBlock> {
-        self.prompt_lines.lock().ok()?.as_ref()?;
+        self.prompted.lock().ok()?.as_ref()?;
         let report = self.pi.as_ref()?.submitted_turn().ok()??;
         self.pi_error_block(&report.final_error?)
     }
@@ -278,7 +279,7 @@ impl Session {
             if block.is_some() || drained || Instant::now() >= until {
                 return block;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
         }
     }
 

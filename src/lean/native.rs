@@ -89,7 +89,7 @@ pub struct Session {
     block: Mutex<Option<blocks::ProviderBlock>>,
     /// What is known since the current run typed its prompt; kept only while
     /// block detection is on.
-    prompt_lines: Mutex<Option<Prompted>>,
+    prompted: Mutex<Option<Prompted>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }

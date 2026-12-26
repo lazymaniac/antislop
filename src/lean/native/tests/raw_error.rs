@@ -127,9 +127,8 @@ fn a_single_profile_keeps_running_below_an_unrecognised_error() {
     let cases = marked_errors().map(|(name, provider, screen, _)| (name, provider, screen));
     let cases = cases.each_ref().map(|(name, provider, screen)| {
         let off = Shown {
-            detect: false,
             watch: WATCH,
-            ..Shown::new(*provider, screen)
+            ..Shown::of_single_profile(*provider, screen)
         };
         (*name, off)
     });
@@ -199,11 +198,10 @@ fn an_unrecognised_error_of_a_busy_cli_or_before_more_output_keeps_the_turn_runn
 
 #[test]
 fn an_unrecognised_error_from_before_the_prompt_keeps_the_turn_running() {
-    let input_box = format!("{RULE}\n❯\n{RULE}\n{FOOTER}");
+    let screen = boxed(ERROR, "❯", FOOTER);
     let replayed = Shown {
-        history: Some(ERROR),
         watch: WATCH,
-        ..Shown::new(ProviderKind::Claude, &input_box)
+        ..Shown::replayed(ProviderKind::Claude, &screen)
     };
     assert_no_blocks(&[("replayed", replayed)]);
 }

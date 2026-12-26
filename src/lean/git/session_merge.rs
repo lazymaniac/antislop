@@ -1,6 +1,7 @@
 use super::*;
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::io::Write;
 use std::process::Stdio;
 
@@ -199,7 +200,7 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
 fn open_scratch(project: &Path, scratch: &Path, commit: &str) -> Result<()> {
     close_scratch(project, scratch)?;
     if let Some(parent) = scratch.parent() {
-        std::fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)?;
     }
     let target = scratch.to_string_lossy();
     let args = ["worktree", "add", "--quiet", "--detach", &target, commit];
@@ -251,7 +252,7 @@ fn resolved_paths(dir: &Path) -> Result<BTreeSet<String>> {
 }
 
 fn has_conflict_markers(path: &Path) -> bool {
-    std::fs::read(path).is_ok_and(|bytes| {
+    fs::read(path).is_ok_and(|bytes| {
         bytes
             .split(|byte| *byte == b'\n')
             .any(|line| line.starts_with(b"<<<<<<< ") || line.starts_with(b">>>>>>> "))
@@ -424,7 +425,7 @@ fn place(worktree: &Path, tree: &str, paths: &[String], staged: bool) -> Result<
         )?;
     }
     for path in &absent {
-        match std::fs::remove_file(worktree.join(path)) {
+        match fs::remove_file(worktree.join(path)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
@@ -572,7 +573,7 @@ mod tests {
             path,
             &["config", "user.email", "session-merge@example.test"],
         );
-        std::fs::write(path.join("base.txt"), "base\n").unwrap();
+        fs::write(path.join("base.txt"), "base\n").unwrap();
         run(path, &["add", "base.txt"]);
         run(path, &["commit", "-m", "base"]);
         directory
@@ -589,7 +590,7 @@ mod tests {
         let base = run(path, &["rev-parse", "HEAD"]);
         run(path, &["branch", "antislop/session/test", &base]);
         run(path, &["checkout", "antislop/session/test"]);
-        std::fs::write(path.join("session.txt"), "session result\n").unwrap();
+        fs::write(path.join("session.txt"), "session result\n").unwrap();
         run(path, &["add", "session.txt"]);
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "-b", "user-work"]);
@@ -617,7 +618,7 @@ mod tests {
         let base = run(path, &["rev-parse", "HEAD"]);
         run(path, &["branch", "antislop/session/test", &base]);
         run(path, &["checkout", "antislop/session/test"]);
-        std::fs::write(path.join("session.txt"), "session result\n").unwrap();
+        fs::write(path.join("session.txt"), "session result\n").unwrap();
         run(path, &["add", "session.txt"]);
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "main"]);
@@ -633,11 +634,11 @@ mod tests {
         let base = run(conflict, &["rev-parse", "HEAD"]);
         run(conflict, &["branch", "antislop/session/conflict", &base]);
         run(conflict, &["checkout", "antislop/session/conflict"]);
-        std::fs::write(conflict.join("base.txt"), "session edit\n").unwrap();
+        fs::write(conflict.join("base.txt"), "session edit\n").unwrap();
         run(conflict, &["add", "base.txt"]);
         run(conflict, &["commit", "-m", "session edit"]);
         run(conflict, &["checkout", "main"]);
-        std::fs::write(conflict.join("base.txt"), "main edit\n").unwrap();
+        fs::write(conflict.join("base.txt"), "main edit\n").unwrap();
         run(conflict, &["add", "base.txt"]);
         run(conflict, &["commit", "-m", "main edit"]);
         let main_before = run(conflict, &["rev-parse", "HEAD"]);
@@ -653,7 +654,7 @@ mod tests {
         );
         assert_eq!(run(conflict, &["rev-parse", "HEAD"]), main_before);
         assert_eq!(
-            std::fs::read_to_string(conflict.join("base.txt")).unwrap(),
+            fs::read_to_string(conflict.join("base.txt")).unwrap(),
             "main edit\n"
         );
         assert!(run(conflict, &["status", "--porcelain"]).is_empty());
@@ -688,8 +689,8 @@ mod tests {
     fn diverged(session: impl FnOnce(&Path), local: impl FnOnce(&Path)) -> tempfile::TempDir {
         let directory = repo();
         let path = directory.path();
-        std::fs::write(path.join("lines.txt"), lines(&[])).unwrap();
-        std::fs::write(path.join("other.txt"), "other\n").unwrap();
+        fs::write(path.join("lines.txt"), lines(&[])).unwrap();
+        fs::write(path.join("other.txt"), "other\n").unwrap();
         run(path, &["add", "."]);
         run(path, &["commit", "-m", "lines"]);
         run(path, &["checkout", "-b", BRANCH]);
@@ -715,7 +716,7 @@ mod tests {
     }
 
     fn read(path: &Path, name: &str) -> String {
-        std::fs::read_to_string(path.join(name)).unwrap()
+        fs::read_to_string(path.join(name)).unwrap()
     }
 
     fn scratch(project: &Path) -> PathBuf {
@@ -729,12 +730,12 @@ mod tests {
     #[test]
     fn changes_in_other_files_stay_exactly_as_they_are() {
         let directory = diverged(
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap(),
             |path| {
-                std::fs::write(path.join("base.txt"), "staged\n").unwrap();
+                fs::write(path.join("base.txt"), "staged\n").unwrap();
                 run(path, &["add", "base.txt"]);
-                std::fs::write(path.join("other.txt"), "unstaged\n").unwrap();
-                std::fs::write(path.join("new.txt"), "untracked\n").unwrap();
+                fs::write(path.join("other.txt"), "unstaged\n").unwrap();
+                fs::write(path.join("new.txt"), "untracked\n").unwrap();
             },
         );
         let path = directory.path();
@@ -755,18 +756,18 @@ mod tests {
     fn changes_in_the_same_files_are_combined_and_backed_up() {
         let directory = diverged(
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
-                std::fs::write(path.join("other.txt"), "other\nsession\n").unwrap();
-                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                fs::write(path.join("other.txt"), "other\nsession\n").unwrap();
+                fs::write(path.join("same.txt"), "same\n").unwrap();
             },
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
                 run(path, &["add", "lines.txt"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
-                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                fs::write(path.join("same.txt"), "same\n").unwrap();
                 // Git itself would overwrite an ignored file silently.
-                std::fs::create_dir_all(path.join(".git/info")).unwrap();
-                std::fs::write(path.join(".git/info/exclude"), "same.txt\n").unwrap();
+                fs::create_dir_all(path.join(".git/info")).unwrap();
+                fs::write(path.join(".git/info/exclude"), "same.txt\n").unwrap();
             },
         );
         let path = directory.path();
@@ -800,13 +801,13 @@ mod tests {
         for (session, conflict) in [("line 1\n", false), ("session\n", true)] {
             let directory = diverged(
                 |path| {
-                    std::fs::write(path.join("base.txt"), "session\n").unwrap();
-                    std::fs::write(path.join("added.txt"), session).unwrap();
+                    fs::write(path.join("base.txt"), "session\n").unwrap();
+                    fs::write(path.join("added.txt"), session).unwrap();
                     if conflict {
-                        std::fs::write(path.join("lines.txt"), session).unwrap();
+                        fs::write(path.join("lines.txt"), session).unwrap();
                     }
                 },
-                |path| std::fs::remove_file(path.join("lines.txt")).unwrap(),
+                |path| fs::remove_file(path.join("lines.txt")).unwrap(),
             );
             let path = directory.path();
             let outcome = merge(path, BRANCH).unwrap();
@@ -822,8 +823,8 @@ mod tests {
     #[test]
     fn conflicting_local_changes_leave_main_alone_until_they_are_resolved() {
         let directory = diverged(
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap(),
         );
         let path = directory.path();
         let main = run(path, &["rev-parse", "main"]);
@@ -841,7 +842,7 @@ mod tests {
         assert_eq!(merge(path, BRANCH).unwrap(), conflict);
 
         let resolved = lines(&[(5, "session and local")]);
-        std::fs::write(scratch(path).join("lines.txt"), &resolved).unwrap();
+        fs::write(scratch(path).join("lines.txt"), &resolved).unwrap();
         run(&scratch(path), &["add", "lines.txt"]);
         let outcome = merge(path, BRANCH).unwrap();
         assert!(
@@ -859,11 +860,11 @@ mod tests {
     #[test]
     fn a_conflict_between_commits_and_then_with_local_changes_is_resolved_in_turn() {
         let directory = diverged(
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(5, "main")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(5, "main")])).unwrap();
                 run(path, &["commit", "-am", "main"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap();
             },
         );
         let path = directory.path();
@@ -873,7 +874,7 @@ mod tests {
                 matches!(outcome, SessionMergeOutcome::Conflicts { local_changes, .. } if local_changes == step),
                 "{outcome:?}"
             );
-            std::fs::write(scratch(path).join("lines.txt"), lines(&[(5, text)])).unwrap();
+            fs::write(scratch(path).join("lines.txt"), lines(&[(5, text)])).unwrap();
             run(&scratch(path), &["add", "lines.txt"]);
         }
         let outcome = merge(path, BRANCH).unwrap();
@@ -892,16 +893,16 @@ mod tests {
     fn a_refused_update_puts_local_changes_back() {
         let directory = diverged(
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
-                std::fs::create_dir(path.join("blocked")).unwrap();
-                std::fs::write(path.join("blocked/file.txt"), "session\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                fs::create_dir(path.join("blocked")).unwrap();
+                fs::write(path.join("blocked/file.txt"), "session\n").unwrap();
             },
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
                 run(path, &["add", "lines.txt"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
                 // An untracked file where the session adds a directory.
-                std::fs::write(path.join("blocked"), "mine\n").unwrap();
+                fs::write(path.join("blocked"), "mine\n").unwrap();
             },
         );
         let path = directory.path();

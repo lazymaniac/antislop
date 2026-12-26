@@ -6,6 +6,7 @@ use crate::config::{Config, ProfileChain, ProviderKind, RoleKind, WorkKind};
 use crate::lean::launch;
 use crate::{Error, Result};
 use std::collections::BTreeSet;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -79,7 +80,7 @@ fn profile_command(config: &Config, name: &str) -> std::result::Result<PathBuf, 
 }
 
 fn chain_names(chain: ProfileChain) -> Vec<String> {
-    std::iter::once(chain.primary)
+    iter::once(chain.primary)
         .chain(chain.fallbacks)
         .map(|resolved| resolved.profile)
         .collect()

@@ -1,20 +1,12 @@
 use super::*;
 use crate::lean::COMMENT_ORCHESTRATOR;
 use crate::lean::tui::theme::Tone;
+use crate::lean::turn_result::TurnResult;
 use serde_json::Value;
 
-pub(super) fn on_agent_final(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    if let crate::lean::turn_result::TurnResult::Plan { document, .. } =
-        crate::lean::turn_result::TurnResult::decode(&text("text"))
-    {
+pub(super) fn on_agent_final(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+    let text = payload["text"].as_str().unwrap_or_default();
+    if let TurnResult::Plan { document, .. } = TurnResult::decode(text) {
         view.plan_preview = Some(clean(&document));
     }
 }
@@ -42,11 +34,10 @@ pub(super) fn on_turn_started(
     view: &mut View,
     event: &Value,
     payload: &Value,
-    key: String,
+    _: String,
     turn: &str,
 ) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
     if matches!(
@@ -309,8 +300,6 @@ pub(super) fn on_turn_finished(
     key: String,
     turn: &str,
 ) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
     finish_session_action_turn(view, payload, &key, turn);
     if let Some(successor) = payload["switched_to"].as_str() {
         if let Some(comments) = view.comment_turns.remove(turn) {
@@ -340,7 +329,7 @@ pub(super) fn on_turn_finished(
         report_planner_failure(view, payload);
     } else if let Some(row) = view.row_of(&key) {
         row.activity = if failed {
-            format!("✗ {}", text("error"))
+            format!("✗ {}", payload["error"].as_str().unwrap_or_default())
         } else {
             String::new()
         };

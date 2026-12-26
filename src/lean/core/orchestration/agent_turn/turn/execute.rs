@@ -1,17 +1,17 @@
 use super::*;
+use crate::config::ProviderKind;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::core::orchestration::approvals::approver;
 use crate::lean::launch;
 use crate::lean::mcp::Handler;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::native::session::fallback;
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::store::provider_blocks::Learned;
 
 struct PreparedAgent {
     spec: agent::Spec,
     scope: String,
     native: Arc<native::Session>,
-    block: Option<ProviderBlock>,
 }
 
 /// How one profile's run of the turn ended.
@@ -49,10 +49,7 @@ pub(super) fn execute(
     core: &Core,
     state: &TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: &impl Fn(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> Result<String>,
+    prompt: &impl Fn(SessionContext, &mut TurnInputs) -> Result<String>,
     events: &TurnEvents<'_>,
 ) -> Attempt {
     let mut refusal = Refusal::default();
@@ -110,10 +107,7 @@ fn execute_profile(
     state: &TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: &impl Fn(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> Result<String>,
+    prompt: &impl Fn(SessionContext, &mut TurnInputs) -> Result<String>,
     events: &TurnEvents<'_>,
     refusal: &mut Refusal,
 ) -> Result<agent::Outcome> {
@@ -136,8 +130,11 @@ fn execute_profile(
     events.announce("agent", json!({"type":"prompt", "text": text}));
     let inputs = Arc::new(std::sync::Mutex::new(inputs));
     let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
-    refusal.block = prepared.block;
+    let outcome = run::run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+    let outcome = outcome.map_err(|failed| {
+        refusal.block = failed.block;
+        failed.error
+    });
     *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
     outcome
 }
@@ -194,7 +191,7 @@ fn prepare_agent(
         state,
         &spec,
         &profile_name,
-        if spec.provider == crate::config::ProviderKind::Pi {
+        if spec.provider == ProviderKind::Pi {
             // A fresh Pi path is allocated before startup can succeed. Bind
             // it only once this process is ready to receive the prompt;
             // a startup retry may still allocate another path.
@@ -207,7 +204,6 @@ fn prepare_agent(
         spec,
         scope,
         native,
-        block: None,
     })
 }
 
@@ -284,10 +280,10 @@ fn run_context(
         cwd: spec.cwd.clone(),
         add_dirs: spec.add_dirs.clone(),
 
-        provider_thread_id: (spec.provider == crate::config::ProviderKind::Codex)
+        provider_thread_id: (spec.provider == ProviderKind::Codex)
             .then(|| identity.clone())
             .flatten(),
-        provider_session_id: (spec.provider != crate::config::ProviderKind::Codex)
+        provider_session_id: (spec.provider != ProviderKind::Codex)
             .then(|| identity.clone())
             .flatten(),
     }
@@ -295,6 +291,8 @@ fn run_context(
 
 #[path = "prompt.rs"]
 mod prompt;
+#[path = "run.rs"]
+mod run;
 
 fn check_task_inputs(core: &Core, role: &str) -> Result<()> {
     let Some((id, _)) = task_role(role) else {
@@ -410,29 +408,6 @@ fn coordination_tool(tool: &str) -> bool {
     )
 }
 
-fn protocol_observer(
-    core: &Core,
-    state: &TurnState<'_>,
-) -> Arc<crate::lean::mcp::ProtocolObserver> {
-    let weak = core.weak.get().expect("core weak reference").clone();
-    let conversation = state.conversation.to_owned();
-    let turn = state.turn.id.clone();
-    Arc::new(move |event| {
-        let core = weak
-            .upgrade()
-            .ok_or_else(|| Error::Invalid("daemon stopped".into()))?;
-        core.store
-            .append_event(
-                &conversation,
-                Some(&turn),
-                None,
-                "agent_tool_rejected",
-                event,
-            )
-            .map(|_| ())
-    })
-}
-
 fn record_rejected_tool(
     core: &Core,
     conversation: &str,
@@ -460,159 +435,6 @@ fn record_rejected_tool(
             ))
         })?;
     Ok(())
-}
-
-fn run_cli(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &mut PreparedAgent,
-    text: &str,
-    handler: &Arc<Handler>,
-    cancel: &AtomicBool,
-    events: &TurnEvents<'_>,
-) -> Result<agent::Outcome> {
-    connect_native(core, state, prepared, handler)?;
-    let mut attempts: u32 = 0;
-    loop {
-        let result = prepared
-            .native
-            .run(&core.native, &state.turn.id, text, cancel);
-        if let Err(error) = &result
-            && crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str())
-        {
-            if is_rejected_session(error, state.resume.as_deref()) {
-                core.store
-                    .retire_session(&state.turn.id, &agent::persisted_error(&error.to_string()))?;
-            } else if (prepared.spec.provider != crate::config::ProviderKind::Pi
-                || !prepared.native.failed_before_start())
-                && let Some(identity) = prepared.native.identity()
-                && state
-                    .resume
-                    .as_deref()
-                    .is_none_or(|resume| resume == identity)
-            {
-                core.store.set_session(&state.turn.id, &identity)?;
-            }
-        }
-        // A failed handoff stays pending; it is retried only on request. With
-        // another profile to move to, one restart is enough.
-        if state.handoff
-            || !should_retry(&prepared.native, &result, cancel)
-            || state.has_fallback() && attempts > 0
-        {
-            if state.has_fallback()
-                && let Err(error) = &result
-            {
-                prepared.block = prepared
-                    .native
-                    .take_block()
-                    .or_else(|| prepared.native.start_failure(error, cancel));
-            }
-            // The result is recorded, so the CLI would only keep generating
-            // a closing message. Workers and reviewers start each round on a
-            // fresh conversation, so end the process now; the provider
-            // session stays recorded for a same-round resume.
-            if result.is_ok() && !crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
-                core.native.retire_role(state.conversation, &state.role)?;
-            }
-            return result;
-        }
-        attempts = attempts.saturating_add(1);
-        announce_startup_retry(events, attempts);
-        for _ in 0..(30 * u64::from(attempts).min(10)) {
-            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                return result;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        restart_native(core, state, prepared, handler).inspect_err(|error| {
-            if state.has_fallback() && !cancel.load(Ordering::SeqCst) {
-                let spec = &prepared.spec;
-                prepared.block = Some(fallback::restart_block(spec.provider, &spec.binary, error));
-            }
-        })?;
-    }
-}
-
-fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
-    if resumed.is_none() {
-        return false;
-    }
-    let diagnostic = error.to_string().to_ascii_lowercase();
-    (diagnostic.contains("session ") && diagnostic.contains(" was not found"))
-        || [
-            "session not found",
-            "thread not found",
-            "unknown session",
-            "invalid session id",
-            "session has expired",
-            "cannot resume session",
-            "unable to resume thread",
-        ]
-        .iter()
-        .any(|marker| diagnostic.contains(marker))
-}
-
-fn should_retry(
-    native: &native::Session,
-    result: &Result<agent::Outcome>,
-    cancel: &AtomicBool,
-) -> bool {
-    result.as_ref().is_err_and(|error| {
-        !tasks::needs_user_action(&error.to_string())
-            && ![
-                "[unexpected_dialog]",
-                crate::lean::launch::providers::pi::CONFIGURATION_ERROR,
-                "unknown option",
-                "unknown flag",
-                "unrecognized option",
-                "unexpected argument",
-                "unrecognized arguments",
-            ]
-            .iter()
-            .any(|marker| error.to_string().to_ascii_lowercase().contains(marker))
-    }) && native.failed_before_start()
-        && !cancel.load(Ordering::SeqCst)
-}
-
-fn announce_startup_retry(events: &TurnEvents<'_>, attempts: u32) {
-    events.announce("planning_progress", json!({"text":format!("The agent CLI failed while starting; starting it again (attempt {attempts})")}));
-}
-
-fn restart_native(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &mut PreparedAgent,
-    handler: &Arc<Handler>,
-) -> Result<()> {
-    prepared.native = core.native.prepare_scoped(
-        core,
-        state.conversation,
-        &state.role,
-        &prepared.spec,
-        &prepared.scope,
-    )?;
-    connect_native(core, state, prepared, handler)
-}
-
-fn connect_native(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &PreparedAgent,
-    handler: &Arc<Handler>,
-) -> Result<()> {
-    prepared.native.set_fallback_available(state.has_fallback());
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared.native.set_approver(approver(
-        core,
-        state.conversation,
-        &state.role,
-        &state.turn.id,
-        &prepared.spec,
-    ))
 }
 
 #[cfg(test)]

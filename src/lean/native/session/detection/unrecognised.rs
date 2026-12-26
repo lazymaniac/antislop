@@ -10,7 +10,7 @@ impl Session {
     /// [`BUSY_LIMIT`]. True while it has not been there that long.
     pub(super) fn end_at_unrecognised_error(&self, screen: &str) -> Result<bool> {
         let shown = self.unrecognised_error_at_idle();
-        let mut prompted = self.prompt_lines.lock().map_err(invalid)?;
+        let mut prompted = self.prompted.lock().map_err(invalid)?;
         let Some(prompted) = prompted.as_mut() else {
             return Ok(false);
         };

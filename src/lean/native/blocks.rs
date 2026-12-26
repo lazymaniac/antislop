@@ -13,6 +13,7 @@ use reset::reset_at_ms;
 #[cfg(test)]
 use reset::{machine_iana_zone, reset_in_zone};
 use shapes::Rule;
+use std::iter;
 pub(super) use unrecognised::unrecognised_error;
 
 /// The longest message that is matched, in characters after spacing is
@@ -21,6 +22,8 @@ pub(super) use unrecognised::unrecognised_error;
 /// of Codex's `unexpected status 503`. A longer message is no block, so one
 /// message cannot keep the poll loop busy.
 const MESSAGE_LIMIT: usize = 2_000;
+
+const MOST_ROWS_OF_A_MESSAGE: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockCause {
@@ -159,7 +162,17 @@ fn readings_of_a_message_within_limit(provider: ProviderKind, lines: &[&str]) ->
 }
 
 fn wrapped_readings_longest_first(provider: ProviderKind, lines: &[&str]) -> Vec<String> {
-    let text = |line: &str| {
+    let rows: Vec<String> = message_rows(provider, lines)
+        .take(MOST_ROWS_OF_A_MESSAGE)
+        .collect();
+    (1..=rows.len())
+        .rev()
+        .map(|count| rows[..count].join(" "))
+        .collect()
+}
+
+fn message_rows(provider: ProviderKind, lines: &[&str]) -> impl Iterator<Item = String> {
+    let text = move |line: &str| {
         let line = line.trim();
         if provider == ProviderKind::Gemini {
             line.trim_matches('│').trim().to_owned()
@@ -167,18 +180,17 @@ fn wrapped_readings_longest_first(provider: ProviderKind, lines: &[&str]) -> Vec
             line.to_owned()
         }
     };
-    let Some(first) = lines.first() else {
-        return Vec::new();
-    };
-    let mut readings = vec![text(first)];
-    for line in lines.iter().skip(1).take(5) {
-        let Some(next) = continuation(provider, &readings[0], line, text(line)) else {
-            break;
-        };
-        readings.push(format!("{} {next}", readings[readings.len() - 1]));
-    }
-    readings.reverse();
-    readings
+    lines
+        .split_first()
+        .into_iter()
+        .flat_map(move |(first, below)| {
+            let first = text(first);
+            let start = first.clone();
+            let wrapped = below
+                .iter()
+                .map_while(move |line| continuation(provider, &start, line, text(line)));
+            iter::once(first).chain(wrapped)
+        })
 }
 
 /// The text a row adds to the message that starts with `first`. A marked message

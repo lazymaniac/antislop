@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 #[path = "../support/resources.rs"]
 mod resources;
 #[allow(unused_imports)]
@@ -14,10 +16,10 @@ pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
 }
 
 pub fn wait_until_or(mut done: impl FnMut() -> bool, failure: impl Fn() -> String) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !done() {
-        assert!(std::time::Instant::now() < deadline, "{}", failure());
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(Instant::now() < deadline, "{}", failure());
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
