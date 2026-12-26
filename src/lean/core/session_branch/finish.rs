@@ -156,6 +156,7 @@ impl Core {
                 self.wake(&conversation.id);
             }
         }
+        self.recheck_ended_fixes();
     }
 
     fn pending_session_completion(

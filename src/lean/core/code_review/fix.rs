@@ -21,7 +21,7 @@ impl Core {
         let _operation = self.operation(conversation)?;
         let review = self.stored_code_review(conversation)?;
         let project = self.store.conversation(conversation)?.project;
-        let preview = self.previewed_fix(&review.id, Path::new(&project), token)?;
+        let (preview, main) = self.previewed_fix(&review.id, Path::new(&project), token)?;
         let (scope, taken) = self.scope_of_fix(&review.id, &preview)?;
         let findings: Vec<&str> = taken.iter().map(String::as_str).collect();
         let session = self.create_fix_session(&NewFix {
@@ -30,6 +30,7 @@ impl Core {
             team,
             findings: &findings,
             scope: &scope,
+            base: &main,
         })?;
         // The fix has started, so a failure to say so must not refuse it.
         if let Err(error) = announce_progress(self, &review.id) {
@@ -39,8 +40,14 @@ impl Core {
         Ok(session)
     }
 
-    /// The preview of `token`, while the marks and `main` are as it shows them.
-    fn previewed_fix(&self, review: &str, project: &Path, token: &str) -> Result<Arc<FixPreview>> {
+    /// The preview of `token` and the commit of `main`, while the marks and
+    /// `main` are as it shows them.
+    fn previewed_fix(
+        &self,
+        review: &str,
+        project: &Path,
+        token: &str,
+    ) -> Result<(Arc<FixPreview>, String)> {
         let marked = self.store.fix_candidates(review)?;
         require(!marked.is_empty(), "no finding is marked")?;
         let preview = self.previews.fix_for(review, token)?;
@@ -50,7 +57,7 @@ impl Core {
             preview.fixes > 0,
             "no marked finding can be fixed: none of them is on `main`",
         )?;
-        Ok(preview)
+        Ok((preview, main))
     }
 
     /// The scope of the fix and the ids of the findings it takes.

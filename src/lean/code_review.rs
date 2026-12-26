@@ -15,15 +15,20 @@ mod rigor;
 mod scope;
 mod size;
 
+pub(in crate::lean) use fix::plan_names_finding;
 pub(in crate::lean) use fix::{FixScope, confirmed_fix, fix_plan_refusal, fix_planning_rules};
-pub(in crate::lean) use freshness::{File, Version, Versions, fix_preview, fix_token};
+pub(in crate::lean) use freshness::{
+    File, Version, Versions, closest_size_line, fix_preview, fix_token,
+};
 pub use freshness::{FixCheck, FixPreview, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, inventory};
 pub use model::*;
 pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};
 pub use part::{CHECK_ROLE, CONFIRM_ROLE, Part, PartFile, finding_label, role_position};
+pub use part::{is_check_or_confirm, rechecked_finding};
 pub use parts::{Lane, PART_BYTES, PART_CHECKS, lanes};
-pub use places::{Checkout, Place, places};
+pub use places::{Checkout, Place, each_mention, is_span_or_source, places};
+pub use places::{comparable_line, names_only_a_place};
 pub(in crate::lean) use preview::PREVIEW_AGAIN;
 pub use preview::{Preview, Previews};
 pub use rigor::Recommendation;

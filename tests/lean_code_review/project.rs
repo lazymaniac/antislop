@@ -70,9 +70,16 @@ impl Project {
 
     /// Ends the daemon and starts it again on the same state.
     pub fn restart(self) -> Self {
+        self.restart_after(|_| {})
+    }
+
+    /// [`Project::restart`], with `meanwhile` changing the state directory
+    /// while the daemon is down.
+    pub fn restart_after(self, meanwhile: impl FnOnce(&Path)) -> Self {
         common::wait_until("the core is let go", || Arc::strong_count(&self.core) == 1);
         drop(self.core);
         let state = self.directory.path().join("state");
+        meanwhile(&state);
         let core = Core::open(&state, self.config.clone()).unwrap();
         Self { core, ..self }
     }

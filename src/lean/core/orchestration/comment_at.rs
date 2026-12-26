@@ -313,6 +313,7 @@ impl Core {
                 &format!("could not cancel pending runtime activation: {error}"),
             );
         }
+        self.release_cancelled_fix(conversation);
     }
 
     pub fn is_idle(&self, conversation: &str) -> bool {

@@ -17,6 +17,20 @@ pub fn role_position(role: &str) -> Option<u32> {
     part?.parse().ok()
 }
 
+/// The number of the finding that a confirm agent of `role` checks again after
+/// a fix.
+pub fn rechecked_finding(role: &str) -> Option<u32> {
+    role.strip_prefix(CONFIRM_ROLE)?
+        .strip_prefix('F')?
+        .parse()
+        .ok()
+}
+
+/// Whether `role` is a check or confirm agent of a review.
+pub fn is_check_or_confirm(role: &str) -> bool {
+    role_position(role).is_some() || rechecked_finding(role).is_some()
+}
+
 /// The id under which the confirm agent decides on finding `number`.
 pub fn finding_label(number: u32) -> String {
     format!("F{number}")

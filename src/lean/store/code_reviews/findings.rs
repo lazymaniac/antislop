@@ -68,10 +68,24 @@ impl Store {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let mut db = self.db();
         let tx = db.transaction()?;
-        let revision = bump(&tx, review)?;
         if self.recorded_outcome(&tx, review, id)? == (Some(outcome), note.to_owned()) {
             return Ok(());
         }
+        self.write_outcome(&tx, review, id, (outcome, note))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Writes an outcome that differs from the recorded one. The caller holds
+    /// `content_write` until the transaction commits.
+    pub(super) fn write_outcome(
+        &self,
+        tx: &Transaction<'_>,
+        review: &str,
+        id: &str,
+        (outcome, note): (Outcome, &str),
+    ) -> Result<()> {
+        let revision = bump(tx, review)?;
         let short = bound(note, DETAIL_LIMIT);
         let long = (short != note).then(|| self.write_reference(note));
         tx.execute(
@@ -79,7 +93,6 @@ impl Store {
              WHERE review=?1 AND id=?2",
             params![review, id, word(outcome)?, short, long.transpose()?, revision],
         )?;
-        tx.commit()?;
         Ok(())
     }
 

@@ -1,0 +1,200 @@
+//! A reviewed project with a size, a command and a judged finding, all marked,
+//! and the fixture CLI that fixes them.
+
+use crate::common;
+use crate::freshness::{marked, preview};
+use crate::project::{LONG, Project};
+use antislop::config::{Config, WorkKind};
+use antislop::lean::code_review::Outcome;
+use antislop::lean::store::ReviewFinding;
+use antislop::lean::tasks::Team;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Fails while `src/cmd.rs` is broken, with one diagnostic for each word after
+/// BROKEN, in the shape a compiler uses: the message above the place.
+const COMMAND: &str = r#"awk '/BROKEN/ {for (i = 3; i <= NF; i++) printf "error: %s\n  --> src/cmd.rs:%d:1\n", $i, NR; bad = 1} END {exit bad}' src/cmd.rs"#;
+
+pub const FILES: [(&str, &str); 3] = [
+    ("src/long.rs", LONG),
+    ("src/cmd.rs", "// BROKEN one\n// fine\n// BROKEN two\n"),
+    ("src/judged.rs", "// PLANTED\n"),
+];
+
+/// What the writer leaves when it solves every problem.
+pub fn solved() -> Value {
+    json!({
+        "src/long.rs": "fn long() {\n    one();\n}\n",
+        "src/cmd.rs": "// fine\n",
+        "src/judged.rs": "// fine\n",
+    })
+}
+
+/// What the writer leaves when every problem stays, one line further down and
+/// after another diagnostic of the command at its place.
+pub fn moved() -> Value {
+    json!({
+        "src/long.rs": format!("// moved\n{LONG}"),
+        "src/cmd.rs": "// moved\n// BROKEN other one\n// fine\n// BROKEN two\n",
+        "src/judged.rs": "// moved\n// PLANTED\n",
+    })
+}
+
+pub struct Fixture {
+    pub project: Project,
+    pub cli: PathBuf,
+    pub review: String,
+    /// The size, the command and the judged finding. A second finding of the
+    /// command, in its file, is marked with them.
+    pub findings: [ReviewFinding; 3],
+}
+
+impl Fixture {
+    pub fn new(writes: Value) -> Self {
+        let mut cli = PathBuf::new();
+        let project = Project::holding(&FILES, |directory| {
+            cli = directory.join("codex");
+            common::install_probe_cli(&cli, include_str!("agents.py"));
+            config(&cli)
+        });
+        let review = marked(&project, |finding| {
+            wanted(finding).is_some() || finding.check.starts_with("cmd:")
+        });
+        let mut found = project.findings(&review);
+        found.retain(|finding| wanted(finding).is_some());
+        found.sort_by_key(wanted);
+        let count = found.len();
+        let findings = found.try_into();
+        let findings = findings.unwrap_or_else(|_| panic!("{count} findings, not three"));
+        let fixture = Self {
+            project,
+            cli,
+            review,
+            findings,
+        };
+        fixture.set(".fix", &writes.to_string());
+        fixture
+    }
+
+    fn file(&self, suffix: &str) -> PathBuf {
+        let mut path = self.cli.clone().into_os_string();
+        path.push(suffix);
+        path.into()
+    }
+
+    /// Steers the fixture CLI; see its source.
+    pub fn set(&self, control: &str, content: &str) {
+        fs::write(self.file(control), content).unwrap();
+    }
+
+    pub fn unset(&self, control: &str) {
+        fs::remove_file(self.file(control)).unwrap();
+    }
+
+    /// Starts a fix of the marked findings and waits for its plan.
+    pub fn planned(&self, team: Team) -> String {
+        let token = preview(&self.project).token.clone();
+        let core = &self.project.core;
+        let session = core.fix_findings(&self.project.conversation, &token, team);
+        let session = session.unwrap();
+        common::wait_until("the plan is proposed", || {
+            self.has_event(&session, "plan_proposed") && core.is_idle(&session)
+        });
+        session
+    }
+
+    /// Accepts the plan, or resumes it.
+    pub fn start(&self, session: &str) {
+        let core = &self.project.core;
+        let plan = core.store.latest_plan(session).unwrap();
+        core.resume_plan(session, &plan[0].plan_id).unwrap();
+    }
+
+    pub fn has_event(&self, session: &str, kind: &str) -> bool {
+        self.event(session, kind).is_some()
+    }
+
+    pub fn event(&self, session: &str, kind: &str) -> Option<Value> {
+        let events = self.project.core.store.events_since(session, 0, 10_000);
+        let mut events = events.unwrap().into_iter();
+        let found = events.find(|event| event.kind == kind);
+        found.map(|event| event.payload)
+    }
+
+    /// The outcome and note of each of the three findings.
+    pub fn outcomes(&self) -> [(Option<Outcome>, String); 3] {
+        let store = &self.project.core.store;
+        self.findings.each_ref().map(|finding| {
+            let detail = store.code_review_finding(&self.review, &finding.id);
+            let detail = detail.unwrap();
+            (detail.finding.outcome, detail.outcome_note)
+        })
+    }
+
+    pub fn all(&self, outcome: Outcome) -> bool {
+        self.outcomes().iter().all(|found| found.0 == Some(outcome))
+    }
+
+    pub fn wait_for_all(&self, outcome: Outcome) {
+        let what = format!("every finding is {outcome:?}");
+        common::wait_until(&what, || self.all(outcome));
+    }
+
+    /// Waits for every finding to have its final outcome and for the recheck
+    /// to leave the review's session.
+    pub fn settled(&self) -> [(Option<Outcome>, String); 3] {
+        use Outcome::{Failing, Fixed, Left};
+        common::wait_until("every finding is settled", || {
+            let outcomes = self.outcomes();
+            let settled =
+                |found: &(Option<Outcome>, String)| matches!(found.0, Some(Fixed | Failing | Left));
+            outcomes.iter().all(settled) && self.project.core.is_idle(&self.project.conversation)
+        });
+        self.outcomes()
+    }
+
+    /// How often the command ran on `commit` in the checkout of checks.
+    pub fn runs(&self, commit: &str) -> usize {
+        let log = fs::read_to_string(self.file(".runs")).unwrap();
+        let runs = log.lines().filter(|run| run.ends_with(commit));
+        runs.filter(|run| run.contains("verification/baseline"))
+            .count()
+    }
+
+    pub fn checkouts(&self) -> PathBuf {
+        let state = self.project.directory.path().join("state");
+        state.join("code-reviews").join(&self.review)
+    }
+}
+
+/// The place of a finding the tests follow among [`Fixture::findings`].
+fn wanted(finding: &ReviewFinding) -> Option<usize> {
+    let path = finding.path.as_deref()?;
+    let check = &finding.check;
+    match path {
+        "src/long.rs" if check.starts_with("size:") => Some(0),
+        "src/cmd.rs" if check.starts_with("cmd:") && finding.line == Some(1) => Some(1),
+        "src/judged.rs" if check == "R900" => Some(2),
+        _ => None,
+    }
+}
+
+/// One risk check besides the usual ones, and short functions only.
+fn config(cli: &Path) -> Config {
+    let base = common::fixture_config_toml(cli, None);
+    let text = format!("{base}\n[code_size]\nmax_function_lines = 3\n");
+    let mut config = Config::from_toml(&text).unwrap();
+    let none = WorkKind::ALL.map(|kind| (kind, Vec::new()));
+    config.review_risks = none.into();
+    let risk = json!([{"id": "R900", "problem": "A planted problem.", "detect": "Read."}]);
+    let risk = serde_json::from_value(risk).unwrap();
+    config.review_risks.insert(WorkKind::Implementation, risk);
+    let log = cli.with_extension("runs");
+    let logged = format!(
+        "echo \"$(pwd) $(git rev-parse HEAD)\" >> '{}'; {COMMAND}",
+        log.display()
+    );
+    config.verification.commands = vec![logged];
+    config
+}

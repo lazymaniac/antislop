@@ -95,7 +95,7 @@ so only the session that previewed can start.
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
-state), `missing` (parts a continue would run), the number of `skipped` and of
+state; a fixed one counts as `fixed` instead), `missing` (parts a continue would run), the number of `skipped` and of
 `unreadable` files and `revision`. Read it again after each
 `code_review_progress` event.
 
@@ -130,6 +130,16 @@ and is stored as the user's choice. The request is refused when nothing is
 marked, no marked finding can be fixed, or `token` no longer matches the marked
 findings and `main`; then preview again. The findings it takes lose their mark
 and get the outcome `waiting`; those not on `main` stay marked.
+
+The `outcome` of such a finding is `fixing` while the plan of its fix runs and
+`checking` from the end of the fix session until the runtime has run the check
+that found it again, on the result of the session and under the session of the
+review. It ends as `fixed`, `failing` or `left`; `outcome_note` names the branch,
+where the problem still is, or why nothing was checked. A fix session ends with
+`session_completed`, or, for a plan without final audit, with the published
+report of its approved tasks. A plan that stopped, also at a rejected or failed
+final audit, keeps its findings `fixing` with a note until the session is
+resumed, cancelled or deleted.
 
 ## Review offer
 

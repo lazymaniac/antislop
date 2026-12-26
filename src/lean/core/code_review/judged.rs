@@ -159,9 +159,8 @@ impl<'a> Judged<'a> {
     fn record_turn(&self, role: &str) -> Result<String> {
         let store = &self.job.slot.core.store;
         let turn = store.last_turn(&self.job.slot.conversation, role)?;
-        let silent = || "the agent ended its turn without a result".to_owned();
         let Some(turn) = turn else {
-            return Ok(silent());
+            return Ok(silent_turn_reason(None));
         };
         let change = PartChange {
             state: PartState::Running,
@@ -169,8 +168,13 @@ impl<'a> Judged<'a> {
             reason: None,
         };
         store.set_code_review_part(&self.job.review.id, self.part.position, &change)?;
-        Ok(turn.error.unwrap_or_else(silent))
+        Ok(silent_turn_reason(turn.error))
     }
+}
+
+/// Why an agent whose turn recorded `error` gave no result.
+pub(super) fn silent_turn_reason(error: Option<String>) -> String {
+    error.unwrap_or_else(|| "the agent ended its turn without a result".into())
 }
 
 fn sizes<'a>(job: &'a Job, part: &ReviewPart) -> Result<Option<&'a Report>> {

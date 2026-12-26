@@ -29,7 +29,9 @@ impl Core {
         self.release_code_review(conversation)?;
         let kept = resources.release_git(self)?;
         resources.remove_files(self)?;
-        self.store.delete_session(conversation)?;
+        if let Some(review) = self.store.delete_session(conversation)? {
+            self.announce_released_findings(&review);
+        }
         Ok(kept)
     }
 

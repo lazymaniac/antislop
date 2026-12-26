@@ -17,11 +17,12 @@ impl Store {
         Ok(id.optional()?)
     }
 
+    /// A fixed finding counts as `fixed` and no more by its state.
     pub fn code_review_finding_counts(&self, review: &str) -> Result<FindingCounts> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT check_id,state,COUNT(*) FROM code_review_findings
-             WHERE review=?1 GROUP BY check_id,state",
+            "SELECT check_id,IIF(outcome='fixed',outcome,state),COUNT(*)
+             FROM code_review_findings WHERE review=?1 GROUP BY 1,2",
         )?;
         let rows = statement.query_map([review], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)?))

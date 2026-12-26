@@ -1,3 +1,4 @@
+use super::code_reviews::{FixStep, advance_fix_in};
 use super::*;
 
 #[path = "setup_and_conversations/completion_actions.rs"]
@@ -175,7 +176,8 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
     /// Permanently removes a stopped conversation and its persisted history.
-    pub fn delete_session(&self, conversation: &str) -> Result<()> {
+    /// Returns the code review whose findings it released as a fix session.
+    pub fn delete_session(&self, conversation: &str) -> Result<Option<String>> {
         // Match add_message's lock order: content writes acquire this before
         // the database mutex and keep it until their reference is committed.
         let _content_write = self.content_write.lock().expect("content write mutex");
@@ -194,6 +196,7 @@ impl Store {
             |row| row.get(0),
         )?;
         crate::require(!running, "stop this session's work before deleting it")?;
+        let released = advance_fix_in(&tx, conversation, FixStep::Deleted)?;
         let images = tx
             .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
             .query_map([conversation], |row| row.get::<_, String>(0))?
@@ -306,7 +309,7 @@ impl Store {
         for image in images {
             self.content.remove_image(&image)?;
         }
-        Ok(())
+        Ok(released)
     }
 
     /// Stores a message and announces it in the event log in one transaction.

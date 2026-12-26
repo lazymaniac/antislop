@@ -27,15 +27,69 @@ pub struct Place {
     pub output_line: usize,
 }
 
-/// The places of `output` in its order, each path and line once.
-pub fn places(output: &str, checkout: &Checkout<'_>) -> Vec<Place> {
+/// `line` without what differs from run to run of a command: the numbers after
+/// each mention of `path`, which move with the code, and the thread id that
+/// Rust prints after the name of a panicking thread.
+pub fn comparable_line(line: &str, path: &str) -> String {
+    let mut pieces = line.split(path);
+    let mut text = pieces.next().unwrap_or_default().to_owned();
+    for after in pieces {
+        text.push_str(path);
+        let location = |c: char| c.is_ascii_digit() || ":(),".contains(c);
+        text.push_str(after.trim_start_matches(location));
+    }
+    without_thread_id(text)
+}
+
+fn without_thread_id(text: String) -> String {
+    let Some((name, after)) = text.split_once("' (") else {
+        return text;
+    };
+    let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    match rest.strip_prefix(") panicked") {
+        Some(panic) => format!("{name}' panicked{panic}"),
+        None => text,
+    }
+}
+
+/// Whether `line` is one a compiler prints below the message of a diagnostic:
+/// a span or a piece of the source. `…` marks the cut of a long line.
+pub fn is_span_or_source(line: &str) -> bool {
+    let text = line.trim_start();
+    let gutter = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let marks = ["-->", ":::", "...", "=", "…"];
+    gutter.trim_start().starts_with('|') || marks.iter().any(|mark| text.starts_with(mark))
+}
+
+/// Whether nothing but a place in `path` is on `line`, so that its message
+/// stands above it.
+pub fn names_only_a_place(line: &str, path: &str) -> bool {
+    let text = comparable_line(line, path);
+    let Some((before, after)) = text.split_once(path) else {
+        return false;
+    };
+    // A tool may print a directory in front of the project's path.
+    let before = before.trim_end_matches(|c: char| !c.is_whitespace());
+    !before
+        .chars()
+        .chain(after.chars())
+        .any(char::is_alphanumeric)
+}
+
+/// Each mention of a place in `output`, in its order.
+pub fn each_mention(output: &str, checkout: &Checkout<'_>) -> Vec<Place> {
     let longest = checkout.longest_name();
-    let mut seen = HashSet::new();
     let lines = output.lines().enumerate();
     let named = lines.flat_map(|(at, text)| checkout.named_in(text, at, longest));
-    named
-        .filter(|place| seen.insert((place.path.clone(), place.line)))
-        .collect()
+    named.collect()
+}
+
+/// The places of `output` in its order, each path and line once.
+pub fn places(output: &str, checkout: &Checkout<'_>) -> Vec<Place> {
+    let mut seen = HashSet::new();
+    let mut found = each_mention(output, checkout);
+    found.retain(|place| seen.insert((place.path.clone(), place.line)));
+    found
 }
 
 impl Checkout<'_> {

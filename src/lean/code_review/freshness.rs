@@ -171,19 +171,23 @@ impl Versions {
 }
 
 impl Version {
-    /// The size finding of the same rule, file and function; of several, the
-    /// one closest to the reviewed line.
     fn measured(&self, finding: &ReviewFinding) -> Found {
-        let same = self.sizes.iter().filter(|size| {
-            size.check == finding.check
-                && size.path == finding.path
-                && size.function == finding.function
-        });
-        let reviewed = finding.line.unwrap_or_default();
-        let lines = same.filter_map(|size| size.line);
-        let closest = lines.min_by_key(|line| line.abs_diff(reviewed));
-        closest.map_or(Found::Nowhere, |line| Found::At(Some(line)))
+        let line = closest_size_line(&self.sizes, finding);
+        line.map_or(Found::Nowhere, |line| Found::At(Some(line)))
     }
+}
+
+/// The line of the size finding of the same rule, file and function; of
+/// several, the one closest to the reviewed line.
+pub fn closest_size_line(sizes: &[NewFinding], finding: &ReviewFinding) -> Option<usize> {
+    let same = sizes.iter().filter(|size| {
+        size.check == finding.check
+            && size.path == finding.path
+            && size.function == finding.function
+    });
+    let reviewed = finding.line.unwrap_or_default();
+    let lines = same.filter_map(|size| size.line);
+    lines.min_by_key(|line| line.abs_diff(reviewed))
 }
 
 /// The lines of the finding in the reviewed file.

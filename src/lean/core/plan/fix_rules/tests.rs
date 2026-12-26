@@ -81,6 +81,7 @@ fn fix_session(core: &Core, project: &str) -> String {
         team: Team::SmallChange,
         findings: &[&finding],
         scope: &scope,
+        base: "main",
     };
     core.store.begin_fix_session(&fix).unwrap()
 }

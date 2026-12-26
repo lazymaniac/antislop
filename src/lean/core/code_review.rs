@@ -9,6 +9,7 @@ mod job;
 mod judged;
 mod layout;
 mod offer;
+mod recheck;
 mod repository;
 mod requests;
 mod restart;

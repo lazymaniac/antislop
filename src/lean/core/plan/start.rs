@@ -2,6 +2,7 @@ mod runner;
 #[cfg(test)]
 mod tests;
 
+use crate::lean::store::FixStep;
 use crate::lean::*;
 
 impl Core {
@@ -37,6 +38,11 @@ impl Core {
             "a plan is already running",
         )?;
         let tasks = queue(&self.store, &operation.cancel)?;
+        self.note_fix_step(conversation, FixStep::Started);
+        // A cancel that came while the plan was queued stays in force.
+        if operation.cancel.load(Ordering::SeqCst) {
+            self.release_cancelled_fix(conversation);
+        }
 
         self.activity
             .blocked_seen

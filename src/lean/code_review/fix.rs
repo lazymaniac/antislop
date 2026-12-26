@@ -127,6 +127,13 @@ fn criterion_ids(task: &TaskContract) -> impl Iterator<Item = &str> {
     criteria.map(|criterion| criterion.id.as_str())
 }
 
+/// Whether a task the planner wrote names finding `number` as a criterion.
+pub(in crate::lean) fn plan_names_finding(tasks: &[TaskContract], number: u32) -> bool {
+    let label = finding_label(number);
+    let mut tasks = tasks.iter().filter(|task| authored(task));
+    tasks.any(|task| criterion_ids(task).any(|id| id == label))
+}
+
 fn missing_findings(tasks: &[&TaskContract], known: &BTreeSet<String>) -> Vec<String> {
     let named: BTreeSet<&str> = tasks.iter().flat_map(|task| criterion_ids(task)).collect();
     let missing = known.iter().filter(|id| !named.contains(id.as_str()));

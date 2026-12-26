@@ -5,7 +5,7 @@
 use super::*;
 use crate::lean::code_review::brief::Candidate;
 use crate::lean::code_review::{CheckResult, CheckStatus, FindingState, NewFinding, Part};
-use crate::lean::code_review::{finding_label, role_position};
+use crate::lean::code_review::{finding_label, rechecked_finding, role_position};
 use crate::lean::prompts;
 use crate::lean::store::code_reviews::{read::part_rows, scope_files};
 use crate::lean::store::turn_results::keep_first_result;
@@ -31,7 +31,10 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         if keep_first_result(&tx, turn, result)? {
-            self.save_judged(&tx, &address(&tx, turn)?, result)?;
+            // A recheck stores the outcome itself; its turn only keeps the answer.
+            if !rechecks(&tx, turn)? {
+                self.save_judged(&tx, &address(&tx, turn)?, result)?;
+            }
             tx.commit()?;
         }
         Ok(())
@@ -98,12 +101,16 @@ impl Store {
     }
 
     /// The part a check or confirm agent of `role` is to work on and, for a
-    /// gate, the reviewed commit.
+    /// gate, the reviewed commit. A recheck works on its one finding.
     pub(in crate::lean) fn judged_part(
         &self,
         conversation: &str,
         role: &str,
     ) -> Result<Option<(Part, Option<String>)>> {
+        if let Some(number) = rechecked_finding(role) {
+            let part = rechecked_part(&self.db(), conversation, number)?;
+            return Ok(part.map(|part| (part, None)));
+        }
         let Some(position) = role_position(role) else {
             return Ok(None);
         };
@@ -153,7 +160,13 @@ impl Store {
             .collect()
     }
 
-    fn candidate(&self, review: &str, row: &str, id: String) -> Result<Candidate> {
+    /// The finding in row `row` as a candidate a confirm agent decides on.
+    pub(in crate::lean) fn candidate(
+        &self,
+        review: &str,
+        row: &str,
+        id: String,
+    ) -> Result<Candidate> {
         let FindingDetail { finding, text, .. } = self.code_review_finding(review, row)?;
         let finding = NewFinding {
             check: finding.check,
@@ -170,6 +183,28 @@ impl Store {
         };
         Ok(Candidate { id, finding })
     }
+}
+
+/// Whether `turn` is one that checks a finding again after its fix.
+fn rechecks(tx: &Transaction<'_>, turn: &str) -> Result<bool> {
+    let role: String = tx.query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
+        row.get(0)
+    })?;
+    Ok(rechecked_finding(&role).is_some())
+}
+
+fn rechecked_part(db: &Connection, conversation: &str, number: u32) -> Result<Option<Part>> {
+    let check = db.query_row(
+        "SELECT f.check_id FROM code_review_findings f JOIN code_reviews r ON r.id=f.review
+         WHERE r.conversation_id=?1 AND f.number=?2",
+        params![conversation, number],
+        |row| row.get::<_, String>(0),
+    );
+    Ok(check.optional()?.map(|check| Part {
+        checks: vec![check],
+        candidates: vec![finding_label(number)],
+        ..Part::default()
+    }))
 }
 
 struct PartRow {

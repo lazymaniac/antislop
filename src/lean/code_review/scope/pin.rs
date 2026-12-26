@@ -64,7 +64,17 @@ impl Pin<'_> {
     /// Removes the checkouts and keeps the commit held.
     pub fn discard_checkouts(&self) -> Result<()> {
         self.remove_checkout_directories()?;
-        self.unregister()
+        self.unregister("")
+    }
+
+    /// Removes the checkout `name` alone.
+    pub fn remove_named_checkout(&self, name: &str) -> Result<()> {
+        let name = checked(name)?;
+        let path = self.directory()?.join(name);
+        if path.exists() {
+            fs::remove_dir_all(&path)?;
+        }
+        self.unregister(name)
     }
 
     /// Removes the checkout directories alone, when the repository that
@@ -78,11 +88,13 @@ impl Pin<'_> {
     }
 
     /// Git lists a checkout until it is told, also when its directory is gone.
-    fn unregister(&self) -> Result<()> {
+    /// `below` names one checkout; empty, it stands for all of them.
+    fn unregister(&self, below: &str) -> Result<()> {
         let Ok(state) = self.state.canonicalize() else {
             return Ok(());
         };
         let directory = state.join(DIRECTORY).join(checked(self.review)?);
+        let directory = directory.join(below);
         let list = ["worktree", "list", "--porcelain", "-z"];
         let listed = git::ok(self.repository, &list)?;
         let checkouts = listed

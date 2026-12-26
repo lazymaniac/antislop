@@ -22,5 +22,7 @@ mod no_git;
 mod offer;
 #[path = "lean_code_review/project.rs"]
 mod project;
+#[path = "lean_code_review/recheck.rs"]
+mod recheck;
 #[path = "lean_code_review/runner.rs"]
 mod runner;

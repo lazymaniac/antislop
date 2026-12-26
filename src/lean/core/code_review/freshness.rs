@@ -1,7 +1,7 @@
 //! Reads what a preview of a fix compares: the reviewed commit, the local
 //! `main` and the working tree as it is now.
 
-use crate::lean::code_review::{File, FixCheck, NewFinding, Origin, Resolved, ScopeFile};
+use crate::lean::code_review::{File, FixCheck, Origin, Resolved, ScopeFile, SizeReview};
 use crate::lean::code_review::{Version, Versions, fix_preview, unread};
 use crate::lean::code_review::{measure_sizes, size_review};
 use crate::lean::code_size::Limits;
@@ -50,7 +50,7 @@ fn versions(
     let measured = |commit: &str| -> Result<Version> {
         Ok(Version {
             files: files(project, commit, marked)?,
-            sizes: sizes(project, commit, marked, &review.limits)?,
+            sizes: sizes(project, commit, marked, &review.limits)?.findings,
         })
     };
     let reviewed = Version {
@@ -82,19 +82,19 @@ fn files(project: &Path, commit: &str, marked: &[ReviewFinding]) -> Result<HashM
 
 /// Measures the files of the marked size findings as `commit` holds them,
 /// against nothing, so that every place over a limit is reported.
-fn sizes(
+pub(super) fn sizes(
     project: &Path,
     commit: &str,
     marked: &[ReviewFinding],
     limits: &Limits,
-) -> Result<Vec<NewFinding>> {
+) -> Result<SizeReview> {
     let sized = marked
         .iter()
         .filter(|finding| finding.origin == Origin::Measured);
     let paths = sized.filter_map(|finding| finding.path.as_deref());
     let files: Vec<ScopeFile> = paths.map(|path| ScopeFile::new(path, 0, "")).collect();
     if files.is_empty() {
-        return Ok(Vec::new());
+        return Ok(SizeReview::default());
     }
     let resolved = Resolved {
         commit: commit.to_owned(),
@@ -104,5 +104,5 @@ fn sizes(
         lines: 0,
     };
     let measured = measure_sizes(project, &resolved, limits)?;
-    Ok(size_review(project, &resolved, measured.as_ref())?.findings)
+    size_review(project, &resolved, measured.as_ref())
 }

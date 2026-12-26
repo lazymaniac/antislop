@@ -139,3 +139,51 @@ fn a_project_below_the_checkout_is_named_from_either_place() {
     let outside = format!("{ROOT}/src/a.rs:12");
     assert_eq!(found_below("app/", &outside), []);
 }
+
+#[test]
+fn a_message_reads_the_same_after_its_place_moved() {
+    let same = [
+        ("src/a.rs:3:1: unused", "src/a.rs:12:5: unused"),
+        ("src/a.rs(3,1): unused", "src/a.rs(12,5): unused"),
+        ("  --> src/a.rs:3:5", "  --> src/a.rs:12:5"),
+    ];
+    for (before, after) in same {
+        let read = |line| comparable_line(line, "src/a.rs");
+        assert_eq!(read(before), read(after), "{before}");
+    }
+    let other = comparable_line("src/a.rs:3: unused", "src/a.rs");
+    assert_ne!(other, comparable_line("src/a.rs:3: unsafe", "src/a.rs"));
+}
+
+#[test]
+fn a_panic_reads_the_same_in_another_thread() {
+    let read = |id| {
+        let line = format!("thread 'broken' ({id}) panicked at src/a.rs:3:5:");
+        comparable_line(&line, "src/a.rs")
+    };
+    assert_eq!(read(656229021), read(7));
+    let other = "thread 'other' (7) panicked at src/a.rs:3:5:";
+    assert_ne!(read(7), comparable_line(other, "src/a.rs"));
+}
+
+#[test]
+fn a_line_that_is_a_place_alone_has_its_message_above() {
+    let alone = [
+        "  --> src/a.rs:3:5",
+        " ::: app/src/a.rs:3",
+        "   ╭─[src/a.rs:3:1]",
+        "src/a.rs(3,1):",
+    ];
+    for line in alone {
+        assert!(names_only_a_place(line, "src/a.rs"), "{line}");
+    }
+    let told = [
+        "src/a.rs:3: unused",
+        "src/a.rs:1:// BROKEN",
+        "panicked at src/a.rs:3:5:",
+        "no place",
+    ];
+    for line in told {
+        assert!(!names_only_a_place(line, "src/a.rs"), "{line}");
+    }
+}

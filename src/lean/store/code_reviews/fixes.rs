@@ -16,6 +16,8 @@ pub(in crate::lean) struct NewFix<'a> {
     /// The ids of the findings it takes, each of them marked.
     pub findings: &'a [&'a str],
     pub scope: &'a FixScope,
+    /// The commit of `main` the fix starts from.
+    pub base: &'a str,
 }
 
 impl Store {
@@ -32,6 +34,7 @@ impl Store {
         let reason = format!(prompts::template!(FIX_RIGOR_REASON), team = team);
         Self::save_team_tx(&tx, &conversation, fix.team, &reason, TeamOrigin::User)?;
         take_findings(&tx, fix, &conversation)?;
+        record_base(&tx, fix, &conversation)?;
         tx.commit()?;
         Ok(conversation)
     }
@@ -67,5 +70,16 @@ fn take_findings(tx: &Transaction<'_>, fix: &NewFix<'_>, conversation: &str) -> 
             params![fix.review, finding, conversation, now_ms()],
         )?;
     }
+    Ok(())
+}
+
+/// Kept to tell later whether a finding's file was gone before the fix.
+fn record_base(tx: &Transaction<'_>, fix: &NewFix<'_>, conversation: &str) -> Result<()> {
+    let payload = serde_json::json!({"review": fix.review, "base": fix.base});
+    tx.execute(
+        "INSERT INTO events(conversation_id,kind,payload,created_ms)
+         VALUES(?1,'code_review_fix_started',?2,?3)",
+        params![conversation, payload.to_string(), now_ms()],
+    )?;
     Ok(())
 }

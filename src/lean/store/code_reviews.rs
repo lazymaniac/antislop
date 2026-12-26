@@ -17,6 +17,8 @@ mod fixes;
 mod model;
 #[path = "code_reviews/offers.rs"]
 mod offers;
+#[path = "code_reviews/outcomes.rs"]
+mod outcomes;
 #[path = "code_reviews/parts.rs"]
 mod parts;
 #[path = "code_reviews/read.rs"]
@@ -31,6 +33,8 @@ mod tests;
 
 pub(in crate::lean) use fixes::NewFix;
 pub use model::*;
+pub(in crate::lean::store) use outcomes::advance_fix_in;
+pub(in crate::lean) use outcomes::{FixEnd, FixStep};
 pub use summary::FindingCounts;
 
 /// Raises the revision of a review and returns it. Dropping the transaction

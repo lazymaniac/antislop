@@ -729,6 +729,17 @@ pub(crate) const NO_SIZE_PLACES: &str = "- no place over a limit";
 pub(crate) const SIZES_NOT_MEASURED: &str =
     "The runtime did not measure sizes for this part; judge them from the files.";
 
+// core/code_review/recheck.rs
+pub(crate) const RECHECK_AGENT_NOTE: &str = "A fix changed the code after this finding was reported, so its lines may have moved. Judge the code as it is now: `holds` is true only when the problem is still there.";
+pub(crate) const RECHECK_GONE: &str = "the file was already gone before the fix";
+pub(crate) const RECHECK_UNPLANNED: &str = "the plan finished without a task for this finding";
+
+// store/code_reviews/outcomes.rs
+pub(crate) const FIX_CANCELLED: &str = "the fix session was cancelled";
+pub(crate) const FIX_DELETED: &str = "the fix session was deleted";
+pub(crate) const FIX_STOPPED: &str =
+    "the plan stopped before it was done; cancel or delete the fix session to release the finding";
+
 // code_review/size.rs
 pub(crate) const SIZE_NO_SOURCE: &str = "No file of the scope is source code.";
 pub(crate) const SIZE_SPLIT_FUNCTION: &str =
@@ -1023,6 +1034,10 @@ macro_rules! template {
     (FIX_RIGOR_REASON) => { "User chose `{team}` rigor to fix review findings" };
     // store/code_reviews/judged.rs
     (CANDIDATES_REJECTED) => { "The confirming agent rejected every finding of this check ({count})." };
+    // core/code_review/recheck.rs
+    (RECHECK_FIXED) => { "fixed on `{branch}`" };
+    (RECHECK_FAILING) => { "still there on `{branch}`" };
+    (RECHECK_FAILING_AT) => { "still reported at {place} on `{branch}`" };
     // core/code_review/command.rs
     (COMMAND_NOT_REACHED) => { "{status}; log: {log}\n{tail}" };
     (COMMAND_PLACES) => { "{status}; places inside the scope: {inside}, outside: {outside}; log: {log}" };

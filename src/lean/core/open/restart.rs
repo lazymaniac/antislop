@@ -46,7 +46,19 @@ fn restore_records(core: &Arc<Core>) -> Result<()> {
     if let Err(error) = core.report_leftovers() {
         eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
     }
+    note_cut_off_fixes(core)?;
     finish_interviews(core)
+}
+
+/// No plan runner outlives the process, so a fix that had not reached its goal
+/// says that it stopped. A plan that runs again clears this.
+fn note_cut_off_fixes(core: &Arc<Core>) -> Result<()> {
+    for (session, _) in core.store.fixes_awaiting_outcome()? {
+        if let Some(plan) = core.store.accepted_plan(&session)? {
+            core.note_stopped_fix(&session, &plan);
+        }
+    }
+    Ok(())
 }
 
 fn resume_work(core: &Arc<Core>, cut_off: &[String], plans: &[(String, String)]) -> Result<()> {
