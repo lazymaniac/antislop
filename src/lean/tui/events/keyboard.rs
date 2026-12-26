@@ -42,6 +42,14 @@ impl App {
             InputOwner::Confirm => return self.confirm_key(key),
             InputOwner::Help => return self.help_key(key),
             InputOwner::Picker => return self.picker_key(key),
+            InputOwner::Attention => {
+                if keymap::plain_char(key) == Some('?') {
+                    self.show_help(self.help_here());
+                } else {
+                    self.attention_key(key);
+                }
+                return true;
+            }
             InputOwner::Config => return self.route_config(key),
             InputOwner::History => return self.route_history(key),
             InputOwner::Flow => {
@@ -61,6 +69,10 @@ impl App {
                 return true;
             }
             _ => {}
+        }
+        if self.opens_attention(&key) {
+            self.toggle_attention();
+            return true;
         }
         if matches!(
             owner,
@@ -778,7 +790,10 @@ impl App {
         if !self.interview_visible() {
             return;
         }
-        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        if let Some(form) = self
+            .interview_forms
+            .get_mut(&self.active_conversation_key())
+        {
             let event = form.event;
             if key.code == KeyCode::Enter && key.kind != event::KeyEventKind::Press {
                 return;
@@ -791,7 +806,7 @@ impl App {
             let selected = form.selected;
             self.raised_options.insert(
                 (
-                    self.conversation.clone(),
+                    self.active_conversation_key(),
                     decision_queue::QueueId::Question(event),
                 ),
                 selected,
@@ -975,7 +990,7 @@ mod recovery_tests {
         );
         app.route_unblock(key(KeyCode::Down));
         app.route_unblock(key(KeyCode::Enter));
-        let conversation = app.conversation.clone();
+        let conversation = app.active_conversation_key();
         let generation = app.generation;
         let Update::RecoveryConsent { result, .. } = updates
             .recv_timeout(std::time::Duration::from_secs(120))

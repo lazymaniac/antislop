@@ -130,7 +130,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn take_comment_draft(
+    pub(super) fn take_comment_draft(
         &mut self,
         key: &str,
     ) -> Option<(InputBuffer, Option<DiffCommentAnchor>)> {
@@ -151,13 +151,18 @@ impl App {
         });
     }
 
-    pub(super) fn save_comment_editor(&mut self, mut editor: Editor) {
+    /// Where `editor` saves its text: under the plan it comments on.
+    pub(super) fn draft_key(&self, editor: &Editor) -> String {
         let plan = editor
             .diff_anchor
             .as_ref()
             .map(|anchor| anchor.plan.as_str())
             .or(self.view.plan.as_deref());
-        let key = Self::comment_draft_key(&self.conversation, plan, &editor.target);
+        Self::comment_draft_key(&self.conversation, plan, &editor.target)
+    }
+
+    pub(super) fn save_comment_editor(&mut self, mut editor: Editor) {
+        let key = self.draft_key(&editor);
         keep_stored_attempt_draft(self.comment_drafts.get(&key), &mut editor);
         self.comment_draft_cursors.insert(
             key.clone(),
@@ -299,7 +304,8 @@ impl App {
     }
 
     fn remove_last_image_attachment(&mut self) {
-        if let Some(images) = self.image_drafts.get_mut(&self.conversation)
+        let active = self.active_conversation_key();
+        if let Some(images) = self.image_drafts.get_mut(&active)
             && let Some(path) = images.pop()
         {
             self.notice = Some(format!(
@@ -312,7 +318,7 @@ impl App {
     fn paste_clipboard_image(&mut self) {
         match super::clipboard::read_image() {
             Ok(bytes) => {
-                let directory = self.client.state_dir().join("clipboard-images");
+                let directory = self.daemon_key().join("clipboard-images");
                 let result = (|| -> crate::Result<std::path::PathBuf> {
                     crate::lean::daemon::private_directory(&directory)?;
                     let path = directory.join(format!("{}.png", crate::id()));

@@ -461,7 +461,11 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 | `o` | switch session | `x` | reject proposed plan |
 | `O` | open projects | `C` | configuration |
 | `y` | copy selection | `M` | workflow rigor |
-| `q` | quit; daemon work continues | | |
+| `q` | quit; daemon work continues | `J` | what needs you, in every session |
+
+`J` lists the decisions, stopped agents and questions that wait for you in any
+session of the open projects, and jumps to the one you pick. `F9` opens the same
+list while you write; `[F9 Attention: n]` in the header shows how many wait.
 
 While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 `Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has

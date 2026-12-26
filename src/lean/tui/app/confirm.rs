@@ -17,7 +17,7 @@ pub(in crate::lean::tui) enum ConfirmAction {
 #[derive(Debug, Clone)]
 pub(in crate::lean::tui) struct Confirm {
     pub action: ConfirmAction,
-    pub conversation: String,
+    pub conversation: ConversationKey,
 }
 
 impl ConfirmAction {
@@ -101,7 +101,7 @@ impl App {
     pub(in crate::lean::tui) fn ask_confirmation(&mut self, action: ConfirmAction) {
         self.confirm = Some(Confirm {
             action,
-            conversation: self.conversation.clone(),
+            conversation: self.active_conversation_key(),
         });
     }
 
@@ -136,7 +136,7 @@ impl App {
         let Some(confirm) = self.confirm.take() else {
             return true;
         };
-        if confirm.conversation != self.conversation {
+        if confirm.conversation != self.active_conversation_key() {
             return true;
         }
         match confirm.action {
@@ -157,10 +157,11 @@ impl App {
             [&self.editor, &self.failed_comment, &self.pending_comment],
             &self.comment_drafts,
         ) || (self.history_index.is_some() && written(&self.history_draft));
+        let current = self.active_conversation_key();
         let other_saved = self
             .conversation_states
             .iter()
-            .filter(|(id, _)| **id != self.conversation)
+            .filter(|(id, _)| **id != current)
             .any(|(_, state)| {
                 holds_unsent(
                     &state.input,
@@ -170,7 +171,7 @@ impl App {
                 )
             });
         let unvisited = self.conversation_drafts.iter().any(|(id, text)| {
-            *id != self.conversation && !self.conversation_states.contains_key(id) && written(text)
+            *id != current && !self.conversation_states.contains_key(id) && written(text)
         });
         active
             || other_saved

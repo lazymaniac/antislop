@@ -1,3 +1,4 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
 
 mod editor;
@@ -16,7 +17,9 @@ pub(super) fn draw_remaining(
     if editor::draw_editor(app, frame, theme, head) {
         return;
     }
-    if let Some(flow_editor) = &app.flow_editor {
+    let held = app.is_held(InputOwner::Flow);
+    if let Some(flow_editor) = &mut app.flow_editor {
+        flow_editor.held = held;
         flow_editor.draw(frame, theme, head.is_some());
         draw_foreground(app, frame, theme);
         return;
@@ -30,6 +33,7 @@ pub(super) fn draw_remaining(
 
 // These layers can be opened over configuration and flow/comment editors.
 pub(super) fn draw_foreground(app: &mut App, frame: &mut Frame, theme: &Theme) {
+    app.draw_attention(frame, theme);
     draw_picker(app, frame, theme);
     draw_help(app, frame);
 }
@@ -78,7 +82,8 @@ fn draw_interview(app: &mut App, frame: &mut Frame, theme: &Theme) {
         area.width,
         height,
     );
-    if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
+    let active = app.active_conversation_key();
+    if let Some(form) = app.interview_forms.get_mut(&active) {
         form.draw(frame, area, theme);
     }
 }

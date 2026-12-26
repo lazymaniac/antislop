@@ -44,8 +44,7 @@ fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     work.task.verdict = None;
     let notice = "retrying task with guidance".to_string();
     work.task.feedback = None;
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, None);
+    core.publish_task(&work.req.conversation, &work.task, None)?;
     retry_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
     work.notice = Some(notice);
@@ -62,8 +61,7 @@ fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     work.task.verdict = None;
     work.task.feedback = None;
     let notice = "restarting the task's agent in a fresh session".to_string();
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, None);
+    core.publish_task(&work.req.conversation, &work.task, None)?;
     restart_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
     work.notice = Some(notice);
@@ -75,8 +73,7 @@ fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     work.task.verdict = None;
     let notice = "task cancelled; its outstanding requirements remain unsatisfied".to_string();
     note(&mut work.task, notice.clone());
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, Some(&notice));
+    core.publish_task(&work.req.conversation, &work.task, Some(&notice))?;
     work.notice = Some(notice);
     Ok(())
 }
@@ -109,8 +106,7 @@ fn persist_simple(
     action: &str,
     branch: Option<&str>,
 ) -> Result<()> {
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, None);
+    core.publish_task(&work.req.conversation, &work.task, None)?;
     let payload = recovery_payload(work, action, notice, branch);
     events::append(core, work, &payload)?;
     work.notice = Some(notice.into());

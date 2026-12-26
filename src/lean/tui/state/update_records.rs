@@ -9,7 +9,7 @@ impl App {
                 offset,
                 reply,
             } => {
-                if conversation == self.conversation
+                if conversation == self.active_conversation_key()
                     && generation == self.generation
                     && let Some(browser) = self
                         .plan_history
@@ -159,6 +159,7 @@ impl App {
         mut fresh: config::ConfigEditor,
     ) {
         if active {
+            self.config_opening = false;
             if let Some(editor) = &mut self.config_editor {
                 // A replaced editor discarded its discovery state (and
                 // cache); its live runs must not deliver into the fresh
@@ -167,6 +168,10 @@ impl App {
                     self.cancel_discovery_for_project(project);
                 }
             } else {
+                fresh.visible = !self
+                    .landing_cover
+                    .as_ref()
+                    .is_some_and(|cover| cover.settings);
                 self.config_editor = Some(fresh);
                 self.cancel_discovery_for_project(project);
             }
@@ -184,6 +189,9 @@ impl App {
     }
 
     fn record_config_error(&mut self, project: &str, active: bool, error: String) {
+        if active {
+            self.config_opening = false;
+        }
         let editor = if active {
             self.config_editor.as_mut()
         } else {
@@ -207,7 +215,13 @@ impl App {
 
     pub(super) fn apply_conversation(&mut self, update: Update) {
         match update {
-            Update::Conversation(id) => self.open(id),
+            Update::Conversation(key) => {
+                if key.daemon == self.daemon_key() {
+                    self.open(key.conversation);
+                } else {
+                    let _ = self.switch_to_conversation(&key, None);
+                }
+            }
             _ => unreachable!("update routed to wrong handler"),
         }
     }
@@ -247,9 +261,10 @@ impl App {
                 .conversations
                 .push(serde_json::json!({"id": id, "project": project.to_string_lossy()}));
         }
-        self.conversation_projects
-            .insert(id.clone(), project.clone());
-        let active_state_dir = self.client.state_dir();
+        let key = ConversationKey::new(&state_dir, &id);
+        self.conversation_projects.insert(key, project.clone());
+        let active_daemon = self.daemon_key();
+        let created_daemon = attention::daemon_key(&state_dir);
         let active_project = self
             .projects
             .get(self.active_project)
@@ -260,7 +275,7 @@ impl App {
         if request_id != self.new_conversation_request_id
             || generation != self.generation
             || !project_is_active
-            || active_state_dir != state_dir
+            || active_daemon != created_daemon
         {
             return;
         }
@@ -287,20 +302,24 @@ impl App {
     pub(super) fn apply_project_status(&mut self, update: Update) {
         match update {
             Update::ProjectStatus {
+                daemon,
                 path,
                 mut conversations,
             } => {
+                let daemon = attention::daemon_key(&daemon);
                 let present: std::collections::HashSet<String> = conversations
                     .iter()
                     .filter_map(|item| item["id"].as_str().map(str::to_owned))
                     .collect();
-                self.deleted_conversations
-                    .retain(|(deleted_path, id)| deleted_path != &path || present.contains(id));
+                self.deleted_conversations.retain(|key, owner| {
+                    key.daemon != daemon || *owner != path || present.contains(&key.conversation)
+                });
                 conversations.retain(|item| {
                     item["id"].as_str().is_none_or(|id| {
-                        !self
-                            .deleted_conversations
-                            .contains(&(path.clone(), id.to_owned()))
+                        !self.deleted_conversations.contains_key(&ConversationKey {
+                            daemon: daemon.clone(),
+                            conversation: id.to_owned(),
+                        })
                     })
                 });
                 if let Some(project) = self.projects.iter_mut().find(|p| p.path == path) {
@@ -309,6 +328,26 @@ impl App {
             }
             _ => unreachable!("update routed to wrong handler"),
         }
+    }
+
+    pub(super) fn apply_attention(&mut self, update: Update) {
+        let Update::Attention {
+            daemon,
+            generation,
+            serial,
+            reply,
+        } = update
+        else {
+            unreachable!("update routed to wrong handler");
+        };
+        self.attention.apply(&daemon, generation, serial, reply);
+        self.sync_stop_reasons();
+        self.try_complete_attention_landing();
+    }
+
+    /// The attention entries of every connected daemon.
+    pub fn attention_queue(&self) -> &attention::AttentionQueue {
+        &self.attention
     }
 
     pub(super) fn apply_notice(&mut self, update: Update) {

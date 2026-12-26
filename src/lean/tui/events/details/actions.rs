@@ -66,7 +66,7 @@ impl App {
         if !self.workbench_completion_holds_retry_keys() || !retry {
             return false;
         }
-        let Some(head) = self.decision_queue().into_iter().next() else {
+        let Some(head) = self.selected_decision() else {
             return false;
         };
         let option = self.head_option(&head);

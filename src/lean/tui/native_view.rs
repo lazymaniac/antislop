@@ -249,7 +249,7 @@ mod tests {
             pid: None,
         }];
         app.workbench_sessions_after = 5;
-        let key = format!("{}:worker:t1", app.conversation);
+        let key = (app.active_conversation_key(), "worker:t1".to_owned());
         let (commands, _received) = mpsc::sync_channel(8);
         let stopped = Arc::new(AtomicBool::new(false));
         app.native_views.insert(
@@ -282,7 +282,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = true;
         app.sync_native_views();
         assert_eq!(
-            app.native_views[&format!("{}:worker:t1#r0", app.conversation)].identity,
+            app.native_views[&(app.active_conversation_key(), "worker:t1#r0".into())].identity,
             "round:0"
         );
     }
@@ -343,16 +343,17 @@ mod tests {
             dimensions: (40, 10),
             identity: "cli-1:run:0".into(),
         };
+        let active = app.active_conversation_key();
         app.native_views
-            .insert(format!("{}:worker:t1", app.conversation), view);
+            .insert((active.clone(), "worker:t1".into()), view);
         app.sync_native_views();
         assert!(
             app.native_views
-                .contains_key(&format!("{}:worker:t1", app.conversation))
+                .contains_key(&(active.clone(), "worker:t1".into()))
         );
         assert!(
             !app.native_views
-                .contains_key(&format!("{}:orchestrator", app.conversation))
+                .contains_key(&(active, "orchestrator".into()))
         );
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -476,7 +477,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let panel = app.details.as_ref().unwrap().native_areas[0];
-        let controller = &app.native_views[&format!("{}:orchestrator", app.conversation)];
+        let controller = &app.native_views[&(app.active_conversation_key(), "orchestrator".into())];
         assert_eq!(controller.dimensions, (panel.width, panel.height));
         assert!(panel.width > 1 && panel.height > 1);
     }
@@ -498,7 +499,7 @@ mod tests {
             error: None,
         }));
         let stopped = Arc::new(AtomicBool::new(false));
-        let key = format!("{}:orchestrator", app.conversation);
+        let key = (app.active_conversation_key(), "orchestrator".to_owned());
         app.native_views.insert(
             key.clone(),
             View {
@@ -641,7 +642,7 @@ mod tests {
             let (commands, received) = mpsc::sync_channel(8);
             let stopped = Arc::new(AtomicBool::new(false));
             let marker = format!("{role}-pty");
-            let key = format!("{}:{role}:task-uuid", app.conversation);
+            let key = (app.active_conversation_key(), format!("{role}:task-uuid"));
             app.native_views.insert(
                 key.clone(),
                 View {
@@ -1614,7 +1615,7 @@ mod tests {
             .update_presentation(|presentation| presentation.native_input = true);
         let (commands, received) = mpsc::sync_channel(8);
         app.native_views.insert(
-            format!("{}:orchestrator", app.conversation),
+            (app.active_conversation_key(), "orchestrator".into()),
             View {
                 state: Arc::new(std::sync::Mutex::new(Snapshot::default())),
                 commands,
@@ -1656,7 +1657,8 @@ mod tests {
     #[test]
     fn unconfirmed_native_text_is_recovered_without_overwriting_other_drafts() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
+        let another = app.conversation_key("another");
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Session;
         app.navigation.focus = NavigationFocus::WorkbenchTerminal;
@@ -1664,7 +1666,7 @@ mod tests {
             .update_presentation(|presentation| presentation.native_input = true);
         app.input.insert_str("main draft");
         let mut details = Details::new("orchestrator".into());
-        details.conversation = current.clone();
+        details.bind(app.active_conversation_key());
         details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
@@ -1681,7 +1683,7 @@ mod tests {
             unrelated.input.insert_str("keep this draft");
             unrelated.error = Some("existing draft error".into());
             drafts
-                .entry(("another".into(), "orchestrator".into()))
+                .entry((another.clone(), "orchestrator".into()))
                 .or_default()
                 .input
                 .insert_str("background existing ");
@@ -1696,7 +1698,7 @@ mod tests {
             error: "the daemon disconnected".into(),
         });
         app.apply_update(Update::NativeInputRejected {
-            conversation: "another".into(),
+            conversation: another.clone(),
             role: "orchestrator".into(),
             input: Input::Key {
                 event: event::KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
@@ -1710,9 +1712,7 @@ mod tests {
             assert_eq!(draft.input.text, "existing 👩‍💻");
             assert!(draft.error.is_none());
             assert_eq!(
-                drafts[&("another".into(), "orchestrator".into())]
-                    .input
-                    .text,
+                drafts[&(another.clone(), "orchestrator".into())].input.text,
                 "background existing x"
             );
             assert_eq!(
@@ -1739,7 +1739,7 @@ mod tests {
         app.details.as_mut().unwrap().editing = true;
         app.help = Some(Help::Chat);
         app.apply_update(Update::NativeInputRejected {
-            conversation: "another".into(),
+            conversation: another.clone(),
             role: "orchestrator".into(),
             input: Input::Paste {
                 text: " 👩‍💻".into()
@@ -1750,7 +1750,7 @@ mod tests {
         assert!(app.help.is_some());
         assert!(app.notice.is_none());
         assert_eq!(
-            app.agent_drafts.borrow()[&("another".into(), "orchestrator".into())]
+            app.agent_drafts.borrow()[&(another.clone(), "orchestrator".into())]
                 .input
                 .text,
             "background existing x 👩‍💻"
@@ -1796,7 +1796,7 @@ mod tests {
     #[test]
     fn immediate_native_queue_failure_recovers_text_without_taking_over_composer() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Session;
         app.navigation.focus = NavigationFocus::WorkbenchTerminal;
@@ -1805,7 +1805,7 @@ mod tests {
         app.input.insert_str("main draft");
         app.notice = Some("existing notice".into());
         let mut details = Details::new("orchestrator".into());
-        details.conversation = current.clone();
+        details.bind(current.clone());
         details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
@@ -1854,7 +1854,7 @@ mod tests {
     #[test]
     fn text_rejected_by_a_resumed_round_is_kept_for_the_role_the_composer_addresses() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
         app.apply_update(Update::NativeInputRejected {
             conversation: current.clone(),
             role: "worker:task#r2".into(),
@@ -1938,7 +1938,10 @@ mod tests {
             "payload":{"role":"planning-analysis:b","provider":"codex"}}));
         app.sync_native_views();
         wait_for("planning-analysis:b");
-        let live = format!("{}:planning-analysis:b", app.conversation);
+        let live = (
+            app.active_conversation_key(),
+            "planning-analysis:b".to_owned(),
+        );
         assert_eq!(app.native_views.len(), 1);
         assert_eq!(app.native_views[&live].identity, "waiting:");
         assert_eq!(app.workbench_terminal_owner(), FAMILY);
@@ -1963,7 +1966,10 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
         app.sync_native_views();
         wait_for("planning-analysis:a");
-        let older = format!("{}:planning-analysis:a", app.conversation);
+        let older = (
+            app.active_conversation_key(),
+            "planning-analysis:a".to_owned(),
+        );
         assert_eq!(app.native_views.len(), 1);
         assert_eq!(app.native_views[&older].identity, "run:turn-a");
         assert!(
@@ -1981,13 +1987,13 @@ mod tests {
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Agent("planning-analysis".into());
         let mut details = Details::new("planning-analysis".into());
-        details.conversation = app.conversation.clone();
+        details.bind(app.active_conversation_key());
         details.drafts = app.agent_drafts.clone();
         details.editing = true;
         app.details = Some(details);
         app.navigation.focus = NavigationFocus::Composer;
         app.apply_update(Update::NativeInputRejected {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             role: "planning-analysis:a".into(),
             input: Input::Paste {
                 text: "held 👩‍💻 e\u{301}".into(),
@@ -2089,7 +2095,7 @@ mod tests {
         });
 
         let (mut app, receiver) = App::test_app_with_client(Client::at(directory.path()));
-        let conversation = app.conversation.clone();
+        let conversation = app.active_conversation_key();
         let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
         app.input.insert_str("main draft");
         app.open_details("orchestrator".into());

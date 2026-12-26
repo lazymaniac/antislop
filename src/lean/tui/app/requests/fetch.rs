@@ -3,7 +3,7 @@ use std::sync::{Condvar, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResultFetchIdentity {
-    conversation: String,
+    conversation: ConversationKey,
     generation: u64,
     key: String,
     id: String,
@@ -144,7 +144,7 @@ fn result_fetch_worker(shared: Arc<ResultFetchShared>) {
         };
         let result = inspection::result_document(
             &request.client,
-            &request.identity.conversation,
+            &request.identity.conversation.conversation,
             &request.metadata,
             is_current,
         )
@@ -201,7 +201,7 @@ fn result_fetch_worker(shared: Arc<ResultFetchShared>) {
 use crate::lean::tui::UpdateSender;
 
 struct TaskFetch {
-    conversation: String,
+    conversation: ConversationKey,
     plan: String,
     generation: u64,
     request_id: u64,
@@ -218,7 +218,7 @@ struct TaskFetch {
 struct RunFetch {
     client: Client,
     updates: UpdateSender,
-    conversation: String,
+    conversation: ConversationKey,
     plan: Option<String>,
     generation: u64,
     request_id: u64,
@@ -278,7 +278,7 @@ impl App {
         details.result_loading = Some((id.clone(), selection, self.generation));
         let (key, conversation, generation) = (
             details.key.clone(),
-            self.conversation.clone(),
+            ConversationKey::new(self.client.state_dir(), &self.conversation),
             self.generation,
         );
         self.result_fetch.select(Some(ResultFetchRequest {
@@ -315,7 +315,7 @@ impl App {
         let latest = self.task_row_round(&key).unwrap_or(0);
         self.mark_task_fetch(&id, &plan, round, latest);
         Some(TaskFetch {
-            conversation: self.conversation.clone(),
+            conversation: self.active_conversation_key(),
             plan,
             generation: self.generation,
             request_id,
@@ -385,7 +385,7 @@ impl App {
             dialogue: self.navigation.presentation().tab == WorkbenchTab::Conversation,
             client: self.client.clone(),
             updates: self.updates.clone(),
-            conversation: self.conversation.clone(),
+            conversation: self.active_conversation_key(),
             plan,
             generation: self.generation,
             request_id,
@@ -468,9 +468,10 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn fetch_workbench_sessions(&mut self) {
+        let active = self.active_conversation_key();
         if let Some((conversation, generation, _)) = &self.workbench_sessions_inflight {
             self.workbench_sessions_pending |=
-                conversation != &self.conversation || *generation != self.generation;
+                conversation != &active || *generation != self.generation;
             return;
         }
         let Some(request_id) = self.workbench_sessions_request_id.checked_add(1) else {
@@ -480,22 +481,20 @@ impl App {
         self.workbench_sessions_request_id = request_id;
         self.workbench_sessions_pending = false;
         self.workbench_sessions_fetch_after = self.view.after;
-        self.workbench_sessions_inflight =
-            Some((self.conversation.clone(), self.generation, request_id));
+        self.workbench_sessions_inflight = Some((active.clone(), self.generation, request_id));
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
         let generation = self.generation;
         std::thread::spawn(move || {
             let result = client
                 .call(&crate::lean::daemon::Request::Session(
                     crate::lean::daemon::SessionRequest::Sessions {
-                        conversation: conversation.clone(),
+                        conversation: active.conversation.clone(),
                     },
                 ))
                 .and_then(|value| serde_json::from_value(value).map_err(crate::Error::from));
             let _ = updates.send(Update::WorkbenchSessions {
-                conversation,
+                conversation: active,
                 generation,
                 request_id,
                 result: result.map_err(|error| error.to_string()),
@@ -505,10 +504,8 @@ impl App {
 
     fn restore_details(&mut self, key: &str) {
         self.remember_workbench();
-        if let Some(saved) = self
-            .detail_states
-            .remove(&(self.conversation.clone(), key.to_owned()))
-        {
+        let active = self.active_conversation_key();
+        if let Some(saved) = self.detail_states.remove(&(active, key.to_owned())) {
             self.details = Some(saved);
             if let Some(details) = &mut self.details {
                 details.fetch_in_flight = false;
@@ -526,7 +523,7 @@ impl App {
             details.prepare_workbench_details(None, presentation.tab);
         } else {
             let mut details = Details::new(key.to_owned());
-            details.conversation = self.conversation.clone();
+            details.bind(self.active_conversation_key());
             details.drafts = std::rc::Rc::clone(&self.agent_drafts);
             details.scroll_memory = self
                 .details_scroll_memory
@@ -581,7 +578,7 @@ fn mark_run_fetch(details: &mut Details, fetch: &RunFetch, latest: u64, events: 
 fn run_task_fetch(fetch: TaskFetch) {
     let result = inspection::task_snapshot(
         &fetch.client,
-        &fetch.conversation,
+        &fetch.conversation.conversation,
         &fetch.plan,
         &fetch.history_id,
         fetch.selected_round,
@@ -591,7 +588,7 @@ fn run_task_fetch(fetch: TaskFetch) {
         if fetch.dialogue {
             inspection::load_prompts(
                 &fetch.client,
-                &fetch.conversation,
+                &fetch.conversation.conversation,
                 &fetch.key,
                 &mut snapshot.task,
             )?;
@@ -632,7 +629,7 @@ fn task_fetch_update(
 fn run_run_fetch(fetch: RunFetch) {
     let result = inspection::run_snapshot(
         &fetch.client,
-        &fetch.conversation,
+        &fetch.conversation.conversation,
         &fetch.key,
         fetch.selected,
     )
@@ -640,7 +637,7 @@ fn run_run_fetch(fetch: RunFetch) {
         if fetch.dialogue {
             inspection::load_prompts(
                 &fetch.client,
-                &fetch.conversation,
+                &fetch.conversation.conversation,
                 &fetch.key,
                 &mut snapshot.task,
             )?;
@@ -694,13 +691,12 @@ impl App {
                     (details.scroll, details.query.clone()),
                 );
             }
+            let conversation_key = details.conversation_key();
             self.detail_states
-                .insert((details.conversation.clone(), details.key.clone()), saved);
+                .insert((conversation_key.clone(), details.key.clone()), saved);
             if let Some(diff) = &self.diff {
-                self.diff_states.insert(
-                    (details.conversation.clone(), details.key.clone()),
-                    diff.clone(),
-                );
+                self.diff_states
+                    .insert((conversation_key, details.key.clone()), diff.clone());
             }
         }
     }

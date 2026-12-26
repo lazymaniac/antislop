@@ -49,7 +49,7 @@ fn recommendation_notice_preserves_focus_and_explicit_picker_preselects_rigor() 
     search.query = "saved query".into();
     app.picker = Some(search);
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         idle: false,
         observer: false,
@@ -1040,7 +1040,11 @@ fn unsaved_work_asks_again_before_the_session_is_deleted() {
     picker.delete_target = Some(target.clone());
     app.picker = Some(picker);
     let refusal = format!("{}: draft.txt", crate::lean::daemon::UNSAVED_WORK);
-    app.apply_conversation_deleted(target.project.clone(), target.id.clone(), Err(refusal));
+    app.apply_conversation_deleted(
+        app.conversation_key(&target.id),
+        target.project.clone(),
+        Err(refusal),
+    );
 
     let picker = app.picker.as_ref().unwrap();
     assert!(picker.confirm_delete && picker.discard_work);
@@ -1050,7 +1054,7 @@ fn unsaved_work_asks_again_before_the_session_is_deleted() {
     assert!(!picker.confirm_delete && !picker.discard_work);
 
     let reply = serde_json::json!({"kept_branch": "feat/result"});
-    app.apply_conversation_deleted(target.project, target.id, Ok(reply));
+    app.apply_conversation_deleted(app.conversation_key(&target.id), target.project, Ok(reply));
     assert!(
         app.notice
             .as_deref()

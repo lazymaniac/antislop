@@ -229,8 +229,12 @@ impl Core {
                 )
             }
             other => {
+                let author = match other {
+                    turn_result::TurnResult::Report { blocker: true, .. } => PLANNER_BLOCKER,
+                    _ => PLANNER,
+                };
                 self.store
-                    .add_message(context.conversation, PLANNER, &other.text())?;
+                    .add_message(context.conversation, author, &other.text())?;
                 self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
                 Ok(())
             }
@@ -553,18 +557,25 @@ mod tests {
             .store
             .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
             .unwrap();
-        core.agent_tool(
-            &conversation,
-            PLANNER,
-            &turn.id,
-            "finish_turn",
-            &json!({
-                "text":"I need the exact target before I can write the correction.",
-                "blocker": true,
-                "resume_condition":"The user supplies the exact target of the correction.",
-            }),
-        )
-        .unwrap();
+        let context = core
+            .planner_turn_context(&conversation, request.seq)
+            .unwrap();
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "finish_turn",
+                &json!({
+                    "text":"I need the exact target before I can write the correction.",
+                    "blocker": true,
+                    "resume_condition":"The user supplies the exact target of the correction.",
+                }),
+            )
+            .unwrap();
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
         assert_eq!(
             core.store.latest_plan(&conversation).unwrap()[0].id,
             tasks[0].id
@@ -574,6 +585,19 @@ mod tests {
                 .latest_role_result(&conversation, PLANNER)
                 .unwrap()
                 .is_some()
+        );
+
+        let answer = serde_json::to_string(&result["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+            .unwrap();
+        let stops = core.attention().unwrap().items;
+        assert_eq!(stops.len(), 1, "{stops:?}");
+        assert_eq!(stops[0].kind, AttentionKind::SessionStop);
+        assert_eq!(stops[0].role.as_deref(), Some(PLANNER));
+        assert_eq!(stops[0].status, "blocked");
+        assert_eq!(
+            stops[0].reason.as_deref(),
+            Some("I need the exact target before I can write the correction.")
         );
     }
 

@@ -16,7 +16,9 @@ impl PlanView {
             self.graph_area = Rect::default();
             return;
         }
-        let hints = if read_only {
+        let hints = if self.held {
+            &["Tasks", "arrows select", "Shift+↑/↓ scroll"][..]
+        } else if read_only {
             &["Tasks (b)", "arrows select", "Shift+↑/↓ pan"][..]
         } else {
             &["Tasks (b)", "arrows select", "D remove", "Shift+↑/↓ pan"][..]
@@ -171,7 +173,9 @@ impl PlanView {
             .title(format!(
                 " {} ",
                 theme.chrome(&fit_hint(
-                    if read_only {
+                    if self.held {
+                        &["Selected task"]
+                    } else if read_only {
                         &["Selected task", "report in document"]
                     } else {
                         &["Selected task", "c comment", "Shift+PgUp/PgDn scroll"]

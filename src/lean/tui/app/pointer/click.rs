@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::input_owner::InputOwner;
 
 impl App {
     // The pointer adapter has already dispatched modal-owned events.
@@ -13,11 +14,19 @@ impl App {
     }
 
     fn click_plan_view(&mut self, col: u16, row: u16) -> bool {
+        let held = self.is_held(InputOwner::Plan);
         let Some(view) = &mut self.plan_view else {
             return false;
         };
+        if held && !view.selects_at(col, row) {
+            return true;
+        }
         let action = view.mouse_click(col, row, &self.view);
-        self.handle_plan_action(action);
+        if held {
+            self.release_hold(InputOwner::Plan);
+        } else {
+            self.handle_plan_action(action);
+        }
         true
     }
 

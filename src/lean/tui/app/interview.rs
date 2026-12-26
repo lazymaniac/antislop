@@ -1,17 +1,31 @@
 use super::super::*;
 
+const HISTORY_WAIT: &str = "Wait for session history to catch up before answering a question.";
+
 impl App {
+    pub(in crate::lean::tui) fn question_history_wait(&self) -> Option<&'static str> {
+        self.live_question()
+            .filter(|form| {
+                form.history_wait == Some(self.generation) && self.opening_replay_pending()
+            })
+            .map(|_| HISTORY_WAIT)
+    }
+
+    pub(in crate::lean::tui) fn clear_history_wait_notice(&mut self) {
+        if !self.opening_replay_pending() {
+            self.notice.take_if(|notice| notice == HISTORY_WAIT);
+        }
+    }
+
     pub(in crate::lean::tui) fn sync_interview(&mut self) {
         if let Some((event, question)) = &self.view.interview_question {
             let autofocus = self.should_autofocus_question(*event);
-            let form = self
-                .interview_forms
-                .entry(self.conversation.clone())
-                .or_insert_with(|| {
-                    let mut form = interview::Form::new(*event, question.clone());
-                    form.visible = autofocus;
-                    form
-                });
+            let active = self.active_conversation_key();
+            let form = self.interview_forms.entry(active).or_insert_with(|| {
+                let mut form = interview::Form::new(*event, question.clone());
+                form.visible = autofocus;
+                form
+            });
             if form.event != *event {
                 *form = interview::Form::new(*event, question.clone());
                 form.visible = autofocus;
@@ -33,7 +47,10 @@ impl App {
             .interview_question
             .as_ref()
             .map(|(event, _)| *event);
-        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        if let Some(form) = self
+            .interview_forms
+            .get_mut(&self.active_conversation_key())
+        {
             form.resolved = asked != Some(form.event);
         }
     }
@@ -54,19 +71,26 @@ impl App {
     }
 
     pub(super) fn question_at_head(&self, event: u64) -> bool {
+        if let Some(selected) = self.selected_decision() {
+            return selected.id == decision_queue::QueueId::Question(event);
+        }
         let earlier_approval = self
             .view
             .approvals
             .iter()
             .any(|approval| approval.awaits_user() && approval.seq <= event);
-        let earlier_completion = self.view.active_completion().is_some_and(
-            |card| matches!(card, view::TranscriptCard::Completion { seq, .. } if *seq < event),
-        );
+        let earlier_completion = self
+            .view
+            .active_completion_seq()
+            .is_some_and(|seq| seq < event);
         !earlier_approval && !earlier_completion
     }
 
     pub(in crate::lean::tui) fn release_question(&mut self) {
-        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        if let Some(form) = self
+            .interview_forms
+            .get_mut(&self.active_conversation_key())
+        {
             form.summoned = false;
         }
     }
@@ -84,10 +108,23 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
-        let Some(form) = self.interview_forms.get_mut(&self.conversation) else {
+        if self.opening_replay_pending() {
+            self.notice = Some(HISTORY_WAIT.into());
+            let conversation = self.active_conversation_key();
+            if let Some(form) = self.interview_forms.get_mut(&conversation) {
+                form.wait_for_history(self.generation);
+            }
+            return;
+        }
+        let Some(live_event) = self.live_question().map(|form| form.event) else {
+            self.notice = Some("That question is no longer waiting for an answer.".into());
             return;
         };
-        if form.sending || form.sent {
+        let conversation = self.active_conversation_key();
+        let Some(form) = self.interview_forms.get_mut(&conversation) else {
+            return;
+        };
+        if form.event != live_event || form.sending || form.sent {
             return;
         }
         form.sending = true;
@@ -95,12 +132,11 @@ impl App {
         let question = form.event;
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
         std::thread::spawn(move || {
             let result = client
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::Send {
-                        conversation: conversation.clone(),
+                        conversation: conversation.conversation.clone(),
                         operation_id: Some(crate::id()),
                         text,
                         to: None,

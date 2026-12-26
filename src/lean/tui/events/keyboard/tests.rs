@@ -27,7 +27,7 @@ fn unanswered(app: &App) -> bool {
         && app.submission(&queue[0].id) == decision_queue::Submit::Idle
         && app
             .interview_forms
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(|form| !form.sending)
         && app.view.cards.iter().all(|card| match card {
             view::TranscriptCard::Completion { actions, .. } => {
@@ -56,7 +56,7 @@ fn enter_reaches_exactly_one_consumer() {
                         Draft::Digit => assert!(app.key(key_press(KeyCode::Char('2')))),
                         Draft::Image => {
                             app.image_drafts
-                                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+                                .insert(app.active_conversation_key(), vec!["shot.png".into()]);
                         }
                     }
                     app
@@ -219,7 +219,7 @@ fn enter_reaches_exactly_one_consumer() {
     );
     assert!(question.key(key_press(KeyCode::Enter)));
     assert!(
-        question.interview_forms[&question.conversation].sending,
+        question.interview_forms[&question.active_conversation_key()].sending,
         "a question head answered nothing"
     );
     assert!(
@@ -467,7 +467,7 @@ fn a_queued_head_holds_the_chat_keys_and_leaves_every_other_surface() {
 #[test]
 fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
     let mut app = chat_app_with_a_queued_question();
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
     assert_eq!(
         app.decision_queue().first().map(|head| head.id.clone()),
         Some(decision_queue::QueueId::Question(5)),
@@ -538,7 +538,7 @@ fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
     let mut behind = chat_app_with_a_queued_approval();
     behind.view.apply(&interview_question_event(5));
     behind.sync_interview();
-    let conversation = behind.conversation.clone();
+    let conversation = behind.active_conversation_key();
     assert_eq!(
         behind
             .decision_queue()
@@ -812,7 +812,7 @@ fn text_owners_insert_every_printable() {
 
     let mut app = chat_app_with_a_queued_question();
     dock(&mut app);
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
     app.key(key_press(KeyCode::Char('2')));
     assert_eq!(app.interview_forms[&conversation].selected, 1);
     let form = app.interview_forms.get_mut(&conversation).unwrap();
@@ -829,7 +829,7 @@ fn text_owners_insert_every_printable() {
 
 fn arrive(app: &mut App, event: Value) {
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![event],
         idle: false,
@@ -891,7 +891,7 @@ fn written(app: &App, field: Field) -> String {
 
 fn answered(app: &App, question: bool) -> bool {
     if question {
-        app.interview_forms[&app.conversation].sending
+        app.interview_forms[&app.active_conversation_key()].sending
     } else {
         app.submission(&decision_queue::QueueId::Approval("capture".into()))
             != decision_queue::Submit::Idle
@@ -978,7 +978,7 @@ fn a_question_summoned_behind_an_approval_leaves_the_composer_its_keys() {
     }
     assert_eq!(app.input.text, "ab2c");
     assert!(!app.interview_visible());
-    let form = &app.interview_forms[&app.conversation];
+    let form = &app.interview_forms[&app.active_conversation_key()];
     assert!(form.input.text.is_empty());
     assert_eq!(form.selected, 0);
 }
@@ -1016,7 +1016,7 @@ fn entering_a_text_field_releases_a_summoned_question() {
         };
         assert_eq!(typed, "b2c", "{command:?}");
         assert!(!app.interview_visible(), "{command:?}");
-        let form = &app.interview_forms[&app.conversation];
+        let form = &app.interview_forms[&app.active_conversation_key()];
         assert!(form.input.text.is_empty(), "{command:?}");
         assert_eq!(form.selected, 0, "{command:?}");
     }

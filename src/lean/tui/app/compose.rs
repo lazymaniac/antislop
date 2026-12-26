@@ -21,7 +21,7 @@ impl App {
 
     pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
         self.image_drafts
-            .get(&self.conversation)
+            .get(&self.active_conversation_key())
             .is_some_and(|images| !images.is_empty())
     }
 
@@ -40,20 +40,17 @@ impl App {
     }
 
     fn begin_chat_send(&mut self) {
+        let active = self.active_conversation_key();
         self.send_request_id += 1;
         let request_id = self.send_request_id;
         self.send_navigation.insert(
-            (self.conversation.clone(), request_id),
+            (active.clone(), request_id),
             (self.generation, self.navigation_revision),
         );
         let text = self.input.text.clone();
         self.record_history(&text);
         let sent_text = std::mem::take(&mut self.input.text);
-        let images = self
-            .image_drafts
-            .get(&self.conversation)
-            .cloned()
-            .unwrap_or_default();
+        let images = self.image_drafts.get(&active).cloned().unwrap_or_default();
         self.reset_input_cursor();
         self.scroll = 0;
         self.sending = true;
@@ -73,13 +70,13 @@ impl App {
         };
         let operation_id = self
             .send_operations
-            .entry((self.conversation.clone(), operation_key.clone()))
+            .entry((active.clone(), operation_key.clone()))
             .or_insert_with(crate::id)
             .clone();
         self.send_operation_keys
-            .insert((self.conversation.clone(), request_id), operation_key);
+            .insert((active.clone(), request_id), operation_key);
         self.send_images
-            .insert((self.conversation.clone(), request_id), images.clone());
+            .insert((active, request_id), images.clone());
         self.launch_chat_send(request_id, sent_text, operation_id, images);
     }
 
@@ -92,12 +89,12 @@ impl App {
     ) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let delivery = self.navigation.session_delivery;
         let directed = send::addressed_deliveries(
             &self.view,
-            &conversation,
+            &conversation.conversation,
             &operation_id,
             &sent_text,
             delivery,
@@ -111,7 +108,7 @@ impl App {
                 client
                     .call(&Request::Conversation(
                         crate::lean::daemon::ConversationRequest::Send {
-                            conversation: conversation.clone(),
+                            conversation: conversation.conversation.clone(),
                             operation_id: Some(operation_id),
                             text: sent_text.clone(),
                             to: None,
@@ -226,7 +223,7 @@ impl App {
             drop(drafts);
             match send::addressed_deliveries(
                 &self.view,
-                &target.conversation,
+                &target.conversation.conversation,
                 "broadcast",
                 &format!("@all {text}"),
                 target.delivery,
@@ -326,7 +323,7 @@ impl App {
 
     fn comment_operation_id(&mut self, editor: &Editor) -> String {
         let key = (
-            self.conversation.clone(),
+            self.active_conversation_key(),
             Self::comment_key(
                 &self.conversation,
                 self.view.plan.as_deref(),
@@ -352,7 +349,7 @@ impl App {
         CommentSend {
             client: self.client.clone(),
             updates: self.updates.clone(),
-            conversation: self.conversation.clone(),
+            conversation: self.active_conversation_key(),
             operation_id,
             plan,
             generation: self.generation,
@@ -438,6 +435,7 @@ impl App {
 
     pub fn apply_update(&mut self, update: Update) {
         self.apply_update_inner(update);
+        self.settle_attention_landing();
 
         self.text_selection
             .invalidate_context(&self.selection_context());
@@ -459,7 +457,7 @@ mod tests {
         let first = app.comment_operation_id(&editor("a"));
         app.sending_comment = true;
         app.apply_update(Update::CommentResult {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             plan: None,
             operation_id: first.clone(),
             generation: app.generation,

@@ -228,14 +228,14 @@ impl Browser {
 impl App {
     pub(in crate::lean::tui) fn load_plan_history(&self, offset: usize) {
         let client = self.client.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let updates = self.updates.clone();
         std::thread::spawn(move || {
             let reply = client
                 .call(&crate::lean::daemon::Request::Conversation(
                     crate::lean::daemon::ConversationRequest::Plans {
-                        conversation: conversation.clone(),
+                        conversation: conversation.conversation.clone(),
                         offset: Some(offset),
                         limit: Some(1),
                     },
@@ -465,7 +465,7 @@ mod tests {
         let mut app = App::test_app();
         app.plan_history = Some(Browser::new());
         app.apply_update(Update::PlanHistory {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             offset: 0,
             reply: Err("history store unavailable".into()),
@@ -478,7 +478,7 @@ mod tests {
         browser.offset = 1;
         browser.loading = true;
         app.apply_update(Update::PlanHistory {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             offset: 0,
             reply: Ok(PlansPage {

@@ -16,7 +16,7 @@ const fn bind(key: char, command: Command, label: &'static str) -> Binding {
     }
 }
 
-pub(super) const GLOBAL: [Binding; 21] = [
+pub(super) const GLOBAL: [Binding; 22] = [
     bind(':', Command::Palette, "command palette"),
     bind('?', Command::Help, "help"),
     bind('i', Command::Compose, "write a message"),
@@ -26,6 +26,11 @@ pub(super) const GLOBAL: [Binding; 21] = [
     bind('n', Command::NewConversation, "new session"),
     bind('o', Command::SwitchConversation, "switch session"),
     bind('O', Command::Projects, "open projects"),
+    bind(
+        'J',
+        Command::Attention,
+        "attention: jump to what needs you in any session",
+    ),
     bind('p', Command::Plan, "open plan"),
     bind('h', Command::Plans, "plan history"),
     bind('I', Command::InterviewQuestion, "answer interview"),
@@ -109,6 +114,7 @@ pub(super) const PLAN: Keys = &[
     ('d', "delete comment"),
     ('D', "retire task"),
     ('b', "graph panel"),
+    ('J', "attention: jump to what needs you in any session"),
     ('y', "copy selection (drag or double click)"),
     ('g', "gg: top"),
     ('G', "bottom"),

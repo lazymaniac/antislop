@@ -177,6 +177,13 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    pub(in crate::lean) fn conversation_ids(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT id FROM conversations")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The latest recorded work goal, falling back to the first user request.
     pub fn conversation_goal(&self, conversation: &str) -> Result<String> {
         let db = self.db();

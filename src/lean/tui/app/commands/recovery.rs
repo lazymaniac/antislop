@@ -1,5 +1,6 @@
 use super::super::super::*;
-use crate::lean::RecoveryAction;
+use super::super::attention_jump::LandingEnd;
+use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, RecoveryAction};
 
 impl App {
     /// Opens actions for the named or selected step, falling back to a
@@ -38,10 +39,70 @@ impl App {
         }
     }
 
+    /// Opens the recovery surface for an exact revalidated session/role stop
+    /// target with its actual raw stop reason, without falling back to any
+    /// unrelated task or invoking a recovery action.
+    pub(in crate::lean::tui) fn open_named_session_stop(
+        &mut self,
+        role: &str,
+        plan: Option<&str>,
+        status: &str,
+        raw_reason: Option<&str>,
+    ) -> bool {
+        let role = self.view.agent_key(role);
+        let running = self
+            .view
+            .agents
+            .get(&role)
+            .is_some_and(|agent| agent.running);
+        if running {
+            return false;
+        }
+        let other_plan = plan
+            .zip(self.view.plan.as_deref())
+            .is_some_and(|(stopped, active)| stopped != active);
+        let recorded = raw_reason.filter(|text| !text.trim().is_empty());
+        match role.as_str() {
+            view::AUDITOR | view::PLAN_REVIEWER if other_plan => false,
+            view::AUDITOR => {
+                let Some(plan_id) = self.view.plan.as_deref().or(plan) else {
+                    return false;
+                };
+                let reason = recorded
+                    .or(self.view.audit_error.as_deref())
+                    .unwrap_or("final audit stopped");
+                let surface = unblock::Unblock::auditor_stop(plan_id, status, reason);
+                self.suspend_overlays_for_landing(LandingEnd::Recovery);
+                self.unblock = Some(surface);
+                true
+            }
+            ORCHESTRATOR | PLANNER | COMMENT_ORCHESTRATOR => {
+                let reason = recorded
+                    .or_else(|| {
+                        self.view
+                            .agents
+                            .get(&role)
+                            .map(|agent| agent.activity.as_str())
+                            .filter(|text| !text.trim().is_empty())
+                    })
+                    .unwrap_or("session stopped");
+                let surface = unblock::Unblock::orchestrator_stop(&role, status, reason);
+                self.suspend_overlays_for_landing(LandingEnd::Recovery);
+                self.unblock = Some(surface);
+                true
+            }
+            view::PLAN_REVIEWER => {
+                self.open_landed_summary(role, raw_reason);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn targets_orchestrator(&self, named: &Option<String>) -> bool {
         matches!(
             named.as_deref(),
-            Some(ORCHESTRATOR | crate::lean::PLANNER | crate::lean::COMMENT_ORCHESTRATOR)
+            Some(ORCHESTRATOR | PLANNER | COMMENT_ORCHESTRATOR)
         ) || (named.is_none() && self.selected == ORCHESTRATOR)
             || self.view.plan.is_none()
     }
@@ -127,10 +188,10 @@ impl App {
     fn prepare_recovery_consent(&self, plan: String, task: String) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         std::thread::spawn(move || {
-            let result = load_recovery_consent(&client, &conversation, &plan, &task);
+            let result = load_recovery_consent(&client, &conversation.conversation, &plan, &task);
             let _ = updates.send(Update::RecoveryConsent {
                 conversation,
                 generation,

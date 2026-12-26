@@ -1,3 +1,4 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
 use crate::lean::tui::input_owner::Mode;
 
@@ -62,6 +63,9 @@ impl App {
         self.chrome_keys.clear();
         self.brand_actions.clear();
         self.workbench_tabs.clear();
+        if let Some(list) = &mut self.attention_list {
+            list.clear_hits();
+        }
         if let Some(diff) = &mut self.diff {
             diff.clear_file_picker();
         }
@@ -86,6 +90,7 @@ impl App {
         self.sync_native_views();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
+            super::chrome::compact_attention_badge(frame, self, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
@@ -102,9 +107,11 @@ impl App {
             .get(self.active_project)
             .map(|project| project.path.clone())
             .unwrap_or_else(|| std::path::PathBuf::from(&self.project));
-        if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
+        let held = self.is_held(InputOwner::Config);
+        if let Some(editor) = self.config_editor.as_mut().filter(|e| e.visible) {
             self.text_selection = Default::default();
-            editor.draw_themed_for_project(frame, theme, Some(&config_project));
+            editor.held = held;
+            let shared = editor.draw_themed_for_project(frame, theme, Some(&config_project));
             // The editor covers every row it needs, so a queued decision shows
             // on the frame's last row, the one sign it waits while editing.
             if let Some(head) = head {
@@ -116,10 +123,12 @@ impl App {
                     theme,
                 );
             }
+            super::chrome::settings_attention_badge(frame, self, shared, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
+        super::chrome::compact_attention_badge(frame, self, theme);
         super::overlays::draw_remaining(self, frame, theme, head);
     }
 }
@@ -658,8 +667,9 @@ mod tests {
                 row: raise_first.y,
                 modifiers: KeyModifiers::NONE,
             });
+            let active = app.active_conversation_key();
             assert!(
-                !app.interview_forms[&app.conversation].sending,
+                !app.interview_forms[&active].sending,
                 "a first click on an option never posts"
             );
             terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -670,18 +680,15 @@ mod tests {
                 row: first.y,
                 modifiers: KeyModifiers::NONE,
             });
-            assert_eq!(app.interview_forms[&app.conversation].selected, 0);
+            assert_eq!(app.interview_forms[&active].selected, 0);
             assert!(
-                app.interview_forms[&app.conversation].sending,
+                app.interview_forms[&active].sending,
                 "the second click on the highlighted option posts its answer"
             );
             app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!app.interview_visible());
             assert_eq!(app.input.text, "direction draft 👩‍💻é");
-            assert_eq!(
-                app.interview_forms[&app.conversation].input.text,
-                "custom answer 👩‍💻é"
-            );
+            assert_eq!(app.interview_forms[&active].input.text, "custom answer 👩‍💻é");
             // Leaving the answer surface leaves the draft it was given, and the
             // keys go back to the composer, not to a surface over it.
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);

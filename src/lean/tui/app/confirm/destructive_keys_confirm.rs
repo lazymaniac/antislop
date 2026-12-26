@@ -329,7 +329,7 @@ fn send_comment(app: &mut App) {
 
 fn receive(app: &mut App, event: Value) {
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![event],
         idle: true,
@@ -352,7 +352,12 @@ fn quit_ignores_a_typed_answer_once_its_question_is_resolved_elsewhere() {
             }}),
         );
         typed_answer(&mut app);
-        assert_eq!(app.interview_forms["test-conv"].input.text, "both");
+        assert_eq!(
+            app.interview_forms[&app.active_conversation_key()]
+                .input
+                .text,
+            "both"
+        );
         receive(
             &mut app,
             json!({"seq": 2, "kind": "workflow", "payload": {"phase": "planning"}}),
@@ -372,9 +377,10 @@ fn quit_asks_when_anything_is_unsent() {
     let unsent: [fn(&mut App); 14] = [
         |app| app.input = InputBuffer::with_text("draft"),
         |app| {
+            let other = app.conversation_key("other");
             app.agent_drafts
                 .borrow_mut()
-                .entry(("other".into(), "orchestrator".into()))
+                .entry((other, "orchestrator".into()))
                 .or_default()
                 .input = InputBuffer::with_text("draft");
         },
@@ -383,7 +389,7 @@ fn quit_asks_when_anything_is_unsent() {
         },
         |app| {
             app.image_drafts
-                .insert("other".into(), vec!["shot.png".into()]);
+                .insert(app.conversation_key("other"), vec!["shot.png".into()]);
         },
         |app| {
             app.open("other".into());
@@ -398,7 +404,12 @@ fn quit_asks_when_anything_is_unsent() {
         |app| {
             with_question(app);
             typed_answer(app);
-            assert_eq!(app.interview_forms["c1"].input.text, "both");
+            assert_eq!(
+                app.interview_forms[&app.active_conversation_key()]
+                    .input
+                    .text,
+                "both"
+            );
             assert!(!app.interview_visible());
         },
         |app| {
@@ -447,7 +458,7 @@ fn quit_asks_when_anything_is_unsent() {
 fn quit_ignores_a_sent_answer_and_an_unchanged_configuration() {
     let mut app = App::test_app();
     with_question(&mut app);
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
     let form = app.interview_forms.get_mut(&conversation).unwrap();
     form.input = InputBuffer::with_text("delivered");
     form.sent = true;
@@ -564,14 +575,15 @@ fn unlink_by_clicking_the_linked_task() {
 #[test]
 fn a_deleted_conversation_leaves_nothing_to_confirm() {
     let mut app = App::test_app();
+    let gone = app.conversation_key("gone");
     app.agent_drafts
         .borrow_mut()
-        .entry(("gone".into(), "orchestrator".into()))
+        .entry((gone.clone(), "orchestrator".into()))
         .or_default()
         .input = InputBuffer::with_text("draft");
     app.image_drafts
-        .insert("gone".into(), vec!["shot.png".into()]);
-    app.apply_conversation_deleted("project".into(), "gone".into(), Ok(json!({})));
+        .insert(gone.clone(), vec!["shot.png".into()]);
+    app.apply_conversation_deleted(gone, "project".into(), Ok(json!({})));
     assert!(!press(&mut app, KeyCode::Char('q')));
 }
 

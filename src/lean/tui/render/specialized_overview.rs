@@ -191,7 +191,7 @@ impl Details {
             self.scroll = 0;
         }
         let area = composer_status_area(inner);
-        let draft_key = (self.conversation.clone(), self.draft_owner(key));
+        let draft_key = (self.conversation_key(), self.draft_owner(key));
         let drafts = self.drafts.borrow();
         let composer = drafts.get(&draft_key);
         let title = format!(

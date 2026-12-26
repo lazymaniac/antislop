@@ -1,4 +1,4 @@
-use super::super::{palette::wrap_hint, visual_text_lines};
+use super::super::{app::jump_guard::move_hint, palette::wrap_hint, visual_text_lines};
 use super::model::DetailPage;
 use super::*;
 use crate::lean::tui::render::clear_of_mode_badge;
@@ -182,16 +182,17 @@ impl ConfigEditor {
         self.draw_themed_for_project(frame, theme, project.as_deref());
     }
 
+    /// Returns the row a compact layout can best share with a header mark.
     pub(in crate::lean::tui) fn draw_themed_for_project(
         &self,
         frame: &mut Frame,
         theme: &Theme,
         project: Option<&Path>,
-    ) {
+    ) -> Option<u16> {
         let global = crate::lean::paths::config_dir()
             .ok()
             .map(|directory| directory.join("antislop.toml"));
-        self.draw_with_locations(frame, theme, global.as_deref(), project);
+        self.draw_with_locations(frame, theme, global.as_deref(), project)
     }
 
     pub fn draw_with_theme(
@@ -222,10 +223,10 @@ impl ConfigEditor {
         theme: &Theme,
         global: Option<&Path>,
         project: Option<&Path>,
-    ) {
+    ) -> Option<u16> {
         let area = frame.area();
         if area.width < 12 || area.height < 5 {
-            return;
+            return None;
         }
         frame.render_widget(Clear, area);
         frame.render_widget(
@@ -234,8 +235,7 @@ impl ConfigEditor {
         );
         let panel = self.panel_with_locations(global, project);
         if area.width < 40 || area.height < 9 {
-            self.draw_compact(frame, area, theme, &panel);
-            return;
+            return Some(self.draw_compact(frame, area, theme, &panel));
         }
         // The generic centered panel reserves four rows vertically.  On a
         // short or narrow terminal that can leave no configuration content
@@ -257,13 +257,16 @@ impl ConfigEditor {
         } else {
             &FOOTER_ACTIONS
         };
-        let action_rows = action_rows(
-            &actions
-                .iter()
-                .map(|action| theme.chrome(action))
-                .collect::<Vec<_>>(),
-            usize::from(clear_of_mode_badge(panel_area, area).width),
-        );
+        let footer_width = usize::from(clear_of_mode_badge(panel_area, area).width);
+        let action_rows = self.held_hint(theme, footer_width).unwrap_or_else(|| {
+            action_rows(
+                &actions
+                    .iter()
+                    .map(|action| theme.chrome(action))
+                    .collect::<Vec<_>>(),
+                footer_width,
+            )
+        });
         let footer_y = panel_area
             .bottom()
             .saturating_sub(action_rows.len() as u16 + 1);
@@ -387,11 +390,7 @@ impl ConfigEditor {
             .map(|row| Line::styled(row, theme.accent()))
             .collect();
         footer.push(Line::styled(
-            fit_status(
-                theme,
-                &self.status_line(),
-                usize::from(clear_of_mode_badge(panel_area, area).width),
-            ),
+            fit_status(theme, &self.status_line(), footer_width),
             theme.dim(),
         ));
         frame.render_widget(
@@ -410,6 +409,7 @@ impl ConfigEditor {
         } else if let Some((x, y)) = cursor {
             frame.set_cursor_position((x, y));
         }
+        None
     }
 
     /// Cheap row plan for one section: no value formatting or wrapping.
@@ -507,16 +507,21 @@ impl ConfigEditor {
         match row {
             PlannedRow::Text(text, tone) => toned(text, *tone),
             PlannedRow::Add(text, tone) => {
+                let (text, shortest) = if self.held {
+                    (text.trim_start_matches("Ctrl+N: "), "Add")
+                } else {
+                    (*text, "Ctrl+N add")
+                };
                 let short = text.split(" (").next().unwrap_or(text);
-                let shown = [*text, short]
+                let shown = [text, short]
                     .into_iter()
                     .find(|text| text.width() <= width)
-                    .unwrap_or("Ctrl+N add");
+                    .unwrap_or(shortest);
                 toned(shown, *tone)
             }
             PlannedRow::Desc(text) => {
                 let shown = match text.split_once("; ") {
-                    Some((purpose, _)) if text.width() + 2 > width => purpose,
+                    Some((purpose, _)) if self.held || text.width() + 2 > width => purpose,
                     _ => text,
                 };
                 RenderRow::text(Line::styled(
@@ -818,13 +823,16 @@ impl ConfigEditor {
         )];
         let inset = if compact { 0 } else { 2 };
         let room = usize::from(area.height).saturating_sub(lines.len() + inset);
-        let hints = hint_rows(
-            theme,
-            &ADDITION_ACTIONS,
-            &ADDITION_PRIORITY,
-            overlay_hint_width(area, inset),
-            (room / 2).max(1),
-        );
+        let hint_width = overlay_hint_width(area, inset);
+        let hints = self.held_hint(theme, hint_width).unwrap_or_else(|| {
+            hint_rows(
+                theme,
+                &ADDITION_ACTIONS,
+                &ADDITION_PRIORITY,
+                hint_width,
+                (room / 2).max(1),
+            )
+        });
         let visible = room.saturating_sub(hints.len()).max(1);
         let start = selected
             .saturating_sub(visible.saturating_sub(1))
@@ -905,13 +913,16 @@ impl ConfigEditor {
         let inset = if compact { 0 } else { 2 };
         let hints = |used: usize| {
             let room = usize::from(area.height).saturating_sub(used + inset);
-            hint_rows(
-                theme,
-                &PICKER_ACTIONS,
-                &PICKER_PRIORITY,
-                overlay_hint_width(area, inset),
-                (room / 2).max(1),
-            )
+            let width = overlay_hint_width(area, inset);
+            self.held_hint(theme, width).unwrap_or_else(|| {
+                hint_rows(
+                    theme,
+                    &PICKER_ACTIONS,
+                    &PICKER_PRIORITY,
+                    width,
+                    (room / 2).max(1),
+                )
+            })
         };
         let mut footer = Vec::new();
         let discovery = self.discovery.as_ref();
@@ -1031,7 +1042,9 @@ impl ConfigEditor {
     /// only the viewport is smaller. Long selected-field errors are wrapped
     /// grapheme-aware below their field row so the window scrolls them into
     /// view instead of truncating them away.
-    fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) {
+    /// Returns the row a header mark can share: the pager keeps its position
+    /// beside it, a detail page its title and keys, and a chooser its choices.
+    fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) -> u16 {
         let width = usize::from(area.width);
         let active = self.active_card();
         let position = panel
@@ -1084,7 +1097,9 @@ impl ConfigEditor {
             .min(rows.saturating_sub(1 + error_lines))
             .max(1);
         let hint_width = usize::from(clear_of_mode_badge(area, area).width);
-        let hints = if self.pager_detail.is_some() {
+        let hints = if let Some(hint) = self.held_hint(theme, hint_width) {
+            hint
+        } else if self.pager_detail.is_some() {
             hint_rows(theme, &DETAIL_ACTIONS, &DETAIL_ACTIONS, hint_width, room)
         } else {
             hint_rows(theme, &actions, &COMPACT_PRIORITY, hint_width, room)
@@ -1188,9 +1203,20 @@ impl ConfigEditor {
         );
         if self.adding.is_some() {
             self.draw_addition(frame, theme);
+            area.y
         } else if self.model_picker.is_some() {
             self.draw_model_picker(frame, theme);
+            area.y
+        } else if self.pager_detail.is_some() {
+            status_y
+        } else {
+            body_y - 1
         }
+    }
+
+    /// What replaces every key hint while these settings wait for a move.
+    fn held_hint(&self, theme: &Theme, width: usize) -> Option<Vec<String>> {
+        self.held.then(|| vec![move_hint(theme, width, true)])
     }
 
     fn status_line(&self) -> String {
@@ -1249,6 +1275,9 @@ impl ConfigEditor {
         } else {
             self.status.clone()
         };
+        if self.held {
+            line = line.replace(RELOAD_HINT, "draft preserved");
+        }
         // A Gemini entry has no native effort control; the hint is advisory
         // only and never couples the value to saving.
         if self.gemini_effort_selected() {

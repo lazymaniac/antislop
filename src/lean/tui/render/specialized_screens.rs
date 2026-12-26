@@ -1,5 +1,5 @@
 use super::super::decision_queue::HeadKeys;
-use super::super::input_owner::Mode;
+use super::super::input_owner::{InputOwner, Mode};
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -33,7 +33,9 @@ fn draw_plan(
         head.is_some(),
     );
     let area = super::chrome::notice_row(app, frame, area, theme);
+    let held = app.is_held(InputOwner::Plan);
     let plan = app.plan_view.as_mut().unwrap();
+    plan.held = held;
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
     plan.draw(frame, area, &app.view, theme);
@@ -469,7 +471,7 @@ impl App {
             ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
             (
                 if claimed.selection {
-                    "↑ ↓ choice"
+                    super::direction::ARROW_CHOICE
                 } else {
                     "↑ ↓ focus"
                 },
@@ -489,6 +491,8 @@ impl App {
             };
             hints.insert(3, (follow, KeyCode::Char('a'), KeyModifiers::NONE));
         }
+        let room = super::clear_of_mode_badge(footer, frame.area()).width;
+        super::direction::hold_enter(self, claimed, &mut hints, room);
         super::chrome::keybar(self, frame, footer, &hints, theme);
     }
 

@@ -5,6 +5,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- One list shows what needs you in every session of the open projects: decisions,
+  questions, and stopped agents and tasks. The header counts them as
+  `[F9 Attention: n]`. `J`, or `F9` while you write, opens the list, and `Enter`
+  jumps to the item. An `Enter` still held down after a jump answers nothing.
 - While antislop runs a project's own checks on a finished result, every view
   says so instead of "working": which command of how many, for how long, and
   whether it waits for another task's checks or compares with the code before

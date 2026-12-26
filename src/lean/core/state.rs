@@ -292,12 +292,31 @@ impl Activity {
 
     #[cfg(test)]
     pub(in crate::lean) fn set_plan_running_for_test(&self, conversation: &str, running: bool) {
-        let mut plans = self.plans.lock().expect("plans mutex");
-        if running {
-            plans.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
-        } else {
-            plans.remove(conversation);
-        }
+        set_running_for_test(&self.plans, conversation, running);
+    }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_orchestrator_running_for_test(&self, id: &str, running: bool) {
+        set_running_for_test(&self.running, id, running);
+    }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_agent_review_running_for_test(&self, id: &str, running: bool) {
+        set_running_for_test(&self.agent_reviews, id, running);
+    }
+}
+
+#[cfg(test)]
+fn set_running_for_test(
+    jobs: &Mutex<HashMap<String, Arc<AtomicBool>>>,
+    conversation: &str,
+    running: bool,
+) {
+    let mut jobs = jobs.lock().expect("jobs mutex");
+    if running {
+        jobs.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
+    } else {
+        jobs.remove(conversation);
     }
 }
 

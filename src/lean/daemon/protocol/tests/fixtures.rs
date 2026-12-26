@@ -365,6 +365,13 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
+            request: Request::Control(ControlRequest::Attention),
+            expected: json!({"op":"attention"}),
+            defaults: json!({}),
+            optional: &[],
+            omitted: &[],
+        },
+        Fixture {
             request: Request::Control(ControlRequest::StartIn {
                 project: "optional".into(),
             }),

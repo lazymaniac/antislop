@@ -180,12 +180,17 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn open_config(&mut self) {
+        if let Some(cover) = self.landing_cover.as_mut() {
+            cover.settings = false;
+        }
         if let Some(editor) = &mut self.config_editor {
             editor.visible = true;
             if editor.pending {
                 return;
             }
             editor.pending = true;
+        } else {
+            self.config_opening = true;
         }
         self.config_request(
             Request::Control(crate::lean::daemon::ControlRequest::GetConfig),

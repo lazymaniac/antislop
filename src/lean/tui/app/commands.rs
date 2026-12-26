@@ -7,6 +7,7 @@ impl App {
     /// Runs a workflow action routed from the keyboard or command palette.
     /// Typed text is always chat.
     pub fn run_workflow(&mut self, command: Command) {
+        self.release_opened(command);
         match command {
             Command::InterviewQuestion => self.open_interview_answer(),
             Command::Plans => self.open_plan_history(),
@@ -34,7 +35,7 @@ impl App {
             Command::OpenRigorPicker => {
                 if self.view.team_recommended {
                     self.rigor_recommendations_shown
-                        .insert(self.conversation.clone());
+                        .insert(self.active_conversation_key());
                 }
                 self.picker = Some(Picker::rigor(&self.view));
             }
@@ -49,6 +50,7 @@ impl App {
             Command::LinkTask => self.toggle_flow_link(),
             Command::ToggleOfficeView => self.toggle_office_view(),
             Command::FocusNext(kind) => self.focus_next(kind),
+            Command::Attention => self.toggle_attention(),
             _ => {}
         }
     }
@@ -152,7 +154,7 @@ impl App {
             && !self.observer
             && self
                 .rigor_recommendations_shown
-                .insert(self.conversation.clone())
+                .insert(self.active_conversation_key())
             && self.notice.is_none()
         {
             self.notice = Some(format!(
@@ -284,14 +286,14 @@ impl App {
     ) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let rev_for_req = revision.clone();
         std::thread::spawn(move || {
             let reply = client
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::RevisePlan {
-                        conversation: conversation.clone(),
+                        conversation: conversation.conversation.clone(),
                         operation_id: Some(crate::id()),
                         revision: Box::new(rev_for_req),
                         request_ai_review,
@@ -315,9 +317,10 @@ impl App {
         let showable = self
             .live_question()
             .is_some_and(|form| self.question_at_head(form.event));
+        let active = self.active_conversation_key();
         if let Some(form) = self
             .interview_forms
-            .get_mut(&self.conversation)
+            .get_mut(&active)
             .filter(|form| !form.sent)
         {
             form.visible = true;

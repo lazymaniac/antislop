@@ -153,7 +153,7 @@ impl App {
             },
             Input::Scroll { .. } => return true,
             Input::Paste { .. } => {
-                self.recover_native_input(&self.conversation.clone(), role, input.clone());
+                self.recover_native_input(&self.active_conversation_key(), role, input.clone());
                 None
             }
         };

@@ -14,13 +14,18 @@ impl App {
             unreachable!("update routed to wrong handler");
         };
         self.apply_delivery_events(&conversation, &events);
-        if conversation == self.conversation && generation == self.generation {
+        if conversation == self.active_conversation_key() && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
+            self.record_replay_catch_up();
+            self.clear_history_wait_notice();
+            self.sync_stop_reasons();
+            self.mark_attention_replay_observed(&conversation, generation);
+            self.try_complete_attention_landing();
         }
     }
 
-    fn apply_delivery_events(&mut self, conversation: &str, events: &[Value]) {
+    fn apply_delivery_events(&mut self, conversation: &ConversationKey, events: &[Value]) {
         for event in events {
             match event["kind"].as_str() {
                 Some("mail_delivered") => self.apply_mail_delivered(conversation, event),
@@ -32,7 +37,7 @@ impl App {
         }
     }
 
-    fn apply_mail_delivered(&mut self, conversation: &str, event: &Value) {
+    fn apply_mail_delivered(&mut self, conversation: &ConversationKey, event: &Value) {
         for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
             if owner != conversation || !delivery_matches(composer, event) {
                 continue;
@@ -56,7 +61,7 @@ impl App {
         }
     }
 
-    fn apply_mail_delivery_failed(&mut self, conversation: &str, event: &Value) {
+    fn apply_mail_delivery_failed(&mut self, conversation: &ConversationKey, event: &Value) {
         for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
             if owner != conversation || !failure_matches(composer, event) {
                 continue;
@@ -77,7 +82,7 @@ impl App {
         let latest_prompt = self.newest_prompt_arrival();
         if latest_prompt > previous_prompt {
             self.prompt_focus = decision_queue::PromptFocus::Focused;
-        } else if latest_prompt.is_none() {
+        } else if latest_prompt.is_none() && !self.explicit_selected_decision_live() {
             self.prompt_focus = decision_queue::PromptFocus::Idle;
         }
         self.sync_interview();
@@ -155,12 +160,8 @@ impl App {
         use decision_queue::QueueId;
 
         let mut manual_plan = false;
-        let conversation = self.conversation.clone();
-        let active_completion = |view: &View| match view.active_completion() {
-            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
-            _ => None,
-        };
-        let previous_completion = active_completion(&self.view);
+        let conversation = self.active_conversation_key();
+        let previous_completion = self.view.active_completion_seq();
         for event in events {
             manual_plan |=
                 event["kind"] == "plan_proposed" && event["payload"]["automatic"] != true;
@@ -170,6 +171,7 @@ impl App {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
             }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
+            let shown_completion = self.view.active_completion_seq();
             let origin = self.action_message_origin(event);
             if let Some(settlement) = self.view.project_event(event, origin) {
                 self.retire_session_action(&conversation, settlement);
@@ -179,14 +181,43 @@ impl App {
             {
                 self.retire_decision(&conversation, QueueId::Question(seq));
             }
+            self.resolve_attention(event, previous_question, shown_completion);
         }
         self.restore_session_action_status();
         if let Some(seq) = previous_completion
-            && active_completion(&self.view) != Some(seq)
+            && self.view.active_completion_seq() != Some(seq)
         {
             self.retire_decision(&conversation, QueueId::Completion(seq));
         }
         manual_plan
+    }
+
+    /// Settles attention entries `event` ended without waiting for the poll.
+    fn resolve_attention(
+        &mut self,
+        event: &Value,
+        previous_question: Option<u64>,
+        previous_completion: Option<u64>,
+    ) {
+        let Some(seq) = event["seq"].as_u64() else {
+            return;
+        };
+        let question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
+        let completion = self.view.active_completion_seq();
+        let mut resolutions = attention::Resolution::from_event(
+            event,
+            (previous_question, question),
+            (previous_completion, completion),
+        )
+        .peekable();
+        if resolutions.peek().is_none() {
+            return;
+        }
+        let daemon = attention::daemon_key(self.client.state_dir());
+        for resolution in resolutions {
+            self.attention
+                .resolve(&daemon, &self.conversation, resolution, seq);
+        }
     }
 
     fn open_pending_plan(&mut self, saw_manual_plan: bool) {

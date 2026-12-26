@@ -1,3 +1,4 @@
+use super::app::jump_guard::move_hint;
 use super::*;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Rect};
@@ -109,14 +110,9 @@ impl RecoveryConsent {
             .collect()
     }
 
-    pub fn draw(&self, frame: &mut Frame) {
-        let area = frame.area();
-        self.draw_within(frame, area);
-    }
-
     /// Draws the consent box inside `area`, which callers with a queued
     /// decision shrink above the dock so the queue's head line stays visible.
-    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect) {
+    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect, held: bool) {
         let theme = Theme::from_env();
         let separator = theme.chrome("·");
         let area = centered(area);
@@ -156,6 +152,8 @@ impl RecoveryConsent {
             )),
             Line::from(if self.confirming {
                 "Files that will be authorized:"
+            } else if held {
+                "Select files:"
             } else {
                 "Select files (Space toggle, a all, Enter review confirmation):"
             }),
@@ -233,7 +231,9 @@ impl RecoveryConsent {
             ),
             content,
         );
-        let hint = if inner.width < 40 {
+        let hint = if held {
+            move_hint(&theme, width, true)
+        } else if inner.width < 40 {
             "Enter/Esc".to_owned()
         } else if self.confirming {
             theme.chrome("Enter integrates these files · ↑/↓ scroll · Esc returns to selection")
@@ -332,7 +332,9 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>()
         };
-        terminal.draw(|frame| state.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .unwrap();
         let rendered = text(&terminal);
         for path in paths {
             assert!(rendered.contains(&format!("{path:?}")), "{rendered}");
@@ -340,7 +342,9 @@ mod tests {
         assert_eq!(state.selected_files(), paths);
         let path = format!("{}END-OF-AUTHORIZED-PATH.txt", "segment/".repeat(180));
         state.files = vec![(path.clone(), true)];
-        terminal.draw(|frame| state.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .unwrap();
         assert!(!text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
         for _ in 0..100 {
             state.key(KeyEvent::new(
@@ -348,7 +352,9 @@ mod tests {
                 crossterm::event::KeyModifiers::NONE,
             ));
         }
-        terminal.draw(|frame| state.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .unwrap();
         assert!(text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
         assert!(text(&terminal).contains("Enter integrates"));
         assert_eq!(state.selected_files(), [path]);
@@ -365,7 +371,9 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut reached_end = false;
             for _ in 0..200 {
-                terminal.draw(|frame| state.draw(frame)).unwrap();
+                terminal
+                    .draw(|frame| state.draw_within(frame, frame.area(), false))
+                    .unwrap();
                 let inner = centered(Rect::new(0, 0, width, height))
                     .inner(ratatui::layout::Margin::new(1, 1));
                 let visible = (inner.y..inner.bottom().saturating_sub(1))
@@ -415,7 +423,9 @@ mod tests {
         state.result = "fedcba9876543210".into();
         state.confirming = true;
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        terminal.draw(|frame| state.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .unwrap();
         let rendered = terminal
             .backend()
             .buffer()

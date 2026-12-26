@@ -5,9 +5,10 @@
 //! The directory must be new; the final-renders.json object contains every
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
+use super::input_owner::InputOwner;
 use super::*;
 use crate::lean::native::Doing;
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::{Value, json};
 use std::{
     io::{BufWriter, Write},
@@ -244,6 +245,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "07 Plan and plan history",
         &[
             "plan-view",
+            "plan-view-held",
             "plan-history-ordinary",
             "plan-history-loading",
             "plan-history-empty",
@@ -342,6 +344,21 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
     (
         "20 New session",
         &["new-session-empty", "new-session-composer"],
+    ),
+    (
+        "21 Attention badge and actionable list",
+        &[
+            "attention-badge-decision",
+            "attention-list-mixed",
+            "attention-list-empty",
+            "attention-list-error",
+            "attention-list-compact",
+            "attention-stopped-workbench",
+            "attention-badge-unavailable",
+            "attention-badge-stale",
+            "attention-list-unavailable",
+            "attention-list-stale",
+        ],
     ),
 ];
 
@@ -861,6 +878,11 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
+        id: "plan-view-held",
+        view: "plan",
+        state: "waiting",
+    },
+    Fixture {
         id: "new-session-composer",
         view: "new-session",
         state: "ordinary",
@@ -959,6 +981,56 @@ const FIXTURES: &[Fixture] = &[
         id: "rigor-document",
         view: "rigor-picker",
         state: "ordinary",
+    },
+    Fixture {
+        id: "attention-badge-decision",
+        view: "attention",
+        state: "waiting",
+    },
+    Fixture {
+        id: "attention-list-mixed",
+        view: "attention",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-list-empty",
+        view: "attention",
+        state: "empty",
+    },
+    Fixture {
+        id: "attention-list-error",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-compact",
+        view: "attention",
+        state: "compact",
+    },
+    Fixture {
+        id: "attention-stopped-workbench",
+        view: "attention-workbench",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-badge-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-badge-stale",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-stale",
+        view: "attention",
+        state: "error",
     },
 ];
 
@@ -1448,7 +1520,7 @@ fn apply_office_step(app: &mut App, id: &str, step: usize) {
     }
 }
 
-fn apply_fixture(app: &mut App, id: &str) {
+pub(super) fn apply_fixture(app: &mut App, id: &str) {
     match id {
         id if is_office_fixture(id) => apply_office_fixture(app, id),
         "summary-compact" => apply_fixture(app, "workbench-summary"),
@@ -1561,7 +1633,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "workbench-summary" {
                 app.navigation.screen = Screen::Workbench;
                 app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-                app.details = Some(Details::new("worker:t1".into()));
+                let mut details = Details::new("worker:t1".into());
+                details.bind(app.active_conversation_key());
+                app.details = Some(details);
             }
         }
         "graph-empty" | "graph-compact" => {
@@ -1574,7 +1648,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             ]}}));
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-            app.details = Some(Details::new("worker:t1".into()));
+            let mut details = Details::new("worker:t1".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "new-session-empty" => {
             apply_fixture(app, "new-session-composer");
@@ -1591,7 +1667,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Session;
             app.navigation
                 .update_presentation(|presentation| presentation.tab = WorkbenchTab::Summary);
-            app.details = Some(Details::new("conversation".into()));
+            let mut details = Details::new("conversation".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "workbench-chat-empty" | "new-session-composer" => {
             app.navigation.screen = Screen::Workbench;
@@ -1599,7 +1677,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "new-session-composer" {
                 app.navigation.target = WorkbenchTarget::Session;
                 let mut details = Details::new("orchestrator".into());
-                details.conversation = app.conversation.clone();
+                details.bind(app.active_conversation_key());
                 details.editing = true;
                 let composer_key = details.composer_key();
                 details.drafts.borrow_mut().insert(
@@ -1622,7 +1700,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
             app.navigation.focus = NavigationFocus::Composer;
             let mut details = Details::new("worker:t1".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.editing = true;
             let mode = match id {
                 "composer-steer" => crate::lean::store::Delivery::Steer,
@@ -1630,7 +1708,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 _ => crate::lean::store::Delivery::Queue,
             };
             details.drafts.borrow_mut().insert(
-                (app.conversation.clone(), "worker:t1".into()),
+                (app.active_conversation_key(), "worker:t1".into()),
                 details::Composer {
                     input: InputBuffer::with_text("Please coordinate with the other agents"),
                     mode,
@@ -1666,7 +1744,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"needs_user","round":1,"change_kind":"code","reason":"Manual changes overlap with the reviewed worker branch"}),
             );
@@ -1685,7 +1763,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"approved","round":1,"change_kind":"code","integration":{"outcome":"integrated","source":"task_branch","detail":"Reviewed branch merged into the session"}}),
             );
@@ -1710,7 +1788,8 @@ fn apply_fixture(app: &mut App, id: &str) {
                 );
                 app.view.user_decision = true;
             }
-            app.interview_forms.insert(app.conversation.clone(), form);
+            app.interview_forms
+                .insert(app.active_conversation_key(), form);
             app.view.workflow_phase = Some("interview".into());
             app.view.interview_question = Some((42, serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.","question":"Should the adapter include every remaining section 2 view?","options":["Include all listed views","Limit to named surfaces"]
@@ -1771,6 +1850,10 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.plan_view = Some(PlanView::new("p-fixture".into()));
         }
         "graph-filters" => app.graph_filters = Some(graph_filters::FilterMenu::default()),
+        "plan-view-held" => {
+            apply_fixture(app, "plan-view");
+            app.hold_returned(vec![InputOwner::Plan]);
+        }
         "delete-confirmation" => {
             let mut picker = Picker::new(Kind::Conversations);
             picker.conversations.push(palette::ConversationItem {
@@ -1804,7 +1887,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id.starts_with("session-delete") {
                 picker.delete_target = Some(target.clone());
                 app.conversation_deletions
-                    .insert((target.project.clone(), target.id.clone()));
+                    .insert(app.conversation_key(&target.id));
             }
             app.picker = Some(picker);
             app.conversations_request_id = 7;
@@ -1816,8 +1899,8 @@ fn apply_fixture(app: &mut App, id: &str) {
                 });
             } else if id == "session-delete-error" {
                 app.apply_update(Update::ConversationDeleted {
+                    conversation: app.conversation_key(&target.id),
                     project: target.project,
-                    id: target.id,
                     result: Err("RAW delete failure".into()),
                 });
             }
@@ -1887,7 +1970,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 presentation.tab = WorkbenchTab::Pty;
             });
             let mut details = Details::new("orchestrator".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.native_areas[0] = Rect::new(25, 2, 50, 10);
             details.editing = false;
             app.details = Some(details);
@@ -1944,7 +2027,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 error: None,
             };
             app.native_views.insert(
-                format!("{}:orchestrator", app.conversation),
+                (app.active_conversation_key(), "orchestrator".into()),
                 native_view::capture_fixture_view(
                     screen,
                     (id == "native-pty-error")
@@ -1973,7 +2056,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.focus = NavigationFocus::Composer;
             app.input = InputBuffer::with_text("Summarize this attached design note");
             app.image_drafts.insert(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 vec![std::path::PathBuf::from("/capture/architecture-note.png")],
             );
         }
@@ -2075,9 +2158,10 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "interview-error" => {
             apply_fixture(app, "interview-question");
+            let active = app.active_conversation_key();
             let form = app
                 .interview_forms
-                .get_mut(&app.conversation)
+                .get_mut(&active)
                 .expect("question fixture");
             form.error = Some("Fixture answer delivery failed".into());
             form.scroll_by(true, usize::MAX);
@@ -2092,7 +2176,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             // state the confirm path reaches when the daemon refuses.
             app.decision_submissions.insert(
                 (
-                    app.conversation.clone(),
+                    app.active_conversation_key(),
                     decision_queue::QueueId::Approval("approval-fixture-42".into()),
                 ),
                 decision_queue::Submit::Failed {
@@ -2187,7 +2271,168 @@ fn apply_fixture(app: &mut App, id: &str) {
                 unblock.selected = 3;
             }
         }
+        "attention-badge-decision"
+        | "attention-list-mixed"
+        | "attention-list-empty"
+        | "attention-list-error"
+        | "attention-list-compact"
+        | "attention-stopped-workbench"
+        | "attention-badge-unavailable"
+        | "attention-badge-stale"
+        | "attention-list-unavailable"
+        | "attention-list-stale" => apply_attention_fixture(app, id),
         _ => unreachable!("registered fixture {id}"),
+    }
+}
+
+fn apply_attention_fixture(app: &mut App, id: &str) {
+    let daemon = app.daemon_key();
+    app.attention.register(&daemon, Path::new("/owner/shop"));
+    let bg_decision = json!({
+        "conversation": "bg-billing",
+        "project": "/owner/billing",
+        "label": "Billing migration",
+        "kind": "user_decision",
+        "role": "orchestrator",
+        "identity": "decision:5",
+        "arrival_seq": 5,
+        "created_ms": 5,
+        "title": "Approve schema migration",
+        "status": "waiting",
+        "reason": "Requires production downtime window"
+    });
+    let task_failed = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t2",
+        "arrival_seq": 12,
+        "created_ms": 12,
+        "title": "task t2",
+        "status": "failed",
+        "reason": "raw E_BOOM 👩\u{200d}💻e\u{301} assertion failed in auth\nsecond detail line\nTAIL"
+    });
+    let task_needs_user = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t3",
+        "arrival_seq": 13,
+        "created_ms": 13,
+        "title": "task t3",
+        "status": "needs_user",
+        "reason": "merge conflict in src/auth.rs"
+    });
+    let session_interrupted = json!({
+        "conversation": "bg-web",
+        "project": "/owner/web",
+        "label": "Web checkout",
+        "kind": "session_stop",
+        "role": "planner",
+        "identity": "session:planner:t9",
+        "arrival_seq": 14,
+        "created_ms": 14,
+        "title": "planner t9",
+        "status": "interrupted",
+        "reason": "raw socket EOF from provider"
+    });
+    let poll = |app: &mut App, serial, reply: std::result::Result<(Value, u64), String>| {
+        app.apply_update(Update::Attention {
+            daemon: daemon.clone(),
+            generation: 1,
+            serial,
+            reply: reply.map(|(items, watermark)| {
+                json!({"items": items, "watermark": watermark, "complete": true})
+            }),
+        });
+    };
+    match id {
+        "attention-badge-decision" => {
+            apply_fixture(app, "graph-ordinary");
+            app.view.approvals.push(view::PendingApproval {
+                request: "orch-held-1".into(),
+                seq: 11,
+                role: "worker:t1".into(),
+                provider: "claude".into(),
+                summary: "Orchestrator reviewing tool call".into(),
+                orchestrator: true,
+                options: vec![("allow".into(), "Allow".into(), "allow".into())],
+            });
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
+        }
+        "attention-list-mixed" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(
+                app,
+                1,
+                Ok((
+                    json!([
+                        bg_decision,
+                        task_failed,
+                        task_needs_user,
+                        session_interrupted
+                    ]),
+                    14,
+                )),
+            );
+            app.toggle_attention();
+        }
+        "attention-list-empty" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([]), 1)));
+            app.toggle_attention();
+        }
+        "attention-list-error" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
+            poll(app, 2, Err("connection refused".into()));
+            app.toggle_attention();
+        }
+        "attention-list-compact" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
+            app.toggle_attention();
+        }
+        "attention-stopped-workbench" => {
+            apply_fixture(app, "workbench-summary");
+            if let Some(task) = app.view.tasks.first_mut() {
+                task.status = "failed".into();
+                task.reason = Some("raw socket EOF from provider".into());
+            }
+            poll(app, 1, Ok((json!([task_failed]), 14)));
+            app.workbench_select_tab(WorkbenchTab::Summary);
+        }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Err("unknown operation: attention".into()));
+            if id == "attention-list-unavailable" {
+                app.toggle_attention();
+            }
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
+            let other = app
+                .attention
+                .register(Path::new("/nonexistent/infra"), Path::new("/owner/infra"));
+            app.apply_update(Update::Attention {
+                daemon: other.daemon.clone(),
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({"items": [], "watermark": 1, "complete": false,
+                    "failures": [{"conversation": "conv-release", "project": "/owner/infra",
+                        "label": "Release notes",
+                        "error": "raw database disk image is malformed"}]})),
+            });
+            if id == "attention-list-stale" {
+                app.toggle_attention();
+            }
+        }
+        _ => unreachable!("registered attention fixture {id}"),
     }
 }
 
@@ -2195,13 +2440,14 @@ fn apply_fixture(app: &mut App, id: &str) {
 fn apply_workbench_fixture(app: &mut App, id: &str) {
     if id == "workbench-tab-diff" {
         apply_fixture(app, "native-pty");
+        let active = app.active_conversation_key();
         if let Some(mut native) = app
             .native_views
-            .remove(&format!("{}:orchestrator", app.conversation))
+            .remove(&(active.clone(), "orchestrator".into()))
         {
             native_view::bind_capture_owner(&mut native, "capture-session:1");
             app.native_views
-                .insert(format!("{}:worker:t1", app.conversation), native);
+                .insert((active, "worker:t1".into()), native);
         }
         for session in &mut app.workbench_sessions {
             session.role = "worker:t1".into();
@@ -2235,7 +2481,7 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
         presentation.split = id == "workbench-tab-diff";
     });
     let mut details = Details::new(key.into());
-    details.conversation = app.conversation.clone();
+    details.bind(app.active_conversation_key());
     details.task = Some(
         json!({"id":"t1","title":"Prepare implementation","status":"working","round":1,"spec":spec}),
     );
@@ -2382,12 +2628,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
         }),
         "interview-error" => app
             .interview_forms
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_some_and(|form| form.error.is_some()),
         "decision-queue-failure" => app
             .decision_submissions
             .get(&(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 decision_queue::QueueId::Approval("approval-fixture-42".into()),
             ))
             .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
@@ -2492,6 +2738,41 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .flow_editor
             .as_ref()
             .is_some_and(|editor| !editor.sending && editor.error.is_some()),
+        "attention-badge-decision" => {
+            app.attention_list.is_none()
+                && app.attention_queue().count() == 2
+                && app.decisions_waiting() == 1
+        }
+        "attention-list-mixed" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 4
+        }
+        "attention-list-empty" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 0
+        }
+        "attention-list-error" => {
+            app.attention_list.is_some()
+                && app
+                    .attention_queue()
+                    .records()
+                    .iter()
+                    .all(|record| record.stale)
+        }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-unavailable")
+                && app.attention_queue().count() == 0
+                && app.attention_queue().problems().len() == 1
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-stale")
+                && app.attention_queue().count() == 2
+                && app.attention_queue().problems().len() == 1
+        }
+        "attention-stopped-workbench" => {
+            app.navigation.screen == Screen::Workbench
+                && agent_selected(app, "worker:t1")
+                && app.navigation.presentation().tab == WorkbenchTab::Summary
+                && app.attention_queue().count() == 1
+        }
         _ => false,
     }
 }
@@ -2614,6 +2895,26 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
             "Fixture worker process failed"
         }
         "office-ascii" | "office-no-color" if geometry.width >= 80 => "Draw the office",
+        "attention-badge-decision" if geometry.width < 60 => "Attn:2",
+        "attention-badge-decision" => "[F9 Attention: 2]",
+        "attention-list-mixed" if geometry.width < 24 => "Attn: 4",
+        "attention-list-mixed" => "Attention: 4",
+        "attention-list-empty" => "No sessions",
+        "attention-list-error" if geometry.width < 24 => "E_BOOM",
+        "attention-list-error" => "(stale)",
+        "attention-list-compact" => "Attn: 2",
+        "attention-badge-unavailable" if geometry.width < 60 => "F9 Attn:?",
+        "attention-badge-unavailable" => "[F9 Attention: unavailable]",
+        "attention-badge-stale" if geometry.width < 60 => "F9 Attn:2?",
+        "attention-badge-stale" => "[F9 Attention: 2 (stale)]",
+        "attention-list-unavailable" if geometry.width < 24 => "Attn: ?",
+        "attention-list-unavailable" => "Attention: unavailable",
+        "attention-list-stale" if geometry.width < 24 => "Attn: 2?",
+        "attention-list-stale" => "Attention: 2 (stale)",
+        "attention-stopped-workbench" if geometry.width < 24 => "raw",
+        "attention-stopped-workbench" if geometry.width < 60 => "raw socket",
+        "attention-stopped-workbench" => "raw socket EOF from provider",
+        "plan-view-held" => "first",
         _ => return None,
     })
 }
@@ -2627,6 +2928,8 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
     if fixture.state == "compact" && fixture.id != "graph-compact" {
         return if fixture.id == "config-compact" {
             (width != 12 || height != 5).then_some("The compact Configuration renderer is selected only below 40 columns or 9 rows; among the six baseline geometries only 12x5 takes that path.")
+        } else if fixture.id == "attention-list-compact" {
+            (width != 12 || height != 5).then_some("The compact Attention modal specimen targets the 12x5 minimum viewport; other geometries render the full list.")
         } else {
             (width != 40 || height != 12).then_some("This compact Workbench specimen requires the 40x12 layout with neither agent list nor terminal split; other geometries retain their own data-state samples.")
         };
@@ -2846,8 +3149,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         is_office_fixture(fixture.id).then(|| OfficeEnvironment::new(fixture.id));
     let mut app = App::test_app();
     apply_fixture(&mut app, fixture.id);
+    let conversation = app.active_conversation_key();
     if let Some(details) = &mut app.details {
-        details.conversation = app.conversation.clone();
+        details.bind(conversation);
     }
     let native_fixture_state = app
         .native_views
@@ -2978,7 +3282,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "rigor-no-quality-gates"
         | "rigor-research"
         | "rigor-document" => app.picker.is_some(),
-        "plan-view" => app.plan_view.is_some(),
+        "plan-view" | "plan-view-held" => app.plan_view.is_some(),
         "plan-history-loading" | "plan-history-empty" | "plan-history-error" => {
             app.plan_history.is_some()
         }
@@ -3030,6 +3334,20 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                 .picker
                 .as_ref()
                 .is_some_and(|picker| picker.kind == Kind::Projects),
+            "attention" => {
+                if fixture.id.starts_with("attention-badge-") {
+                    app.navigation.screen == Screen::Graph
+                        && app
+                            .brand_actions
+                            .iter()
+                            .any(|(_, cmd)| *cmd == Command::Attention)
+                } else {
+                    app.attention_list.is_some()
+                }
+            }
+            "attention-workbench" => {
+                app.navigation.screen == Screen::Workbench && app.details.is_some()
+            }
             view if view.starts_with("workbench-") => workbench_identity(&app, fixture),
             _ => false,
         },
@@ -3081,7 +3399,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "recovery-summary" => app.view.tasks.first().is_some_and(|task| task.status == "needs_user" && task.reason.is_some()) && agent_selected(&app, "worker:t4"),
         "recovery-integrated" => app.view.tasks.first().and_then(|task| task.integration.as_ref()).is_some_and(|value| value["outcome"] == "integrated") && agent_selected(&app, "worker:t4"),
         "unblock" | "unblock-manual-fix" => app.unblock.is_some(),
-        "composer-attachment" => app.image_drafts.get(&app.conversation).is_some_and(|paths| !paths.is_empty()),
+        "composer-attachment" => app.image_drafts.get(&app.active_conversation_key()).is_some_and(|paths| !paths.is_empty()),
         "composer-broadcast" | "composer-steer" | "composer-interrupt" => app.details.as_ref().is_some_and(|details| details.drafts.borrow().values().any(|draft| match fixture.id { "composer-broadcast" => draft.address.as_deref() == Some("all"), "composer-steer" => draft.mode == crate::lean::store::Delivery::Steer, _ => draft.mode == crate::lean::store::Delivery::Interrupt })),
         "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,
@@ -3104,6 +3422,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "rigor-research" => app.view.team == Some(crate::lean::tasks::Team::Research) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-document" => app.view.team == Some(crate::lean::tasks::Team::Document) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
+        "plan-view-held" => app.is_held(InputOwner::Plan),
         "workbench-summary" => {
             !app.view.tasks.is_empty()
                 && app.navigation.presentation().tab == WorkbenchTab::Summary
@@ -3116,6 +3435,8 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
     let reached_state = if fixture.state == "compact" && fixture.id != "graph-compact" {
         if fixture.id == "config-compact" {
             width == 12 && height == 5 && app.config_editor.is_some()
+        } else if fixture.id == "attention-list-compact" {
+            width == 12 && height == 5 && app.attention_list.is_some()
         } else {
             width == 40
                 && height == 12
@@ -3573,6 +3894,29 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 .collect::<String>()
         );
     }
+    if matches!(
+        fixture.id,
+        "attention-badge-unavailable" | "attention-badge-stale"
+    ) {
+        let warning = Theme::from_env().warning();
+        for cell in semantic_surface_cells(record, fixture).expect("painted badge") {
+            assert_eq!(
+                cell["fg"],
+                color(warning.fg.unwrap_or(Color::Reset)),
+                "{} badge foreground at {width}x{height}",
+                fixture.id
+            );
+            assert!(
+                cell["modifiers"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("{:?}", warning.add_modifier))
+                    || warning.add_modifier.is_empty(),
+                "{} badge modifiers at {width}x{height}",
+                fixture.id
+            );
+        }
+    }
     match fixture.id {
         "flow-editor-waiting" => {
             assert_eq!(record["model_state"]["flow_sending"], true);
@@ -3831,7 +4175,11 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             Theme::from_env()
         };
         let expected = expected_surface_style(fixture, &theme);
-        let semantic_cells = semantic_surface_cells(record, fixture);
+        let badge = matches!(
+            fixture.id,
+            "attention-badge-unavailable" | "attention-badge-stale"
+        );
+        let semantic_cells = semantic_surface_cells(record, fixture).filter(|_| !badge);
         let visible = semantic_cells.as_ref().unwrap_or(&visible);
         // A card is a filled surface: its blank cells carry the fill too.
         let filled: Vec<&Value> = record["cells"].as_array().unwrap().iter().collect();
@@ -3931,7 +4279,9 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         "flow-editor-error" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
-        "decision-queue-12x5" => record["state_marker"].as_str().unwrap(),
+        "decision-queue-12x5" | "attention-badge-unavailable" | "attention-badge-stale" => {
+            record["state_marker"].as_str().unwrap()
+        }
         _ => return None,
     };
     let width = record["width"].as_u64().unwrap() as usize;
@@ -4017,6 +4367,18 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         "comment-editor" => theme.accent(),
         "plan" => theme.accent(),
         "help" => theme.title(),
+        "attention" if fixture.id == "attention-badge-decision" => theme.decision(),
+        "attention"
+            if matches!(
+                fixture.id,
+                "attention-badge-unavailable" | "attention-badge-stale"
+            ) =>
+        {
+            theme.warning()
+        }
+        "attention" if fixture.id == "attention-list-empty" => theme.title(),
+        "attention" => theme.selected(),
+        "attention-workbench" => theme.card(),
         other => panic!("no semantic style contract for fixture view {other}"),
     }
 }
@@ -4104,7 +4466,7 @@ const CATALOG_STATES: [&str; 6] = [
 /// Absence of a fixture never decides applicability. Each row describes the
 /// surface's own model; child surfaces (tabs, PTY, composer) have their own rows.
 fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
-    if state == "compact" && !matches!(catalog, 0..=5 | 7) {
+    if state == "compact" && !matches!(catalog, 0..=5 | 7 | 20) {
         return Some(
             "Compact is a responsive geometry, not a separate data state of this surface. Its applicable data states are rendered at compact-40x12; responsive exclusions are recorded separately.",
         );
@@ -4174,6 +4536,9 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (19, "waiting" | "error" | "no_history") => Some(
             "New session owns the initial goal draft before sending. Sending/errors belong to Message composer, and a new session has no retained history to lose.",
         ),
+        (20, "no_history") => Some(
+            "Attention lists only currently open items awaiting user action, not retained history.",
+        ),
         _ => None,
     }
 }
@@ -4213,6 +4578,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         &["help"],
         &["delete-confirmation"],
         &["new-session"],
+        &["attention", "attention-workbench"],
     ];
     views[catalog].contains(&fixture.view)
 }
@@ -4242,7 +4608,7 @@ fn combination_index(samples: &[(Fixture, Geometry)]) -> Vec<Value> {
 
 #[test]
 fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
-    assert_eq!(SECTION_2_CATALOG.len(), 20);
+    assert_eq!(SECTION_2_CATALOG.len(), 21);
     let fixture_ids = FIXTURES
         .iter()
         .map(|fixture| fixture.id)

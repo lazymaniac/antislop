@@ -46,6 +46,7 @@ impl Help {
             )
             .chain(
                 [
+                    "F9               attention: what needs you, also while writing",
                     "Ctrl+Y           copy selection while writing",
                     "Ctrl+C           quit frontend; daemon work continues",
                     "Editors keep their text-editing keys; Esc leaves the editor first",

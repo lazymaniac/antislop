@@ -148,6 +148,7 @@ pub(crate) fn required_text(args: &serde_json::Value, field: &str) -> Result<Str
 fn report_tool(args: &serde_json::Value) -> Result<TurnResult> {
     Ok(TurnResult::Report {
         text: required_text(args, "text")?,
+        blocker: args["blocker"] == true,
         addressed: addressed(args)?,
         audit_response: args
             .get("audit_response")

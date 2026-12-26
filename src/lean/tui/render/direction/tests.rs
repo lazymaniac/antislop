@@ -132,6 +132,7 @@ fn the_queue_head_paints_at_the_minimum_terminal_in_every_mode() {
 fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
     let option = "Run 👩‍💻 café\u{202E}now\u{1b}[31mpainted";
     let head = Head {
+        position: 1,
         waiting: 2,
         raised: 0,
         option: vec![Text::verbatim(option)],
@@ -188,6 +189,7 @@ fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
 #[test]
 fn a_long_summary_is_sanitized_only_as_far_as_the_row_shows() {
     let head = Head {
+        position: 1,
         waiting: 1,
         raised: 0,
         option: vec![Text::verbatim(format!("{}👩‍👩‍👧‍👦z", "x".repeat(10_000)))],
@@ -292,7 +294,7 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
         }
         if image {
             app.image_drafts
-                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+                .insert(app.active_conversation_key(), vec!["shot.png".into()]);
         }
         for width in [45, 47, 100, 160] {
             let terminal = draw(&mut app, width, 30, &theme);
@@ -486,7 +488,7 @@ fn a_failed_answer_reaches_the_status_line_as_the_daemon_wrote_it() {
     };
     app.notice = Some("2 images attached".into());
     app.apply_approval_result(crate::lean::tui::Update::ApprovalResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         request: "run".into(),
         operation_id: operation,
         result: Err("the daemon refused the answer".into()),
@@ -948,7 +950,7 @@ fn a_finished_session_uses_the_panel_of_every_other_decision() {
     for event in [approval(1, "r", "Run the tests"), completed(1)] {
         let mut app = App::test_app();
         app.apply_update(Update::Events {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             events: vec![event],
             idle: true,

@@ -24,6 +24,7 @@ pub(super) enum InputOwner {
     History,
     Help,
     Picker,
+    Attention,
     Config,
     Flow,
     Filters,
@@ -68,8 +69,8 @@ impl App {
             Interview => self
                 .live_question()
                 .is_some_and(|form| !form.sending && form.selected == form.question.options.len()),
-            Confirm | History | Help | Filters | AgentMenu | Consent | Recovery | Decision
-            | Plan | Navigation => false,
+            Confirm | History | Help | Attention | Filters | AgentMenu | Consent | Recovery
+            | Decision | Plan | Navigation => false,
         };
         if text { Mode::Text } else { Mode::Navigation }
     }
@@ -83,6 +84,8 @@ impl App {
             Help
         } else if self.picker.is_some() {
             Picker
+        } else if self.attention_list.is_some() {
+            Attention
         } else if self.plan_history.is_some() {
             History
         } else if self

@@ -120,7 +120,7 @@ fn failed_agent_send_keeps_its_draft_error_and_retry_identity() {
     let (updates_sender, updates) = update_channel(8);
     app.updates = updates_sender;
     let mut details = Details::new("worker:task-key".into());
-    details.conversation = app.conversation.clone();
+    details.bind(app.active_conversation_key());
     details.task_uuid = Some("task-uuid".into());
     details.task = Some(serde_json::json!({"id":"task-uuid", "round":3}));
     let key = details.composer_key();
@@ -186,12 +186,15 @@ fn image_file_drop_is_an_attachment_and_removal_preserves_the_text_draft() {
     app.input = InputBuffer::with_text("please inspect");
     app.paste(&image.to_string_lossy());
     assert_eq!(app.input.text, "please inspect");
-    assert_eq!(app.image_drafts[&app.conversation], vec![image.clone()]);
+    assert_eq!(
+        app.image_drafts[&app.active_conversation_key()],
+        vec![image.clone()]
+    );
     app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT));
     assert_eq!(app.input.text, "please inspect");
     assert!(
         app.image_drafts
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(Vec::is_empty)
     );
 }
@@ -208,7 +211,7 @@ fn pasted_prose_ending_in_an_image_filename_remains_chat_text() {
     assert_eq!(app.input.text, pasted);
     assert!(
         app.image_drafts
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(Vec::is_empty)
     );
 }
@@ -228,7 +231,7 @@ fn multiline_prose_with_an_image_path_remains_chat_text() {
     assert_eq!(app.input.text, pasted);
     assert!(
         app.image_drafts
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(Vec::is_empty)
     );
 }
@@ -246,7 +249,7 @@ fn invalid_image_drop_reports_error_without_replacing_unsent_text() {
     assert_eq!(app.input.text, "keep this draft");
     assert!(
         app.image_drafts
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(Vec::is_empty)
     );
     assert!(
@@ -269,7 +272,7 @@ fn missing_image_file_uri_reports_error_without_replacing_unsent_text() {
     assert_eq!(app.input.text, "preserve this draft");
     assert!(
         app.image_drafts
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_none_or(Vec::is_empty)
     );
     assert!(
@@ -295,7 +298,10 @@ fn multiple_dropped_file_uris_attach_as_a_batch() {
     app.input = InputBuffer::with_text("keep my text");
     app.paste(&pasted);
     assert_eq!(app.input.text, "keep my text");
-    assert_eq!(app.image_drafts[&app.conversation], vec![first, second]);
+    assert_eq!(
+        app.image_drafts[&app.active_conversation_key()],
+        vec![first, second]
+    );
 }
 
 #[test]
@@ -1718,8 +1724,9 @@ fn interview_owns_global_navigation_shortcuts_except_its_command_palette() {
     app.view.interview_question = Some((42, question));
     app.sync_interview();
     app.run_workflow(Command::InterviewQuestion);
+    let active = app.active_conversation_key();
     app.interview_forms
-        .get_mut(&app.conversation)
+        .get_mut(&active)
         .unwrap()
         .paste("preserve this answer");
 
@@ -1728,18 +1735,18 @@ fn interview_owns_global_navigation_shortcuts_except_its_command_palette() {
     assert!(app.details.is_none());
     assert!(app.picker.is_none());
     assert_eq!(
-        app.interview_forms[&app.conversation].input.text,
+        app.interview_forms[&active].input.text,
         "preserve this answer"
     );
 
     app.interview_forms
-        .get_mut(&app.conversation)
+        .get_mut(&app.active_conversation_key())
         .unwrap()
         .selected = 0;
     assert!(app.key_inner(key_press(KeyCode::Char(':'))));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
     assert_eq!(
-        app.interview_forms[&app.conversation].input.text,
+        app.interview_forms[&active].input.text,
         "preserve this answer"
     );
 }
@@ -1763,7 +1770,7 @@ fn interview_escape_closes_the_form_before_restoring_zoomed_split() {
     app.run_workflow(Command::InterviewQuestion);
 
     assert!(app.key_inner(key_press(KeyCode::Esc)));
-    assert!(!app.interview_forms[&app.conversation].visible);
+    assert!(!app.interview_forms[&app.active_conversation_key()].visible);
     assert!(app.navigation.presentation().zoomed);
     assert!(app.navigation.presentation().split);
     assert_eq!(app.navigation.screen, Screen::Workbench);
@@ -2093,7 +2100,7 @@ fn proposed_plan_opens_for_review_and_keeps_a_persistent_entry_after_dismissal()
             app.key(key_press(KeyCode::Char('i')));
         }
         app.apply_update(Update::Events {
-            conversation: app.conversation.clone(), generation: app.generation,
+            conversation: app.active_conversation_key(), generation: app.generation,
             events: vec![serde_json::json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","revision_token":"r1","document":"# Reviewable plan","tasks":[{"id":"t1","title":"Phone task","change_kind":"none"}]}})],
             idle: true, observer: false,
         });
@@ -2513,7 +2520,10 @@ fn delayed_session_creation_does_not_switch_linked_project_context() {
         "late-project-a-session"
     );
     assert_eq!(
-        app.conversation_projects.get("late-project-a-session"),
+        app.conversation_projects.get(&ConversationKey::new(
+            app.projects[0].client.state_dir(),
+            "late-project-a-session"
+        )),
         Some(&path_a)
     );
 }
@@ -2546,7 +2556,11 @@ fn conversation_picker_routes_to_the_selected_projects_client() {
 
         assert_eq!(app.active_project, 1);
         assert_eq!(app.conversation, "session-b");
-        assert_eq!(app.conversation_projects.get("session-b"), Some(&path_b));
+        assert_eq!(
+            app.conversation_projects
+                .get(&app.conversation_key("session-b")),
+            Some(&path_b)
+        );
     }
 }
 
@@ -2810,44 +2824,39 @@ fn interview_draft_survives_background_failure_and_conversation_switches() {
     app.view.workflow_phase = Some("interview".into());
     app.view.interview_question = Some((42, question));
     app.sync_interview();
+    let key_a = app.conversation_key("interview-a");
     app.interview_forms
-        .get_mut("interview-a")
+        .get_mut(&key_a)
         .unwrap()
         .paste("My own answer 👩‍💻");
     app.help = Some(Help::Chat);
     app.key(event::KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
     app.paste("must stay out of every draft");
-    assert_eq!(
-        app.interview_forms["interview-a"].input.text,
-        "My own answer 👩‍💻"
-    );
+    assert_eq!(app.interview_forms[&key_a].input.text, "My own answer 👩‍💻");
     app.help = None;
-    app.interview_forms.get_mut("interview-a").unwrap().sending = true;
+    app.interview_forms.get_mut(&key_a).unwrap().sending = true;
     app.open("interview-b".into());
     app.stop_poller.store(true, Ordering::SeqCst);
     app.apply_update(Update::InterviewResult {
-        conversation: "interview-a".into(),
+        conversation: key_a.clone(),
         question: 42,
         result: Err("socket closed".into()),
     });
     assert_eq!(
-        app.interview_forms["interview-a"].error.as_deref(),
+        app.interview_forms[&key_a].error.as_deref(),
         Some("socket closed")
     );
-    assert!(!app.interview_forms["interview-a"].sending);
+    assert!(!app.interview_forms[&key_a].sending);
     app.open("interview-a".into());
     app.stop_poller.store(true, Ordering::SeqCst);
     assert_eq!(app.input.text, "Unsent chat draft");
-    assert_eq!(
-        app.interview_forms["interview-a"].input.text,
-        "My own answer 👩‍💻"
-    );
+    assert_eq!(app.interview_forms[&key_a].input.text, "My own answer 👩‍💻");
     app.apply_update(Update::InterviewResult {
-        conversation: "interview-a".into(),
+        conversation: key_a.clone(),
         question: 41,
         result: Ok(()),
     });
-    assert!(!app.interview_forms["interview-a"].sent);
+    assert!(!app.interview_forms[&key_a].sent);
 }
 
 #[test]
@@ -2963,7 +2972,7 @@ fn failed_background_comment_keeps_its_grapheme_cursor() {
     failed_input.cursor = "👩‍💻".len();
     failed_input.preferred_col = Some(4);
     app.apply_update(Update::CommentResult {
-        conversation: "conversation-a".into(),
+        conversation: app.conversation_key("conversation-a"),
         plan: None,
         operation_id: crate::id(),
         generation: 1,
@@ -3898,10 +3907,8 @@ fn scope_confirmation_card_shows_the_complete_requirements_summary() {
         app.view.scope_confirmation_summary = Some(format!("{summary}Width {width}"));
         app.view.after += 1;
         app.sync_interview();
-        app.interview_forms
-            .get_mut(&app.conversation)
-            .unwrap()
-            .visible = false;
+        let active = app.active_conversation_key();
+        app.interview_forms.get_mut(&active).unwrap().visible = false;
         terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let preview = || {
@@ -3949,10 +3956,8 @@ fn scope_confirmation_card_shows_the_complete_requirements_summary() {
             modifiers: KeyModifiers::NONE,
         });
         app.run_workflow(Command::InterviewQuestion);
-        app.interview_forms
-            .get_mut(&app.conversation)
-            .unwrap()
-            .input = InputBuffer::with_text("decision draft 👩‍💻e\u{301}");
+        app.interview_forms.get_mut(&active).unwrap().input =
+            InputBuffer::with_text("decision draft 👩‍💻e\u{301}");
         terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let screen = |terminal: &Terminal<TestBackend>| -> String {
@@ -4007,18 +4012,18 @@ fn scope_confirmation_card_shows_the_complete_requirements_summary() {
         assert_eq!(app.scroll, chat_scroll);
         assert_eq!(app.input.text, "chat draft");
         assert_eq!(
-            app.interview_forms[&app.conversation].input.text,
+            app.interview_forms[&active].input.text,
             "decision draft 👩‍💻e\u{301}"
         );
 
-        let form = app.interview_forms[&app.conversation].clone();
+        let form = app.interview_forms[&active].clone();
         app.help = Some(palette::Help::Chat);
         app.mouse(wheel(MouseEventKind::ScrollDown));
-        assert_eq!(app.interview_forms[&app.conversation], form);
+        assert_eq!(app.interview_forms[&active], form);
         app.help = None;
         app.picker = Some(Picker::new(Kind::Commands));
         app.mouse(wheel(MouseEventKind::ScrollDown));
-        assert_eq!(app.interview_forms[&app.conversation], form);
+        assert_eq!(app.interview_forms[&active], form);
         app.picker = None;
 
         app.key(key_press(KeyCode::PageDown));
@@ -4032,15 +4037,12 @@ fn scope_confirmation_card_shows_the_complete_requirements_summary() {
         assert!(
             screen(&terminal).contains("Request changes"),
             "selected={} visible={} {}",
-            app.interview_forms[&app.conversation].selected,
+            app.interview_forms[&active].selected,
             app.interview_visible(),
             screen(&terminal)
         );
-        assert_eq!(app.interview_forms[&app.conversation].selected, 1);
-        app.interview_forms
-            .get_mut(&app.conversation)
-            .unwrap()
-            .selected = 0;
+        assert_eq!(app.interview_forms[&active].selected, 1);
+        app.interview_forms.get_mut(&active).unwrap().selected = 0;
     }
 }
 
@@ -4247,7 +4249,8 @@ fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let recovery = rows(&terminal);
     assert!(recovery.contains("Task actions t1"));
-    assert!(recovery.contains("raw cause line one raw cause line two"));
+    assert!(recovery.contains("raw cause line one "));
+    assert!(recovery.contains("raw cause line two "));
     assert!(recovery.contains("Retry with a hint for the worker"));
     app.unblock = None;
 
@@ -4282,7 +4285,7 @@ fn workbench_completion_key_marks_the_selected_action_as_pending_for_this_sessio
     app.navigation.target = WorkbenchTarget::Session;
     app.details = Some(Details::new("conversation".into()));
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![
             serde_json::json!({"seq":1,"kind":"session_completed","payload":{"branch":"feature/final","summary":"Finished"}}),
@@ -4361,11 +4364,12 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
                 assert!(app.select_session_action(0));
                 terminal.draw(|frame| app.draw(frame)).unwrap();
                 assert!(head_shown(&terminal));
-                let operation_id = app.session_action_submissions[&app.conversation][&1][0]
+                let active = app.active_conversation_key();
+                let operation_id = app.session_action_submissions[&active][&1][0]
                     .operation_id
                     .clone();
                 app.apply_update(Update::SessionAction {
-                    conversation: app.conversation.clone(),
+                    conversation: active,
                     completion: 1,
                     operation_id,
                     action: SessionActionKind::ContinueWork,
@@ -4572,7 +4576,7 @@ fn the_footer_row_names_the_keys_that_are_live() {
         if image {
             app.input.clear();
             app.image_drafts
-                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+                .insert(app.active_conversation_key(), vec!["shot.png".into()]);
         } else {
             app.input = InputBuffer::with_text("draft");
         }
@@ -4748,7 +4752,7 @@ fn a_decision_arriving_leaves_the_surface_focus_alone() {
     // The same event through the live update path, which is the one that runs
     // while the user is somewhere else in the app.
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![an_approval_the_user_must_answer(9, "second")],
         idle: false,
@@ -5072,7 +5076,7 @@ fn take_control_waits_for_the_daemon_to_confirm_the_lease_change() {
     let mut app = test_app();
     let follow = |app: &mut App, observer| {
         app.apply_update(Update::Events {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             events: Vec::new(),
             idle: true,
@@ -5094,26 +5098,24 @@ fn take_control_waits_for_the_daemon_to_confirm_the_lease_change() {
 fn project_poll_cannot_resurrect_a_session_while_delete_is_settling() {
     let mut app = test_app();
     let path = std::path::PathBuf::from("/tmp/project-a");
+    let daemon = app.daemon_key();
+    let deleted = app.conversation_key("deleted-id");
     app.deleted_conversations
-        .insert((path.clone(), "deleted-id".into()));
+        .insert(deleted.clone(), path.clone());
 
     app.apply_update(Update::ProjectStatus {
+        daemon: daemon.clone(),
         path: path.clone(),
         conversations: vec![serde_json::json!({"id":"deleted-id"})],
     });
-    assert!(
-        app.deleted_conversations
-            .contains(&(path.clone(), "deleted-id".into()))
-    );
+    assert!(app.deleted_conversations.contains_key(&deleted));
 
     app.apply_update(Update::ProjectStatus {
-        path: path.clone(),
+        daemon,
+        path,
         conversations: Vec::new(),
     });
-    assert!(
-        !app.deleted_conversations
-            .contains(&(path, "deleted-id".into()))
-    );
+    assert!(!app.deleted_conversations.contains_key(&deleted));
 }
 
 #[test]
@@ -5128,15 +5130,20 @@ fn late_document_fetches_cannot_replace_selection_or_discard_a_draft() {
     details.result_selection_generation = 2;
     app.details = Some(details);
     for (conversation, generation, selection, id) in [
-        ("other".to_owned(), app.generation, 2, "result_document:new"),
         (
-            app.conversation.clone(),
+            app.conversation_key("other"),
+            app.generation,
+            2,
+            "result_document:new",
+        ),
+        (
+            app.active_conversation_key(),
             app.generation + 1,
             2,
             "result_document:new",
         ),
         (
-            app.conversation.clone(),
+            app.active_conversation_key(),
             app.generation,
             1,
             "result_document:old",
@@ -5153,7 +5160,7 @@ fn late_document_fetches_cannot_replace_selection_or_discard_a_draft() {
         assert!(app.details.as_ref().unwrap().result_error.is_none());
     }
     app.apply_update_inner(Update::ResultDocument {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         key: "orchestrator".into(),
         selection: 2,
@@ -5760,10 +5767,8 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
         .unwrap(),
     ));
     app.sync_interview();
-    app.interview_forms
-        .get_mut(&app.conversation)
-        .unwrap()
-        .visible = true;
+    let active = app.active_conversation_key();
+    app.interview_forms.get_mut(&active).unwrap().visible = true;
     app.editor = Some(Editor {
         diff_anchor: None,
         target: "comment:test".into(),
@@ -5772,12 +5777,12 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
     app.key(key_press(KeyCode::Char('x')));
     assert_eq!(app.editor.as_ref().unwrap().input.text, "commentx");
     app.interview_forms
-        .get_mut(&app.conversation)
+        .get_mut(&app.active_conversation_key())
         .unwrap()
         .summon();
     app.key(key_press(KeyCode::Char('x')));
     app.paste(" paste");
-    assert_eq!(app.interview_forms[&app.conversation].input.text, "x");
+    assert_eq!(app.interview_forms[&active].input.text, "x");
     assert_eq!(app.editor.as_ref().unwrap().input.text, "commentx paste");
 
     let mut app = test_app();
@@ -6360,7 +6365,7 @@ fn merged_scope_dock_scroll_and_click_resume_after_help() {
     app.mouse(pointer(MouseEventKind::ScrollDown));
     assert!(!app.workbench_dragging);
     app.key(key_press(KeyCode::Down));
-    assert!(!app.interview_forms[&app.conversation].sending);
+    assert!(!app.interview_forms[&app.active_conversation_key()].sending);
     assert_eq!(app.offset, offset);
     assert_eq!(app.input.text, "session draft 👩‍💻 é");
 }
@@ -6400,7 +6405,10 @@ fn pending_question_autofocuses_for_immediate_interaction() {
             "pending question should autofocus (in_workbench={in_workbench})"
         );
         app.key(key_press(KeyCode::Down));
-        assert_eq!(app.interview_forms[&app.conversation].selected, 1);
+        assert_eq!(
+            app.interview_forms[&app.active_conversation_key()].selected,
+            1
+        );
         app.key(key_press(KeyCode::Esc));
         assert!(!app.interview_visible());
         // Dismissed question stays unfocused on later frames until refocused.
@@ -6428,7 +6436,7 @@ fn pending_question_autofocuses_for_immediate_interaction() {
 /// the dock reads, since a head nobody moved keeps the answer it arrived with.
 pub(in crate::lean::tui) fn raised(app: &App, id: &decision_queue::QueueId) -> usize {
     app.raised_options
-        .get(&(app.conversation.clone(), id.clone()))
+        .get(&(app.active_conversation_key(), id.clone()))
         .copied()
         .unwrap_or(0)
 }

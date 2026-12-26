@@ -13,8 +13,7 @@ impl Core {
             task.status = status::QUEUED.to_string();
             // Whatever it showed while blocked no longer stands.
             task.feedback = None;
-            self.store.update_task(&task)?;
-            self.announce_task(conversation, &task, None);
+            self.publish_task(conversation, &task, None)?;
         }
         Ok(())
     }

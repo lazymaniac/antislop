@@ -317,7 +317,7 @@ fn replay_events(
         *after = seq;
     }
     app.apply_update(Update::Events {
-        conversation: conversation.to_owned(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         events: events.clone(),
         idle: reply["idle"] == true,

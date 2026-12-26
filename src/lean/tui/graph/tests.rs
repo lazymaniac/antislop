@@ -2028,7 +2028,7 @@ fn queued_retry_does_not_mask_running_specialist_attempt() {
     doing.insert(format!("{family}:a"), Doing::Reading);
     doing.insert(format!("{family}:b"), Doing::Editing);
     app.apply_update(Update::Doing {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         roles: doing,
     });
@@ -2039,7 +2039,7 @@ fn queued_retry_does_not_mask_running_specialist_attempt() {
     positions.insert(format!("{family}:c"), 2);
     positions.insert("worker:t1".into(), 1);
     app.apply_update(Update::ExecutionQueue {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         positions,
     });
@@ -2076,14 +2076,14 @@ fn queued_retry_does_not_mask_running_specialist_attempt() {
 
     // The running attempt yielded its slot and is queued itself: the family waits.
     app.apply_update(Update::ExecutionQueue {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         positions: HashMap::from([(format!("{family}:a"), 3), (format!("{family}:b"), 2)]),
     });
     assert_eq!(app.view.queued_position(family), Some(2));
     assert_eq!(health(&app.view, family), Health::Waiting);
     app.apply_update(Update::ExecutionQueue {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         positions: HashMap::from([(format!("{family}:b"), 2)]),
     });

@@ -253,16 +253,26 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         app.input.text, "wait, keep the rollback note",
         "the refused answer sent the reply typed in the composer"
     );
-    // Back to the daemon that asked, which is the only one that can settle it.
-    app.client = daemon.client.clone();
-
     // An unsent reply belongs to the conversation, and so does the reason the
-    // last answer failed: switching away and back returns both.
     app.open(rejection_id.clone());
     assert_eq!(app.input.text, "");
     app.open(conversation_id.clone());
     assert_eq!(app.input.text, "wait, keep the rollback note");
     assert_eq!(app.navigation.background_focus, Focus::Chat);
+    app.apply_update(Update::Events {
+        conversation: app.conversation_key(&conversation_id),
+        generation: app.generation,
+        events: events(&daemon.client, &conversation_id),
+        idle: false,
+        observer: false,
+    });
+    assert!(
+        draw(&mut app).contains(&painted),
+        "the head this conversation came back to lost the reason the last answer failed"
+    );
+
+    app.client = daemon.client.clone();
+    app.open(conversation_id.clone());
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view
             .approvals
@@ -270,8 +280,8 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
             .any(|approval| approval.request == approval_request)
     });
     assert!(
-        draw(&mut app).contains(&painted),
-        "the head this conversation came back to lost the reason the last answer failed"
+        !draw(&mut app).contains(&painted),
+        "one daemon's refusal was painted on another daemon's decision"
     );
 
     // Enter again posts the choice the dock raised, and the daemon that asked
@@ -1199,7 +1209,7 @@ fn receive_comment_result(
                     editor,
                     result,
                     ..
-                } if response_conversation == conversation => {
+                } if response_conversation.conversation == conversation => {
                     assert!(result.is_ok(), "daemon rejected TUI comment: {result:?}");
                     assert_eq!(editor.input.text, expected_text);
                     assert!(events(&app.client, conversation).iter().any(|event| {
@@ -1225,7 +1235,7 @@ fn fetch_events(app: &mut App, conversation: &str) {
         .unwrap();
     let events = reply["events"].as_array().cloned().unwrap_or_default();
     app.apply_update(Update::Events {
-        conversation: conversation.into(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         events,
         idle: reply["idle"].as_bool().unwrap_or(false),

@@ -6,6 +6,7 @@
 mod buffer;
 mod app {
     mod address;
+    pub(super) mod attention_jump;
     mod commands;
     mod compose;
     pub(super) mod confirm;
@@ -14,6 +15,7 @@ mod app {
     pub(in crate::lean::tui) mod follow;
     mod graph;
     mod interview;
+    pub(super) mod jump_guard;
     mod picker;
     mod pointer;
     mod projects;
@@ -35,6 +37,8 @@ std::thread_local! {
 
 mod agent_menu;
 mod approval;
+pub mod attention;
+mod attention_list;
 mod check_output;
 pub mod clipboard;
 pub mod config;
@@ -80,6 +84,7 @@ mod workbench;
 pub mod workbench_summary;
 pub mod workspace;
 
+pub use attention::ConversationKey;
 pub use contracts::{
     ConversationState, DiffCommentAnchor, Editor, Focus, NavigationFocus, NavigationState, Screen,
     Update, WorkbenchPresentation, WorkbenchTab, WorkbenchTarget,

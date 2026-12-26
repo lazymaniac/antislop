@@ -402,11 +402,25 @@ impl Store {
         explanation: &str,
     ) -> Result<Value> {
         crate::require(!explanation.trim().is_empty(), "explanation is required")?;
-        let changed = self.db().execute("UPDATE agent_questions SET state='awaiting_user',answer=?3 WHERE conversation_id=?1 AND id=?2 AND state IN ('pending','awaiting_user')",params![conversation,request,explanation])?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT state FROM agent_questions WHERE conversation_id=?1 AND id=?2",
+                params![conversation, request],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let changed = tx.execute("UPDATE agent_questions SET state='awaiting_user',answer=?3 WHERE conversation_id=?1 AND id=?2 AND state IN ('pending','awaiting_user')",params![conversation,request,explanation])?;
         crate::require(
             changed == 1,
             "question is not awaiting a decision; answered or invalidated worker questions cannot be reopened. Ask the user with ask_user instead",
         )?;
+        // The event marks when the question first became the user's.
+        if previous.as_deref() == Some("pending") {
+            tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'agent_question_deferred',?2,?3)", params![conversation,serde_json::json!({"request":request}).to_string(),now_ms()])?;
+        }
+        tx.commit()?;
         Ok(serde_json::json!({"request":request,"state":"awaiting_user","answer":explanation}))
     }
 
