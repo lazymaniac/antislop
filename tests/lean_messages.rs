@@ -660,7 +660,7 @@ def dependency_report():
     import os, urllib.request
     body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'read_dependency_result', 'arguments': {'turn': os.environ['FIXTURE_TURN'], 'dependency': 't1'}}})
     request = urllib.request.Request(os.environ['ANTISLOP_MCP_URL'], body.encode(), {'Authorization': 'Bearer ' + os.environ['ANTISLOP_MCP_TOKEN'], 'Content-Type': 'application/json'})
-    response = json.load(urllib.request.urlopen(request, timeout=30))['result']
+    response = json.load(urllib.request.urlopen(request))['result']
     assert not response.get('isError'), response
     return json.loads(response['content'][0]['text'])['report']
 "#;
@@ -1302,7 +1302,7 @@ else:
         arguments['turn']=os.environ['FIXTURE_TURN']
         body={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':arguments}}
         req=urllib.request.Request(os.environ['ANTISLOP_MCP_URL'],json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-        reply=json.load(urllib.request.urlopen(req,timeout=30))['result']
+        reply=json.load(urllib.request.urlopen(req))['result']
         assert not reply.get('isError'),reply
         return json.loads(reply['content'][0]['text'])
     if 'Use UTF-8' in prompt:
@@ -1362,7 +1362,7 @@ def call(name,**arguments):
     arguments['turn']=os.environ['FIXTURE_TURN']
     body={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':arguments}}
     req=urllib.request.Request(os.environ['ANTISLOP_MCP_URL'],json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-    return json.load(urllib.request.urlopen(req,timeout=30))['result']
+    return json.load(urllib.request.urlopen(req))['result']
 if 'status: failed' in prompt:
     reply=call('retry_task',task='t1',guidance='check the worktree first')
     assert not reply.get('isError'),reply

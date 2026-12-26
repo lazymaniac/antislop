@@ -5,6 +5,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- When an agent CLI prints an error and exits at once, the failure always shows
+  that error. Before, the last lines could be missing, and a login prompt could
+  be reported as a plain exit.
 - When a review sends work back or a question is answered, the worker and the
   reviewer continue their own previous session in the next round. A changed
   profile or task input, a failed or stopped turn, a retry or restart, and work

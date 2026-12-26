@@ -17,9 +17,9 @@ use controls::Filter;
 // Also used by foreground integration tests, without the provider session or filter.
 #[doc(hidden)]
 pub use emulator::GraphemeStream;
+pub(crate) use session::handles::{buffer, drain, quiet_for, tail};
 #[cfg(test)]
-pub(crate) use session::disconnect_for_test;
-pub(crate) use session::handles::{buffer, quiet_for, tail};
+pub(crate) use session::{disconnect_for_test, print_late_for_test};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -83,6 +83,8 @@ pub(crate) struct State {
     error: Option<String>,
     /// When the CLI last printed anything.
     output: std::time::Instant,
+    /// Everything the CLI printed is on the screen: the reader has ended.
+    drained: bool,
 }
 struct Handle {
     /// Lines this viewer is scrolled back from the live screen.
@@ -99,6 +101,8 @@ pub struct Session {
     registration: Option<(std::sync::Weak<Core>, u32)>,
     /// Tags the CLI and everything it starts; see `process_tree`.
     marker: String,
+    /// When the CLI was first seen to have exited.
+    exit_seen: Option<std::time::Instant>,
 }
 
 #[derive(Clone)]

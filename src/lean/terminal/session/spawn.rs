@@ -29,6 +29,7 @@ impl Session {
             pending_resize: None,
             registration: pty.registration,
             marker: pty.marker,
+            exit_seen: None,
         })
     }
 }
@@ -100,6 +101,7 @@ fn new_state(master: &dyn MasterPty, dimensions: TerminalSize) -> Result<Arc<Mut
         revision: 1,
         error: None,
         output: std::time::Instant::now(),
+        drained: false,
     }));
     start_writer(writer, rx, Arc::downgrade(&state));
     start_reader_thread(reader, Arc::downgrade(&state));
@@ -138,10 +140,19 @@ fn read_terminal(mut reader: Box<dyn Read + Send>, state: std::sync::Weak<Mutex<
             // The CLI is still alive and a reattach would reuse this session,
             // so this stays a visible error without the recovery marker.
             record_error(&state, error);
+            mark_drained(&state);
             return;
         }
     }
     mark_disconnected(&state, None);
+    mark_drained(&state);
+}
+
+/// Records that no more output will reach the screen.
+fn mark_drained(state: &std::sync::Weak<Mutex<State>>) {
+    if let Some(state) = state.upgrade() {
+        state.lock().expect("terminal").drained = true;
+    }
 }
 
 fn read_chunk(reader: &mut dyn Read, buffer: &mut [u8]) -> Option<usize> {
@@ -193,6 +204,25 @@ pub(super) fn read_output_for_test(state: &Arc<Mutex<State>>, output: Vec<u8>) {
         Box::new(std::io::Cursor::new(output)),
         Arc::downgrade(state),
     );
+}
+
+/// Lets the last output of an exited CLI reach the screen only after `delay`,
+/// as when the reader thread gets no processor time.
+#[cfg(test)]
+pub(crate) fn print_late_for_test(
+    state: &Arc<Mutex<State>>,
+    output: &'static str,
+    delay: std::time::Duration,
+) {
+    let state = state.clone();
+    while !state.lock().expect("terminal").drained {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    state.lock().expect("terminal").drained = false;
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        read_output_for_test(&state, output.into());
+    });
 }
 
 #[cfg(test)]

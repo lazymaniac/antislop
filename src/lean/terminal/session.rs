@@ -2,4 +2,4 @@ pub(super) mod handles;
 mod lifecycle;
 mod spawn;
 #[cfg(test)]
-pub(crate) use spawn::disconnect_for_test;
+pub(crate) use spawn::{disconnect_for_test, print_late_for_test};

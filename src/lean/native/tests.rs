@@ -754,22 +754,18 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
         .unwrap();
 
-    let mut observed = None;
+    // The first report of the exit already carries the last output.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < deadline {
+    let error = loop {
         if let Err(error) = session.check_alive() {
-            let error = error.to_string();
-            // The exit can be seen before the reader has drained the output.
-            let complete = error.contains("provider detail 73");
-            observed = Some(error);
-            if complete {
-                break;
-            }
+            break error.to_string();
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-
-    let error = observed.expect("the process should exit promptly");
+        assert!(
+            Instant::now() < deadline,
+            "the process should exit promptly"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
     assert!(error.contains("opencode exited ("), "{error}");
     assert!(error.contains("provider detail 73"), "{error}");
     assert!(!error.contains("automatic retry"));
@@ -788,6 +784,36 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
     assert!(error.contains("opencode exited ("), "{error}");
     assert!(session.failed_before_start(), "{error}");
     core.native.shutdown().unwrap();
+}
+
+#[test]
+fn an_exit_is_reported_only_once_its_last_output_was_read() {
+    for (name, late, cause) in [
+        ("error", "provider detail 73", "[process_exit]"),
+        ("login", "Not logged in", "[login_required]"),
+    ] {
+        let dir = test_tempdir();
+        let core = core(dir.path());
+        let binary = dir.path().join("exiting");
+        std::fs::write(&binary, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
+        let spec = claude_spec(&core, dir.path(), binary);
+        let session = core
+            .native
+            .prepare_scoped(&core, name, "orchestrator", &spec, "")
+            .unwrap();
+        terminal::print_late_for_test(&session.screen, late, Duration::from_millis(300));
+        let until = Instant::now() + Duration::from_secs(60);
+        let error = loop {
+            if let Err(error) = session.check_alive() {
+                break error.to_string();
+            }
+            assert!(Instant::now() < until, "{name}: the CLI did not exit");
+        };
+        assert!(error.starts_with(cause), "{name}: {error}");
+        assert!(error.contains(late), "{name}: {error}");
+        core.native.shutdown().unwrap();
+    }
 }
 
 #[test]
@@ -1232,9 +1258,7 @@ fn native_startup_quota_exited_cli_keeps_login_and_dialog_causes() {
             )
             .unwrap();
         let until = Instant::now() + Duration::from_secs(30);
-        while session.terminal.lock().unwrap().exited().is_none()
-            || !terminal::tail(&session.screen, SCREEN_LINES).contains(line)
-        {
+        while session.terminal.lock().unwrap().exited().is_none() {
             assert!(Instant::now() < until, "{name}: the CLI did not exit");
             std::thread::sleep(Duration::from_millis(20));
         }

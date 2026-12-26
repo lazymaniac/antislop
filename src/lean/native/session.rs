@@ -162,6 +162,12 @@ impl Session {
         if self.stop.load(Ordering::SeqCst) {
             return Err(StopCause::Cancelled.diagnostic("the agent session was stopped"));
         }
+        // Before the screen is read: a CLI that prints its error and exits in
+        // between would otherwise be reported without its cause.
+        let exit = self.terminal.lock().map_err(invalid)?.exit();
+        if let Some((_, seen)) = &exit {
+            terminal::drain(&self.screen, *seen);
+        }
         let screen =
             terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]");
         let buffer = LazyCell::new(|| terminal::buffer(&self.screen));
@@ -169,17 +175,12 @@ impl Session {
             pi.poll()?;
             pi.check_transport(&screen)?;
         }
-        let exited = self
-            .terminal
-            .lock()
-            .map_err(invalid)?
-            .exited()
-            .map(|status| {
-                StopCause::ProcessExit.diagnostic(format!(
-                    "{} exited ({status}): {screen}",
-                    agent::name(self.spec.provider)
-                ))
-            });
+        let exited = exit.map(|(status, _)| {
+            StopCause::ProcessExit.diagnostic(format!(
+                "{} exited ({status}): {screen}",
+                agent::name(self.spec.provider)
+            ))
+        });
         let record = self.submission_record()?;
         // A limit printed after the terminal result does not undo that result.
         let completed = record.state == agent::SubmissionState::Completed;

@@ -1093,7 +1093,8 @@ fn inspector_sync_stage_details_and_actions() {
     // Select Code Delivery Task -> verify Goal, acceptance criteria, commit hash, and actions.
     click_text(&mut tui, "Code Delivery Task");
     tui.wait_text("Deliver core implementation with");
-    tui.wait_text("Verify inspector displays criteria");
+    // No review settled the criterion yet: it is marked as open.
+    tui.wait_text("○ C1 Verify inspector displays");
     tui.wait_text("committed as deadbeef");
     tui.wait_text("PTY · t");
     tui.wait_text("Changes · v");
