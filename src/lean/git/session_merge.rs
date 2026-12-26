@@ -4,6 +4,9 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::Stdio;
 
+mod checkout;
+use checkout::{left_out, local_candidates, sparse_refusal, tracked};
+
 /// Refs that keep the user's uncommitted files as they were before a merge
 /// combined them with the session's changes.
 const LOCAL_CHANGES: &str = "refs/antislop/local-changes";
@@ -280,45 +283,56 @@ fn update_checkout(
     main: &str,
     commit: &str,
 ) -> Result<SessionMergeOutcome> {
-    if !unmerged(worktree)?.is_empty() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!(
-                "The checkout of main at {} has an unfinished merge with conflicts; finish or abort it first.",
-                worktree.display()
-            ),
-        });
+    if let Some(details) = unfinished_merge(worktree)? {
+        return Ok(SessionMergeOutcome::Failed { details });
     }
-    let incoming = names(
-        worktree,
-        &["diff", "--name-only", "--no-renames", "-z", main, commit],
-    )?;
+    let arguments = ["diff", "--name-only", "--no-renames", "-z", main, commit];
+    let incoming = names(worktree, &arguments)?;
     let local = LocalFiles::read(worktree, main, &incoming)?;
-    if local.paths.is_empty() {
-        let update = fast_forward(worktree, commit)?;
-        return Ok(match update {
-            Ok(()) => merged(commit.to_owned()),
-            Err(details) => SessionMergeOutcome::Failed { details },
-        });
+    if let Some(details) = sparse_refusal(worktree, main, &incoming)? {
+        return Ok(SessionMergeOutcome::Failed { details });
     }
-    let combined = match merge_trees(worktree, scratch, commit, &local.commit)? {
-        Merged::Tree(tree) => tree,
-        Merged::Conflicts(files) => {
-            return Ok(SessionMergeOutcome::Conflicts {
-                checkout: scratch.to_owned(),
-                files,
-                local_changes: true,
-            });
-        }
-    };
+    if local.paths.is_empty() {
+        let update = fast_forward(worktree, commit)?.map(|()| merged(commit.to_owned()));
+        return Ok(update.unwrap_or_else(|details| SessionMergeOutcome::Failed { details }));
+    }
+    match merge_trees(worktree, scratch, commit, &local.commit)? {
+        Merged::Tree(tree) => update_around(worktree, main, commit, local, &tree),
+        Merged::Conflicts(files) => Ok(SessionMergeOutcome::Conflicts {
+            checkout: scratch.to_owned(),
+            files,
+            local_changes: true,
+        }),
+    }
+}
+
+fn unfinished_merge(worktree: &Path) -> Result<Option<String>> {
+    Ok((!unmerged(worktree)?.is_empty()).then(|| {
+        format!(
+            "The checkout of main at {} has an unfinished merge with conflicts; finish or abort it first.",
+            worktree.display()
+        )
+    }))
+}
+
+/// Set the `local` files aside, move `main` to `commit` and put them back as
+/// they are in the `combined` tree.
+fn update_around(
+    worktree: &Path,
+    main: &str,
+    commit: &str,
+    local: LocalFiles,
+    combined: &str,
+) -> Result<SessionMergeOutcome> {
     let backup = format!("{LOCAL_CHANGES}/{}", &commit[..12]);
     ok(worktree, &["update-ref", &backup, &local.commit])?;
-    place(worktree, main, &local.paths, true)?;
+    local.place(worktree, main, true)?;
     if let Err(details) = fast_forward(worktree, commit)? {
         local.restore(worktree)?;
         ok(worktree, &["update-ref", "-d", &backup])?;
         return Ok(SessionMergeOutcome::Failed { details });
     }
-    place(worktree, &combined, &local.paths, false).map_err(|error| {
+    local.place(worktree, combined, false).map_err(|error| {
         Error::Invalid(format!(
             "main is merged at {commit}, but your uncommitted changes could not be put back: {error}. They are kept in {backup}"
         ))
@@ -331,12 +345,21 @@ fn update_checkout(
 }
 
 fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(), String>> {
-    let output = git(worktree, &["merge", "--ff-only", "--quiet", commit])?;
+    // A clean status does not show ignored files, which Git would overwrite.
+    let arguments = [
+        "merge",
+        "--ff-only",
+        "--no-overwrite-ignore",
+        "--quiet",
+        commit,
+    ];
+    let output = git(worktree, &arguments)?;
     Ok(if output.status.success() {
         Ok(())
     } else {
         Err(format!(
-            "git merge --ff-only {commit}: {}",
+            "git {}: {}",
+            arguments.join(" "),
             git_output(&output)
         ))
     })
@@ -346,37 +369,18 @@ fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(),
 /// their current content on top of `main`. Its second parent is the index.
 struct LocalFiles {
     paths: Vec<String>,
+    /// Files the sparse checkout keeps off the disk.
+    left_out: BTreeSet<String>,
     commit: String,
     index: String,
 }
 
 impl LocalFiles {
     fn read(worktree: &Path, main: &str, incoming: &[String]) -> Result<Self> {
-        let directory = tempfile::tempdir()?;
-        let index = directory.path().join("index");
-        run_git(worktree, Some(&index), &["read-tree", main], &[])?;
-        // Unlike `git add`, this also takes ignored files the merge would
-        // overwrite, and records files that are missing as deleted.
-        run_git(
-            worktree,
-            Some(&index),
-            &["update-index", "--add", "--remove", "-z", "--stdin"],
-            incoming,
-        )?;
-        let tree = run_git(worktree, Some(&index), &["write-tree"], &[])?;
+        let left_out = left_out(worktree)?;
+        let tree = working_tree(worktree, main, incoming, &left_out)?;
         let staged = ok(worktree, &["write-tree"])?;
-        let incoming: BTreeSet<_> = incoming.iter().cloned().collect();
-        let mut paths = BTreeSet::new();
-        for changed in [&tree, &staged] {
-            paths.extend(
-                names(
-                    worktree,
-                    &["diff", "--name-only", "--no-renames", "-z", main, changed],
-                )?
-                .into_iter()
-                .filter(|path| incoming.contains(path)),
-            );
-        }
+        let paths = changed_paths(worktree, main, [&tree, &staged], incoming)?;
         let message = "Uncommitted changes before a merge into main";
         let index = ok(
             worktree,
@@ -396,7 +400,8 @@ impl LocalFiles {
             ],
         )?;
         Ok(Self {
-            paths: paths.into_iter().collect(),
+            paths,
+            left_out,
             commit,
             index,
         })
@@ -404,40 +409,90 @@ impl LocalFiles {
 
     /// Put the files and their staged versions back as they were read.
     fn restore(&self, worktree: &Path) -> Result<()> {
-        place(worktree, &self.index, &self.paths, true)?;
-        place(worktree, &self.commit, &self.paths, false)
+        self.place(worktree, &self.index, true)?;
+        self.place(worktree, &self.commit, false)
+    }
+
+    /// Make the files in the checkout match `tree`, and with `staged` also the
+    /// index. Files left out of the sparse checkout are never written.
+    fn place(&self, worktree: &Path, tree: &str, staged: bool) -> Result<()> {
+        let known = tracked(worktree, tree)?;
+        let (present, absent): (Vec<_>, Vec<_>) = self
+            .paths
+            .iter()
+            .cloned()
+            .partition(|path| known.contains(path));
+        if staged && !absent.is_empty() {
+            let arguments = ["update-index", "--force-remove", "-z", "--stdin"];
+            run_git(worktree, None, &arguments, &absent)?;
+        }
+        Parent::remove_files(worktree, &absent)?;
+        let (unwritten, written): (Vec<_>, Vec<_>) = present
+            .into_iter()
+            .partition(|path| self.left_out.contains(path));
+        if !staged {
+            return restore_paths(worktree, tree, &["--worktree"], &written);
+        }
+        restore_paths(worktree, tree, &["--worktree", "--staged"], &written)?;
+        restore_paths(worktree, tree, &["--staged"], &unwritten)?;
+        // Staging an entry drops its mark.
+        let arguments = ["update-index", "--skip-worktree", "-z", "--stdin"];
+        run_git(worktree, None, &arguments, &unwritten).map(drop)
     }
 }
 
-/// Make `paths` in the checkout match `tree`, and with `staged` also the index.
-fn place(worktree: &Path, tree: &str, paths: &[String], staged: bool) -> Result<()> {
-    let known: BTreeSet<_> = names(
+/// The tree of `main` with the `incoming` files as they are in the checkout.
+fn working_tree(
+    worktree: &Path,
+    main: &str,
+    incoming: &[String],
+    left_out: &BTreeSet<String>,
+) -> Result<String> {
+    let directory = tempfile::tempdir()?;
+    let index = directory.path().join("index");
+    run_git(worktree, Some(&index), &["read-tree", main], &[])?;
+    // Unlike `git add`, this also takes ignored files the merge would
+    // overwrite, and records files that are missing as deleted.
+    run_git(
         worktree,
-        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree],
-    )?
-    .into_iter()
-    .collect();
-    let (present, absent): (Vec<_>, Vec<_>) =
-        paths.iter().cloned().partition(|path| known.contains(path));
-    if staged && !absent.is_empty() {
-        run_git(
-            worktree,
-            None,
-            &["update-index", "--force-remove", "-z", "--stdin"],
-            &absent,
-        )?;
+        Some(&index),
+        &["update-index", "--add", "--remove", "-z", "--stdin"],
+        &local_candidates(worktree, main, incoming, left_out)?,
+    )?;
+    run_git(worktree, Some(&index), &["write-tree"], &[])
+}
+
+/// The `incoming` paths that differ from `main` in one of the `trees`.
+fn changed_paths(
+    worktree: &Path,
+    main: &str,
+    trees: [&str; 2],
+    incoming: &[String],
+) -> Result<Vec<String>> {
+    let incoming: BTreeSet<_> = incoming.iter().collect();
+    let mut paths = BTreeSet::new();
+    for tree in trees {
+        let arguments = ["diff", "--name-only", "--no-renames", "-z", main, tree];
+        paths.extend(
+            names(worktree, &arguments)?
+                .into_iter()
+                .filter(|path| incoming.contains(path)),
+        );
     }
-    Parent::remove_files(worktree, &absent)?;
-    if present.is_empty() {
+    Ok(paths.into_iter().collect())
+}
+
+/// Restore `paths` from `tree` into the `targets`: the checkout, the index or
+/// both.
+fn restore_paths(worktree: &Path, tree: &str, targets: &[&str], paths: &[String]) -> Result<()> {
+    if paths.is_empty() {
         return Ok(());
     }
     let source = format!("--source={tree}");
-    let mut arguments = vec!["--literal-pathspecs", "restore", &source, "--worktree"];
-    if staged {
-        arguments.push("--staged");
-    }
+    let mut arguments = vec!["--literal-pathspecs", "restore", &source];
+    arguments.extend(targets);
     arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    run_git(worktree, None, &arguments, &present).map(drop)
+    run_git(worktree, None, &arguments, paths).map(drop)
 }
 
 /// Run Git with NUL-separated paths on stdin and, optionally, another index.
@@ -466,20 +521,36 @@ fn run_git(dir: &Path, index: Option<&Path>, args: &[&str], paths: &[String]) ->
 
 /// NUL-separated names printed by a Git command.
 fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    name_bytes(dir, args)?
+        .into_iter()
+        .map(|name| {
+            String::from_utf8(name)
+                .map_err(|_| Error::Invalid("a changed file name is not valid UTF-8".into()))
+        })
+        .collect()
+}
+
+/// The printed names that are UTF-8, for listings that also hold files the
+/// merge does not change.
+fn utf8_names(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    Ok(name_bytes(dir, args)?
+        .into_iter()
+        .filter_map(|name| String::from_utf8(name).ok())
+        .collect())
+}
+
+fn name_bytes(dir: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>> {
     let output = git(dir, args)?;
     crate::require(
         output.status.success(),
         &format!("git {}: {}", args.join(" "), git_output(&output)),
     )?;
-    output
+    Ok(output
         .stdout
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
-        .map(|name| {
-            String::from_utf8(name.to_vec())
-                .map_err(|_| Error::Invalid("a changed file name is not valid UTF-8".into()))
-        })
-        .collect()
+        .map(<[u8]>::to_vec)
+        .collect())
 }
 
 fn resolve_ref(project: &Path, reference: &str) -> Result<Option<String>> {
@@ -542,6 +613,7 @@ mod tests {
     use super::*;
 
     mod outside;
+    mod sparse;
 
     fn repo() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
@@ -701,6 +773,12 @@ mod tests {
 
     fn read(path: &Path, name: &str) -> String {
         std::fs::read_to_string(path.join(name)).unwrap()
+    }
+
+    /// Have the checkout ignore files matching `pattern`.
+    fn exclude(path: &Path, pattern: &str) {
+        std::fs::create_dir_all(path.join(".git/info")).unwrap();
+        std::fs::write(path.join(".git/info/exclude"), format!("{pattern}\n")).unwrap();
     }
 
     fn scratch(project: &Path) -> PathBuf {

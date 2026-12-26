@@ -71,6 +71,56 @@ fn a_directory_replaced_by_a_link_leaves_the_linked_files_alone() {
     }
 }
 
+#[test]
+fn a_directory_replaced_by_a_link_merges_into_a_clean_checkout() {
+    let outside = outside();
+    let directory = linked_away(outside.path(), |_| {}, |_| {});
+    let path = directory.path();
+
+    let outcome = merge(path, BRANCH).unwrap();
+
+    assert_eq!(outcome, merged(run(path, &["rev-parse", "main"])));
+    assert_eq!(
+        run(path, &["rev-parse", "HEAD^2"]),
+        run(path, &["rev-parse", BRANCH])
+    );
+    assert_eq!(
+        std::fs::read_link(path.join("data")).unwrap(),
+        outside.path()
+    );
+    assert_eq!(run(path, &["status", "--porcelain"]), "");
+    assert!(run(path, &["for-each-ref", LOCAL_CHANGES]).is_empty());
+}
+
+#[test]
+fn a_replaced_directory_holding_the_users_own_file_is_kept() {
+    for ignored in [true, false] {
+        let outside = outside();
+        let directory = linked_away(
+            outside.path(),
+            |_| {},
+            |path| {
+                if ignored {
+                    exclude(path, "x.env");
+                }
+                std::fs::write(path.join("data/x.env"), "mine\n").unwrap();
+            },
+        );
+        let path = directory.path();
+        let main = run(path, &["rev-parse", "main"]);
+
+        let outcome = merge(path, BRANCH).unwrap();
+
+        assert!(
+            matches!(&outcome, SessionMergeOutcome::Failed { details } if details.contains("data")),
+            "{outcome:?}"
+        );
+        assert_eq!(read(path, "data/x.env"), "mine\n");
+        assert_eq!(read(path, "data/report.txt"), "report\n");
+        assert_eq!(run(path, &["rev-parse", "main"]), main);
+    }
+}
+
 fn add_blocked(path: &Path) {
     std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
     std::fs::create_dir(path.join("blocked")).unwrap();
