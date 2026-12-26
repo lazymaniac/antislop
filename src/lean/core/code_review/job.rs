@@ -1,6 +1,6 @@
 //! The running job: the size part first, then the tracks side by side: one of
-//! command parts, one of gate parts and one for each lane of judged parts. Each
-//! part is saved as it finishes.
+//! command and gate parts and one for each lane of judged parts. Each part is
+//! saved as it finishes.
 
 use super::slot::Slot;
 use super::{command, judged, size};
@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 const STOPPED: &str = "stopped by you";
+const GATES_CHECKOUT: &str = "gates";
 /// How often a job that a pause holds looks for its end.
 const PAUSED: Duration = Duration::from_millis(200);
 
@@ -20,12 +21,15 @@ const PAUSED: Duration = Duration::from_millis(200);
 /// `Err` says why it could not run and leaves it to be continued.
 pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart) -> Result<PartDone> + Send + Sync>;
 
-/// Commands and agent checks run; the gate runner does not exist yet.
+/// The job runs the size part itself, and no review has a summary part.
 pub(super) fn runners() -> Dispatch {
     Arc::new(|job, part| match part.kind {
         PartKind::Command => command::run(job, part),
-        PartKind::Judged => judged::run(job, part),
-        _ => Err(Error::Invalid("this check is not connected yet".into())),
+        PartKind::Gate | PartKind::Judged => judged::run(job, part),
+        PartKind::Size | PartKind::Summary => Err(Error::Invalid(format!(
+            "no runner for a {:?} part",
+            part.kind
+        ))),
     })
 }
 
@@ -91,6 +95,14 @@ impl Job {
     pub fn snapshot_checkout(&self, name: &str) -> Result<PathBuf> {
         let _one = self.checkouts.lock().expect("review checkout mutex");
         self.pin().checkout(name, &self.review.snapshot)
+    }
+
+    /// The checkout that gates build and test in: put back to the reviewed
+    /// commit, while what git ignores stays.
+    pub fn gates_checkout(&self) -> Result<PathBuf> {
+        let _one = self.checkouts.lock().expect("review checkout mutex");
+        self.pin()
+            .checkout_keeping_ignored(GATES_CHECKOUT, &self.review.snapshot)
     }
 
     /// The name of the lane of a judged part, after its first part.
@@ -224,11 +236,15 @@ fn tracks<'a>(parts: impl Iterator<Item = &'a ReviewPart>) -> Vec<Vec<&'a Review
     tracks
 }
 
-/// Parts of one kind run one after another; judged parts only within their
-/// lane, which the reviewer and the checks name.
+/// Commands and gates share one track, commands first: a gate is told what
+/// they found, and they do not load the machine at once. Judged parts run one
+/// after another within their lane, which the reviewer and the checks name.
 fn same_track(one: &ReviewPart, other: &ReviewPart) -> bool {
-    let lane = |part: &ReviewPart| (part.checks.clone(), part.reviewer.clone());
-    one.kind == other.kind && (one.kind != PartKind::Judged || lane(one) == lane(other))
+    let lane = |part: &ReviewPart| {
+        let judged = part.kind == PartKind::Judged;
+        judged.then(|| (part.checks.clone(), part.reviewer.clone()))
+    };
+    lane(one) == lane(other)
 }
 
 pub(super) fn announce_progress(core: &Core, review: &str) -> Result<()> {

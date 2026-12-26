@@ -6,6 +6,7 @@ mod fix;
 mod freshness;
 mod inventory;
 mod model;
+mod offer;
 mod part;
 mod parts;
 mod places;
@@ -19,6 +20,7 @@ pub(in crate::lean) use freshness::{File, Version, Versions, fix_preview, fix_to
 pub use freshness::{FixCheck, FixPreview, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, inventory};
 pub use model::*;
+pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};
 pub use part::{CHECK_ROLE, CONFIRM_ROLE, Part, PartFile, finding_label, role_position};
 pub use parts::{Lane, PART_BYTES, PART_CHECKS, lanes};
 pub use places::{Checkout, Place, places};

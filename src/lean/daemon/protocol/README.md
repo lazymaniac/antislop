@@ -33,14 +33,14 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 70 operations below have literal expected JSON and independently constructed
+All 71 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (36) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix`, `fix_findings` |
+| Conversation (37) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -128,3 +128,14 @@ and is stored as the user's choice. The request is refused when nothing is
 marked, no marked finding can be fixed, or `token` no longer matches the marked
 findings and `main`; then preview again. The findings it takes lose their mark
 and get the outcome `waiting`; those not on `main` stay marked.
+
+## Review offer
+
+The first conversation of a repository that has a commit and source code, and
+no earlier conversation in any worktree, is offered a review of the whole
+project: a `review_offered` event with the number of `files` and `lines`. A
+repository is offered it once. `answer_review_offer` (`conversation`, `accept`
+and an `operation_id`) needs control of the conversation, returns null and
+appends `review_offer_answered` with `accept`. It starts no review and no agent.
+The same answer again changes nothing; a different one is refused. Deleting the
+session of an unanswered offer declines it.

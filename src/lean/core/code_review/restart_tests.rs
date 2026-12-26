@@ -130,12 +130,8 @@ fn assert_only_missing_ran(held: &CodeReview, complete: &CodeReview) {
             assert_eq!(after, before);
         } else {
             assert_eq!(after.state, PartState::Failed);
-            let why = match after.kind {
-                PartKind::Judged => NO_AGENT,
-                _ => "this check is not connected yet",
-            };
             let reason = after.reason.as_deref().unwrap();
-            assert!(reason.contains(why), "{reason}");
+            assert!(reason.contains(NO_AGENT), "{reason}");
         }
     }
 }

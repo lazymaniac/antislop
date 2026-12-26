@@ -22,15 +22,15 @@ fn gated() -> (Dispatch, Gate) {
     (dispatch, Gate { ran, open })
 }
 
-/// The tracks that run side by side, each with one part at a time: one per
-/// kind, and one per lane of judged parts.
+/// The tracks that run side by side, each with one part at a time: one of
+/// commands and gates, and one per lane of judged parts.
 fn tracks(parts: &[ReviewPart]) -> usize {
     let mut tracks = Vec::new();
     for part in parts.iter().filter(|part| part.kind != PartKind::Size) {
         let judged = part.kind == PartKind::Judged;
         let lane = judged.then(|| (part.checks.clone(), part.reviewer.clone()));
-        if !tracks.contains(&(part.kind, lane.clone())) {
-            tracks.push((part.kind, lane));
+        if !tracks.contains(&lane) {
+            tracks.push(lane);
         }
     }
     tracks.len()

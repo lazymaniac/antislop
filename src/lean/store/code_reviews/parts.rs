@@ -2,7 +2,7 @@ use super::*;
 
 #[path = "parts/judged.rs"]
 mod judged;
-use crate::lean::code_review::{CheckResult, NewFinding};
+use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 
 const INSERT_FINDING: &str = "INSERT INTO code_review_findings(id,review,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,content_ref,revision)
@@ -56,6 +56,9 @@ impl Store {
         let tx = db.transaction()?;
         let revision = bump(&tx, review)?;
         require_unfinished(&tx, review, position)?;
+        if change.state == PartState::Pending {
+            forget_not_reached(&tx, review, position)?;
+        }
         let changed = tx.execute(
             "UPDATE code_review_parts SET state=?3,turn_id=COALESCE(?4,turn_id),reason=?5,revision=?6
              WHERE review=?1 AND position=?2
@@ -163,6 +166,15 @@ impl Store {
         })?;
         Ok(Some(self.write_reference(&text)?))
     }
+}
+
+/// A part that runs again drops what its agent said it could not run.
+fn forget_not_reached(tx: &Transaction<'_>, review: &str, position: u32) -> Result<()> {
+    tx.execute(
+        "DELETE FROM code_review_results WHERE review=?1 AND part=?2 AND status=?3",
+        params![review, position, word(CheckStatus::NotReached)?],
+    )?;
+    Ok(())
 }
 
 fn require_unfinished(tx: &Transaction<'_>, review: &str, position: u32) -> Result<()> {

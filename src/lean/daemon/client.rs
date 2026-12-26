@@ -176,20 +176,7 @@ impl Client {
 
     fn call_once(&self, request: &Request) -> std::result::Result<Value, RequestFailure> {
         let mut stream = UnixStream::connect(&self.socket)?;
-        let timeout = match request {
-            // Accepting/resuming can prepare and revalidate retained Git inputs.
-            // A local read timeout cannot cancel that operation: it only loses
-            // its result and invites another acceptance while it is still running.
-            // Deleting a session removes its checkouts, which can be large.
-            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
-            | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. }) => None,
-            Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
-            | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged {
-                wait_ms, ..
-            }) => Some(Duration::from_millis(*wait_ms).min(LONGEST_WAIT) + Duration::from_secs(10)),
-            _ => Some(Duration::from_secs(10)),
-        };
-        stream.set_read_timeout(timeout)?;
+        stream.set_read_timeout(reply_timeout(request))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         crate::transport::write(
             &mut stream,
@@ -206,6 +193,25 @@ impl Client {
             }),
             None => Ok(response.data.unwrap_or_default()),
         }
+    }
+}
+
+/// How long to wait for the reply; `None` as long as the request takes.
+fn reply_timeout(request: &Request) -> Option<Duration> {
+    match request {
+        // Accepting/resuming can prepare and revalidate retained Git inputs, and
+        // a first start reads the whole project. A local read timeout cannot
+        // cancel either: it only loses the result and invites a repeat while the
+        // first is still running. Deleting a session removes its checkouts,
+        // which can be large.
+        Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
+        | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. })
+        | Request::Control(ControlRequest::Start | ControlRequest::StartIn { .. }) => None,
+        Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
+        | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged { wait_ms, .. }) => {
+            Some(Duration::from_millis(*wait_ms).min(LONGEST_WAIT) + Duration::from_secs(10))
+        }
+        _ => Some(Duration::from_secs(10)),
     }
 }
 

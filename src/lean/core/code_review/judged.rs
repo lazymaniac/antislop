@@ -1,14 +1,17 @@
-//! A judged part: a check agent looks for problems, and a confirm agent with
-//! the same profile tests what it found, in a session of its own. Both read
-//! the reviewed commit in the checkout of their lane. What they report is
-//! saved by their result tool, so only what is missing runs again.
+//! A judged or gate part: a check agent looks for problems, and a confirm
+//! agent with the same profile tests what it found, in a session of its own.
+//! Both work on the reviewed commit, in the checkout of their lane or in the
+//! one of the gates. What they report is saved by their result tool, so only
+//! what is missing runs again.
 
+use super::gate::commands_run;
 use super::job::Job;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target, check_prompt, confirm_prompt};
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Check};
+use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
+use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Check, PartFile};
 use crate::lean::code_size::Report;
-use crate::lean::store::{PartChange, PartDone, PartState, ReviewPart};
+use crate::lean::store::{PartChange, PartDone, PartKind, PartState, ReviewPart};
 use crate::lean::*;
 
 /// What both agents of a part are given.
@@ -16,6 +19,8 @@ struct Judged<'a> {
     job: &'a Job,
     part: &'a ReviewPart,
     checks: Vec<Check>,
+    /// The files to judge: those of the part, for a gate the whole scope.
+    files: Vec<PartFile>,
     /// The measured sizes, for a part that judges them.
     sizes: Option<&'a Report>,
 }
@@ -23,6 +28,7 @@ struct Judged<'a> {
 pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
     let judged = Judged::of(job, part)?;
     judged.check()?;
+    judged.require_run()?;
     judged.confirm()?;
     // The tools saved results and findings; the job marks the part done.
     Ok(PartDone::default())
@@ -36,6 +42,10 @@ impl<'a> Judged<'a> {
             job,
             part,
             checks: checks.cloned().collect(),
+            files: match part.kind {
+                PartKind::Gate => job.review.files_in_full().cloned().collect(),
+                _ => part.files.clone(),
+            },
             sizes: sizes(job, part)?,
         })
     }
@@ -46,8 +56,25 @@ impl<'a> Judged<'a> {
         if reported()? {
             return Ok(());
         }
-        let failure = self.turn(CHECK_ROLE, |brief, _| check_prompt(brief))?;
+        let failure = match self.part.kind {
+            PartKind::Gate => {
+                let commands = commands_run(self.job)?;
+                let prompt = |brief: &Brief<'_>, inputs: &mut TurnInputs| {
+                    gate_check_prompt(brief, &commands, inputs)
+                };
+                self.turn(CHECK_ROLE, prompt)?
+            }
+            _ => self.turn(CHECK_ROLE, |brief, _| check_prompt(brief))?,
+        };
         require(reported()?, &failure)
+    }
+
+    /// A gate that says it could not run its tools leaves its part to be
+    /// continued, with that as the reason.
+    fn require_run(&self) -> Result<()> {
+        let store = &self.job.slot.core.store;
+        let unrun = store.judged_not_run(&self.job.review.id, self.part.position)?;
+        unrun.map_or(Ok(()), |reason| Err(Error::Invalid(reason)))
     }
 
     fn confirm(&self) -> Result<()> {
@@ -84,9 +111,12 @@ impl<'a> Judged<'a> {
         self.record_turn(&role)
     }
 
-    /// The project's directory in the checkout of this lane, as git made it.
+    /// The project's directory in the checkout of the gates or of this lane.
     fn directory(&self) -> Result<PathBuf> {
-        let checkout = self.job.snapshot_checkout(&self.job.lane(self.part))?;
+        let checkout = match self.part.kind {
+            PartKind::Gate => self.job.gates_checkout()?,
+            _ => self.job.snapshot_checkout(&self.job.lane(self.part))?,
+        };
         let prefix = git::ok(&self.job.project, &["rev-parse", "--show-prefix"])?;
         Ok(checkout.join(prefix))
     }
@@ -103,7 +133,7 @@ impl<'a> Judged<'a> {
         Brief {
             dir,
             target,
-            files: &self.part.files,
+            files: &self.files,
             checks: &self.checks,
             sizes: self.sizes,
         }

@@ -1,5 +1,7 @@
 //! What the gateway of a session is told about the turn it serves.
 use super::*;
+use crate::lean::code_review::CHECK_ROLE;
+use crate::lean::git;
 use crate::lean::mcp::Gateway;
 
 /// Binds the part of the review that a check or confirm agent works on. Each
@@ -10,10 +12,15 @@ pub(super) fn bind_part_of_role(
     role: &str,
     gateway: &Gateway,
 ) -> Result<()> {
-    match core.store.judged_part(conversation, role)? {
-        Some(part) => gateway.set_review_part(part),
-        None => Ok(()),
+    let Some((mut part, gate_commit)) = core.store.judged_part(conversation, role)? else {
+        return Ok(());
+    };
+    // Only findings are checked against the files, so a confirm turn needs none.
+    if let Some(commit) = gate_commit.filter(|_| role.starts_with(CHECK_ROLE)) {
+        let project = core.store.conversation(conversation)?.project;
+        part.gate_files = Some(git::tree_line_counts(Path::new(&project), &commit)?);
     }
+    gateway.set_review_part(part)
 }
 
 /// Refresh the gateway's reviewer selection from the exact turn

@@ -53,7 +53,7 @@ fn lane(reviewer: &ResolvedProfile, checks: &[&str], files: &[Vec<PartFile>]) ->
     let part = |files: &Vec<PartFile>| Part {
         checks: checks.iter().map(|id| (*id).to_owned()).collect(),
         files: files.clone(),
-        candidates: Vec::new(),
+        ..Part::default()
     };
     Lane {
         reviewer: reviewer.clone(),

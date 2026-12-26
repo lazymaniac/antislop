@@ -6,7 +6,7 @@ use super::tools::ToolSpec;
 use crate::lean::agent::persisted_error;
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part};
 use crate::lean::prompts;
-use crate::lean::turn_result::tool_result;
+use crate::lean::turn_result::{NOT_RUN, tool_result};
 use crate::{Error, Result, invalid};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -64,12 +64,22 @@ pub(super) fn tool_list(state: &State) -> Vec<Value> {
 
 fn bind_checks(properties: &mut Value, part: &Part) {
     let checks = &mut properties["checks"];
-    let status = checks["additionalProperties"].clone();
+    let mut status = checks["additionalProperties"].clone();
+    if part.gate_files.is_some() {
+        allow_not_run(&mut status["properties"]);
+    }
     let entries = part.checks.iter().map(|id| (id.clone(), status.clone()));
     checks["properties"] = entries.collect::<Map<_, _>>().into();
     checks["required"] = json!(part.checks);
     checks["additionalProperties"] = false.into();
     properties["findings"]["items"]["properties"]["check"] = json!({"enum":part.checks});
+}
+
+fn allow_not_run(status: &mut Value) {
+    if let Some(values) = status["status"]["enum"].as_array_mut() {
+        values.push(NOT_RUN.into());
+    }
+    status["note"]["description"] = prompts::GATE_STATUS_NOTE.into();
 }
 
 fn bind_candidates(properties: &mut Value, part: &Part) {

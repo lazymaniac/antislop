@@ -8,9 +8,13 @@ use crate::lean::code_review::{
 use crate::{Result, invalid, require};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
+
+/// The status of a gate that could not run its tools.
+pub(crate) const NOT_RUN: &str = "not_run";
 
 /// The confirm agent's answer on one candidate finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,9 +85,10 @@ fn check_result(id: &str, entry: &Value) -> Result<CheckResult> {
         "failed" => CheckStatus::Failed,
         "passed" => CheckStatus::Passed,
         "not_applicable" => CheckStatus::NotApplicable,
+        NOT_RUN => CheckStatus::NotReached,
         _ => {
             return Err(invalid(format!(
-                "checks.{id}.status: give failed, passed or not_applicable"
+                "checks.{id}.status: give failed, passed or not_applicable, or not_run for a gate"
             )));
         }
     };
@@ -91,6 +96,10 @@ fn check_result(id: &str, entry: &Value) -> Result<CheckResult> {
     require(
         status != CheckStatus::NotApplicable || !note.is_empty(),
         &format!("checks.{id}: not_applicable needs a note with the reason from the files"),
+    )?;
+    require(
+        status != CheckStatus::NotReached || !note.is_empty(),
+        &format!("checks.{id}: not_run needs a note with the error as the tool gave it"),
     )?;
     Ok(CheckResult {
         check: id.to_owned(),
@@ -148,6 +157,7 @@ impl TurnResult {
         match self {
             Self::CheckReport { checks, findings } => {
                 require_checks(checks, part)?;
+                require_run(checks, part)?;
                 require_findings(checks, findings, part)
             }
             Self::Confirmation { decisions } => require_decisions(decisions, part),
@@ -190,11 +200,28 @@ fn require_checks(checks: &[CheckResult], part: &Part) -> Result<()> {
     )
 }
 
+/// Only a gate runs tools, so only a gate can fail to run.
+fn require_run(checks: &[CheckResult], part: &Part) -> Result<()> {
+    let mut unrun = checks
+        .iter()
+        .filter(|entry| entry.status == CheckStatus::NotReached);
+    match unrun.next() {
+        Some(entry) if part.gate_files.is_none() => Err(invalid(format!(
+            "checks.{}.status: not_run is for gates only; give failed, passed or not_applicable",
+            entry.check
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Findings and `failed` statuses must name each other.
 fn require_findings(checks: &[CheckResult], findings: &[NewFinding], part: &Part) -> Result<()> {
     for (index, finding) in findings.iter().enumerate() {
         require_failed_check(index, finding, checks)?;
-        require_inside(index, finding, part)?;
+        match &part.gate_files {
+            Some(files) => require_reviewed(index, finding, files)?,
+            None => require_inside(index, finding, part)?,
+        }
     }
     let found = |id: &str| findings.iter().any(|finding| finding.check == id);
     let mut failed = checks
@@ -221,6 +248,25 @@ fn require_failed_check(index: usize, finding: &NewFinding, checks: &[CheckResul
         &format!(
             "findings[{index}]: check {id} is not failed; set checks.{id}.status to failed or remove this finding"
         ),
+    )
+}
+
+/// A gate may name any file of the reviewed commit, at lines it has.
+fn require_reviewed(
+    index: usize,
+    finding: &NewFinding,
+    files: &HashMap<String, usize>,
+) -> Result<()> {
+    let path = finding.path.as_deref().unwrap_or_default();
+    let Some(&lines) = files.get(path) else {
+        return Err(invalid(format!(
+            "findings[{index}].path: {path} is not a file of the reviewed commit"
+        )));
+    };
+    let last = finding.end_line.unwrap_or_default();
+    require(
+        last <= lines,
+        &format!("findings[{index}].end_line: {last} is past the end of {path}, line {lines}"),
     )
 }
 

@@ -85,7 +85,7 @@ fn scope_paths(resolved: &Resolved) -> HashSet<&str> {
 
 /// Whether any file of the scope is source code. Only when no name tells are
 /// the contents read, for the scripts without an extension.
-fn holds_source(dir: &Path, resolved: &Resolved) -> Result<bool> {
+pub(super) fn holds_source(dir: &Path, resolved: &Resolved) -> Result<bool> {
     let paths = scope_paths(resolved);
     if paths.iter().any(|path| code_size::counts_as_code(path, "")) {
         return Ok(true);

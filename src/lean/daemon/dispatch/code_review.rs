@@ -1,5 +1,6 @@
 //! The requests of the review screen: preview a scope or a fix, read the review
-//! and its findings, and start, stop, continue, mark and fix. A change returns at once,
+//! and its findings, start, stop, continue, mark and fix, and answer the offer
+//! of a review. A change returns at once,
 //! because it runs under the store's one lock for retried operations.
 
 use super::*;
@@ -16,7 +17,7 @@ pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
     route_pipeline(
         context,
         request,
-        &[scopes, reviews, findings, runs, marks, fixes],
+        &[scopes, reviews, findings, runs, marks, fixes, offers],
     )
 }
 
@@ -122,6 +123,21 @@ fn fixes(context: &Context<'_>, request: Request) -> Result<Route> {
         }) => fix(context, &conversation, &token, &team)?,
         request => return Ok(Route::Unmatched(request)),
     }))
+}
+
+fn offers(context: &Context<'_>, request: Request) -> Result<Route> {
+    match request {
+        Request::Conversation(Q::AnswerReviewOffer {
+            conversation,
+            operation_id: _,
+            accept,
+        }) => {
+            validate_project_conversation(context.core, context.project, &conversation)?;
+            context.core.answer_review_offer(&conversation, accept)?;
+        }
+        request => return Ok(Route::Unmatched(request)),
+    }
+    Ok(Route::Handled(Value::Null))
 }
 
 /// The project of a conversation of this daemon.

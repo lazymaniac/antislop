@@ -36,16 +36,22 @@ impl Pin<'_> {
         Ok(path)
     }
 
-    /// Forced twice, so that it replaces a registration left at `path`.
+    /// Like [`Pin::checkout`], but what changed is put back in place, so that
+    /// ignored files, such as build output, stay.
+    pub fn checkout_keeping_ignored(&self, name: &str, commit: &str) -> Result<PathBuf> {
+        let path = self.directory()?.join(checked(name)?);
+        if !restored(&path, commit) {
+            self.add(&path, commit)?;
+        }
+        Ok(path)
+    }
+
     fn add(&self, path: &Path, commit: &str) -> Result<()> {
         if path.exists() {
             fs::remove_dir_all(path)?;
         }
         fs::create_dir_all(self.directory()?)?;
-        let target = path.to_string_lossy();
-        let add = ["worktree", "add", "--quiet", "--detach"];
-        let forced = ["--force", "--force", &target, commit];
-        git::ok(self.project, &[add, forced].concat()).map(drop)
+        git::add_detached(self.project, path, commit)
     }
 
     /// Removes the checkouts and the ref; what is already gone stays gone.
@@ -138,19 +144,27 @@ fn complete(checkout: &Path) -> bool {
             .is_ok_and(|lock| !checkout.join(lock).exists())
 }
 
+/// Whether the checkout holds `commit` and no file besides it.
 fn untouched(checkout: &Path, commit: &str) -> bool {
-    let status = [
-        "status",
-        "--porcelain",
-        "--ignored",
-        "--untracked-files=all",
-    ];
-    // Marks that hide a changed file from `status` show as another letter.
+    complete(checkout) && holds(checkout, commit, &["--ignored"])
+}
+
+/// A checkout that cannot be put back to `commit` is one to make again.
+fn restored(checkout: &Path, commit: &str) -> bool {
     complete(checkout)
-        && git::head(checkout).is_ok_and(|head| head == commit)
+        && git::reset_to_commit(checkout, commit).is_ok()
+        && holds(checkout, commit, &[])
+}
+
+/// Whether `commit` is checked out unchanged; `seen` widens what counts.
+fn holds(checkout: &Path, commit: &str, seen: &[&str]) -> bool {
+    let status = ["status", "--porcelain", "--untracked-files=all"];
+    let status = [&status[..], seen].concat();
+    git::head(checkout).is_ok_and(|head| head == commit)
         // A branch that an agent switched to would be seen by the next one.
         && git::ok(checkout, &["branch", "--show-current"]).is_ok_and(|branch| branch.is_empty())
         && git::ok(checkout, &status).is_ok_and(|changed| changed.is_empty())
+        // Marks that hide a changed file from `status` show as another letter.
         && git::ok(checkout, &["ls-files", "-v"])
             .is_ok_and(|files| files.lines().all(|file| file.starts_with("H ")))
 }

@@ -18,6 +18,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         mark(),
         preview_fix(),
         fix_findings(),
+        answer_review_offer(),
     ]
 }
 
@@ -163,5 +164,16 @@ fn fix_findings() -> Fixture {
             team: "feature".into(),
         },
         json!({"op":"fix_findings","conversation":"c","operation_id":"o","token":"t","team":"feature"}),
+    )
+}
+
+fn answer_review_offer() -> Fixture {
+    change(
+        Q::AnswerReviewOffer {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            accept: true,
+        },
+        json!({"op":"answer_review_offer","conversation":"c","operation_id":"o","accept":true}),
     )
 }

@@ -4,9 +4,11 @@
 mod command;
 mod fix;
 mod freshness;
+mod gate;
 mod job;
 mod judged;
 mod layout;
+mod offer;
 mod requests;
 mod restart;
 #[cfg(test)]

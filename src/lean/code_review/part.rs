@@ -2,6 +2,7 @@
 
 use crate::lean::prompts;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 
 /// Role prefix of the agent that looks for problems in a part.
@@ -27,6 +28,10 @@ pub struct Part {
     pub files: Vec<PartFile>,
     /// Ids of the findings to decide; empty for a check agent.
     pub candidates: Vec<String>,
+    /// Set for the check agent of a gate, which may say that it could not run
+    /// and may name any of these files of the reviewed commit, each with its
+    /// number of lines.
+    pub gate_files: Option<HashMap<String, usize>>,
 }
 
 /// A range of lines of one file, both ends included.

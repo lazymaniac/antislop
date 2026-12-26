@@ -544,4 +544,11 @@ operations! {
         token: String,
         team: String,
     },
+    // The user's answer to the offer to review the whole project.
+    regular Conversation(ConversationRequest) AnswerReviewOffer {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        accept: bool,
+    },
 }

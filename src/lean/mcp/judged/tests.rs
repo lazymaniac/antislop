@@ -6,6 +6,7 @@ use crate::lean::code_review::PartFile;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 
+mod gate;
 mod review_schema;
 
 fn part() -> Part {
@@ -18,6 +19,7 @@ fn part() -> Part {
         checks: vec!["R001".into(), "size:nesting".into()],
         files: vec![file("src/a.rs", 10, 40), file("src/b.rs", 1, 5)],
         candidates: vec!["f1".into(), "f2".into()],
+        gate_files: None,
     }
 }
 

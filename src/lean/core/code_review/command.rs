@@ -5,8 +5,7 @@ use super::job::Job;
 use crate::lean::code_review::{CheckResult, CheckStatus, FindingState, NewFinding, Origin};
 use crate::lean::code_review::{Checkout, Place, Severity, places};
 use crate::lean::core::task::verification::Check;
-use crate::lean::git::{TreeFile, tree_files};
-use crate::lean::store::{CodeReview, PartDone, PartKind, ReviewPart};
+use crate::lean::store::{CodeReview, PartDone, ReviewPart};
 use crate::lean::tui::sanitize;
 use crate::lean::*;
 use std::collections::HashSet;
@@ -101,7 +100,8 @@ fn not_reached(ran: &Ran<'_>) -> Error {
 
 fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
     let lines: Vec<&str> = ran.output.lines().collect();
-    let scope = scope_files(&job.review);
+    let scope = job.review.files_in_full();
+    let scope: HashSet<&str> = scope.map(|file| file.path.as_str()).collect();
     let named = named_places(job, &ran.output)?;
     let finding = |place: &Place| placed(check, &lines, place, &scope);
     let mut findings: Vec<NewFinding> = named.iter().map(finding).collect();
@@ -112,7 +112,8 @@ fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
         prompts::template!(COMMAND_PLACES),
         status = ran.check.status(),
         inside = findings.len() - outside,
-        outside = outside
+        outside = outside,
+        log = ran.check.log.display()
     );
     if findings.is_empty() {
         findings.push(unplaced(check, ran));
@@ -122,8 +123,7 @@ fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
 
 /// The places the output names in the files of the reviewed commit.
 fn named_places(job: &Job, output: &str) -> Result<Vec<Place>> {
-    let files = tree_files(&job.project, &job.review.snapshot)?.into_iter();
-    let files = files.filter(TreeFile::is_file).map(|file| file.path);
+    let files = git::tree_regular_paths(&job.project, &job.review.snapshot)?;
     let prefix = git::ok(&job.project, &["rev-parse", "--show-prefix"])?;
     let checkout = job.slot.core.baseline_path();
     // Tools print the path they were started in or the one it links to.
@@ -132,27 +132,15 @@ fn named_places(job: &Job, output: &str) -> Result<Vec<Place>> {
     let checkout = Checkout {
         roots: &roots,
         prefix: &prefix,
-        files: &files.collect(),
+        files: &files,
     };
     Ok(places(output, &checkout))
 }
 
-/// The size part lists every file of the scope.
-fn scope_files(review: &CodeReview) -> HashSet<&str> {
-    let parts = review.parts.iter();
-    let size = parts.filter(|part| part.kind == PartKind::Size);
-    let files = size.flat_map(|part| &part.files);
-    files.map(|file| file.path.as_str()).collect()
-}
-
 fn placed(check: &str, lines: &[&str], place: &Place, scope: &HashSet<&str>) -> NewFinding {
     let problem = agent::clip(lines[place.output_line].trim(), TEXT);
-    let state = match scope.contains(place.path.as_str()) {
-        true => FindingState::Open,
-        false => FindingState::Outside,
-    };
     NewFinding {
-        state,
+        state: FindingState::open_or_outside(scope.contains(place.path.as_str())),
         path: Some(place.path.clone()),
         line: Some(place.line),
         ..finding(check, problem, excerpt(lines, place.output_line))

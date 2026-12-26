@@ -15,6 +15,8 @@ mod findings;
 mod fixes;
 #[path = "code_reviews/model.rs"]
 mod model;
+#[path = "code_reviews/offers.rs"]
+mod offers;
 #[path = "code_reviews/parts.rs"]
 mod parts;
 #[path = "code_reviews/read.rs"]

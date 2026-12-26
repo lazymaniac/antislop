@@ -53,6 +53,16 @@ pub enum FindingState {
     Rejected,
 }
 
+impl FindingState {
+    /// The state of a finding that holds, by whether its file is in the scope.
+    pub fn open_or_outside(in_scope: bool) -> Self {
+        match in_scope {
+            true => Self::Open,
+            false => Self::Outside,
+        }
+    }
+}
+
 /// How far a finding that was sent to a fix has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
