@@ -3,6 +3,16 @@ use super::matcher::parse_leading_clock;
 use crate::lean::local_time::local_calendar;
 use std::{env, fs};
 
+const RESET_MARKERS: [&str; 6] = [
+    "resets ",
+    "Resets ",
+    "automatically at ",
+    "try again at ",
+    "Try again at ",
+    // Codex's closing advice without a time. As the last marker it keeps a time
+    // earlier in the sentence, which a server can word, from counting.
+    "try again later",
+];
 const FIVE_HOUR_LIMIT_MARKERS: [&str; 4] = [
     "5-hour limit",
     "session limit",
@@ -17,16 +27,10 @@ pub(super) fn reset_at_ms(message: &str, now_ms: i64) -> Option<i64> {
 
 pub(super) fn reset_in_zone(message: &str, now_ms: i64, local: Option<&str>) -> Option<i64> {
     let message = collapse_spacing_and_apostrophes(message);
-    let start = [
-        "resets ",
-        "Resets ",
-        "automatically at ",
-        "try again at ",
-        "Try again at ",
-    ]
-    .iter()
-    .filter_map(|marker| message.rfind(marker).map(|index| index + marker.len()))
-    .max()?;
+    let start = RESET_MARKERS
+        .iter()
+        .filter_map(|marker| message.rfind(marker).map(|index| index + marker.len()))
+        .max()?;
     let (hour, minute, mut rest) = parse_leading_clock(&message[start..])?;
     if let Some(named) = rest.strip_prefix(" (") {
         let (zone, after) = named.split_once(')')?;

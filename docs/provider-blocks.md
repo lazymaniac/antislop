@@ -171,7 +171,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | unavailable | Claude | `⎿` or `∷`, then `API Error: …` for a network failure: `Unable to connect to API. Check your internet connection`; `Unable to connect to API (…)`; `Connection refused — a firewall or proxy may be blocking it (…)`; `Can't reach the API server — check your internet or DNS (…)`; `No internet route — check your connection or VPN (…)`; `Couldn't connect through your proxy (…) — the proxy refused the tunnel: check its credentials and that it allows this host`; `Connection dropped (…)`; `Request timed out`, optionally `. Check your internet connection and proxy settings`; `No response from API (waited …). If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.`, where the wait may read `3m, then 10m on the retry`. In parentheses after the first six is one error code of ASCII letters, digits and underscores | May switch | documented: `claude/unavailable-documented-unreachable.txt`, `claude/unavailable-documented-unreachable-code.txt`, `claude/unavailable-documented-dns.txt`, `claude/unavailable-documented-no-route.txt`, `claude/unavailable-documented-connection-dropped.txt`, `claude/unavailable-documented-timed-out.txt`, `claude/unavailable-documented-timed-out-connection.txt`, `claude/unavailable-documented-no-response.txt` (source: errors page, "Unable to connect to API", "Request timed out", "No response from API") |
 | unavailable | Claude | the `∷` form of a refused connection and of a proxy that refuses the tunnel, above the input box | May switch | real: `claude/unavailable-real-connection-refused-screen.txt` (closed local port), `claude/unavailable-real-proxy-screen.txt` (local fake proxy answering `403`); the whole screen text is the CLI's own |
 | unavailable | Claude | `⎿` or `∷`, then `API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check …`, ending like the server errors above. It is not a quota: the errors page calls it a temporary capacity issue of the provider, gateway or proxy | May switch | real: `claude/unavailable-real-rate-limit-screen.txt` (a local fake API answered `429` with an HTML page without a title, until Claude's retries ran out; the message is the CLI's own) |
-| unavailable | Claude | `∷ API Error: Request rejected (429) · …`, where `…` is the server's own text: its message or body, the title of a proxy's HTML page or a gateway's spend cap. The text before it is Claude's own. Only behind `∷` at the left edge of the screen, never behind `⎿`. The text may wrap over up to six rows and ends with the message's own indented rows; it must not start with `this may be a temporary capacity issue`. A spend cap is `unavailable` too, not `quota`; the stored reason names it. A clock time in the text is the reset time, read as under [Reset times](#reset-times); a date such as `resets Dec 1` gives none, so the block lasts 5 minutes | May switch; reset time read when stated | real: `claude/unavailable-real-server-429-screen.txt` (a local fake API answered `429` with the message `rate limited`, which is the text after the `·`; the rest of the message and the screen are Claude's own). documented: `claude/unavailable-documented-too-many-requests.txt` (source: errors page, "Request rejected (429)"), `claude/unavailable-documented-gateway-spend-limit.txt`, `claude/unavailable-documented-gateway-group-budget.txt` (source: errors page, "Spend limit reached", which shows each cap without Claude's words before it). Claude Code 2.1.358 drew these three texts behind those words when a local fake API sent them |
+| unavailable | Claude | `∷ API Error: Request rejected (429) · …`, where `…` is the server's own text: its message or body, the title of a proxy's HTML page or a gateway's spend cap. The text before it is Claude's own. Only behind `∷` at the left edge of the screen, never behind `⎿`. The text may wrap over up to six rows and ends with the message's own indented rows; it must not start with `this may be a temporary capacity issue`. A spend cap is `unavailable` too, not `quota`; the stored reason names it. A time or date in the text is not read, as under [Reset times](#reset-times), so the block lasts 5 minutes | May switch; no reset time | real: `claude/unavailable-real-server-429-screen.txt` (a local fake API answered `429` with the message `rate limited`, which is the text after the `·`; the rest of the message and the screen are Claude's own). documented: `claude/unavailable-documented-too-many-requests.txt` (source: errors page, "Request rejected (429)"), `claude/unavailable-documented-gateway-spend-limit.txt`, `claude/unavailable-documented-gateway-group-budget.txt` (source: errors page, "Spend limit reached", which shows each cap without Claude's words before it). Claude Code 2.1.358 drew these three texts behind those words when a local fake API sent them |
 | unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
 | unavailable | Codex | `■ Selected model is at capacity. …`; `■ unexpected status 503 Service Unavailable: …, url: …`, optionally with `cf-ray` and `request id`; `■ We're currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | May switch | real: `codex/unavailable-real-capacity-screen.txt`, `codex/unavailable-real-503-screen.txt`, `codex/unavailable-real-500-screen.txt` |
 | unavailable | Codex | `■ stream disconnected before completion: …` for `stream closed before response.completed`, `idle timeout waiting for SSE` or `Transport error: network error: error decoding response body` | May switch | real: `codex/unavailable-real-stream-closed-screen.txt`, `codex/unavailable-real-stream-closed-narrow-screen.txt` (44 columns, wrapped), `codex/unavailable-real-idle-timeout-sse-screen.txt`, `codex/unavailable-real-transport-error-screen.txt` |
@@ -214,13 +214,21 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 
 ## Reset times
 
-`resets …`, `… automatically at …` and `try again at …` are read when they are a
-clock time (`2:30am`, `3:45 PM`), with no zone or with this machine's IANA zone.
-The next occurrence is used. There is no time for another zone, a date or any
-other form, nor for a 5-hour limit whose next occurrence is more than 5 h 10 min
-away: its reset has just passed. A 5-hour limit is one named `5-hour limit` or
-`session limit`, or shown by Claude's `Usage limit reached ·` or
-`Usage limit reached again ·` lines.
+Only a limit message the CLI wrote itself gives a reset time: these are the
+`quota` messages. Any other block has none, so it lasts 5 minutes, even when its
+text names a time. A server's, gateway's or proxy's text, as in Claude's `429` or
+`5xx` answer or Codex's `unexpected status 503`, therefore cannot make a block
+longer. In Codex's `Upgrade to`, `Visit` and `To get more access now` sentences
+the words in the middle may come from the server too, so only the closing
+`try again at …` is read.
+
+In a limit message, `resets …`, `… automatically at …` and `try again at …` are
+read when they are a clock time (`2:30am`, `3:45 PM`), with no zone or with this
+machine's IANA zone. The next occurrence is used. There is no time for another
+zone, a date or any other form, nor for a 5-hour limit whose next occurrence is
+more than 5 h 10 min away: its reset has just passed. A 5-hour limit is one
+named `5-hour limit` or `session limit`, or shown by Claude's
+`Usage limit reached ·` or `Usage limit reached again ·` lines.
 
 A blocked profile is remembered until its reset time, or for 5 minutes when
 there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
@@ -238,6 +246,13 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   the CLI's own: for example a tool that prints
   `Not logged in · Please run /login` behind `⎿`. A bare `Not logged in` behind
   `⎿` does not match.
+- A complete limit message in tool output right before the CLI exits, such as
+  `⎿  You've hit your weekly limit · resets 11:59pm` in a file an agent printed,
+  can be taken for a real limit. The profile is then passed over until the quoted
+  time. Claude marks tool output with the same `⎿`, and no recording shows which
+  rows a CLI prints when it exits after a real limit, so requiring the message to
+  be the last output could lose real switches. To use the profile sooner, see the
+  ways under [Provider fallback](../README.md#provider-fallback).
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
 - The screen layouts of Agy's and Gemini's quota and overload messages were not

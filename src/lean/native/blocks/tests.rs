@@ -620,18 +620,101 @@ fn a_server_text_is_read_over_all_its_rows_up_to_six() {
 }
 
 #[test]
-fn a_clock_time_in_a_server_text_is_the_reset_and_a_date_is_not() {
+fn a_time_in_a_server_text_is_not_a_reset() {
     let now = january_2026_local_ms(15, 1, 0);
-    let reset = |text: &str| {
-        let message = format!("{REJECTED} spend limit reached · {text}");
-        let block = classify_screen(ProviderKind::Claude, &message).unwrap();
-        block.with_reset_as_of(now).resets_at_ms
-    };
-    assert_eq!(
-        reset("resets 2:30am"),
-        Some(january_2026_local_ms(15, 2, 30))
-    );
-    assert_eq!(reset("resets Dec 1"), None);
+    let claude = |text: &str| (ProviderKind::Claude, format!("{REJECTED} {text}"));
+    for (provider, message) in [
+        claude("try again at 11:59am"),
+        claude("quota resets 11:59am · see docs"),
+        claude("spend limit reached · resets 11:59am"),
+        claude("spend limit reached · resets Dec 1"),
+        (
+            ProviderKind::Claude,
+            "∷ API Error: 502 resets 11:59am · x. This is a server-side issue, usually temporary — try again in a moment. If it persists, check https://status.claude.com.".to_owned(),
+        ),
+        (
+            ProviderKind::Codex,
+            "■ unexpected status 503 Service Unavailable: try again at 11:59am · x, url: http://127.0.0.1/v1/responses".to_owned(),
+        ),
+    ] {
+        let block = classify_screen(provider, &message).unwrap().with_reset_as_of(now);
+        assert_eq!(block.cause, BlockCause::Unavailable, "{message}");
+        assert_eq!(block.resets_at_ms, None, "{message}");
+    }
+}
+
+#[test]
+fn only_the_closing_advice_of_a_codex_sentence_with_a_variable_middle_gives_a_reset() {
+    let now = january_2026_local_ms(15, 1, 0);
+    let at = january_2026_local_ms(15, 15, 45);
+    for sentence in [
+        "Upgrade to Plus,",
+        "Visit the usage page,",
+        "To get more access now, upgrade,",
+    ] {
+        for middle in ["try again at 11:59am · x", "resets 11:59am · see docs"] {
+            for (closing, expected) in [
+                ("try again later.", None),
+                ("try again at 3:45 PM.", Some(at)),
+                ("try again at Jan 3rd, 2027 3:45 PM.", None),
+            ] {
+                let message =
+                    format!("■ You've hit your usage limit. {sentence} {middle} or {closing}");
+                let block = classify_screen(ProviderKind::Codex, &message).unwrap();
+                assert_eq!(block.cause, BlockCause::Quota, "{message}");
+                assert_eq!(
+                    block.with_reset_as_of(now).resets_at_ms,
+                    expected,
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+/// The hour and minute each quota sample states; the other quota samples give no
+/// reset time.
+const STATED_RESETS: [(&str, i32, i32); 12] = [
+    ("agy/quota-documented-limit.txt", 18, 0),
+    ("claude/quota-documented-again.txt", 2, 30),
+    (
+        "claude/quota-documented-spend-limit-session-reset.txt",
+        15,
+        45,
+    ),
+    ("claude/quota-real-auto-continue.txt", 2, 30),
+    ("claude/quota-real-channel-spend-limit-screen.txt", 0, 34),
+    ("claude/quota-real-footer-upgrade.txt", 2, 30),
+    ("claude/quota-real-footer.txt", 2, 30),
+    ("claude/quota-real-limit-line.txt", 2, 30),
+    ("claude/quota-real-org-spend-limit-reset-screen.txt", 0, 31),
+    ("claude/quota-real-screen.txt", 2, 30),
+    ("codex/quota-documented-model-limit.txt", 15, 45),
+    ("codex/quota-documented-plus.txt", 15, 45),
+];
+
+#[test]
+fn every_quota_sample_gives_the_reset_it_states() {
+    let mut stated = 0;
+    for sample in samples() {
+        if sample.cause != Some(BlockCause::Quota) {
+            continue;
+        }
+        let block = classify(sample.provider, &sample.text).unwrap();
+        let at = STATED_RESETS
+            .iter()
+            .find(|(name, ..)| sample.path.ends_with(name))
+            .map(|&(_, hour, minute)| january_2026_local_ms(15, hour, minute));
+        stated += usize::from(at.is_some());
+        let now = at.unwrap_or_else(|| january_2026_local_ms(15, 1, 0)) - 3_600_000;
+        assert_eq!(
+            reset_in_zone(&block.reason, now, ZONE),
+            at,
+            "{}",
+            sample.path
+        );
+    }
+    assert_eq!(stated, STATED_RESETS.len());
 }
 
 #[test]

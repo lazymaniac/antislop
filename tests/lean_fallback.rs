@@ -2014,6 +2014,12 @@ fn a_cli_that_exited_at_startup_is_remembered_for_five_minutes() {
 }
 
 #[test]
+fn a_clock_time_in_a_servers_text_does_not_lengthen_the_block() {
+    let rejected = "∷ API Error: Request rejected (429) · quota resets 11:59am · see docs\n❯";
+    remembered_for_five_minutes(".after_prompt", rejected, "unavailable");
+}
+
+#[test]
 fn a_block_is_remembered_until_its_announced_reset() {
     let (fixture, _, core, clock) = worker_chain(&["codex-primary", "agy-backup"]);
     let limit = "■ You've hit your usage limit. Try again at 4:00 PM.\n›";

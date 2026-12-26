@@ -75,7 +75,11 @@ impl ProviderBlock {
     }
 
     pub(crate) fn with_reset_as_of(mut self, now_ms: i64) -> Self {
-        self.resets_at_ms = reset_at_ms(&self.reason, now_ms);
+        // Only a quota message is wholly the CLI's own limit message. Another
+        // cause's text can come from a server, which must not set the block.
+        if self.cause == BlockCause::Quota {
+            self.resets_at_ms = reset_at_ms(&self.reason, now_ms);
+        }
         self
     }
 }
