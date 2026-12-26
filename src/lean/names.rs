@@ -40,6 +40,11 @@ pub fn is_compact(name: &str) -> bool {
     name.len() <= MAX && !undashed && !contains_groups(name, &[8, 4, 4, 4, 12])
 }
 
+/// The form of a full digest, which earlier versions put into names.
+pub fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub fn fit_branch(branch: &str, suffix: &str) -> String {
     let (kind, slug) = branch
         .split_once('/')

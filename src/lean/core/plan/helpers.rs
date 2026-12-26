@@ -1,5 +1,6 @@
 use crate::hash;
 use crate::lean::core::worktree::paths::task_path_component;
+use crate::lean::names::is_sha256_hex;
 use crate::lean::paths::present;
 use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Namespace};
 use crate::lean::*;
@@ -27,6 +28,10 @@ pub(in crate::lean) fn writer_base_scratch(
 pub(in crate::lean) fn legacy_base_name(plan_id: &str, spec_id: &str) -> String {
     let key = format!("{}:{plan_id}{spec_id}", plan_id.len());
     format!("base-{}", hash(key.as_bytes()))
+}
+
+pub(in crate::lean) fn is_legacy_base_name(name: &str) -> bool {
+    name.strip_prefix("base-").is_some_and(is_sha256_hex)
 }
 
 /// Checkpoint resume scratch checkout for one task generation.

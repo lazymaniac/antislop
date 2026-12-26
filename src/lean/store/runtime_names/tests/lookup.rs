@@ -1,11 +1,4 @@
 use super::*;
-use tempfile::{TempDir, tempdir};
-
-fn registry() -> (TempDir, Store) {
-    let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("core.db")).unwrap();
-    (dir, store)
-}
 
 fn insert(
     store: &Store,

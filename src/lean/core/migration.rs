@@ -1,5 +1,5 @@
 use crate::hash;
-use crate::lean::core::plan::helpers::legacy_base_name;
+use crate::lean::core::plan::helpers::{is_legacy_base_name, legacy_base_name};
 use crate::lean::core::worktree::legacy::{adopt_checkouts, branch_checkout_names};
 use crate::lean::core::worktree::paths::{
     checkout_directories, task_path_component, worktree_directory,

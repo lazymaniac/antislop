@@ -19,8 +19,8 @@ pub(in crate::lean) fn allocate_task(
     allocate(tx, &NameRequest::new(Namespace::Checkout, &identity, label))
 }
 
-struct StoredTask {
-    id: String,
+pub(super) struct StoredTask {
+    pub(super) id: String,
     plan: String,
     spec: String,
 }
@@ -31,18 +31,21 @@ struct StoredTask {
 /// invalid historical row is skipped so it cannot stop the database from
 /// opening.
 pub(in crate::lean::store) fn backfill_tasks(tx: &Transaction<'_>) -> Result<()> {
-    for task in stored_tasks(tx)? {
+    for task in unnamed_tasks(tx)? {
         let identity = CheckoutIdentity::task(&task.plan, &task.id);
-        if owner_by_identity(tx, Namespace::Checkout, &identity)?.is_none() {
-            let _ = adopt_legacy_task(tx, &identity, &task);
-        }
+        let _ = adopt_legacy_task(tx, &identity, &task);
     }
     Ok(())
 }
 
-fn stored_tasks(tx: &Transaction<'_>) -> Result<Vec<StoredTask>> {
-    let mut statement =
-        tx.prepare("SELECT id,plan_id,spec FROM tasks ORDER BY created_ms ASC, rowid ASC")?;
+/// In order of creation, which decides who gets the wider of two colliding names.
+pub(super) fn unnamed_tasks(tx: &Transaction<'_>) -> Result<Vec<StoredTask>> {
+    let mut statement = tx.prepare(&format!(
+        "SELECT id,plan_id,spec FROM tasks t WHERE NOT EXISTS(\
+         SELECT 1 FROM runtime_names r \
+         WHERE r.namespace='checkout' AND r.identity={TASK_IDENTITY_SQL}) \
+         ORDER BY created_ms ASC, rowid ASC"
+    ))?;
     let rows = statement.query_map([], |row| {
         Ok(StoredTask {
             id: row.get(0)?,

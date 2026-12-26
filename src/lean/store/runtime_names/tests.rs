@@ -7,9 +7,18 @@ use crate::lean::tasks::TaskContract;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs::create_dir_all;
+use tempfile::{TempDir, tempdir};
 
+#[path = "tests/backfill.rs"]
+mod backfill;
 #[path = "tests/lookup.rs"]
 mod lookup;
+
+fn registry() -> (TempDir, Store) {
+    let dir = tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    (dir, store)
+}
 
 fn registry_rows(store: &Store) -> Vec<Vec<Option<String>>> {
     let db = store.db();

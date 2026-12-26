@@ -19,7 +19,7 @@ impl Migration<'_> {
             );
         }
         candidates.extend(noted(&mut failures, self.views_with_retained_history()));
-        let bases = noted(&mut failures, self.legacy_base_identities());
+        let bases = noted(&mut failures, self.legacy_base_identities(&candidates));
         for name in &candidates {
             noted(&mut failures, self.adopt_scratch(name, &bases));
         }
@@ -50,7 +50,14 @@ impl Migration<'_> {
         Ok(names)
     }
 
-    fn legacy_base_identities(&self) -> Result<BTreeMap<String, String>> {
+    /// Empty unless a candidate needs it, because it reads every task specification.
+    fn legacy_base_identities(
+        &self,
+        candidates: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>> {
+        if !self.has_unowned_base(candidates)? {
+            return Ok(BTreeMap::new());
+        }
         Ok(self
             .store
             .plan_spec_ids()?
@@ -62,6 +69,16 @@ impl Migration<'_> {
                 )
             })
             .collect())
+    }
+
+    fn has_unowned_base(&self, candidates: &BTreeSet<String>) -> Result<bool> {
+        for name in candidates.iter().filter(|name| is_legacy_base_name(name)) {
+            let owner = self.store.runtime_name_owner(Namespace::Checkout, name)?;
+            if owner.is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn adopt_scratch(&self, name: &str, bases: &BTreeMap<String, String>) -> Result<()> {

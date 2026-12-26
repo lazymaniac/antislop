@@ -1,5 +1,6 @@
 //! Durable user-owned locations, independent of disposable worktrees.
 use super::daemon::state_lock_owner;
+use super::names::is_sha256_hex;
 use super::process_tree::{kill_leftovers, terminate_validation_leftovers};
 use crate::{Error, Result, require};
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -373,8 +374,7 @@ fn marked_directories(projects: &Path, identity: &str, name: &str) -> Vec<PathBu
 }
 
 fn is_plain(name: &str) -> bool {
-    let digest = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    name.len() <= PLAIN_NAME && !digest && uuid::Uuid::try_parse(name).is_err()
+    name.len() <= PLAIN_NAME && !is_sha256_hex(name) && uuid::Uuid::try_parse(name).is_err()
 }
 
 /// Names for a new directory, in order of preference.

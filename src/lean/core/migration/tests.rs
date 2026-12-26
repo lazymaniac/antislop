@@ -1,4 +1,5 @@
 mod relocation;
+mod scratch_names;
 mod sessions;
 
 use super::*;
