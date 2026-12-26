@@ -69,3 +69,12 @@ CREATE INDEX IF NOT EXISTS code_review_findings_by_revision
     ON code_review_findings(review, revision, number);
 CREATE INDEX IF NOT EXISTS code_review_findings_by_part
     ON code_review_findings(review, part);
+-- Which session fixes a finding; the newest row of a finding names its fix.
+CREATE TABLE IF NOT EXISTS code_review_fixes(
+    review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
+    finding TEXT NOT NULL REFERENCES code_review_findings(id) ON DELETE CASCADE,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    created_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS code_review_fixes_by_finding ON code_review_fixes(finding);
+CREATE INDEX IF NOT EXISTS code_review_fixes_by_conversation
+    ON code_review_fixes(conversation_id);

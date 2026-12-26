@@ -11,6 +11,8 @@ use serde::de::DeserializeOwned;
 mod create;
 #[path = "code_reviews/findings.rs"]
 mod findings;
+#[path = "code_reviews/fixes.rs"]
+mod fixes;
 #[path = "code_reviews/model.rs"]
 mod model;
 #[path = "code_reviews/parts.rs"]
@@ -25,6 +27,7 @@ mod summary;
 #[path = "code_reviews/tests.rs"]
 mod tests;
 
+pub(in crate::lean) use fixes::NewFix;
 pub use model::*;
 pub use summary::FindingCounts;
 

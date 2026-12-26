@@ -710,6 +710,9 @@ pub(crate) const CHECK_TRAILING_SPACES: &str = "No line ends in spaces or tabs";
 pub(crate) const CHECK_STATUS_NOTE: &str =
     "Required for not_applicable: the reason, from the files.";
 
+// code_review/fix.rs
+pub(crate) const FIX_CODE_TASK_RULE: &str = "- each code task you write names at least one of them as a criterion id, until the user accepts a changed scope.\n";
+
 // code_review/brief.rs
 pub(crate) const CANDIDATE_FINDINGS_LABEL: &str = "Candidate findings";
 pub(crate) const TARGET_EXISTING: &str = "Target: the existing code as it stands. A check worded for a change applies to the code as it is now, and existing violations count.";
@@ -993,6 +996,18 @@ macro_rules! template {
     (CHECK_PARAMETERS) => { "A function takes at most {limit} parameters" };
     (CHECK_PARTS_NOT_REACHED) => { "{unreached} of {parts} parts not reached" };
     (PART_FILE) => { "- {path} lines {first}-{last}" };
+    // code_review/fix.rs
+    (FIX_REQUEST) => { "Fix the code review findings {findings}." };
+    (FIX_SCOPE) => { "{request}\n\nThe findings to fix, each under its id:\n\n{findings}\n\nChange nothing beyond what these findings require." };
+    (FIX_OUTDATED) => { "{label} is Outdated: {reason}. First check whether the problem still exists.\n{block}" };
+    (FIX_NOT_INCLUDED) => { "\n\nNot included, because their code is not on `main`: {findings}." };
+    (FIX_PLANNING_RULES) => { "\nThis session fixes code review findings. Every plan and revision is refused unless:\n- each finding to fix ({findings}) is the id of an acceptance criterion in at least one task;\n- no criterion id of the form F<number> names another finding.\n{code}Generated options, quality gates and the integration task are exempt.\n" };
+    (FIX_PLAN_REFUSED) => { "this session fixes the findings {findings}:\n{problems}" };
+    (FIX_FINDING_MISSING) => { "- {id} is not the id of an acceptance criterion in any task" };
+    (FIX_FINDING_UNKNOWN) => { "- task `{task}` names {id}, which is no finding to fix" };
+    (FIX_TASK_UNBOUND) => { "- code task `{task}` names none of the findings as a criterion id" };
+    // core/code_review/fix.rs
+    (FIX_RIGOR_REASON) => { "User chose `{team}` rigor to fix review findings" };
     // store/code_reviews/judged.rs
     (CANDIDATES_REJECTED) => { "The confirming agent rejected every finding of this check ({count})." };
     // core/code_review/command.rs

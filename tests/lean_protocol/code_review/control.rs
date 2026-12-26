@@ -34,6 +34,7 @@ fn assert_observer_changes_nothing(screen: &Screen, conversation: &str, finding:
         json!({"op":"stop_code_review","conversation":conversation}),
         json!({"op":"continue_code_review","conversation":conversation}),
         json!({"op":"mark_findings","conversation":conversation,"ids":[finding],"marked":true}),
+        json!({"op":"fix_findings","conversation":conversation,"token":"t","team":"feature"}),
     ];
     for change in changes {
         follow(screen, conversation);

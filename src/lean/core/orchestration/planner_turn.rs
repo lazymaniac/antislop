@@ -24,6 +24,7 @@ struct PlannerTurnContext<'a> {
     revision: Option<String>,
     reviewed_draft: bool,
     comments: CommentContext,
+    fix_rules: String,
 }
 
 impl Core {
@@ -115,6 +116,7 @@ impl Core {
             revision,
             reviewed_draft,
             comments,
+            fix_rules: self.fix_planner_rules(conversation)?,
         })
     }
 
@@ -306,6 +308,7 @@ fn planner_prompt(
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
     let mut prompt = planner_assignment(context, inputs);
+    prompt.push_str(&context.fix_rules);
     prompt.push_str(&context.comments.render(inputs));
     prompt
 }

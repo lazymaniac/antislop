@@ -531,4 +531,11 @@ operations! {
     regular Conversation(ConversationRequest) PreviewFix {
         conversation: String,
     },
+    regular Conversation(ConversationRequest) FixFindings {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        token: String,
+        team: String,
+    },
 }

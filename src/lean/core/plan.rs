@@ -1,6 +1,8 @@
 pub(in crate::lean) mod answer;
+mod fix_rules;
 pub(in crate::lean) mod helpers;
 pub(in crate::lean) mod kept_tasks;
+mod preserved;
 pub(in crate::lean) mod proposal;
 pub(in crate::lean) mod repeat;
 pub(in crate::lean) mod report;

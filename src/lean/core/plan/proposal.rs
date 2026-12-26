@@ -4,6 +4,7 @@ use helpers::PreparedPlan;
 #[path = "proposal/helpers.rs"]
 pub(in crate::lean::core) mod helpers;
 use crate::lean::core::plan::helpers::finalize_team_plan;
+use crate::lean::core::plan::preserved::unchanged_approved_ids;
 use crate::lean::*;
 
 struct ProposalPublication<'a> {
@@ -153,6 +154,7 @@ impl Core {
         )
     }
 
+    /// The plan of a submission, proposal or revision, as this session takes it.
     pub(in crate::lean) fn checked_candidate_plan(
         &self,
         conversation: &str,
@@ -160,34 +162,22 @@ impl Core {
         team: tasks::Team,
         redo: &[String],
     ) -> Result<Vec<TaskContract>> {
+        let specs = self.candidate_plan(conversation, specs, team, redo)?;
+        self.check_fix_plan(conversation, &specs, false)?;
+        Ok(specs)
+    }
+
+    /// `specs` with the generated tasks of `team`, before the rules of the
+    /// session are applied.
+    pub(super) fn candidate_plan(
+        &self,
+        conversation: &str,
+        specs: &[TaskContract],
+        team: tasks::Team,
+        redo: &[String],
+    ) -> Result<Vec<TaskContract>> {
         let history = self.store.approved_task_history(conversation)?;
-        let generated: std::collections::BTreeSet<_> = history
-            .iter()
-            .filter(|t| t.spec["quality_gate"] == true || t.spec["options_for"].is_string())
-            .filter_map(|t| t.spec["id"].as_str().map(str::to_owned))
-            .chain(
-                specs
-                    .iter()
-                    .filter(|t| t.quality_gate || t.options_for.is_some())
-                    .map(|t| t.id.clone()),
-            )
-            .collect();
-        let normalize = |mut spec: TaskContract| {
-            spec.depends_on.retain(|id| !generated.contains(id));
-            spec
-        };
-        let preserved = specs
-            .iter()
-            .filter(|spec| {
-                !redo.contains(&spec.id)
-                    && history.iter().any(|task| {
-                        task.status == status::APPROVED
-                            && serde_json::from_value::<TaskContract>(task.spec.clone())
-                                .is_ok_and(|old| normalize(old) == normalize((*spec).clone()))
-                    })
-            })
-            .map(|t| t.id.clone())
-            .collect();
+        let preserved = unchanged_approved_ids(&history, specs, redo);
         let specs = checked_team_plan_preserving(specs, &self.config_snapshot(), team, &preserved)
             .map_err(Error::Invalid)?;
         for task in specs.iter().filter(|task| !preserved.contains(&task.id)) {

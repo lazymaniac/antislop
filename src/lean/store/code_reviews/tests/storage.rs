@@ -14,7 +14,7 @@ fn code_review_tables_install_on_reopen() {
         .unwrap();
     let messages = fixture.store.messages_after(&fixture.conversation, 0);
     let messages = messages.unwrap();
-    for table in ["findings", "results", "parts", "skipped"] {
+    for table in ["fixes", "findings", "results", "parts", "skipped"] {
         let drop = format!("DROP TABLE code_review_{table}");
         fixture.store.db().execute_batch(&drop).unwrap();
     }

@@ -27,6 +27,13 @@ pub enum Freshness {
     },
 }
 
+impl Freshness {
+    /// Whether a fix takes such a finding.
+    pub(in crate::lean) fn fixable(self) -> bool {
+        self != Self::NotOnMain
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PreviewedFinding {
     pub id: String,
@@ -98,13 +105,13 @@ pub fn fix_preview(
         freshness: versions.freshness(finding),
     };
     let findings: Vec<PreviewedFinding> = marked.iter().map(judge).collect();
-    let left_out = |found: &&PreviewedFinding| found.freshness == Freshness::NotOnMain;
-    let fixes = findings.len() - findings.iter().filter(left_out).count();
+    let taken = findings.iter().filter(|found| found.freshness.fixable());
+    let fixes = taken.count();
     FixPreview {
         fixes,
         findings,
         recommendation: recommendation(marked, inventory),
-        token: token(marked, commit),
+        token: fix_token(marked, commit),
     }
 }
 
@@ -118,7 +125,7 @@ fn recommendation(marked: &[ReviewFinding], inventory: &[Check]) -> Option<Recom
 
 /// Covers only what a fix depends on. The revision of the review is left out,
 /// because it rises while other checks still run.
-fn token(marked: &[ReviewFinding], commit: &str) -> String {
+pub(in crate::lean) fn fix_token(marked: &[ReviewFinding], commit: &str) -> String {
     let rows = marked.iter();
     let rows: Vec<(&str, u64)> = rows.map(|row| (row.id.as_str(), row.revision)).collect();
     hash(serde_json::json!([commit, rows]).to_string())

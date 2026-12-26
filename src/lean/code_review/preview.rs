@@ -8,6 +8,9 @@ use crate::{Error, Result};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// Why a fix is refused when what the user was shown is not there any more.
+pub const PREVIEW_AGAIN: &str = "preview the fix again";
+
 /// A resolved scope and what was asked for.
 pub struct Preview {
     pub scope: Scope,
@@ -56,7 +59,7 @@ impl Previews {
         let shown = self.fixes.lock().expect("fix previews mutex");
         let same = shown.get(review).filter(|found| found.token == token);
         same.cloned()
-            .ok_or_else(|| Error::Invalid("preview the fix again".into()))
+            .ok_or_else(|| Error::Invalid(PREVIEW_AGAIN.into()))
     }
 }
 

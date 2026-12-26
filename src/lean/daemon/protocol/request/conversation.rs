@@ -80,6 +80,11 @@ impl ConversationRequest {
                 conversation,
                 operation_id,
             } => (conversation, operation_id, "continue_code_review"),
+            Self::FixFindings {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "fix_findings"),
             Self::MarkFindings {
                 conversation,
                 operation_id,

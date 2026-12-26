@@ -17,6 +17,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         resume(),
         mark(),
         preview_fix(),
+        fix_findings(),
     ]
 }
 
@@ -150,5 +151,17 @@ fn preview_fix() -> Fixture {
             conversation: "c".into(),
         },
         json!({"op":"preview_fix","conversation":"c"}),
+    )
+}
+
+fn fix_findings() -> Fixture {
+    change(
+        Q::FixFindings {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            token: "t".into(),
+            team: "feature".into(),
+        },
+        json!({"op":"fix_findings","conversation":"c","operation_id":"o","token":"t","team":"feature"}),
     )
 }

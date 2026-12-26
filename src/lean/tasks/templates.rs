@@ -94,6 +94,11 @@ impl Team {
         }
     }
 
+    /// Whether a fix of review findings may run with this team.
+    pub fn allows_fix(self) -> bool {
+        !matches!(self, Team::CodeReview | Team::Research | Team::Document)
+    }
+
     /// Whether `CodeQuality` runs only compiler, formatter and linter checks
     /// without structural refactoring.
     pub fn light_code_quality(self) -> bool {

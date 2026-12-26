@@ -4,6 +4,8 @@ mod common;
 
 #[path = "lean_code_review/commands.rs"]
 mod commands;
+#[path = "lean_code_review/fix_start.rs"]
+mod fix_start;
 #[path = "lean_code_review/freshness.rs"]
 mod freshness;
 #[path = "lean_code_review/freshness_token.rs"]

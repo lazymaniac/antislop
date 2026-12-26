@@ -2,6 +2,8 @@
 
 #[path = "code_review/control.rs"]
 mod control;
+#[path = "code_review/fix.rs"]
+mod fix;
 #[path = "code_review/paging.rs"]
 mod paging;
 #[path = "code_review/preview.rs"]

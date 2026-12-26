@@ -1,10 +1,11 @@
 //! The requests of the review screen: preview a scope or a fix, read the review
-//! and its findings, and start, stop, continue and mark. A change returns at once,
+//! and its findings, and start, stop, continue, mark and fix. A change returns at once,
 //! because it runs under the store's one lock for retried operations.
 
 use super::*;
 use crate::lean::code_review::{FixCheck, Preview, Scope, inventory, resolve};
 use crate::lean::daemon::ConversationRequest as Q;
+use crate::lean::tasks::Team;
 
 mod view;
 
@@ -12,7 +13,11 @@ mod view;
 const PAGE: usize = 500;
 
 pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
-    route_pipeline(context, request, &[scopes, reviews, findings, runs, marks])
+    route_pipeline(
+        context,
+        request,
+        &[scopes, reviews, findings, runs, marks, fixes],
+    )
 }
 
 fn scopes(context: &Context<'_>, request: Request) -> Result<Route> {
@@ -101,10 +106,22 @@ fn marks(context: &Context<'_>, request: Request) -> Result<Route> {
         }) => {
             let review = review_id(context, &conversation)?;
             context.core.mark_review_findings(&review, &ids, marked)?;
-            Ok(Route::Handled(Value::Null))
         }
-        request => Ok(Route::Unmatched(request)),
+        request => return Ok(Route::Unmatched(request)),
     }
+    Ok(Route::Handled(Value::Null))
+}
+
+fn fixes(context: &Context<'_>, request: Request) -> Result<Route> {
+    Ok(Route::Handled(match request {
+        Request::Conversation(Q::FixFindings {
+            conversation,
+            operation_id: _,
+            token,
+            team,
+        }) => fix(context, &conversation, &token, &team)?,
+        request => return Ok(Route::Unmatched(request)),
+    }))
 }
 
 /// The project of a conversation of this daemon.
@@ -144,6 +161,14 @@ fn preview_fix(context: &Context<'_>, conversation: &str) -> Result<Value> {
         FixCheck::Blocked(reason) => json!({"blocked": reason}),
         FixCheck::Shown(preview) => serde_json::to_value(&*preview)?,
     })
+}
+
+/// Replies with the session that plans the fix.
+fn fix(context: &Context<'_>, conversation: &str, token: &str, team: &str) -> Result<Value> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    let team = Team::parse(team)?;
+    let session = context.core.fix_findings(conversation, token, team)?;
+    Ok(json!({"conversation": session}))
 }
 
 fn review(context: &Context<'_>, conversation: &str) -> Result<Value> {

@@ -128,21 +128,9 @@ impl Store {
     }
 
     pub fn create_conversation(&self, project: &str) -> Result<Conversation> {
-        let conversation = Conversation {
-            id: crate::id(),
-            project: project.into(),
-            created_ms: now_ms(),
-        };
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute(
-            "INSERT INTO conversations(id,project,created_ms) VALUES(?1,?2,?3)",
-            params![
-                conversation.id,
-                conversation.project,
-                conversation.created_ms
-            ],
-        )?;
+        let conversation = insert_conversation(&tx, project)?;
         crate::lean::store::workflow::begin_interview(&tx, &conversation.id)?;
         tx.commit()?;
         Ok(conversation)
@@ -414,6 +402,27 @@ impl Store {
             text: text.into(),
         })
     }
+}
+
+/// The row of a new session, which has no workflow yet.
+pub(super) fn insert_conversation(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+) -> Result<Conversation> {
+    let conversation = Conversation {
+        id: crate::id(),
+        project: project.into(),
+        created_ms: now_ms(),
+    };
+    tx.execute(
+        "INSERT INTO conversations(id,project,created_ms) VALUES(?1,?2,?3)",
+        params![
+            conversation.id,
+            conversation.project,
+            conversation.created_ms
+        ],
+    )?;
+    Ok(conversation)
 }
 
 pub(super) fn insert_message(
