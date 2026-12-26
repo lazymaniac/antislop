@@ -3,6 +3,7 @@
 
 mod command;
 mod job;
+mod judged;
 mod layout;
 mod requests;
 mod restart;

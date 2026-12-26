@@ -1,6 +1,7 @@
 use super::super::scope::tests::{commit, init, paths, resolved, run, write};
-use super::super::{CheckStatus, FindingState, NewFinding, Origin, Scope, Severity};
-use super::{SizeReview, review_sizes};
+use super::super::{CheckStatus, FindingState, NewFinding, Origin, Resolved, Scope, Severity};
+use super::{SizeReview, measure_sizes, size_review};
+use crate::Result;
 use crate::lean::code_size::{Limits, Rule};
 use crate::lean::git;
 use std::collections::HashSet;
@@ -43,8 +44,13 @@ fn planted() -> tempfile::TempDir {
     dir
 }
 
+fn measure_and_review(dir: &Path, scope: &Resolved, limits: &Limits) -> Result<SizeReview> {
+    let measured = measure_sizes(dir, scope, limits)?;
+    size_review(dir, scope, measured.as_ref())
+}
+
 fn review(dir: &Path, scope: Scope) -> SizeReview {
-    review_sizes(dir, &resolved(dir, scope), &limits()).unwrap()
+    measure_and_review(dir, &resolved(dir, scope), &limits()).unwrap()
 }
 
 type At<'a> = (&'a str, &'a str, usize);
@@ -198,7 +204,7 @@ fn switched_off_rules_measure_nothing() {
     };
     let mut scope = resolved(dir.path(), Scope::Project);
     scope.commit = "not a commit".into();
-    let found = review_sizes(dir.path(), &scope, &off).unwrap();
+    let found = measure_and_review(dir.path(), &scope, &off).unwrap();
     assert_eq!(statuses(&found), [CheckStatus::SwitchedOff; 5]);
     assert_eq!((found.findings, found.unmeasured), (vec![], vec![]));
 }
@@ -219,7 +225,7 @@ fn checked_out(commit: &str) -> tempfile::TempDir {
 fn size_at_516da1118() {
     let dir = checked_out("516da1118");
     let scope = resolved(dir.path(), Scope::Project);
-    let found = review_sizes(dir.path(), &scope, &Limits::default()).unwrap();
+    let found = measure_and_review(dir.path(), &scope, &Limits::default()).unwrap();
     let open = |finding: &&NewFinding| finding.state == FindingState::Open;
     let failed: Vec<&NewFinding> = found.findings.iter().filter(open).collect();
     let files: HashSet<_> = failed.iter().map(|finding| &finding.path).collect();

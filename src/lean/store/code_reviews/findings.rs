@@ -16,6 +16,7 @@ struct StoredFinding {
 impl Store {
     /// Up to `limit` findings changed after the `(revision, number)` pair of
     /// the last row a reader got, in that order; start with `(0, 0)`.
+    /// Candidates and rejected candidates are no findings.
     pub fn code_review_findings(
         &self,
         review: &str,
@@ -25,7 +26,8 @@ impl Store {
         let db = self.db();
         let mut statement = db.prepare(&format!(
             "SELECT {COLUMNS} FROM code_review_findings
-             WHERE review=?1 AND (revision,number)>(?2,?3) ORDER BY revision,number LIMIT ?4"
+             WHERE review=?1 AND (revision,number)>(?2,?3) AND state NOT IN ('candidate','rejected')
+             ORDER BY revision,number LIMIT ?4"
         ))?;
         let page = params![review, after.0 as i64, after.1, limit as i64];
         let rows = statement.query_map(page, decode_finding)?;

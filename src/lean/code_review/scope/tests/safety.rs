@@ -164,6 +164,38 @@ fn a_missing_or_half_made_checkout_is_made_again_and_released() {
     assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
 }
 
+#[test]
+fn a_changed_checkout_is_made_again() {
+    let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
+    let root = dir.path();
+    let pin = Pin {
+        project: root,
+        state: state_dir.path(),
+        review: "review-3",
+    };
+    let commit = git::head(root).unwrap();
+    let path = pin.checkout("head", &commit).unwrap();
+    let source = fs::read(path.join("src/lib.rs")).unwrap();
+    let changes: [&dyn Fn(); 5] = [
+        &|| write(&path, "left-behind", "by an agent\n"),
+        &|| write(&path, "src/lib.rs", "changed\n"),
+        &|| {
+            run(&path, &["update-index", "--assume-unchanged", "src/lib.rs"]);
+            write(&path, "src/lib.rs", "hidden\n");
+        },
+        &|| drop(run(&path, &["checkout", "--quiet", "HEAD^"])),
+        &|| drop(run(&path, &["switch", "--quiet", "-c", "of-an-agent"])),
+    ];
+    for change in changes {
+        change();
+        pin.checkout("head", &commit).unwrap();
+        assert!(!path.join("left-behind").exists());
+        assert_eq!(fs::read(path.join("src/lib.rs")).unwrap(), source);
+        assert_eq!(git::head(&path).unwrap(), commit);
+        assert_eq!(run(&path, &["branch", "--show-current"]).trim(), "");
+    }
+}
+
 fn hashes(dir: &Path, found: &mut BTreeMap<PathBuf, String>) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -224,7 +256,6 @@ fn pinning_survives_collection_and_leaves_the_user_untouched() {
     assert!(git::worktree_branch(&checkouts[1]).is_err(), "detached");
     assert!(checkouts[1].join("neu ü.md").is_file());
     assert_eq!(pin.checkout("head", &diff.commit).unwrap(), checkouts[1]);
-    assert!(pin.checkout("head", base).is_err());
     assert!(pin.checkout("../out", base).is_err());
     assert_eq!(state(root), before);
     write(&checkouts[2], "scratch.txt", "left by a check\n");

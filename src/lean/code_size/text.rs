@@ -1,6 +1,6 @@
 //! What the author and the reviewer of a change read about its size.
 
-use super::{Effect, Place, Report, Rule};
+use super::{Effect, Place, Report, Rule, Unmeasured};
 use crate::lean::prompts;
 use crate::{Result, invalid};
 use serde::Deserialize;
@@ -140,17 +140,23 @@ pub(in crate::lean) fn note(report: &Report) -> String {
     if other > 0 {
         note += &format!(prompts::template!(SIZE_OTHER_PLACES), count = other);
     }
-    let unread = report.unmeasured.iter();
-    let unread: Vec<String> = unread
+    note += &unmeasured_text(report.unmeasured.iter()).unwrap_or_default();
+    note
+}
+
+/// The files that the reader has to measure itself, if there is any.
+pub(in crate::lean) fn unmeasured_text<'a>(
+    files: impl Iterator<Item = &'a Unmeasured>,
+) -> Option<String> {
+    let unread: Vec<String> = files
         .map(|file| format!("- {}: {}", file.path, file.reason))
         .collect();
-    if !unread.is_empty() {
-        note += &format!(
+    (!unread.is_empty()).then(|| {
+        format!(
             prompts::template!(SIZE_UNMEASURED),
             files = unread.join("\n")
-        );
-    }
-    note
+        )
+    })
 }
 
 fn to_fix(report: &Report) -> impl Iterator<Item = &Place> {

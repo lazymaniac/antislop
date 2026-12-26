@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "parts/judged.rs"]
+mod judged;
 use crate::lean::code_review::{CheckResult, NewFinding};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 

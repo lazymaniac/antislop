@@ -7,8 +7,8 @@ use Outcome::{Checking, Failing, Fixed, Fixing, Left, Waiting};
 fn prepared(fixture: &Fixture, cases: &[(FindingState, Option<Outcome>)]) -> (String, Vec<String>) {
     let review = fixture.review();
     let findings = cases.iter().map(|(state, _)| finding(*state)).collect();
-    let findings = fixture.findings(&review, findings);
-    let ids: Vec<String> = findings.into_iter().map(|finding| finding.id).collect();
+    fixture.findings(&review, findings);
+    let ids = fixture.every_id(&review);
     for (id, (_, outcome)) in ids.iter().zip(cases) {
         let Some(outcome) = outcome else { continue };
         let set = fixture

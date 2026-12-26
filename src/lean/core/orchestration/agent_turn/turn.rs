@@ -4,6 +4,8 @@ use super::*;
 mod execute;
 #[path = "turn/finish.rs"]
 mod finish;
+#[path = "turn/retry.rs"]
+mod retry;
 #[path = "turn/setup.rs"]
 mod setup;
 

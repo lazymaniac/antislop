@@ -21,23 +21,39 @@ pub struct SizeReview {
     pub unmeasured: Vec<Unmeasured>,
 }
 
-/// Applies the size rules to the files of `resolved`.
-pub fn review_sizes(repository: &Path, resolved: &Resolved, limits: &Limits) -> Result<SizeReview> {
-    if !limits.enabled {
+/// Applies the size rules to the files of `resolved`, which `measured` covers.
+pub fn size_review(
+    repository: &Path,
+    resolved: &Resolved,
+    measured: Option<&Report>,
+) -> Result<SizeReview> {
+    let Some(report) = measured else {
         return Ok(SizeReview {
             checks: Rule::ALL.map(switched_off).into(),
             ..SizeReview::default()
         });
-    }
-    let report = measure_scope(repository, resolved, limits)?;
+    };
     let findings: Vec<NewFinding> = report.places.iter().map(finding).collect();
     let source = holds_source(repository, resolved)?;
     let checks = Rule::ALL.map(|rule| check(rule, &findings, &report.unmeasured, source));
     Ok(SizeReview {
         checks: checks.into(),
         findings,
-        unmeasured: report.unmeasured,
+        unmeasured: report.unmeasured.clone(),
     })
+}
+
+/// The places over a limit in the files of `resolved` and the files that could
+/// not be read; `None` when sizes are not measured.
+pub fn measure_sizes(
+    repository: &Path,
+    resolved: &Resolved,
+    limits: &Limits,
+) -> Result<Option<Report>> {
+    if !limits.enabled {
+        return Ok(None);
+    }
+    measure_scope(repository, resolved, limits).map(Some)
 }
 
 /// Measures the whole snapshot and keeps what lies in the files of the scope,

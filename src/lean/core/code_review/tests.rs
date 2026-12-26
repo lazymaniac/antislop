@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
 
+/// No agent can start under this name, so no test reaches a model.
+pub(super) const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
+
 pub(super) struct Fixture {
     pub(super) _directory: tempfile::TempDir,
     pub(super) project: PathBuf,
@@ -27,7 +30,10 @@ impl Fixture {
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
         commit(&project);
-        let toml = format!("{EXAMPLE}\n[verification]\ncommands = [\"true\"]\n");
+        let example = EXAMPLE
+            .replace("provider = \"agy\"", "provider = \"codex\"")
+            .replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
+        let toml = format!("{example}\n[verification]\ncommands = [\"true\"]\n");
         let config = Config::from_toml(&toml).unwrap();
         let core = Core::open(&directory.path().join("state"), config).unwrap();
         let conversation = core.store.create_conversation(project.to_str().unwrap());
@@ -103,7 +109,8 @@ fn holding() -> (Dispatch, mpsc::Receiver<PathBuf>) {
         if part.kind != PartKind::Judged {
             return Ok(passed(part));
         }
-        entered.send(job.snapshot_checkout()?).unwrap();
+        // Every lane sends; the test reads the first only.
+        let _ = entered.send(job.snapshot_checkout("head")?);
         wait_until(|| job.stopped());
         Err(Error::Invalid("interrupted".into()))
     };
@@ -117,7 +124,7 @@ pub(super) fn recording(broken: Option<PartKind>) -> (Dispatch, Arc<Mutex<Vec<u3
     let seen = ran.clone();
     let dispatch = move |job: &Job, part: &ReviewPart| {
         seen.lock().unwrap().push(part.position);
-        assert!(job.snapshot_checkout()?.join("lib.rs").is_file());
+        assert!(job.snapshot_checkout("head")?.join("lib.rs").is_file());
         match Some(part.kind) == broken {
             true => Err(Error::Invalid("exit 101: broken".into())),
             false => Ok(passed(part)),

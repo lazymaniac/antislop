@@ -1,6 +1,6 @@
 //! A review from start to deletion, with the parts the runtime has today.
 
-use crate::project::{LONG, Project, commit, run, write};
+use crate::project::{LONG, NO_AGENT, Project, commit, run, write};
 use antislop::hash;
 use antislop::lean::code_review::{CheckStatus, Pin, Source, inventory};
 use antislop::lean::store::{CodeReview, Event, ReviewFinding, ReviewState};
@@ -21,7 +21,7 @@ fn places(findings: &[ReviewFinding]) -> Vec<(&str, &str, usize)> {
 }
 
 /// Size rules are measured and the command runs; every other check says why
-/// it was not reached.
+/// it was not reached: no agent starts, and gates are not connected yet.
 fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
     let checks = inventory(&project.config).unwrap();
     assert_eq!(review.inventory, checks);
@@ -33,15 +33,13 @@ fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
     for check in checks.iter().filter(|check| check.source != Source::Size) {
         let mut results = review.results.iter();
         let result = results.find(|result| result.check == check.id).unwrap();
-        let expected = match check.source {
+        let (status, note) = match check.source {
             Source::Command => (CheckStatus::Passed, ""),
-            _ => (CheckStatus::NotReached, "this check is not connected yet"),
+            Source::Gate(_) => (CheckStatus::NotReached, "this check is not connected yet"),
+            _ => (CheckStatus::NotReached, NO_AGENT),
         };
-        assert_eq!(
-            (result.status, result.note.as_str()),
-            expected,
-            "{result:?}"
-        );
+        assert_eq!(result.status, status, "{result:?}");
+        assert!(result.note.contains(note), "{result:?}");
     }
 }
 
@@ -59,13 +57,16 @@ fn events(project: &Project) -> Vec<Event> {
         .unwrap()
 }
 
-/// A review adds no message, starts no turn and selects nothing.
+/// A review adds no message and selects nothing; apart from its progress it
+/// announces the turns of its agents.
 fn assert_only_progress_events(project: &Project, before: usize) {
     let events = events(project).split_off(before);
     let kinds = events.iter().map(|event| event.kind.as_str());
     let kinds: Vec<&str> = kinds.collect();
     assert!(kinds.contains(&"code_review_progress"), "{kinds:?}");
-    let other = kinds.iter().filter(|kind| **kind != "code_review_progress");
+    let other = kinds
+        .iter()
+        .filter(|kind| **kind != "code_review_progress" && !kind.starts_with("turn_"));
     assert_eq!(other.count(), 0, "{kinds:?}");
     assert_eq!(events.last().unwrap().payload["state"], "complete");
 }
@@ -176,11 +177,14 @@ fn uncommitted_work(root: &Path) {
     write(root, "src/new.rs", LONG);
 }
 
+/// Only check agents had turns: nobody else was woken.
 fn assert_no_turn(project: &Project) {
     let (core, conversation) = (&project.core, &project.conversation);
     let turn = core.store.last_turn(conversation, "orchestrator").unwrap();
     assert!(turn.is_none());
-    assert!(core.sessions(conversation).unwrap().is_empty());
+    let sessions = core.sessions(conversation).unwrap();
+    let mut roles = sessions.iter().map(|session| session.role.as_str());
+    assert!(roles.all(|role| role.starts_with("code-check:")));
     let messages = core.store.messages_after(conversation, 0).unwrap();
     assert!(messages.is_empty());
 }

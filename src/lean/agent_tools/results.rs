@@ -1,10 +1,19 @@
 use super::*;
+use crate::lean::turn_result::tool_result;
 
 impl Core {
     /// Records a result checked in full by its tool; the gateway ends the
     /// turn with exactly this result.
     pub(super) fn record_result(&self, turn: &str, result: TurnResult) -> Result<Value> {
         self.store.save_turn_result(turn, &result)?;
+        Ok(json!({"recorded":true,"result":result}))
+    }
+
+    /// Records what a check or confirm agent reported; the gateway has checked
+    /// that it fits the agent's part.
+    pub(super) fn judged_tool(&self, turn: &str, tool: &str, args: &Value) -> Result<Value> {
+        let result = tool_result(tool, args)?;
+        self.store.save_judged_result(turn, &result)?;
         Ok(json!({"recorded":true,"result":result}))
     }
 

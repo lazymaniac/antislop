@@ -9,6 +9,18 @@ pub const CHECK_ROLE: &str = "code-check:";
 /// Role prefix of the agent that tests the findings of a part on its own.
 pub const CONFIRM_ROLE: &str = "code-confirm:";
 
+/// The position of the part that a check or confirm agent of `role` works on.
+pub fn role_position(role: &str) -> Option<u32> {
+    let check = role.strip_prefix(CHECK_ROLE);
+    let part = check.or_else(|| role.strip_prefix(CONFIRM_ROLE));
+    part?.parse().ok()
+}
+
+/// The id under which the confirm agent decides on finding `number`.
+pub fn finding_label(number: u32) -> String {
+    format!("F{number}")
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Part {
     pub checks: Vec<String>,

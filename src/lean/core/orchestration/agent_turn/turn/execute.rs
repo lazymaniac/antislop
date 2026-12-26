@@ -1,5 +1,7 @@
+use super::retry::{announce_startup_retry, is_rejected_session, should_retry};
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::code_review::role_position;
 use crate::lean::core::held::is_held_by_pause;
 
 struct PreparedAgent {
@@ -19,7 +21,23 @@ pub(super) fn execute(
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
-    execute_profile(core, &state, profile, cancel, prompt, events)
+    let _execution = enter_execution(core, &state, cancel)?;
+    let outcome = execute_profile(core, &state, profile, cancel, prompt, events);
+    // A part has a role of its own, so no later turn uses its CLI. Ending it
+    // while this turn holds its slot keeps one-agent mode to one CLI.
+    if role_position(&state.role).is_some() {
+        let retired = core.native.retire_role(state.conversation, &state.role);
+        return with_retirement(outcome, retired);
+    }
+    outcome
+}
+
+/// A CLI that cannot be ended must not hide why its turn failed.
+fn with_retirement(outcome: Result<agent::Outcome>, retired: Result<()>) -> Result<agent::Outcome> {
+    match (outcome, retired) {
+        (Err(failed), Err(retire)) => Err(Error::Invalid(format!("{failed}; {retire}"))),
+        (outcome, retired) => retired.and(outcome),
+    }
 }
 
 fn execute_profile(
@@ -33,7 +51,6 @@ fn execute_profile(
     ) -> String,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
-    let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
     let mut prepared = prepare_agent(core, state, profile)?;
@@ -431,51 +448,6 @@ fn run_cli(
         }
         restart_native(core, state, prepared, handler)?;
     }
-}
-
-fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
-    if resumed.is_none() {
-        return false;
-    }
-    let diagnostic = error.to_string().to_ascii_lowercase();
-    (diagnostic.contains("session ") && diagnostic.contains(" was not found"))
-        || [
-            "session not found",
-            "thread not found",
-            "unknown session",
-            "invalid session id",
-            "session has expired",
-            "cannot resume session",
-            "unable to resume thread",
-        ]
-        .iter()
-        .any(|marker| diagnostic.contains(marker))
-}
-
-fn should_retry(
-    native: &native::Session,
-    result: &Result<agent::Outcome>,
-    cancel: &AtomicBool,
-) -> bool {
-    result.as_ref().is_err_and(|error| {
-        !tasks::needs_user_action(&error.to_string())
-            && ![
-                "[unexpected_dialog]",
-                crate::lean::launch::providers::pi::CONFIGURATION_ERROR,
-                "unknown option",
-                "unknown flag",
-                "unrecognized option",
-                "unexpected argument",
-                "unrecognized arguments",
-            ]
-            .iter()
-            .any(|marker| error.to_string().to_ascii_lowercase().contains(marker))
-    }) && native.failed_before_start()
-        && !cancel.load(Ordering::SeqCst)
-}
-
-fn announce_startup_retry(events: &TurnEvents<'_>, attempts: u32) {
-    events.announce("planning_progress", json!({"text":format!("The agent CLI failed while starting; starting it again (attempt {attempts})")}));
 }
 
 fn restart_native(

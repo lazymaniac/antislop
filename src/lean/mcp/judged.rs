@@ -115,7 +115,6 @@ fn record_refusal(observer: &Arc<ProtocolObserver>, name: &str, error: &Error) -
 
 impl Gateway {
     /// Binds the part that the next check or confirm turn works on.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the check runner calls this"))]
     pub(crate) fn set_review_part(&self, part: Part) -> Result<()> {
         self.shared.state.lock().map_err(invalid)?.review_part = Some(part);
         Ok(())

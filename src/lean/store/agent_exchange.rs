@@ -111,56 +111,6 @@ impl Store {
         Ok(serde_json::json!({"request":request,"state":"answered"}))
     }
 
-    pub(in crate::lean) fn save_turn_result(
-        &self,
-        turn: &str,
-        result: &super::super::turn_result::TurnResult,
-    ) -> Result<()> {
-        self.save_turn_result_with_evidence(turn, result, &[])
-    }
-
-    pub(in crate::lean) fn save_turn_result_with_evidence(
-        &self,
-        turn: &str,
-        result: &super::super::turn_result::TurnResult,
-        evidence: &[EvidenceReference],
-    ) -> Result<()> {
-        let encoded = serde_json::to_string(result)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let previous: Option<String> = tx
-            .query_row(
-                "SELECT result FROM agent_results WHERE turn_id=?1",
-                [turn],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(previous) = previous {
-            crate::require(previous == encoded, "turn already has a different result")?;
-        } else {
-            // Its history event and handoff must commit with the result.
-            crate::require(
-                !matches!(
-                    result,
-                    super::super::turn_result::TurnResult::Reframing { .. }
-                ),
-                "a reframing is saved only through record_interview_reframing",
-            )?;
-            tx.execute(
-                "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-                params![turn, encoded],
-            )?;
-        }
-        for reference in evidence {
-            tx.execute(
-                "INSERT OR IGNORE INTO result_evidence(turn_id,evidence_id) VALUES(?1,?2)",
-                params![turn, reference.id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Latest completed task review on these inputs, even after a cancelled round.
     pub(in crate::lean) fn previous_task_review(
         &self,

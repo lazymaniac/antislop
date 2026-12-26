@@ -3,7 +3,7 @@
 
 use super::{Check, NewFinding, PartFile};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
-use crate::lean::code_size::Place;
+use crate::lean::code_size::{self, Place, Report, Unmeasured};
 use crate::lean::{prompt_context, prompts, tasks};
 use serde::Serialize;
 
@@ -11,7 +11,7 @@ use serde::Serialize;
 mod tests;
 
 /// The hygiene check that judges the measured size places.
-const SIZE_CHECK: &str = "H005";
+pub(in crate::lean) const SIZE_CHECK: &str = "H005";
 
 /// What the checks are judged against.
 #[derive(Clone, Copy, Debug)]
@@ -31,9 +31,9 @@ pub struct Brief<'a> {
     pub target: Target<'a>,
     pub files: &'a [PartFile],
     pub checks: &'a [Check],
-    /// Measured size places, those outside the part are left out; `None`
+    /// The measured sizes, what lies outside the part is left out; `None`
     /// when sizes were not measured.
-    pub places: Option<&'a [Place]>,
+    pub sizes: Option<&'a Report>,
 }
 
 /// A finding of the check agent under the id the confirm agent decides on.
@@ -105,23 +105,29 @@ fn size_text(brief: &Brief<'_>) -> String {
     if !brief.checks.iter().any(|check| check.id == SIZE_CHECK) {
         return String::new();
     }
-    let measured = match brief.places {
-        Some(places) => measured_text(brief.files, places),
+    let measured = match brief.sizes {
+        Some(sizes) => measured_text(brief.files, sizes),
         None => prompts::SIZES_NOT_MEASURED.to_owned(),
     };
     format!(prompts::template!(SIZE_CHECK_RULES), measured = measured)
 }
 
-fn measured_text(files: &[PartFile], places: &[Place]) -> String {
+fn measured_text(files: &[PartFile], sizes: &Report) -> String {
     let inside = |place: &&Place| {
         let mut files = files.iter();
         files.any(|file| file.covers(&place.path, place.line, place.line))
     };
-    let measured: Vec<String> = places.iter().filter(inside).map(Place::describe).collect();
+    let places = sizes.places.iter().filter(inside);
+    let measured: Vec<String> = places.map(Place::describe).collect();
     let list = if measured.is_empty() {
         prompts::NO_SIZE_PLACES.to_owned()
     } else {
         measured.join("\n")
     };
-    format!(prompts::template!(SIZE_PLACES), places = list)
+    let text = format!(prompts::template!(SIZE_PLACES), places = list);
+    let in_part = |unread: &&Unmeasured| files.iter().any(|file| file.path == unread.path);
+    match code_size::unmeasured_text(sizes.unmeasured.iter().filter(in_part)) {
+        Some(unread) => format!("{text}\n{unread}"),
+        None => text,
+    }
 }

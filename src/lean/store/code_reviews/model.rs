@@ -141,7 +141,8 @@ pub struct ReviewFinding {
     pub problem: String,
     pub marked: bool,
     pub outcome: Option<Outcome>,
-    /// Cut to a short length; [`FindingDetail::outcome_note`] is whole.
+    /// What a fix reported, or why the finding was rejected. Cut to a short
+    /// length; [`FindingDetail::outcome_note`] is whole.
     pub outcome_note: String,
     pub revision: u64,
 }

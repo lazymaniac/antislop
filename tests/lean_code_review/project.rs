@@ -28,14 +28,22 @@ impl Project {
     }
 
     pub fn with_commands(commands: &[String]) -> Self {
+        let files = [("src/long.rs", LONG), ("src/spaces.rs", SPACES)];
+        Self::holding(&files, |_| config(commands))
+    }
+
+    /// A project of committed `files`; `configure` is given the directory that
+    /// holds it.
+    pub fn holding(files: &[(&str, &str)], configure: impl FnOnce(&Path) -> Config) -> Self {
         let directory = common::tempdir();
         let root = directory.path().join("project");
         std::fs::create_dir(&root).unwrap();
         common::initialize_git_project(&root);
-        write(&root, "src/long.rs", LONG);
-        write(&root, "src/spaces.rs", SPACES);
+        for (path, content) in files {
+            write(&root, path, content);
+        }
         commit(&root, "sources");
-        let config = config(commands);
+        let config = configure(directory.path());
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         let conversation = core.store.create_conversation(root.to_str().unwrap());
         Self {
@@ -69,9 +77,14 @@ impl Project {
     }
 }
 
+/// No agent can start under this name, so no test reaches a model.
+pub const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
+
 /// Short functions only.
 fn config(commands: &[String]) -> Config {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = include_str!("../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"codex\"")
+        .replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
     let toml = format!("{example}\n[code_size]\nmax_function_lines = 3\n");
     let mut config = Config::from_toml(&toml).unwrap();
     config.verification.commands = commands.to_vec();

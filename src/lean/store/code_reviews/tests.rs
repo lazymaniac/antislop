@@ -66,6 +66,15 @@ impl Fixture {
         self.page(review, (0, 0), usize::MAX >> 1)
     }
 
+    /// Candidates and rejected ones too, which no page lists.
+    fn every_id(&self, review: &str) -> Vec<String> {
+        let db = self.store.db();
+        let sql = "SELECT id FROM code_review_findings WHERE review=?1 ORDER BY number";
+        let mut statement = db.prepare(sql).unwrap();
+        let ids = statement.query_map([review], |row| row.get(0)).unwrap();
+        ids.collect::<std::result::Result<_, _>>().unwrap()
+    }
+
     fn page(&self, review: &str, after: (u64, u32), limit: usize) -> Vec<ReviewFinding> {
         let page = self.store.code_review_findings(review, after, limit);
         page.unwrap()

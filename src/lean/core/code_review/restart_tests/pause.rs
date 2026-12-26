@@ -22,13 +22,18 @@ fn gated() -> (Dispatch, Gate) {
     (dispatch, Gate { ran, open })
 }
 
-/// The kinds that run side by side, each with one part at a time.
+/// The tracks that run side by side, each with one part at a time: one per
+/// kind, and one per lane of judged parts.
 fn tracks(parts: &[ReviewPart]) -> usize {
-    let dispatched = [PartKind::Command, PartKind::Gate, PartKind::Judged];
-    let present = dispatched.iter();
-    present
-        .filter(|kind| parts.iter().any(|part| part.kind == **kind))
-        .count()
+    let mut tracks = Vec::new();
+    for part in parts.iter().filter(|part| part.kind != PartKind::Size) {
+        let judged = part.kind == PartKind::Judged;
+        let lane = judged.then(|| (part.checks.clone(), part.reviewer.clone()));
+        if !tracks.contains(&(part.kind, lane.clone())) {
+            tracks.push((part.kind, lane));
+        }
+    }
+    tracks.len()
 }
 
 /// Pauses the session while one part of each track runs and lets those finish.
@@ -87,23 +92,45 @@ fn continue_lifts_the_pause_that_a_running_review_waits_for() {
     assert!(second_job.lock().unwrap().is_empty());
 }
 
-#[test]
-fn a_running_review_stays_paused_while_the_session_holds_a_message() {
+/// Continuing a paused review is refused once `add` gave the session other
+/// work, which the reason names.
+fn assert_stays_paused(add: impl FnOnce(&Fixture), other: &str) {
     let fixture = Fixture::new();
     let (review, gate, first) = paused_run(&fixture);
-    let store = &fixture.core.store;
-    store
-        .add_message(&fixture.conversation, "user", "what next?")
-        .unwrap();
+    add(&fixture);
 
     let refused = fixture.core.continue_code_review(&review);
 
     let reason = refused.unwrap_err().to_string();
-    assert!(reason.contains("unanswered messages"), "{reason}");
+    assert!(reason.contains(other), "{reason}");
     assert!(paused(&fixture));
     assert_eq!(sorted(&gate.ran), first);
     fixture.core.stop_code_review(&review).unwrap();
     fixture.finished();
+}
+
+#[test]
+fn a_running_review_stays_paused_while_the_session_holds_a_message() {
+    let add = |fixture: &Fixture| {
+        let store = &fixture.core.store;
+        let conversation = &fixture.conversation;
+        store
+            .add_message(conversation, "user", "what next?")
+            .unwrap();
+    };
+    assert_stays_paused(add, "unanswered messages");
+}
+
+#[test]
+fn a_running_review_stays_paused_while_another_agent_waits() {
+    let add = |fixture: &Fixture| {
+        let store = &fixture.core.store;
+        let conversation = &fixture.conversation;
+        store
+            .start_turn(conversation, "worker:other", "codex", 0, None)
+            .unwrap();
+    };
+    assert_stays_paused(add, "waiting agents");
 }
 
 #[test]

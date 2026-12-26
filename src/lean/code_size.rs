@@ -21,7 +21,7 @@ mod text;
 
 pub(in crate::lean) use files::{counts_as_code, is_foreign, is_generated};
 pub(in crate::lean) use outline::outline;
-pub(in crate::lean) use text::{Exception, note, refusal, with_exceptions};
+pub(in crate::lean) use text::{Exception, note, refusal, unmeasured_text, with_exceptions};
 
 use crate::Result;
 use serde::{Deserialize, Serialize};

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS code_review_findings(
     content_ref TEXT CHECK (content_ref IS NULL OR json_valid(content_ref)),
     marked INTEGER NOT NULL DEFAULT 0,
     outcome TEXT,
+    -- What a fix reported; a rejected finding holds why it was rejected.
     outcome_note TEXT NOT NULL DEFAULT '',
     outcome_note_ref TEXT CHECK (outcome_note_ref IS NULL OR json_valid(outcome_note_ref)),
     revision INTEGER NOT NULL,

@@ -1,9 +1,11 @@
-//! The running job: the size part first, then one track for each other kind of
-//! part. Each part is saved as it finishes.
+//! The running job: the size part first, then the tracks side by side: one of
+//! command parts, one of gate parts and one for each lane of judged parts. Each
+//! part is saved as it finishes.
 
 use super::slot::Slot;
-use super::{command, size};
-use crate::lean::code_review::Pin;
+use super::{command, judged, size};
+use crate::lean::code_review::{Pin, measure_sizes};
+use crate::lean::code_size::Report;
 use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
@@ -18,10 +20,11 @@ const PAUSED: Duration = Duration::from_millis(200);
 /// `Err` says why it could not run and leaves it to be continued.
 pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart) -> Result<PartDone> + Send + Sync>;
 
-/// Commands run; the agent and gate runners do not exist yet.
+/// Commands and agent checks run; the gate runner does not exist yet.
 pub(super) fn runners() -> Dispatch {
     Arc::new(|job, part| match part.kind {
         PartKind::Command => command::run(job, part),
+        PartKind::Judged => judged::run(job, part),
         _ => Err(Error::Invalid("this check is not connected yet".into())),
     })
 }
@@ -35,6 +38,8 @@ pub(super) struct Job {
     dispatch: Dispatch,
     /// Parts of different tracks share one checkout.
     checkouts: Mutex<()>,
+    /// Measuring reads the whole snapshot, so the parts share one measurement.
+    sizes: OnceLock<Option<Report>>,
     /// The first failure to save a part, as it was raised.
     unsaved: OnceLock<String>,
 }
@@ -47,18 +52,19 @@ impl Job {
             project,
             dispatch,
             checkouts: Mutex::new(()),
+            sizes: OnceLock::new(),
             unsaved: OnceLock::new(),
         }
     }
 
     pub fn run(self, parts: Vec<ReviewPart>) {
         self.report(announce_progress(&self.slot.core, &self.review.id));
-        let of = |kind| parts.iter().filter(move |part| part.kind == kind);
-        self.track(of(PartKind::Size));
+        let size = |part: &&ReviewPart| part.kind == PartKind::Size;
+        self.track(parts.iter().filter(size));
+        let others = parts.iter().filter(|part| !size(part));
         std::thread::scope(|scope| {
-            for kind in [PartKind::Command, PartKind::Gate, PartKind::Judged] {
-                let parts = of(kind);
-                scope.spawn(|| self.track(parts));
+            for track in tracks(others) {
+                scope.spawn(|| self.track(track.into_iter()));
             }
         });
         self.conclude();
@@ -69,12 +75,29 @@ impl Job {
         self.slot.cancel.load(Ordering::SeqCst)
     }
 
-    /// The checkout of the reviewed commit, made when a part first needs it
-    /// and removed when the job ends.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the runners call this"))]
-    pub fn snapshot_checkout(&self) -> Result<PathBuf> {
+    /// The measured sizes of the whole scope; `None` when they are not
+    /// measured.
+    pub fn sizes(&self) -> Result<Option<&Report>> {
+        if let Some(sizes) = self.sizes.get() {
+            return Ok(sizes.as_ref());
+        }
+        let scope = size::measured_scope(&self.review);
+        let measured = measure_sizes(&self.project, &scope, &self.review.limits)?;
+        Ok(self.sizes.get_or_init(|| measured).as_ref())
+    }
+
+    /// The checkout `name` of the reviewed commit, unchanged: one that an
+    /// agent changed is made again. It is removed when the job ends.
+    pub fn snapshot_checkout(&self, name: &str) -> Result<PathBuf> {
         let _one = self.checkouts.lock().expect("review checkout mutex");
-        self.pin().checkout("head", &self.review.snapshot)
+        self.pin().checkout(name, &self.review.snapshot)
+    }
+
+    /// The name of the lane of a judged part, after its first part.
+    pub fn lane(&self, part: &ReviewPart) -> String {
+        let mut parts = self.review.parts.iter();
+        let first = parts.find(|other| same_track(other, part));
+        format!("lane-{}", first.unwrap_or(part).position)
     }
 
     fn pin(&self) -> Pin<'_> {
@@ -187,6 +210,25 @@ impl Job {
             self.slot.core.notice(&self.slot.conversation, &text);
         }
     }
+}
+
+/// The parts in tracks that run side by side, each in its stored order.
+fn tracks<'a>(parts: impl Iterator<Item = &'a ReviewPart>) -> Vec<Vec<&'a ReviewPart>> {
+    let mut tracks: Vec<Vec<&ReviewPart>> = Vec::new();
+    for part in parts {
+        match tracks.iter_mut().find(|track| same_track(track[0], part)) {
+            Some(track) => track.push(part),
+            None => tracks.push(vec![part]),
+        }
+    }
+    tracks
+}
+
+/// Parts of one kind run one after another; judged parts only within their
+/// lane, which the reviewer and the checks name.
+fn same_track(one: &ReviewPart, other: &ReviewPart) -> bool {
+    let lane = |part: &ReviewPart| (part.checks.clone(), part.reviewer.clone());
+    one.kind == other.kind && (one.kind != PartKind::Judged || lane(one) == lane(other))
 }
 
 pub(super) fn announce_progress(core: &Core, review: &str) -> Result<()> {

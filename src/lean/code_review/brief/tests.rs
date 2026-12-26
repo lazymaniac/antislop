@@ -1,6 +1,6 @@
 use super::*;
 use crate::lean::code_review::{FindingState, Origin, Severity, Source};
-use crate::lean::code_size::{Effect, Rule};
+use crate::lean::code_size::{Effect, Report, Rule, Unmeasured};
 use crate::lean::prompt_context::reference_text_in_prompt;
 use std::fs;
 
@@ -21,6 +21,13 @@ fn files() -> Vec<PartFile> {
         first_line: 10,
         last_line: 90,
     }]
+}
+
+fn measured(places: &[Place]) -> Report {
+    Report {
+        places: places.to_vec(),
+        unmeasured: Vec::new(),
+    }
 }
 
 fn place(path: &str, line: usize) -> Place {
@@ -56,7 +63,7 @@ fn candidate(problem: &str) -> Candidate {
 }
 
 /// Both prompts for one brief over a checkout that holds the part's file.
-fn prompts_for(target: Target<'_>, checks: &[Check], places: Option<&[Place]>) -> [String; 2] {
+fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> [String; 2] {
     let checkout = tempfile::tempdir().unwrap();
     fs::create_dir(checkout.path().join("src")).unwrap();
     fs::write(checkout.path().join("src/a.rs"), CONTENT).unwrap();
@@ -66,7 +73,7 @@ fn prompts_for(target: Target<'_>, checks: &[Check], places: Option<&[Place]>) -
         target,
         files: &files,
         checks,
-        places,
+        sizes,
     };
     let candidates = [candidate("CANDIDATE_PROBLEM")];
     [
@@ -129,7 +136,8 @@ fn both_agents_get_the_size_places_of_the_part_over_the_h005_text() {
         place("src/a.rs", 200),
         place("src/other.rs", 20),
     ];
-    for prompt in prompts_for(Target::Existing, &[size_check()], Some(&places)) {
+    let sizes = measured(&places);
+    for prompt in prompts_for(Target::Existing, &[size_check()], Some(&sizes)) {
         let (text, rules) = prompt.split_once("\nH005: its text").unwrap();
         assert!(text.contains("Without a measurement, mark this ok"));
         assert!(rules.contains("nor its rule to mark it ok without a measurement"));
@@ -148,25 +156,46 @@ fn both_agents_get_the_size_places_of_the_part_over_the_h005_text() {
 
 #[test]
 fn unmeasured_sizes_are_not_reported_as_measured() {
-    for (places, expected, absent) in [
+    let nothing = measured(&[]);
+    for (sizes, expected, absent) in [
         (
-            Some(&[][..]),
+            Some(&nothing),
             prompts::NO_SIZE_PLACES,
             prompts::SIZES_NOT_MEASURED,
         ),
         (None, prompts::SIZES_NOT_MEASURED, "The runtime measured"),
     ] {
-        for prompt in prompts_for(Target::Existing, &[size_check()], places) {
+        for prompt in prompts_for(Target::Existing, &[size_check()], sizes) {
             assert!(prompt.contains(expected), "{prompt}");
             assert!(!prompt.contains(absent), "{prompt}");
         }
     }
-    let places = [place("src/a.rs", 20)];
-    for prompt in prompts_for(Target::Existing, &[check("R001")], Some(&places)) {
+    let sizes = measured(&[place("src/a.rs", 20)]);
+    for prompt in prompts_for(Target::Existing, &[check("R001")], Some(&sizes)) {
         assert!(
             !prompt.contains("H005") && !prompt.contains("long_one"),
             "{prompt}"
         );
+    }
+}
+
+#[test]
+fn files_of_the_part_that_could_not_be_measured_are_named() {
+    let unread = |path: &str| Unmeasured {
+        path: path.into(),
+        reason: "a text literal never ends",
+    };
+    let sizes = Report {
+        places: Vec::new(),
+        unmeasured: vec![unread("src/a.rs"), unread("src/other.rs")],
+    };
+    for prompt in prompts_for(Target::Existing, &[size_check()], Some(&sizes)) {
+        assert!(
+            prompt.contains("Not measured, look at the size"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("- src/a.rs: a text literal never ends"));
+        assert!(!prompt.contains("src/other.rs"), "{prompt}");
     }
 }
 
@@ -187,7 +216,7 @@ fn large_candidates_must_be_read_before_confirming() {
         target: Target::Existing,
         files: &files,
         checks: &[],
-        places: None,
+        sizes: None,
     };
     let mut inputs = TurnInputs::default();
     let problem = "long ".repeat(3000);

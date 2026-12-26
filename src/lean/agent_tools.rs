@@ -72,9 +72,8 @@ impl Core {
             "complete" | "select" | "review" | "report_blocker" if task_role(role).is_some() => {
                 self.task_result_tool(conversation, role, turn, tool, args)
             }
-            "review" | "finish_turn" | "report_findings" | "confirm_findings" => {
-                self.finish_tool(conversation, role, turn, tool, args)
-            }
+            "review" | "finish_turn" => self.finish_tool(conversation, role, turn, tool, args),
+            "report_findings" | "confirm_findings" => self.judged_tool(turn, tool, args),
             "ask_user" | "submit_requirements" => {
                 self.interview_tool(conversation, role, turn, tool, args)
             }

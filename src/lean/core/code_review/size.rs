@@ -3,13 +3,13 @@
 
 use super::job::Job;
 use crate::lean::code_review::{CheckResult, CheckStatus, PartFile, Resolved};
-use crate::lean::code_review::{ScopeFile, review_sizes};
-use crate::lean::store::{CodeReview, PartDone, ReviewPart};
+use crate::lean::code_review::{ScopeFile, size_review};
+use crate::lean::store::{CodeReview, PartDone, PartKind, ReviewPart};
 use crate::lean::*;
 
 pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
     let review = &job.review;
-    let sizes = review_sizes(&job.project, &resolved(review, part), &review.limits)?;
+    let sizes = size_review(&job.project, &measured_scope(review), job.sizes()?)?;
     let results = part.checks.iter().map(|check| {
         let mut measured = sizes.checks.iter();
         let measured = measured.find(|result| result.check == *check).cloned();
@@ -23,8 +23,11 @@ pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
 }
 
 /// The stored scope, as far as measuring reads it: the commit, what it is
-/// compared with and the paths.
-fn resolved(review: &CodeReview, part: &ReviewPart) -> Resolved {
+/// compared with and the paths, which the size part lists in full.
+pub(super) fn measured_scope(review: &CodeReview) -> Resolved {
+    let parts = review.parts.iter();
+    let sized = parts.filter(|part| part.kind == PartKind::Size);
+    let files: Vec<&PartFile> = sized.flat_map(|part| &part.files).collect();
     let file = |range: &PartFile| ScopeFile {
         path: range.path.clone(),
         bytes: 0,
@@ -34,9 +37,9 @@ fn resolved(review: &CodeReview, part: &ReviewPart) -> Resolved {
     Resolved {
         commit: review.snapshot.clone(),
         base: review.base.clone(),
-        files: part.files.iter().map(file).collect(),
+        files: files.iter().map(|range| file(range)).collect(),
         skipped: Vec::new(),
-        lines: part.files.iter().map(|range| range.last_line).sum(),
+        lines: files.iter().map(|range| range.last_line).sum(),
     }
 }
 

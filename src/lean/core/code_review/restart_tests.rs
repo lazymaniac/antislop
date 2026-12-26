@@ -5,7 +5,9 @@ mod cleanup;
 mod pause;
 
 use super::job::Dispatch;
-use super::tests::{Fixture, commit_everything, held_review, passed, positions, recording};
+use super::tests::{
+    Fixture, NO_AGENT, commit_everything, held_review, passed, positions, recording,
+};
 use super::tests::{sorted, wait_until};
 use crate::lean::code_review::Skipped;
 use crate::lean::core::Startup;
@@ -22,7 +24,7 @@ fn dying(kind: PartKind) -> Dispatch {
         if part.kind != kind {
             return Ok(passed(part));
         }
-        job.snapshot_checkout()?;
+        job.snapshot_checkout("head")?;
         std::panic::resume_unwind(Box::new("the daemon died"))
     })
 }
@@ -127,9 +129,13 @@ fn assert_only_missing_ran(held: &CodeReview, complete: &CodeReview) {
         if before.state == PartState::Done {
             assert_eq!(after, before);
         } else {
-            let outcome = (after.state, after.reason.as_deref());
-            let unconnected = Some("this check is not connected yet");
-            assert_eq!(outcome, (PartState::Failed, unconnected));
+            assert_eq!(after.state, PartState::Failed);
+            let why = match after.kind {
+                PartKind::Judged => NO_AGENT,
+                _ => "this check is not connected yet",
+            };
+            let reason = after.reason.as_deref().unwrap();
+            assert!(reason.contains(why), "{reason}");
         }
     }
 }

@@ -1,5 +1,6 @@
 //! What a paused session holds back, and starting it again.
 
+use crate::lean::code_review::role_position;
 use crate::lean::store::ReviewState;
 use crate::lean::*;
 
@@ -82,7 +83,10 @@ impl Core {
         )?;
         let roles = statement.query_map([conversation], |row| row.get::<_, String>(0))?;
         let roles = roles.collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(roles.iter().any(|role| is_held_by_pause(role)))
+        // A review's own check and confirm turns are part of its job, not work
+        // that continuing it would start beside it.
+        let mut others = roles.iter().filter(|role| role_position(role).is_none());
+        Ok(others.any(|role| is_held_by_pause(role)))
     }
 
     /// Starts the work a paused conversation holds back. Each step is a no-op

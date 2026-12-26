@@ -25,16 +25,12 @@ impl Pin<'_> {
         git::ok(self.project, &["update-ref", &reference, commit]).map(drop)
     }
 
-    /// A detached worktree of `commit` called `name`. A complete one is
-    /// reused; one that is missing or half made is made again.
+    /// A detached worktree of `commit` called `name`, as git made it. One
+    /// that is missing, half made or changed, in its files, its index or its
+    /// `HEAD`, is made again.
     pub fn checkout(&self, name: &str, commit: &str) -> Result<PathBuf> {
         let path = self.directory()?.join(checked(name)?);
-        if complete(&path) {
-            require(
-                git::head(&path)? == commit,
-                &format!("checkout {} holds another commit", path.display()),
-            )?;
-        } else {
+        if !untouched(&path, commit) {
             self.add(&path, commit)?;
         }
         Ok(path)
@@ -140,6 +136,23 @@ fn complete(checkout: &Path) -> bool {
     checkout.join(".git").is_file()
         && git::ok(checkout, &["rev-parse", "--git-path", "locked"])
             .is_ok_and(|lock| !checkout.join(lock).exists())
+}
+
+fn untouched(checkout: &Path, commit: &str) -> bool {
+    let status = [
+        "status",
+        "--porcelain",
+        "--ignored",
+        "--untracked-files=all",
+    ];
+    // Marks that hide a changed file from `status` show as another letter.
+    complete(checkout)
+        && git::head(checkout).is_ok_and(|head| head == commit)
+        // A branch that an agent switched to would be seen by the next one.
+        && git::ok(checkout, &["branch", "--show-current"]).is_ok_and(|branch| branch.is_empty())
+        && git::ok(checkout, &status).is_ok_and(|changed| changed.is_empty())
+        && git::ok(checkout, &["ls-files", "-v"])
+            .is_ok_and(|files| files.lines().all(|file| file.starts_with("H ")))
 }
 
 /// A name that is safe as one path component and inside a ref.
