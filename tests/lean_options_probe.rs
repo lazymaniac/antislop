@@ -164,6 +164,8 @@ else:
             Config::from_toml(&text).unwrap(),
         )
         .unwrap();
+        // The delivery is read from the session checkout.
+        core.keep_finished_sessions();
         let conversation = support::fixture_conversation(&core, &project).unwrap();
         if unmerged {
             std::fs::write(dir.path().join("hold-W1"), "").unwrap();

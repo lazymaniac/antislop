@@ -78,7 +78,19 @@ impl Core {
             .is_none())
     }
 
+    /// Leave finished sessions as they are from now on, so that whoever reads a
+    /// result in its checkout does not race the cleanup that runs every second.
+    pub fn keep_finished_sessions(&self) {
+        self.activity
+            .keep_finished
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub(in crate::lean) fn finish_idle_sessions(self: &Arc<Self>) {
+        let keep = &self.activity.keep_finished;
+        if keep.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let conversations = match self.store.conversations() {
             Ok(rows) => rows,
             Err(error) => {

@@ -71,6 +71,8 @@ pub(in crate::lean) struct Activity {
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
     pub(in crate::lean) finishing: Mutex<HashSet<String>>,
+    /// Finished sessions keep their checkouts while this is set.
+    pub(in crate::lean::core) keep_finished: AtomicBool,
     pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
     pub(in crate::lean::core) recovered_results: Mutex<HashMap<(String, String), RecoveredResult>>,
     /// The blocked report last handed to each conversation's orchestrator,

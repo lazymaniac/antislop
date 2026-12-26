@@ -228,6 +228,18 @@ fn run_plan(core: &std::sync::Arc<Core>, project: &Path) -> String {
     run_plan_with_team(core, project, antislop::lean::tasks::Team::SmallChange)
 }
 
+/// Runs the plan and returns the session's checkout too. It and the task
+/// branches stay in place after the session is finished.
+fn run_plan_keeping_checkout(
+    core: &std::sync::Arc<Core>,
+    project: &Path,
+) -> (String, std::path::PathBuf) {
+    core.keep_finished_sessions();
+    let conversation = run_plan(core, project);
+    let session = support::session_worktree(core, project, &conversation);
+    (conversation, session)
+}
+
 fn run_plan_with_team(
     core: &std::sync::Arc<Core>,
     project: &Path,
@@ -1107,8 +1119,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -1174,6 +1185,9 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
     let shared = dir.path().join("shared").canonicalize().unwrap();
     let shared = shared.to_str().unwrap();
     assert!(!worker_args.contains(shared), "{worker_args}");
+    // Finished sessions are cleaned up every second; this one is kept.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(session.exists(), "the kept checkout was removed");
 }
 
 #[test]
@@ -1194,8 +1208,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "approved", "{:?}", task.report);
     assert_eq!(task.round, 2, "a fresh reviewer round checks the repair");
@@ -1303,8 +1316,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     std::fs::write(&agy, script).unwrap();
 
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     let accepted = tasks.iter().find(|task| task.spec["id"] == "t1").unwrap();
     let repaired = tasks.iter().find(|task| task.spec["id"] == "t2").unwrap();
@@ -1354,8 +1366,7 @@ fn a_writer_integrates_over_the_local_changes_it_started_with() {
     std::fs::write(project.join("hello.txt"), "user draft\n").unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -1375,8 +1386,7 @@ fn resuming_preserves_an_unanswered_choice_after_conflicting_edits_are_removed()
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
     let calls_before = std::fs::read_to_string(dir.path().join("calls.jsonl"))
@@ -1696,8 +1706,7 @@ fn a_committed_change_names_its_commit_on_the_card() {
         }),
     )
     .unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let (feedback, _) = card(&core, &conversation, "t1");
     let head = git(&session, &["rev-parse", "HEAD"]);
@@ -1848,8 +1857,7 @@ fn protected_user_edits_leave_their_file_and_the_reason_on_the_card() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "waiting");
@@ -1898,7 +1906,7 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
+    let (conversation, _) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -2059,7 +2067,7 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
     assert_ne!(planner, std::fs::read_to_string(&codex).unwrap());
     std::fs::write(&codex, planner).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
+    let (conversation, _) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     assert_eq!(tasks.len(), 2);
     assert!(tasks.iter().all(|task| task.status == "approved"));
@@ -2104,8 +2112,7 @@ fn resuming_preserves_an_unanswered_choice_after_the_user_commits() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
 
@@ -2205,8 +2212,7 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
     let branch = support::task_branch(&task);
@@ -2276,8 +2282,7 @@ fn keeping_the_branch_by_recovery_reports_the_branch_on_the_card() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     let branch = support::task_branch(&task);
 
@@ -2437,9 +2442,7 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation =
-        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::SmallChange);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting", "{:?}", task.report);
     assert!(
@@ -2577,8 +2580,7 @@ fn writers_without_path_scopes_run_concurrently_in_separate_worktrees() {
     let config = config(&codex, &agy);
 
     let core = Core::open(&project.join(".antislop"), config).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     assert_eq!(tasks.len(), 2);
     for task in &tasks {
