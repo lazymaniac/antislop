@@ -432,6 +432,7 @@ mod deferred_tests {
     use super::*;
     use rusqlite::params;
     use std::time::{Duration, Instant};
+    use tempfile::tempdir;
 
     fn approved_plan(dir: &Path) -> (Arc<Core>, String, String) {
         let core = Core::open(
@@ -484,6 +485,24 @@ mod deferred_tests {
                 None,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn tasks_are_loaded_only_when_a_final_audit_is_retained() {
+        let dir = tempdir().unwrap();
+        let (core, conversation, plan) = approved_plan(dir.path());
+        core.store
+            .db()
+            .execute("UPDATE tasks SET spec='unreadable'", [])
+            .unwrap();
+
+        assert_eq!(
+            core.unfinished_final_audit_plan(&conversation).unwrap(),
+            None
+        );
+        start_audit_turn(&core, &conversation, &plan);
+        core.store.interrupt_running_turns().unwrap();
+        assert!(core.unfinished_final_audit_plan(&conversation).is_err());
     }
 
     #[test]

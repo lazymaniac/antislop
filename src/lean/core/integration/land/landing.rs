@@ -1,6 +1,7 @@
 use crate::lean::core::task::feedback_helpers::land;
 use crate::lean::core::worktree::paths::worktree_branch;
 use crate::lean::*;
+use serde_json::Value;
 
 pub(super) struct Landing {
     pub(super) status: &'static str,
@@ -75,7 +76,10 @@ fn append_event(
     landing: &Landing,
 ) {
     if landing.status == status::APPROVED
-        && core.store.landing_reported(task, &spec.id).unwrap_or(false)
+        && core
+            .store
+            .landing_reported(conversation, task, &spec.id)
+            .unwrap_or(false)
     {
         return;
     }
@@ -84,15 +88,19 @@ fn append_event(
         None,
         Some(&task.plan_id),
         "integration",
-        &json!({
-            "id": spec.id,
-            "title": spec.title,
-            "status": landing.status,
-            "result": task.result,
-            "detail": tasks::bound(&landing.text, tasks::DETAIL_LIMIT),
-            "commit_message": task.feedback.as_ref().map(|feedback| &feedback["integration"]["commit_message"])
-        }),
+        &integration_payload(task, spec, landing),
     );
+}
+
+fn integration_payload(task: &Task, spec: &TaskContract, landing: &Landing) -> Value {
+    json!({
+        "id": spec.id,
+        "title": spec.title,
+        "status": landing.status,
+        "result": task.result,
+        "detail": tasks::bound(&landing.text, tasks::DETAIL_LIMIT),
+        "commit_message": task.feedback.as_ref().map(|feedback| &feedback["integration"]["commit_message"])
+    })
 }
 
 fn unresolved(

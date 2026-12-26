@@ -8,6 +8,8 @@ mod completion_actions;
 mod events_and_recovery;
 #[path = "tests/image_attachments.rs"]
 mod image_attachments;
+#[path = "tests/plan_events.rs"]
+mod plan_events;
 #[path = "tests/result_documents.rs"]
 mod result_documents;
 #[path = "tests/rows_and_feedback.rs"]

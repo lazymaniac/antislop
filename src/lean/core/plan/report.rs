@@ -291,9 +291,6 @@ impl Core {
         let Some(plan) = self.store.accepted_plan(conversation)? else {
             return Ok(None);
         };
-        if !self.final_audit_due(&plan)? {
-            return Ok(None);
-        }
         let interrupted = self
             .store
             .pending_workflow_interruption("audit", &plan)?
@@ -304,7 +301,8 @@ impl Core {
                 .store
                 .unpublished_automatic_plan_audit(conversation, &plan)?
                 .is_some();
-        Ok((interrupted || unpublished).then_some(plan))
+        let retained = interrupted || unpublished;
+        Ok((retained && self.final_audit_due(&plan)?).then_some(plan))
     }
 
     pub(in crate::lean) fn unfinished_plan_report_wake(&self, conversation: &str) -> Result<bool> {
