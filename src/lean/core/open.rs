@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use std::cell::Cell;
 use std::fs::{self, File};
 
 /// Work the previous process left in flight.
@@ -187,7 +189,17 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
     Ok(core)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test whose own cleanup calls the thread below would race.
+    pub(super) static NO_REAPER: Cell<bool> = const { Cell::new(false) };
+}
+
 fn spawn_native_reaper(core: &Arc<Core>) {
+    #[cfg(test)]
+    if NO_REAPER.get() {
+        return;
+    }
     let weak = Arc::downgrade(core);
     std::thread::spawn(move || {
         loop {

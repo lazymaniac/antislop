@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::core::open::NO_REAPER;
 use crate::lean::core::worktree::paths::{
     branch, prune_worktrees, release_settled_views, worktree_path,
 };
@@ -9,6 +10,8 @@ use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
 mod citations;
+
+const STARTS: usize = 20;
 
 fn rename_state(fixture: &mut Fixture) -> PathBuf {
     let former = fixture.state.clone();
@@ -75,6 +78,11 @@ fn refuse_repair(path: &Path, refuse: bool) {
 
 fn pending(fixture: &Fixture) -> Vec<String> {
     fixture.lines("SELECT current FROM runtime_moves WHERE done=0 ORDER BY current")
+}
+
+fn assert_checkout(path: &Path, before: &[String]) {
+    assert_eq!(work(path), before, "{}", path.display());
+    assert_eq!(Path::new(&registered_at(path)), path.join(".git"));
 }
 
 fn notices(core: &Core, conversation: &str) -> Vec<String> {
@@ -161,9 +169,7 @@ impl Renamed {
         } = self;
         let state = &fixture.state;
         for (relative, before) in checkouts {
-            let path = state.join(relative);
-            assert_eq!(&work(&path), before, "{}", path.display());
-            assert_eq!(Path::new(&registered_at(&path)), path.join(".git"));
+            assert_checkout(&state.join(relative), before);
         }
         assert!(pending(fixture).is_empty());
         assert!(!state.join(RENAMED_FROM).exists());
@@ -202,17 +208,59 @@ impl Renamed {
             [state.join("task-state/scratch").to_str().unwrap()]
         );
     }
+
+    /// Each directory holds one checkout, renamed or not.
+    fn assert_intact(&self) {
+        for (relative, before) in &self.checkouts {
+            let directory = self.fixture.state.join(relative.parent().unwrap());
+            let names = Fixture::files(&directory);
+            assert_eq!(names.len(), 1, "{names:?}");
+            assert_checkout(&directory.join(&names[0]), before);
+        }
+    }
+
+    /// Repair has no time budget, unlike renaming, and a start that leaves
+    /// names behind says so. Returns whether none are left.
+    fn check_start(&self, reported: &[String]) -> bool {
+        assert!(pending(&self.fixture).is_empty());
+        self.assert_intact();
+        let names = self.fixture.store().pending_runtime_names().unwrap();
+        let deferred = reported
+            .iter()
+            .any(|text| text.contains("remain to be renamed"));
+        assert!(names.is_empty() || deferred, "{reported:?}");
+        names.is_empty()
+    }
+
+    fn start_until_renamed(&self) {
+        let mut seen = 0;
+        for _ in 0..STARTS {
+            let core = Core::open(&self.fixture.state, config()).unwrap();
+            let reported = notices(&core, &self.fixture.conversation).split_off(seen);
+            seen += reported.len();
+            if self.check_start(&reported) {
+                return;
+            }
+        }
+        panic!("names are left after {STARTS} starts");
+    }
 }
 
 #[test]
 fn repair_precedes_prune_after_an_interrupted_rename() {
-    let renamed = Renamed::new();
-    let core = Core::open(&renamed.fixture.state, config()).unwrap();
-    renamed.assert_repaired();
-    drop(core);
-    let project = &renamed.fixture.project;
-    git::ok(project, &["worktree", "prune"]).unwrap();
-    renamed.assert_repaired();
+    for defer_first in [false, true] {
+        let renamed = Renamed::new();
+        if defer_first {
+            let reports = renamed.fixture.run(NO_TIME).unwrap();
+            let reported: Vec<_> = reports.into_iter().map(|report| report.text).collect();
+            assert!(!renamed.check_start(&reported), "nothing was deferred");
+        }
+        renamed.start_until_renamed();
+        renamed.assert_repaired();
+        let project = &renamed.fixture.project;
+        git::ok(project, &["worktree", "prune"]).unwrap();
+        renamed.assert_repaired();
+    }
 }
 
 #[test]
@@ -251,8 +299,7 @@ fn a_broken_worktree_does_not_block_startup() {
     let core = Core::open(&fixture.state, config()).unwrap();
 
     let valid = fixture.worktree("valid");
-    assert_eq!(work(&valid), before);
-    assert_eq!(Path::new(&registered_at(&valid)), valid.join(".git"));
+    assert_checkout(&valid, &before);
     assert!(pending(&fixture).is_empty());
     let notices = notices(&core, &fixture.conversation);
     for (name, why) in [
@@ -430,8 +477,7 @@ fn a_pending_repair_outlasts_startup_cleanup_and_other_sessions() {
     let core = Core::open(&fixture.state, config()).unwrap();
 
     assert!(pending(&fixture).is_empty());
-    assert_eq!(Path::new(&registered_at(&stuck)), stuck.join(".git"));
-    assert_eq!(work(&stuck), before);
+    assert_checkout(&stuck, &before);
     drop(core);
 }
 
@@ -487,8 +533,7 @@ fn an_unavailable_repository_blocks_pruning_until_it_returns_or_the_checkout_goe
         if restore {
             fs::rename(&away, &repository).unwrap();
             fixture.migrate();
-            assert_eq!(work(&stuck), before);
-            assert_eq!(Path::new(&registered_at(&stuck)), stuck.join(".git"));
+            assert_checkout(&stuck, &before);
         } else {
             fs::remove_dir_all(&stuck).unwrap();
             fixture.migrate();
@@ -552,6 +597,7 @@ fn pending_session_checkout(audited: bool) -> (Fixture, Conversation, PathBuf) {
 
 #[test]
 fn a_pending_session_checkout_holds_back_its_session_until_repaired() {
+    NO_REAPER.set(true);
     let (fixture, session, checkout) = pending_session_checkout(true);
     let id = &session.id;
     let branch = session_branch(&fixture, &session);
@@ -629,6 +675,7 @@ fn a_pending_session_checkout_holds_back_its_session_until_repaired() {
 
 #[test]
 fn a_removed_session_checkout_completes_only_what_was_audited() {
+    NO_REAPER.set(true);
     for audited in [false, true] {
         let (fixture, session, checkout) = pending_session_checkout(audited);
         let branch = session_branch(&fixture, &session);
