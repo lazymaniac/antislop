@@ -46,7 +46,7 @@ pub(super) fn wait_for_daemon(
 ) -> Result<()> {
     // A process that is still alive may only be slow on a busy machine; one
     // that exited is reported at once below.
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + super::DAEMON_START;
     loop {
         if client
             .call(&Request::Control(

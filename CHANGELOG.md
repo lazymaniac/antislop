@@ -5,6 +5,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- `antislop stop` also stops a daemon that is still starting. Before, it said
+  "daemon is not running" and the daemon stayed.
 - One list shows what needs you in every session of the open projects: decisions,
   questions, and stopped agents and tasks. The header counts them as
   `[F9 Attention: n]`. `J`, or `F9` while you write, opens the list, and `Enter`
