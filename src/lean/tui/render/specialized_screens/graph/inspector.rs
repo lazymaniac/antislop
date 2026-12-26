@@ -1,5 +1,7 @@
 use crate::lean::tui::theme::Theme;
-use crate::lean::tui::view::{self, AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View};
+use crate::lean::tui::view::{
+    self, AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, RoundEnd, Story, TaskRow, View,
+};
 use ratatui::{style::Style, text::Line};
 
 #[cfg(test)]
@@ -60,7 +62,7 @@ pub(super) fn role_window(
             }
         }
         _ => match task {
-            Some(task) => preview.task_goal(task, view),
+            Some(task) => preview.task(task, view),
             None => preview.messages(view, key),
         },
     }
@@ -88,6 +90,15 @@ impl Preview<'_> {
 
     fn heading(&mut self, text: &str) {
         self.text(text, self.theme.accent(), 1);
+    }
+
+    /// An empty row between two sections.
+    fn gap(&mut self) {
+        if self.skip > 0 {
+            self.skip -= 1;
+        } else if self.remaining() > 0 {
+            self.lines.push(Line::default());
+        }
     }
 
     fn text(&mut self, text: &str, style: Style, limit: usize) {
@@ -128,6 +139,7 @@ impl Preview<'_> {
                 _ => "...",
             };
             let text = view::truncate(&last.to_string(), self.width.saturating_sub(marker.len()));
+            let text = text.trim_end_matches('…');
             *last = Line::styled(format!("{text}{marker}"), style);
         }
     }
@@ -192,23 +204,83 @@ impl Preview<'_> {
         }
     }
 
-    fn task_goal(&mut self, task: &TaskRow, view: &View) {
-        self.heading("Goal");
-        self.text(
-            &view::task_goal(&task.kind, &task.title, &task.goal, None),
-            self.theme.text(),
-            usize::MAX,
-        );
-        if let Some(meta) = view.task_meta.get(&task.id) {
-            for criterion in &meta.acceptance_criteria {
-                if self.more {
-                    break;
-                }
-                self.fragments(
-                    ["- ", criterion.text.as_str()],
-                    self.theme.dim(),
-                    usize::MAX,
-                );
+    /// What became of the task round by round, then what it asks for.
+    fn task(&mut self, task: &TaskRow, view: &View) {
+        let story = view.stories.get(&task.id);
+        let criteria = view.task_meta.get(&task.id);
+        let criteria = criteria.map_or(&[][..], |meta| &meta.acceptance_criteria);
+        if let Some(story) = story.filter(|story| story.is_worth_telling()) {
+            for (check, times) in story.stubborn() {
+                let headline = format!("{check} keeps coming back · {times} times");
+                self.text(&self.theme.chrome(&headline), self.theme.caution(), 2);
+            }
+            self.rounds(task, story);
+            self.gap();
+        }
+        let goal = view::task_goal(&task.kind, &task.title, &task.goal, None);
+        if view::clean_line(&goal) != view::clean_line(&task.title) {
+            self.heading("Goal");
+            self.text(&goal, self.theme.text(), usize::MAX);
+        } else if !criteria.is_empty() {
+            self.heading("Checks");
+        }
+        for criterion in criteria {
+            if self.more {
+                break;
+            }
+            let judged = story.and_then(|story| story.holds(&criterion.id));
+            let (mark, style) = match judged {
+                Some(true) => ("✓ ", self.theme.ok()),
+                Some(false) => ("✗ ", self.theme.err()),
+                None => ("○ ", self.theme.dim()),
+            };
+            let mark = self.theme.chrome(mark);
+            let asked = [
+                mark.as_str(),
+                criterion.id.as_str(),
+                " ",
+                criterion.text.as_str(),
+            ];
+            self.fragments(asked, style, usize::MAX);
+        }
+    }
+
+    /// The newest round first, and the last verdict at more length.
+    fn rounds(&mut self, task: &TaskRow, story: &Story) {
+        /// Rows of a finding in the last review and in those before.
+        const ROWS: (usize, usize) = (6, 2);
+        let theme = self.theme;
+        self.heading("Rounds");
+        let mut rows = ROWS.0;
+        for (age, round) in story.rounds().iter().rev().enumerate() {
+            if self.more {
+                break;
+            }
+            let (state, style) = match &round.end {
+                Some(RoundEnd::Approved) => ("approved", theme.ok()),
+                Some(RoundEnd::SentBack) => ("sent back", theme.warn()),
+                Some(RoundEnd::Stopped(_)) => ("stopped", theme.err()),
+                None if age == 0 => (view::status_label(&task.status), theme.text()),
+                None => ("no verdict", theme.dim()),
+            };
+            let headline = format!("Round {} · {state}", round.number);
+            self.text(&theme.chrome(&headline), style, 1);
+            // Why the last round stopped stands with the stages below.
+            if let Some(RoundEnd::Stopped(reason)) = round.end.as_ref().filter(|_| age > 0) {
+                self.text(reason, theme.dim(), ROWS.1);
+            }
+            let cross = theme.chrome("✗ ");
+            for (check, issue) in &round.rejected {
+                let finding = [cross.as_str(), check.as_str(), " ", issue.as_str()];
+                self.fragments(finding, theme.text(), rows);
+            }
+            if !round.rejected.is_empty() {
+                rows = ROWS.1;
+            }
+            let repaired = story.repaired(round);
+            if !repaired.is_empty() {
+                let fixed = format!("✓ fixed {}", repaired.join(", "));
+                self.text(&theme.chrome(&fixed), theme.dim(), 2);
             }
         }
     }
@@ -217,6 +289,73 @@ impl Preview<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The panel of the task `t1` once two reviews sent it back.
+    fn told(goal: &str, theme: &Theme, height: usize) -> Vec<String> {
+        use serde_json::json;
+        let mut view = View::default();
+        view.apply(
+            &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
+            "tasks": [{"id": "t1", "title": "Part", "goal": goal, "kind": "implementation",
+                "change_kind": "code", "depends_on": [], "acceptance_criteria": [
+                    {"id": "C1", "text": "It is fast"}, {"id": "C2", "text": "It is right"},
+                    {"id": "C3", "text": "It is small"}]}]}}),
+        );
+        view.plan = Some("p".into());
+        for (round, settled) in [
+            (1, &[("C1", "issue"), ("C2", "issue")][..]),
+            (2, &[("C1", "ok"), ("C2", "issue")]),
+            (3, &[]),
+        ] {
+            view.apply(
+                &json!({"seq": 2, "kind": "task", "plan_id": "p", "payload": {
+                "id": "t1", "task": "uuid", "status": "working", "round": round}}),
+            );
+            for (check, status) in settled {
+                view.apply(
+                    &json!({"seq": 2, "kind": "check", "plan_id": "p", "payload": {
+                    "id": "t1", "task": "uuid", "round": round, "check": check,
+                    "status": status}}),
+                );
+            }
+        }
+        let task = &view.tasks[0];
+        let lines = role_content(&view, "worker:t1", Some(task), 36, height, theme);
+        lines.iter().map(|line| line.to_string()).collect()
+    }
+
+    #[test]
+    fn the_panel_tells_the_rounds_and_then_what_holds_by_now() {
+        let color = Theme::new(true, false);
+        let expected = [
+            "C2 keeps coming back · 2 times",
+            "Rounds",
+            "Round 3 · working",
+            "Round 2 · sent back",
+            "✗ C2 ",
+            "✓ fixed C1",
+            "Round 1 · sent back",
+            "✗ C1 ",
+            "✗ C2 ",
+            "",
+            "Checks",
+            "✓ C1 It is fast",
+            "✗ C2 It is right",
+            "○ C3 It is small",
+        ];
+        // The title says it all: the goal is not told twice.
+        assert_eq!(told("Part", &color, 40), expected);
+        let long = told("Do the part and nothing else.", &color, 40);
+        assert_eq!(long[10..12], ["Goal", "Do the part and nothing else."]);
+        // Signs, not only colors, and plain ones where there are no others.
+        let plain = told("Part", &Theme::new(false, true), 40);
+        assert!(plain.iter().all(|line| line.is_ascii()), "{plain:?}");
+        assert_eq!(plain[11..13], ["+ C1 It is fast", "x C2 It is right"]);
+        for height in 0..14 {
+            let shown = told("Part", &color, height);
+            assert_eq!(shown, expected[..height], "{height}");
+        }
+    }
 
     #[test]
     fn role_content_handles_missing_results_and_audit_failures_without_stale_reviews() {

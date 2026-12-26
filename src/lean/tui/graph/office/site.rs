@@ -1,11 +1,12 @@
 //! Everything of the building that is not a room: the sky behind it, its
 //! roof, walls and slabs, the lift and the street.
 
-use super::art::{Art, Paint, dither, mix, noise};
+use super::art::{Art, Paint, dither, glow, mix, noise};
 use super::building::Building;
 use super::cast::ENGINEERS;
 use super::people::{Person, Pose, cat};
 use super::pixmap::Rgb;
+use super::rooms::CONFETTI;
 
 /// The evening from its top down to the horizon.
 const SKY: [Rgb; 7] = [
@@ -29,19 +30,15 @@ pub(super) struct Site<'a> {
     top: i32,
     street: i32,
     tick: i32,
-    seed: i32,
+    pub(super) seed: i32,
     /// Finished tasks and all of them, for the airship.
-    score: (usize, usize),
+    pub(super) score: (usize, usize),
+    /// The plan is done, and everybody celebrates.
+    pub(super) party: bool,
 }
 
 impl<'a> Site<'a> {
-    pub(super) fn new(
-        building: &'a Building,
-        (width, height): (i32, i32),
-        tick: i32,
-        seed: i32,
-        score: (usize, usize),
-    ) -> Self {
+    pub(super) fn new(building: &'a Building, (width, height): (i32, i32), tick: i32) -> Self {
         let left = i32::from(building.x) * 2;
         Self {
             building,
@@ -52,14 +49,18 @@ impl<'a> Site<'a> {
             top: i32::from(building.roof) * ROW,
             street: i32::from(building.street) * ROW,
             tick,
-            seed,
-            score,
+            seed: 0,
+            score: (0, 0),
+            party: false,
         }
     }
 
     pub(super) fn paint(&self, art: &mut Art) {
         self.sky(art);
         self.skyline(art);
+        if self.party {
+            self.fireworks(art);
+        }
         self.roof(art);
         self.shell(art);
         for gap in 1..self.building.slots {
@@ -244,6 +245,8 @@ impl<'a> Site<'a> {
             .building
             .floors
             .iter()
+            // Nobody gets out where the lights are off.
+            .filter(|floor| !floor.is_closed())
             .map(|floor| i32::from(floor.y + floor.height - floor.strip()) * ROW)
             .collect();
         for stop in &stops {
@@ -387,7 +390,73 @@ impl<'a> Site<'a> {
         planter(art, garden + 4, ground);
         // Asleep between the legs of the sign, clear of what people say below.
         cat(art, (middle + 69, ground), 0xe0944a, true, self.tick);
-        self.break_time(art, ground);
+        if self.party {
+            self.celebrate(art, ground);
+        } else {
+            self.break_time(art, ground);
+        }
+    }
+
+    /// Rockets above the town: one after another, each in a color and at a
+    /// place of its own.
+    fn fireworks(&self, art: &mut Art) {
+        const LASTS: i32 = 48;
+        const RISES: i32 = 14;
+        let sky = self.top - 6;
+        if sky < 40 {
+            return;
+        }
+        for rocket in 0..3 {
+            let tick = self.tick + rocket * LASTS / 3;
+            let chance = self.chance(tick / LASTS * 3 + rocket);
+            // Not behind the guests on the roof.
+            let wide = (self.right - 110 - self.left).max(1);
+            let (x, y) = (self.left + chance % wide, 10 + chance / 13 % (sky / 2));
+            let color = CONFETTI[chance as usize % CONFETTI.len()];
+            let time = tick % LASTS;
+            if time < RISES {
+                let at = sky - (sky - y) * time / RISES;
+                art.rect(x, at, 1, 5, glow(mix(0xffe8b0, SKY[2], 0.3)));
+                continue;
+            }
+            let age = (time - RISES) as f32 / (LASTS - RISES) as f32;
+            if age < 0.12 {
+                art.disc(x, y, 4, 4, glow(0xfff4d8));
+            }
+            burst(art, (x, y), age, color);
+        }
+    }
+
+    /// The whole team is on the roof, with balloons.
+    fn celebrate(&self, art: &mut Art, ground: i32) {
+        const GUESTS: [(usize, i32, Pose); 4] = [
+            (6, 78, Pose::Cheer),
+            (4, 58, Pose::Laugh),
+            (2, 38, Pose::Cheer),
+            (8, 18, Pose::Sip),
+        ];
+        for (balloon, x) in (0..).zip([92, 86, 8, 2]) {
+            let sway = ((self.tick + balloon * 11) as f32 / 9.0).sin() * 1.6;
+            let x = self.right - x;
+            let (top, y) = (x + sway.round() as i32, ground - 30 - balloon % 2 * 5);
+            let color = CONFETTI[balloon as usize % CONFETTI.len()];
+            art.line((x, ground - 1), (top, y + 5), 0x8a94b8, 1);
+            art.disc(top, y, 4, 5, color);
+            art.rect(top - 2, y - 3, 1, 2, mix(color, 0xffffff, 0.6));
+        }
+        for (seed, (guest, x, pose)) in (0..).zip(GUESTS) {
+            let hop = match pose {
+                Pose::Cheer => [0, 1, 3, 1][((self.tick / 2 + seed) % 4) as usize],
+                _ => 0,
+            };
+            let person = Person {
+                seed: seed * 7 + 2,
+                flip: seed >= 2,
+                mug: Some(CONFETTI[seed as usize]),
+                ..Person::new(&ENGINEERS[guest], pose, self.tick)
+            };
+            person.stand(art, self.right - x, ground + 1 - hop);
+        }
     }
 
     /// Two people who are not at their desks.
@@ -556,6 +625,29 @@ fn planter(art: &mut Art, x: i32, ground: i32) {
         );
         if plant % 2 == 1 {
             art.set(x + 3 + plant * 3, ground - 11 - up, 0xff9ab8);
+        }
+    }
+}
+
+/// What is left of a rocket at `age`, from 0 to 1: sparks that slow down, sink
+/// and burn out, each with a tail.
+fn burst(art: &mut Art, (x, y): (i32, i32), age: f32, color: Rgb) {
+    const RAYS: i32 = 14;
+    const TAIL: i32 = 5;
+    for ray in 0..RAYS {
+        let turn = ray as f32 / RAYS as f32 * std::f32::consts::TAU;
+        let long = if ray % 2 == 0 { 19.0 } else { 12.0 };
+        for behind in (0..TAIL).rev() {
+            let age_then = (age - behind as f32 * 0.05).max(0.0);
+            let reach = long * (1.0 - (1.0 - age_then).powi(3));
+            let dx = turn.cos() * reach;
+            let dy = turn.sin() * reach + age_then * age_then * 7.0;
+            let gone = (age * 1.2 - 0.35).max(0.0) + behind as f32 * 0.17;
+            if gone < 0.95 {
+                let head = if behind == 0 && age < 0.7 { 2 } else { 1 };
+                let spark = glow(mix(color, SKY[1], gone));
+                art.rect(x + dx as i32, y + dy as i32, head, head, spark);
+            }
         }
     }
 }

@@ -13,6 +13,11 @@ pub(super) struct Builder<'a> {
     pub(super) step: u8,
     /// Columns kept clear on either side of the rows for the lanes.
     pub(super) lanes: u16,
+    /// The cards of the office whose rooms may be closed, and whether
+    /// nothing goes on there.
+    resting: HashMap<String, bool>,
+    /// The card in focus, whose room is open in any case.
+    focus: Option<String>,
 }
 
 impl<'a> Builder<'a> {
@@ -33,6 +38,11 @@ impl<'a> Builder<'a> {
         let index = task_index(view);
         let extra_agents = extra_agents(view, &graph.work);
         let admin = admin_agents(view, &extra_agents, &graph);
+        let units = graph.work.units.iter().filter(|_| graph.office);
+        let resting = units
+            .filter_map(|unit| Some((unit.card.clone(), office::rests(view, unit)?)))
+            .collect();
+        let focus = scope.focus.as_deref().map(|key| graph.work.card_key(key));
         Self {
             view,
             graph,
@@ -43,6 +53,18 @@ impl<'a> Builder<'a> {
             viewport,
             step,
             lanes: 0,
+            resting,
+            focus,
+        }
+    }
+
+    /// Whether the room of `card` is closed: nothing goes on in it, or the
+    /// user `toggled` it. One that rests opens for whoever looks at it.
+    pub(super) fn is_closed(&self, card: &str, toggled: bool) -> bool {
+        match self.resting.get(card) {
+            Some(true) => !toggled && self.focus.as_deref() != Some(card),
+            Some(false) => toggled,
+            None => false,
         }
     }
 

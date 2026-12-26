@@ -2,7 +2,7 @@
 //! the screen can offer them again. Each project keeps its own daemon, state
 //! directory and configuration; this is only a list of where they are.
 
-use crate::{Error, Result};
+use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -32,10 +32,7 @@ impl Projects {
     }
 
     fn read(&self) -> Stored {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        super::paths::read_user_file(&self.file).unwrap_or_default()
     }
 
     /// The remembered projects that still exist, most recent first.
@@ -51,7 +48,6 @@ impl Projects {
     /// Puts `project` first. A list that cannot be written is only a missing
     /// convenience, so the error is returned for the caller to ignore.
     pub fn remember(&self, project: &Path) -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let key = project
             .canonicalize()
             .unwrap_or_else(|_| project.to_path_buf())
@@ -61,14 +57,7 @@ impl Projects {
         stored.projects.retain(|entry| *entry != key);
         stored.projects.insert(0, key);
         stored.projects.truncate(KEEP);
-        let dir = self.file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-        let temporary = self.file.with_extension("json.tmp");
-        std::fs::write(&temporary, serde_json::to_string_pretty(&stored)?)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
-        std::fs::rename(&temporary, &self.file)?;
-        Ok(())
+        super::paths::write_user_file(&self.file, &stored)
     }
 }
 

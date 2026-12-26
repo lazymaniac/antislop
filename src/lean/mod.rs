@@ -24,6 +24,7 @@ pub mod native;
 pub mod paths;
 #[cfg(test)]
 mod plan_tests;
+pub mod preferences;
 pub(crate) mod process_tree;
 mod progress;
 pub mod projects;

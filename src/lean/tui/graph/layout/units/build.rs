@@ -70,8 +70,9 @@ pub(super) fn member_keys(_view: &View, unit: &Unit) -> Vec<String> {
     unit.members.clone()
 }
 
-/// A finished task's cards are folded to their identity rows; toggling a
-/// card (`z`) flips that, unfolding a finished one or folding a running one.
+/// A finished task's cards are folded to their identity rows, and in the
+/// office the room of whoever rests is closed; toggling a card (`z`) flips
+/// that, unfolding a finished one or folding a running one.
 fn folded(builder: &Builder<'_>, index: usize) -> bool {
     let task = &builder.view.tasks[index];
     let toggled = builder.graph.collapsed.contains(&task.id)
@@ -79,6 +80,9 @@ fn folded(builder: &Builder<'_>, index: usize) -> bool {
             .graph
             .collapsed
             .contains(&format!("task:{}", task.id));
+    if builder.graph.office {
+        return builder.is_closed(&format!("worker:{}", task.id), toggled);
+    }
     let finished = matches!(
         task.status.as_str(),
         "approved" | "skipped" | "cancelled" | "revised"
@@ -293,7 +297,7 @@ pub(super) fn card_height(builder: &Builder<'_>, key: &str, folded: bool) -> u16
             (false, false) => 8,
             (false, true) => 4,
             (true, false) => office::ROOM_HEIGHT,
-            (true, true) => office::DONE_HEIGHT,
+            (true, true) => office::CLOSED_HEIGHT,
         }
     }
 }

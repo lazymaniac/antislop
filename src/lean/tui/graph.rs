@@ -297,7 +297,7 @@ mod routing;
 pub use canvas::Canvas;
 pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
-pub(super) use office::{Attention, Resident, attention, resident, sign_style};
+pub(super) use office::{Attention, Resident, attention, names, resident, sign_style};
 #[cfg(test)]
 #[path = "graph/tests.rs"]
 mod tests;

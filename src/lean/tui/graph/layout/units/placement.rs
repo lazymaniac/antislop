@@ -69,7 +69,11 @@ pub(super) fn row_tops(
         builder.graph.building.roof + u16::from(expanded_admin),
     );
     let heights = row_heights(placed, rows);
-    let (unit_tops, gap_tops, mut bottom) = content_tops(&heights, gaps, split == 0, y);
+    let low = |height: u16| builder.graph.office && office::is_closed(height);
+    let slabs: Vec<bool> = (0..rows)
+        .map(|row| row > 0 && low(heights[row - 1]) && low(heights[row]))
+        .collect();
+    let (unit_tops, gap_tops, mut bottom) = content_tops(&heights, gaps, &slabs, split == 0, y);
     if split < admin.len() && (split > 0 || rows > 0) {
         bottom += GAP_Y;
     }
@@ -84,10 +88,10 @@ pub(super) fn row_tops(
 }
 
 pub(super) fn admin_height(builder: &Builder<'_>, key: &str) -> u16 {
-    let compact = if builder.graph.office {
-        office::ROOM_HEIGHT
-    } else {
-        8
+    let compact = match builder.graph.office {
+        true if builder.is_closed(key, false) => office::CLOSED_HEIGHT,
+        true => office::ROOM_HEIGHT,
+        false => 8,
     };
     if builder.size.expanded_key.as_deref() == Some(key) {
         compact.max(builder.size.layout_height(key, true))
@@ -96,19 +100,20 @@ pub(super) fn admin_height(builder: &Builder<'_>, key: &str) -> u16 {
     }
 }
 
+/// The rooms of one floor are equally high.
+pub(super) fn admin_row_height(builder: &Builder<'_>, row: &[&str]) -> u16 {
+    let heights = row.iter().map(|key| admin_height(builder, key));
+    heights.max().unwrap_or(0)
+}
+
 fn admin_row_tops(builder: &Builder<'_>, admin: &[Vec<&str>], mut y: u16) -> (Vec<u16>, u16) {
     let mut tops = Vec::new();
     for (index, row) in admin.iter().enumerate() {
-        let height = row
-            .iter()
-            .map(|key| admin_height(builder, key))
-            .max()
-            .unwrap_or(0);
         if index > 0 {
             y += GAP_Y;
         }
         tops.push(y);
-        y += height;
+        y += admin_row_height(builder, row);
     }
     (tops, y)
 }
@@ -121,17 +126,27 @@ fn row_heights(placed: &[Placed], rows: usize) -> Vec<u16> {
     heights
 }
 
+/// `slabs` tells where nobody speaks in the gap above a row, because both
+/// floors at it are closed.
 fn content_tops(
     heights: &[u16],
     gaps: &[Vec<usize>],
+    slabs: &[bool],
     no_admin: bool,
     mut y: u16,
 ) -> (Vec<u16>, Vec<u16>, u16) {
     let mut units = Vec::new();
     let mut gap_tops = Vec::new();
     for (row, height) in heights.iter().enumerate() {
-        gap_tops.push(y);
-        y += gap_height(gaps[row].len(), row == 0 && no_admin);
+        let lines = gaps[row].len();
+        if slabs[row] {
+            // The first tube runs right below the floor above.
+            gap_tops.push(y - 1);
+            y += lines as u16 + 1;
+        } else {
+            gap_tops.push(y);
+            y += gap_height(lines, row == 0 && no_admin);
+        }
         units.push(y);
         y += height;
     }

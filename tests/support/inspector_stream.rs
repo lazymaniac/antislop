@@ -145,7 +145,8 @@ fn inspector_continuation_and_sanitized_line_boundaries() {
                     && let Some(last) = expected.last_mut()
                 {
                     let marker = &"..."[..width.min(3)];
-                    *last = format!("{}{marker}", view::truncate(last, width - marker.len()));
+                    let kept = view::truncate(last, width - marker.len());
+                    *last = format!("{}{marker}", kept.trim_end_matches('…'));
                 }
                 assert_eq!(
                     preview

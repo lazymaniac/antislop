@@ -11,7 +11,7 @@ pub(super) const WOOD: Rgb = 0xb8743c;
 pub(super) const STEEL: Rgb = 0x9aa4c4;
 pub(super) const DARK_STEEL: Rgb = 0x4c5478;
 pub(super) const INK: Rgb = 0x221c38;
-const BOOKS: [Rgb; 9] = [
+pub(super) const BOOKS: [Rgb; 9] = [
     0xc2453e, 0x3f8fb0, 0xe2a63c, 0x5a9a5e, 0x9a62b8, 0xe8dcc0, 0xd0567e, 0x4c62b0, WOOD,
 ];
 const LAMPLIGHT: [f32; 3] = [1.0, 0.76, 0.45];

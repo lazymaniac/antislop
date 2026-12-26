@@ -3,13 +3,14 @@
 
 use super::art::{Ambience, Art, Light, Paint, glow, lit, mix, noise, shaded};
 use super::cast::{CLEANER, ENGINEERS, Look, PROJECT_MANAGER, REVIEWER};
-use super::people::{Person, Pose, cat};
+use super::people::{Person, Pose, cat, folder};
 use super::pixmap::Rgb;
 use super::props::{
     Board, DARK_STEEL, DESK, Desk, Ground, INK, PLAIN, Plant, STEEL, Set, WINDOW, WOOD, Wall,
     Window,
 };
 use super::screens::Act;
+use super::{CLOSED_HEIGHT, Moment};
 
 mod engineers;
 mod shared;
@@ -18,6 +19,8 @@ mod specialists;
 /// Pixels across a room before it is cut to the width it has on screen.
 pub(super) const WIDTH: i32 = 120;
 const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
+/// What falls from the ceiling and lights up the windows at a party.
+pub(super) const CONFETTI: [Rgb; 5] = [0xff8ab4, 0x7ad0ff, 0xffd46a, 0x8af0a8, 0xc8a0ff];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Suite {
@@ -165,16 +168,26 @@ pub(super) struct Scene {
     pub(super) agent: &'static Look,
     pub(super) board: Board,
     pub(super) seed: i32,
+    /// Pixels it has on screen from wall to wall.
+    pub(super) width: i32,
     /// Pixels from the ceiling to the front edge of the floor.
     pub(super) height: i32,
+    /// Pixels of a closed front that the sign with the changes takes.
+    pub(super) sign: i32,
     /// Nothing happens here, so the room steps back behind the others.
     pub(super) quiet: bool,
+    /// The whole plan is done, and everybody knows.
+    pub(super) festive: bool,
+    /// What just happened here, and how many ticks ago.
+    pub(super) moment: Option<(Moment, i32)>,
 }
 
 /// A finished room.
 #[derive(Debug, Clone)]
 pub(super) struct Picture {
     pub(super) art: Art,
+    /// The first pixel of it that is shown.
+    pub(super) cut: i32,
     /// The left edge of the agent's head.
     pub(super) agent: i32,
     /// What the floor is made of.
@@ -182,7 +195,21 @@ pub(super) struct Picture {
 }
 
 impl Scene {
+    /// Whether the room is too low to look into it.
+    pub(super) fn is_closed(&self) -> bool {
+        self.height <= i32::from(CLOSED_HEIGHT) * 4
+    }
+
+    /// Whether the work here is celebrated.
+    fn cheers(&self) -> bool {
+        let approved = matches!(self.moment, Some((Moment::Approved, _)));
+        self.state == State::Done && (approved || self.festive)
+    }
+
     pub(super) fn paint(&self, tick: i32) -> Picture {
+        if self.is_closed() {
+            return self.facade(tick);
+        }
         let tick = if self.state == State::Planned {
             0
         } else {
@@ -197,7 +224,7 @@ impl Scene {
             floor: self.height - 5,
             tick,
             seed: self.seed,
-            live: self.state.is_live(),
+            live: self.state.is_live() || self.cheers(),
             act: match self.state {
                 State::Working | State::Shared => self.act,
                 State::Reviewing => Act::Diff,
@@ -217,16 +244,31 @@ impl Scene {
         match self.state {
             State::Asking => room.ask(agent),
             State::Failed => room.burn(agent),
+            State::Done if self.cheers() => {
+                room.cheer(agent, self.moment.map(|(_, since)| since));
+            }
             State::Done => room.evening(),
             _ => {}
+        }
+        let cut = self.suite.crop(WIDTH - self.width);
+        if let Some((Moment::SentBack, since)) = self.moment
+            && self.state.is_live()
+        {
+            room.hand_back(agent, since, cut);
         }
         let art = if self.state == State::Planned {
             room.art.blueprint()
         } else {
-            room.art.lit_by(&room.lights, &self.state.ambience())
+            let mood = if self.cheers() {
+                State::Working
+            } else {
+                self.state
+            };
+            room.art.lit_by(&room.lights, &mood.ambience())
         };
         Picture {
             art: if self.quiet { art.faded() } else { art },
+            cut,
             agent,
             floor: room.front,
         }
@@ -425,6 +467,70 @@ impl Set<'_> {
         }
         let person = Person::new(self.agent, Pose::Panic, tick);
         person.stand(&mut self.art, (agent - 8).max(16), self.floor + 4);
+    }
+
+    /// The work was approved: joy, and confetti from the ceiling. It falls
+    /// once, or for as long as the party goes on.
+    fn cheer(&mut self, x: i32, since: Option<i32>) {
+        let (tick, floor) = (self.tick, self.floor);
+        let hop = [0, 1, 3, 1][((tick >> 1) % 4) as usize];
+        let warm = [1.0, 0.86, 0.6];
+        self.light(Light::round((x + 7, floor - 16), (50, 36), warm, 0.45));
+        Person::new(self.agent, Pose::Cheer, tick).stand(&mut self.art, x, floor + 4 - hop);
+        for piece in 0..64 {
+            let start = noise(piece * 7 + self.seed) % 60;
+            let speed = 2 + piece % 3;
+            let y = match since {
+                Some(since) => since * speed / 2 - start,
+                None => (tick * speed / 3 + start * 5) % (self.height + 24),
+            };
+            let sway = wave((tick + piece * 9) as f32 / 5.0, 2.0);
+            let x = noise(piece * 31 + self.seed) % self.width + sway;
+            if (3..self.height - 1).contains(&y) {
+                let color = CONFETTI[piece as usize % CONFETTI.len()];
+                // The pieces turn while they fall.
+                let wide = if (tick / 2 + piece) % 3 == 0 { 1 } else { 2 };
+                self.rect(x, y, wide, 3 - wide, glow(color));
+            }
+        }
+    }
+
+    /// The reviewer walks in from the nearer side, throws the author a folder
+    /// with what is wrong and leaves. `cut` is the first pixel on screen.
+    fn hand_back(&mut self, author: i32, since: i32, cut: i32) {
+        const COMES: i32 = 26;
+        const THROWS: i32 = 8;
+        const TALKS: i32 = 18;
+        const FOLDER: Rgb = 0xe2923c;
+        let from_left = author - cut > 34;
+        let (outside, beside) = if from_left {
+            (cut - 22, author - 28)
+        } else {
+            (WIDTH + 8, author + 34)
+        };
+        let way = |share: f32| outside + ((beside - outside) as f32 * share).round() as i32;
+        let thrown = since - COMES;
+        let gone = thrown - THROWS - TALKS;
+        let (x, pose) = match (thrown, gone) {
+            (..0, _) => (way(since as f32 / COMES as f32), Pose::Walk),
+            (_, ..0) => (beside, Pose::Talk),
+            _ => (way(1.0 - gone as f32 / COMES as f32), Pose::Walk),
+        };
+        let reviewer = Person {
+            flip: from_left == (gone >= 0),
+            item: (thrown < 0).then_some(FOLDER),
+            ..Person::new(&REVIEWER, pose, self.tick)
+        };
+        let ground = self.floor + 4;
+        if gone < COMES {
+            reviewer.stand(&mut self.art, x, ground);
+        }
+        if (0..THROWS).contains(&thrown) {
+            let share = thrown as f32 / THROWS as f32;
+            let x = beside + ((author - beside) as f32 * share) as i32;
+            let up = (share * std::f32::consts::PI).sin() * 9.0;
+            folder(&mut self.art, (x, ground - 20 - up as i32), FOLDER);
+        }
     }
 
     /// The work is done and everybody has gone. Almost.

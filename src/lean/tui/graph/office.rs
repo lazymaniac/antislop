@@ -9,7 +9,9 @@
 use super::*;
 use crate::lean::tasks::status;
 use crate::lean::tui::theme::rendering_variable;
-use crate::lean::tui::view::{TaskRow, change_words, clean_line, status_label};
+use crate::lean::tui::view::{
+    Moment, Stage as Phase, TaskRow, change_words, clean_line, status_label,
+};
 use crate::lean::tui::work_units::WorkUnit;
 use crate::lean::{native::Doing, task_role};
 
@@ -18,6 +20,7 @@ mod brief;
 mod building;
 mod cast;
 mod colors;
+mod facade;
 mod jobs;
 mod octants;
 mod people;
@@ -35,10 +38,10 @@ use art::Paint;
 pub(in crate::lean::tui) use brief::Attention;
 use brief::{Brief, score};
 pub(super) use building::{
-    Building, DONE_HEIGHT, MAX_ROOM, MIN_ROOM, ROOM_HEIGHT, SHAFT, WALL, assign_slots, roof_rows,
-    rooms_across,
+    Building, CLOSED_HEIGHT, MAX_ROOM, MIN_ROOM, ROOM_HEIGHT, SHAFT, WALL, assign_slots, is_closed,
+    roof_rows, rooms_across,
 };
-use building::{Floor, STRIP};
+use building::{Floor, strip};
 use pixmap::{Pixels, Rgb};
 use rooms::{Picture, Scene, State, Suite};
 use screens::Act;
@@ -84,6 +87,62 @@ pub(in crate::lean::tui) fn attention(view: &View, unit: &WorkUnit) -> Attention
     Brief::new(view, unit).attention()
 }
 
+/// Whether nothing goes on in the room of `unit`, so that it may be closed.
+/// `None` for one that never is.
+pub(super) fn rests(view: &View, unit: &WorkUnit) -> Option<bool> {
+    Brief::new(view, unit).rests()
+}
+
+/// The words of the title row of a room.
+struct Caption {
+    sign: String,
+    title: String,
+    aside: String,
+    /// The aside is what the user can do.
+    actionable: bool,
+}
+
+impl Caption {
+    fn new(node: &Node, brief: &Brief<'_>, theme: &Theme) -> Self {
+        let width = usize::from(node.width) - 2;
+        let action = brief.action();
+        let actionable = action.is_some();
+        // What to do stays whole, at the title's expense.
+        let share = if actionable { width * 2 / 3 } else { width / 3 };
+        let aside = action.unwrap_or_else(|| {
+            if is_closed(node.height) {
+                brief.outcome(theme)
+            } else {
+                brief.result()
+            }
+        });
+        let aside = theme.fit(&aside, share);
+        let (sign, _) = brief.standing(theme);
+        let room = width.saturating_sub(sign.width() + 1 + aside.width() + 2);
+        Self {
+            title: theme.fit(&clean(&brief.unit.title), room),
+            sign,
+            aside,
+            actionable,
+        }
+    }
+}
+
+/// Whether the room of `unit` has place for all of `title`.
+pub(in crate::lean::tui) fn names(
+    graph: &Graph,
+    view: &View,
+    unit: &WorkUnit,
+    title: &str,
+    theme: &Theme,
+) -> bool {
+    let mut nodes = graph.nodes.iter().filter(|_| graph.office);
+    let room = nodes.find(|node| node.visible && node.key == unit.card);
+    room.is_some_and(|node| {
+        Caption::new(node, &Brief::new(view, unit), theme).title == clean(title)
+    })
+}
+
 /// Words about something of this attention outside of the rooms: a lit sign
 /// where the user is needed, as on the rooms themselves.
 pub(in crate::lean::tui) fn sign_style(attention: Attention) -> Style {
@@ -106,6 +165,11 @@ fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
 
 fn color(rgb: Rgb) -> Color {
     Color::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The pixels of a picture that a room `width` columns wide has place for.
+fn shown(width: u16) -> i32 {
+    (i32::from(width) * 2).min(rooms::WIDTH)
 }
 
 fn style(ink: Rgb, paper: Rgb) -> Style {
@@ -135,7 +199,8 @@ thread_local! {
 
 /// The room `name` at `tick`. Where nobody works things move at half the pace.
 fn picture(name: String, scene: Scene, tick: i32) -> std::rc::Rc<Picture> {
-    let pace = if scene.state.is_live() || scene.state == State::Failed {
+    let live = scene.state.is_live() && !scene.is_closed();
+    let pace = if live || scene.state == State::Failed || scene.moment.is_some() {
         2
     } else {
         4
@@ -221,9 +286,12 @@ impl<'a> Room<'a> {
         let size = (i32::from(self.graph.width), i32::from(self.graph.height));
         // The sky goes on below a graph that ends above the viewport.
         let size = (size.0, size.1.max(i32::from(canvas.height)));
-        let score = score(self.view);
-        site::Site::new(building, size, self.tick(), (seed & 0xffff) as i32, score)
-            .paint(&mut stage.art);
+        let party = self.view.stage() == Phase::Done;
+        let mut site = site::Site::new(building, size, self.tick());
+        site.seed = (seed & 0xffff) as i32;
+        site.score = score(self.view);
+        site.party = party;
+        site.paint(&mut stage.art);
         let briefs: Vec<_> = self
             .occupied()
             .map(|(node, unit)| (node, Brief::new(self.view, unit)))
@@ -232,8 +300,13 @@ impl<'a> Room<'a> {
         let busy = briefs
             .iter()
             .any(|(_, brief)| !brief.attention().is_quiet());
+        let busy = busy && !party;
         self.shared_rooms(&mut stage, seed as usize, busy);
 
+        let steps_back = |node: &Node, brief: &Brief<'_>| {
+            let rests = brief.attention().is_quiet() && brief.moment.is_none();
+            busy && rests && node.key != self.selected
+        };
         let tenants = jobs::tenants(self.view, &self.graph.work.units, seed as usize % 10);
         let mut states = HashMap::new();
         let mut speakers = Vec::new();
@@ -245,23 +318,34 @@ impl<'a> Room<'a> {
             let Some(&(suite, look)) = tenants.get(brief.unit.card.as_str()) else {
                 continue;
             };
-            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
+            let quiet = steps_back(node, brief);
             let scene = Scene {
                 suite,
-                state: brief.state,
+                state: brief.scenery(),
                 act: brief.act,
                 agent: look,
                 board: brief.board(),
                 seed: (crate::lean::tui::graph::office::seed(&node.key) & 0xffff) as i32,
-                height: i32::from(node.height - STRIP) * 4,
+                width: shown(node.width),
+                height: i32::from(node.height - strip(node.height)) * 4,
+                sign: match self.sign(brief) {
+                    Some((_, width)) if is_closed(node.height) => i32::from(width) * 2 + 6,
+                    _ => 0,
+                },
                 quiet,
+                festive: party,
+                moment: brief
+                    .moment
+                    .map(|(moment, ago)| (moment, (ago / 200 * 2) as i32)),
             };
             let picture = picture(node.key.clone(), scene, self.tick());
-            let head = self.hang(&mut stage, &picture, suite, (node.x, node.y, node.width));
+            let head = self.hang(&mut stage, &picture, (node.x, node.y, node.width));
             let front = colors::front(brief.attention(), quiet, picture.floor);
             self.floor(&mut stage, node, front, quiet);
             self.title(&mut stage, node, brief, front);
-            self.crew(&mut stage, node, brief, front);
+            if !is_closed(node.height) {
+                self.crew(&mut stage, node, brief, front);
+            }
             speakers.push((*node, brief, head));
         }
         self.tubes(&mut stage, relations, &states);
@@ -279,15 +363,15 @@ impl<'a> Room<'a> {
             let kept = speakers
                 .iter()
                 .filter(|(_, other, _)| !selected || other.attention().calls())
-                .map(|(other, ..)| Rect {
-                    y: other.y + other.height - STRIP,
-                    height: STRIP,
-                    ..Rect::new(other.x, 0, other.width, 0)
+                .map(|(other, ..)| {
+                    let rows = strip(other.height);
+                    let top = other.y + other.height - rows;
+                    Rect::new(other.x, top, other.width, rows)
                 });
             self.say(&mut stage, node, (brief, *head), kept);
         }
         for (node, brief, _) in &speakers {
-            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
+            let quiet = steps_back(node, brief);
             self.changes(&mut stage, node, brief, quiet);
         }
         forget_unseen_rooms();
@@ -296,21 +380,16 @@ impl<'a> Room<'a> {
 
     /// Puts a room into the building, cut to `width` columns, and returns the
     /// pixel column of the agent's head.
-    fn hang(
-        &self,
-        stage: &mut Stage,
-        picture: &Picture,
-        suite: Suite,
-        (x, y, width): (u16, u16, u16),
-    ) -> i32 {
+    fn hang(&self, stage: &mut Stage, picture: &Picture, (x, y, width): (u16, u16, u16)) -> i32 {
         let (left, top) = (i32::from(x) * 2, i32::from(y) * 4);
-        let shown = (i32::from(width) * 2).min(rooms::WIDTH);
-        let cut = suite.crop(rooms::WIDTH - shown);
-        stage.art.copy(&picture.art, cut, (left, top), shown);
+        let shown = shown(width);
+        stage
+            .art
+            .copy(&picture.art, picture.cut, (left, top), shown);
         for wall in [left - 1, left + shown] {
             stage.art.rect(wall, top, 1, picture.art.height(), 0x0e1224);
         }
-        left + picture.agent - cut
+        left + picture.agent - picture.cut
     }
 
     /// The rooms that belong to nobody: where people eat, meet and play.
@@ -352,13 +431,17 @@ impl<'a> Room<'a> {
                 ..Default::default()
             },
             seed: i32::from(floor.y) * 7 + i32::from(slot) * 31,
+            width: shown(building.room),
             height: i32::from(floor.height) * 4,
+            sign: 0,
             quiet,
+            festive: false,
+            moment: None,
         };
         let name = format!("floor:{}:{slot}", floor.y);
         let picture = picture(name, scene, self.tick());
         let at = (building.column(slot), floor.y, building.room);
-        self.hang(stage, &picture, suite, at);
+        self.hang(stage, &picture, at);
     }
 
     /// The front of the floor a room stands on, between the same walls and of
@@ -366,8 +449,9 @@ impl<'a> Room<'a> {
     fn floor(&self, stage: &mut Stage, node: &Node, front: colors::Front, quiet: bool) {
         const JOINT: i32 = 24;
         let (left, width) = (i32::from(node.x) * 2, i32::from(node.width) * 2);
-        let top = i32::from(node.y + node.height - STRIP) * 4;
-        let height = i32::from(STRIP) * 4;
+        let rows = strip(node.height);
+        let top = i32::from(node.y + node.height - rows) * 4;
+        let height = i32::from(rows) * 4;
         let art = &mut stage.art;
         art.rect(left - 1, top, width + 2, height, 0x0e1224);
         art.rect(left, top, width, height, front.paper);
@@ -379,13 +463,18 @@ impl<'a> Room<'a> {
         }
     }
 
+    /// How much the writer of the room changed, and the columns that takes.
+    fn sign(&self, brief: &Brief<'_>) -> Option<([String; 3], u16)> {
+        let words = change_words(self.view.change_stat(brief.task?)?);
+        let width = words.iter().map(|word| word.width() + 1).sum::<usize>() + 1;
+        Some((words, width as u16))
+    }
+
     /// The sign that hangs from the ceiling of a writer: how much it changed.
     fn changes(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, quiet: bool) {
-        let Some(stat) = brief.task.and_then(|task| self.view.change_stat(task)) else {
+        let Some((words, width)) = self.sign(brief) else {
             return;
         };
-        let words = change_words(stat);
-        let width = words.iter().map(|word| word.width() + 1).sum::<usize>() as u16 + 1;
         let right = node.right().saturating_sub(2);
         let sign = Rect::new(right.saturating_sub(width), node.y + 1, width, 1);
         if sign.x <= node.x || stage.is_said_over(sign) {
@@ -421,7 +510,7 @@ impl<'a> Room<'a> {
     /// and what came of it, or what the user can do about it.
     fn title(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
         let selected = node.key == self.selected;
-        let (left, row) = (node.x + 1, node.y + node.height - STRIP);
+        let (left, row) = (node.x + 1, node.y + node.height - strip(node.height));
         let width = usize::from(node.width) - 2;
         let ink = |color: Rgb, bold: bool| {
             let bold = if bold {
@@ -436,16 +525,13 @@ impl<'a> Room<'a> {
             let pointer = self.theme.glyphs().pointer;
             stage.write((node.x, row), pointer, ink(front.title, true));
         }
-        let action = brief.action();
-        let actionable = action.is_some();
-        // What to do stays whole, at the title's expense.
-        let share = if actionable { width * 2 / 3 } else { width / 3 };
-        let aside = action.unwrap_or_else(|| brief.result());
-        let aside = self.theme.fit(&aside, share);
-        let (sign, _) = brief.standing(self.theme);
+        let Caption {
+            sign,
+            title,
+            aside,
+            actionable,
+        } = Caption::new(node, brief, self.theme);
         let indent = sign.width() + 1;
-        let room = width.saturating_sub(indent + aside.width() + 2);
-        let title = self.theme.fit(&clean(&brief.unit.title), room);
         let loud = selected || !brief.attention().is_quiet();
         stage.write((left, row), sign, ink(front.state, true));
         stage.write((left + indent as u16, row), title, ink(front.title, loud));
@@ -458,7 +544,10 @@ impl<'a> Room<'a> {
     /// how long.
     fn crew(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
         const INDENT: u16 = 2;
-        let (left, row) = (node.x + 1 + INDENT, node.y + node.height - STRIP + 1);
+        let (left, row) = (
+            node.x + 1 + INDENT,
+            node.y + node.height - strip(node.height) + 1,
+        );
         let width = usize::from(node.width - 2 - INDENT);
         let ink = |color: Rgb| style(color, front.paper);
         let (_, state) = brief.standing(self.theme);
@@ -564,7 +653,9 @@ impl<'a> Room<'a> {
         let selected = node.key == self.selected;
         let urgent = brief.attention().calls();
         let works = brief.attention().at_work();
-        if !(selected || urgent || works && turn < STAYS) {
+        let excited = brief.moment.is_some();
+        // Nobody is heard through closed windows.
+        if is_closed(node.height) || !(selected || urgent || excited || works && turn < STAYS) {
             return;
         }
         let speech = talk::speech(brief, self.tick);
@@ -585,7 +676,7 @@ impl<'a> Room<'a> {
             places.swap(0, 1);
         }
         let top = i32::from(node.y);
-        let spoken = if selected || urgent {
+        let spoken = if selected || urgent || excited {
             usize::MAX
         } else {
             turn as usize * 3

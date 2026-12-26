@@ -112,6 +112,9 @@ pub struct Scope {
     /// Lay the graph out for the office look. Set from the theme for each
     /// layout; it is no filter.
     pub office: bool,
+    /// The card in focus: its floor of the office is open, whatever goes on
+    /// there. Set for each layout, too.
+    pub focus: Option<String>,
 }
 
 impl Scope {

@@ -3,6 +3,7 @@ use crate::lean::tui::view::Agent;
 use serde_json::json;
 
 mod building;
+mod closed;
 mod pictures;
 
 fn office() -> Theme {
@@ -58,8 +59,13 @@ fn team() -> View {
 }
 
 fn graph(view: &View, viewport: (u16, u16)) -> Graph {
+    focused(view, viewport, ORCHESTRATOR)
+}
+
+fn focused(view: &View, viewport: (u16, u16), selected: &str) -> Graph {
     let scope = Scope {
         office: true,
+        focus: Some(selected.to_owned()),
         ..Scope::default()
     };
     Graph::new_with_viewport(
@@ -72,7 +78,7 @@ fn graph(view: &View, viewport: (u16, u16)) -> Graph {
 }
 
 fn paint(view: &View, viewport: (u16, u16), selected: &str, tick: u64) -> Canvas {
-    let graph = graph(view, viewport);
+    let graph = focused(view, viewport, selected);
     let mut canvas = Canvas::new_window(0, 0, viewport.0, viewport.1.max(graph.height));
     graph.render_with(
         view,
@@ -87,6 +93,13 @@ fn paint(view: &View, viewport: (u16, u16), selected: &str, tick: u64) -> Canvas
 
 fn text(view: &View, viewport: (u16, u16), tick: u64) -> String {
     paint(view, viewport, ORCHESTRATOR, tick).lines().join("\n")
+}
+
+/// The same with every room of a task open in turn.
+fn open_text(view: &View, viewport: (u16, u16)) -> String {
+    let keys = view.tasks.iter().map(|task| format!("worker:{}", task.id));
+    keys.map(|key| paint(view, viewport, &key, 0).lines().join("\n"))
+        .collect()
 }
 
 /// The brief of the unit whose card is `key`.
@@ -139,7 +152,7 @@ fn repair(view: &mut View) {
 #[test]
 fn everybody_has_a_job_of_a_development_team_and_shows_what_the_agent_does() {
     let view = team();
-    let shown = text(&view, (170, 60), 0);
+    let shown = open_text(&view, (170, 60));
     for expected in [
         "Tech Lead",
         "Project Manager",
@@ -588,7 +601,7 @@ fn set(view: &mut View, id: &str, status: &str, running: bool) {
 /// it, then who is on it and how it goes.
 fn front(view: &View, selected: &str) -> (String, String) {
     let viewport = (170, 60);
-    let graph = graph(view, viewport);
+    let graph = focused(view, viewport, selected);
     let node = graph.node("worker:office").unwrap();
     let mut canvas = paint(view, viewport, selected, 0);
     let mut row = |y| {

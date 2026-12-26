@@ -87,6 +87,12 @@ fn topics(brief: &Brief<'_>) -> Vec<Speech> {
     let task = brief.task.filter(|_| !brief.is_held());
     let check = task.and_then(|task| Some(&task.check.as_ref()?.step));
     match brief.state {
+        State::Working if let Some(news) = came_back(brief) => vec![news],
+        State::Working | State::Done
+            if brief.job == Job::TechLead && brief.view.stage() == Phase::Done =>
+        {
+            vec![tell("That was the last task. Well done, everybody!")]
+        }
         State::Asking => asking(brief),
         State::Failed => vec![stopped(brief)],
         State::Reviewing => reviewing(brief),
@@ -288,6 +294,7 @@ fn waiting(brief: &Brief<'_>) -> Speech {
         return tell("I start when it is my turn.");
     }
     match brief.waiting_on()[..] {
+        _ if brief.is_off() => tell("Nobody needs this any more."),
         [] => tell("Ready when you are."),
         [only] => tell(format!("I wait for {only}.")),
         [first, second] => say(format!("I wait for {first}"), format!("and {second}.")),
@@ -301,5 +308,45 @@ fn waiting(brief: &Brief<'_>) -> Speech {
 /// What came of the work, in the words it was handed in with.
 fn done(brief: &Brief<'_>) -> Speech {
     let result = brief.task.and_then(|task| brief.view.handed_in(task));
-    tell(result.unwrap_or("I am off to get a coffee."))
+    match brief.moment {
+        Some((Moment::Approved, _)) => say("It is approved!", result.unwrap_or_default()),
+        _ => tell(result.unwrap_or("I am off to get a coffee.")),
+    }
+}
+
+/// The review just sent the work back: which checks, and how often by now.
+fn came_back(brief: &Brief<'_>) -> Option<Speech> {
+    brief
+        .moment
+        .filter(|(moment, _)| *moment == Moment::SentBack)?;
+    let story = brief.story()?;
+    let rejected = story.last_rejected()?;
+    let stubborn = story.stubborn();
+    let again = stubborn
+        .iter()
+        .find(|(check, _)| rejected.contains_key(*check));
+    Some(match again {
+        Some((check, times)) => say(
+            format!("Back again, for the {} time:", ordinal(*times)),
+            named(brief, check),
+        ),
+        None => {
+            let checks: Vec<&str> = rejected.keys().map(String::as_str).collect();
+            match checks[..] {
+                [only] => say("This came back to me:", named(brief, only)),
+                _ => say("These came back to me:", checks.join(", ")),
+            }
+        }
+    })
+}
+
+pub(super) fn ordinal(number: usize) -> String {
+    let ending = match (number % 100, number % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{number}{ending}")
 }

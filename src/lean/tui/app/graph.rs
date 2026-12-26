@@ -10,6 +10,7 @@ impl App {
             .filter(|key| **key == self.selected)
             .cloned();
         scope.office = self.office_layout();
+        scope.focus = scope.office.then(|| self.selected.clone());
         scope
     }
 
