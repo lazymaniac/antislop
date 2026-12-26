@@ -11,7 +11,7 @@ mod failures;
 mod superseded;
 mod superseded_reviews;
 
-fn restart(fixture: Fixture) -> Fixture {
+pub(super) fn restart(fixture: Fixture) -> Fixture {
     let Fixture {
         directory,
         core,
@@ -31,7 +31,7 @@ fn restart(fixture: Fixture) -> Fixture {
     }
 }
 
-fn continue_session(fixture: &Fixture) {
+pub(super) fn continue_session(fixture: &Fixture) {
     let project = fixture.directory.path().join("project");
     handle(
         &fixture.core,
@@ -46,7 +46,7 @@ fn continue_session(fixture: &Fixture) {
     .unwrap();
 }
 
-fn root(fixture: &Fixture) -> PathBuf {
+pub(super) fn root(fixture: &Fixture) -> PathBuf {
     fixture.directory.path().canonicalize().unwrap()
 }
 
@@ -68,11 +68,11 @@ fn wait_entered(fixture: &Fixture, launched: usize) {
     });
 }
 
-fn settled(fixture: &Fixture) {
+pub(super) fn settled(fixture: &Fixture) {
     wait_for("work did not settle", || !fixture.core.busy());
 }
 
-fn events(fixture: &Fixture, kind: &str) -> Vec<Value> {
+pub(super) fn events(fixture: &Fixture, kind: &str) -> Vec<Value> {
     fixture
         .core
         .store
@@ -344,7 +344,7 @@ fn record_verdict_of(fixture: &Fixture, kind: &str) {
         .unwrap();
 }
 
-fn confirm_interview(fixture: &Fixture) {
+pub(super) fn confirm_interview(fixture: &Fixture) {
     let store = &fixture.core.store;
     let message = store
         .add_message(&fixture.conversation, "user", "Inspect the project")

@@ -507,6 +507,16 @@ def rpc(method, params=None, ident=None):
 tools = set()
 
 
+def consultation_ran(kind):
+    """Records the consultation and keeps it running while a test's
+    `.hold_consultation` file names its kind."""
+    with open(here + ".consultations", "a") as record:
+        record.write(kind + "\n")
+    hold = here + ".hold_consultation"
+    while os.path.exists(hold) and open(hold).read().strip() == kind:
+        time.sleep(0.01)
+
+
 def dialog(kind, fd):
     """Shows the approval dialog a test left next to the fixture (`.dialog.<kind>`)
     and waits for one key, as the real CLIs do; the key is recorded in `.keys`."""
@@ -578,6 +588,7 @@ def main():
             continue
         if "PLANNING CONSULTATION:" in prompt:
             kind = re.search(r"PLANNING CONSULTATION: ([a-z_]+)", prompt)[1]
+            consultation_ran(kind)
             report = f"Fixture preparation ({kind}): inspect existing interfaces; preserve accepted behavior; verify observable success and failure scenarios."
             result = call({"name":"finish_turn", "arguments":{"turn":turn, "text":report}}, None)
             if result is not None:

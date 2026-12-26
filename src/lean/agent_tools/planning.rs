@@ -432,13 +432,7 @@ impl Core {
                 },
                 cancel,
             ) {
-                self.store.append_event(
-                    conversation,
-                    parent,
-                    None,
-                    "planning_consultation_failed",
-                    &json!({"reference":reference,"error":error.to_string()}),
-                )?;
+                self.record_consultation_failure(conversation, parent, &reference, &error)?;
                 return Err(error);
             }
             return self.read_planning_result(
@@ -480,13 +474,9 @@ impl Core {
                 )
             })();
             if let Err(error) = result {
-                let _ = core.store.append_event(
-                    &conversation,
-                    Some(&parent),
-                    None,
-                    "planning_consultation_failed",
-                    &json!({"reference":request_ref,"error":error.to_string()}),
-                );
+                let parent = Some(parent.as_str());
+                let _ =
+                    core.record_consultation_failure(&conversation, parent, &request_ref, &error);
             }
         });
         ready
@@ -496,6 +486,27 @@ impl Core {
             })?
             .map_err(Error::Invalid)?;
         Ok(json!({"reference":reference,"state":"running"}))
+    }
+
+    /// A forced stop cuts a consultation off; it has not failed, and its
+    /// interrupted turn must stay what `read_planning_result` reports.
+    fn record_consultation_failure(
+        &self,
+        conversation: &str,
+        parent: Option<&str>,
+        reference: &str,
+        error: &Error,
+    ) -> Result<()> {
+        if !self.fenced() {
+            self.store.append_event(
+                conversation,
+                parent,
+                None,
+                "planning_consultation_failed",
+                &json!({"reference":reference,"error":error.to_string()}),
+            )?;
+        }
+        Ok(())
     }
 
     fn run_planning_consultation(

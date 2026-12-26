@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use tempfile::TempDir;
 
+mod planning_stop;
 mod recovery_gaps;
 mod review_resume;
 mod stop_errors;
