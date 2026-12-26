@@ -18,6 +18,7 @@ fn scene(suite: Suite, state: State, act: Act) -> Scene {
         },
         seed: 77,
         height: 40,
+        quiet: false,
     }
 }
 
@@ -226,31 +227,28 @@ fn simulated(rgb: Rgb, kind: usize) -> [f64; 3] {
     })
 }
 
-const STATES: [State; 7] = [
-    State::Asking,
-    State::Failed,
-    State::Working,
-    State::Reviewing,
-    State::Waiting,
-    State::Planned,
-    State::Done,
-];
-
 #[test]
 fn everything_written_below_a_room_is_readable() {
-    for state in STATES {
-        for selected in [false, true] {
-            let strip = colors::strip(state, selected);
-            for (ink, paper) in [
-                (strip.title, strip.paper),
-                (strip.dim, strip.paper),
-                (strip.state, strip.paper),
-                strip.plate,
-                (0x1c2040, colors::bubble_paper(state)),
-            ] {
-                let contrast = contrast(ink, paper);
-                assert!(contrast >= 4.5, "{state:?}: {ink:06x} has {contrast:.1}");
+    let readable = |ink: Rgb, paper: Rgb, case: &str| {
+        let contrast = contrast(ink, paper);
+        assert!(contrast >= 4.5, "{case}: {ink:06x} has {contrast:.1}");
+    };
+    let floors: std::collections::HashSet<Rgb> = Suite::ALL
+        .into_iter()
+        .map(|suite| scene(suite, State::Working, Act::Edit).paint(0).floor)
+        .collect();
+    assert!(floors.len() > 5, "{floors:?}");
+    for attention in Attention::ALL {
+        for on in [false, true] {
+            let case = format!("{attention:?} {on}");
+            for &floor in &floors {
+                let front = colors::front(attention, on, floor);
+                for ink in [front.title, front.dim, front.state] {
+                    readable(ink, front.paper, &case);
+                }
             }
+            let (paper, ink) = colors::bubble(attention, on);
+            readable(ink, paper, &case);
         }
     }
 }
@@ -272,17 +270,20 @@ fn states_differ_without_color_and_for_color_blind_eyes() {
     let signs: std::collections::HashSet<_> = states.iter().map(|(sign, _)| *sign).collect();
     assert_eq!(signs.len(), states.len(), "{states:?}");
     for (sign, words) in states {
-        let state = format!("{sign} {words}");
+        assert!(shown.contains(&format!("{sign} ")), "{sign}: {shown}");
+        let state = format!(" · {words}");
         assert!(shown.contains(&state), "{state}: {shown}");
     }
-    // And in color, for people without one kind of cone. Done and waiting
-    // have the same plate: there the light, the sign and the word count.
-    for kind in 0..3 {
-        for (index, state) in STATES[..5].iter().enumerate() {
-            for other in &STATES[index + 1..5] {
-                let seen = |state: State| lab(simulated(colors::strip(state, false).plate.1, kind));
-                let apart = distance(seen(*state), seen(*other));
-                assert!(apart >= 15.0, "{state:?}, {other:?}: {apart:.0}");
+    // And in color, for people without one kind of cone. Who is done is left
+    // to the light, the sign and the word.
+    use Attention::{Failed, NeedsUser, Reviewing, Waiting, Working};
+    let kinds = [NeedsUser, Failed, Working, Reviewing, Waiting];
+    for cone in 0..3 {
+        for (index, kind) in kinds.iter().enumerate() {
+            for other in &kinds[index + 1..] {
+                let seen = |kind| lab(simulated(colors::signal(kind), cone));
+                let apart = distance(seen(*kind), seen(*other));
+                assert!(apart >= 15.0, "{kind:?}, {other:?}: {apart:.0}");
             }
         }
     }

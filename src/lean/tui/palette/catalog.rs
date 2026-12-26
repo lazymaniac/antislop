@@ -42,6 +42,8 @@ pub enum Command {
     DirectExecute,
     LinkTask,
     ToggleOfficeView,
+    /// Goes to the next agent who needs the user or works, or of one kind.
+    FocusNext(Option<crate::lean::tui::graph::Attention>),
     Palette,
     Compose,
     SearchHere,

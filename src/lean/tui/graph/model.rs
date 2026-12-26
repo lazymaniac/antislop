@@ -41,7 +41,7 @@ impl Node {
         }
     }
 
-    pub(super) fn mid_y(&self) -> u16 {
+    pub(in crate::lean::tui) fn mid_y(&self) -> u16 {
         self.y.saturating_add(self.height / 2)
     }
 

@@ -383,6 +383,7 @@ pub struct ConversationState {
     pub workbench_memory: std::collections::HashMap<(String, WorkbenchTab), (usize, String)>,
     pub details_query_memory: std::collections::HashMap<(String, usize), String>,
     pub graph_viewport: Option<(u16, u16)>,
+    graph_follow: super::app::follow::Follow,
     /// Earlier scrolls of this conversation's graph.
     graph_resize_anchors: ResizeAnchors,
     pub flow_editor: Option<flow_editor::FlowEditor>,
@@ -429,6 +430,7 @@ impl ConversationState {
         self.graph_collapsed = app.graph_collapsed.clone();
         self.graph_grouping = app.graph_grouping;
         self.graph_viewport = app.graph_viewport;
+        self.graph_follow = app.graph_follow.clone();
         self.graph_resize_anchors = app.graph_resize_anchors.clone();
     }
 
@@ -484,6 +486,7 @@ impl ConversationState {
         app.graph_collapsed = self.graph_collapsed.clone();
         app.graph_grouping = self.graph_grouping;
         app.graph_viewport = self.graph_viewport;
+        app.graph_follow = self.graph_follow.clone();
         app.graph_resize_anchors = self.graph_resize_anchors.clone();
     }
 

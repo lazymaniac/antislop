@@ -16,6 +16,7 @@ pub(in crate::lean::tui) struct Resident {
     /// The signal color of the state.
     pub(in crate::lean::tui) signal: Color,
     condition: State,
+    attention: Attention,
     look: &'static cast::Look,
 }
 
@@ -28,6 +29,12 @@ pub(in crate::lean::tui) fn resident(
     tick: u64,
 ) -> Resident {
     let brief = Brief::new(view, unit);
+    let (sign, state) = brief.standing(theme);
+    let progress = [brief.history(), brief.result()];
+    let progress: Vec<_> = progress
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
     let tenants = jobs::tenants(view, units, house_seed(view) as usize % 10);
     let look = tenants
         .get(unit.card.as_str())
@@ -35,11 +42,12 @@ pub(in crate::lean::tui) fn resident(
     Resident {
         role: brief.job.title(),
         model: brief.model(),
-        state: brief.state_text(theme),
-        progress: brief.progress(),
+        state: format!("{sign} {state}"),
+        progress: progress.join(" · "),
         speech: talk::speech(&brief, theme, tick, 60),
-        signal: color(colors::signal(brief.state)),
+        signal: color(colors::signal(brief.attention())),
         condition: brief.state,
+        attention: brief.attention(),
         look,
     }
 }
@@ -53,7 +61,7 @@ impl Resident {
         let (width, height) = (i32::from(Self::SIZE.0) * 2, i32::from(Self::SIZE.1) * 4);
         let tick = (tick % 10_000_000) as i32;
         let mut picture = Art::new(width, height);
-        let signal = colors::signal(self.condition);
+        let signal = colors::signal(self.attention);
         let wall = match self.condition {
             State::Asking => 0x7a5a2c,
             State::Failed => 0x6a2434,

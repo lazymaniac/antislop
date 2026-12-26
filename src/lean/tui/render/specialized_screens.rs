@@ -482,6 +482,12 @@ impl App {
         if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
             hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
             hints.insert(2, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
+            let follow = if self.follows_work() {
+                "a next agent"
+            } else {
+                "a follow agents"
+            };
+            hints.insert(3, (follow, KeyCode::Char('a'), KeyModifiers::NONE));
         }
         super::chrome::keybar(self, frame, footer, &hints, theme);
     }
@@ -513,16 +519,10 @@ impl App {
         // The header counts every decision waiting for an answer, including a
         // dialog the dock cannot show because the orchestrator still holds it,
         // so a pending dialog is never invisible; the dock's own `1 of N` is
-        // the queue's count of what it can actually draw.
+        // the queue's count of what it can actually draw. The summary above
+        // the office takes its place when it tells of all of them.
         let pending = self.decisions_waiting();
         let status_area = super::chrome::brand(frame, identity, self, theme);
-        if pending > 0 && identity.height > 1 && identity.width >= 60 {
-            frame.render_widget(
-                Paragraph::new(theme.chrome(&decisions_waiting_text(pending)))
-                    .style(theme.decision()),
-                Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
-            );
-        }
         if has_outcome && let Some((title, text, tone)) = self.view.session_action_outcome() {
             let line = format!("{} · {}", title, view::clean_line(text));
             frame.render_widget(
@@ -534,7 +534,14 @@ impl App {
         // A header taller than one row ends in a spacer, blank but for the
         // decision count at its right end; an outcome row comes after it.
         let spacer_above = identity.height > 1 && !has_outcome;
-        self.draw_graph(frame, canvas, spacer_above, theme);
+        let told = self.draw_graph(frame, canvas, spacer_above, theme);
+        if pending > told && identity.height > 1 && identity.width >= 60 {
+            frame.render_widget(
+                Paragraph::new(theme.chrome(&decisions_waiting_text(pending)))
+                    .style(theme.decision()),
+                Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
+            );
+        }
         self.now_area = status_area;
 
         let (direction, keys) = super::direction::dock_areas(dock, head);

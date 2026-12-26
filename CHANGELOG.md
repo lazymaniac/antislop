@@ -71,10 +71,13 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - The office view of the agent graph is a building now, seen from outside at
   night. Every agent has a furnished room of their own, a job of a development
   team (Tech Lead, Software Engineer, QA Engineer, Code Reviewer) and a face.
-  They do what the agent does and talk about its work: which check they repair in
-  which round, what they wait for, why they stopped. The board in the room shows
-  the checks, the strip below it the state in words, the round and how many
-  checks hold. Lamps burn where somebody works; finished rooms are dark. Results
+  They do what the agent does and talk about its work: which check they repair,
+  what they wait for, why they stopped. The board in the room shows the checks,
+  the front of its floor the task, the state in words, the round and how many
+  checks hold. Lamps burn where somebody works; everything else steps back, and
+  only the floor of who needs you is lit up in gold or red. The row above the
+  building counts who needs you, works or waits, and the markers beside it say
+  who is out of sight; a click goes there. Results
   travel between dependent tasks through pipes, corners mark the selected room,
   and the airship over the roof carries the number of finished tasks. It needs
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
@@ -83,6 +86,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
   question, unblock it, open its terminal or changes, message it, and edit,
   split, link, hold or retire its task. It lists the checks of the task, those
   that did not hold first. It works in every graph style.
+- The agent graph goes to the first agent at work on its own, to the next one
+  when that one is through, and to whoever asks you something new. It stays put
+  once you select a card or scroll, and while you type. `a` lets it follow again;
+  pressed again, it goes round everybody who needs you or works.
 - Arrow keys in the agent graph go to the nearest card in the row, then to the
   nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own

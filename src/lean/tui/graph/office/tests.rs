@@ -148,9 +148,8 @@ fn everybody_has_a_job_of_a_development_team_and_shows_what_the_agent_does() {
         "QA Engineer",
         "Technical Writer",
         "editing files",
-        "claude · opus",
-        // Who waits says for what, and who failed what to press.
-        "queued · after office, checks",
+        "Technical Writer · queued",
+        // Who failed says what to press.
         "u unblocks",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
@@ -169,9 +168,12 @@ fn everybody_has_a_job_of_a_development_team_and_shows_what_the_agent_does() {
         .insert("reviewer:office".into(), Doing::Searching);
     let shown = text(&review, (170, 60), 0);
     let sign = office().glyphs().reviewer;
-    let state = format!("{sign} reviewing · searching the code");
-    assert!(shown.contains(&state), "{state}: {shown}");
-    assert!(shown.contains("Code Reviewer"), "{shown}");
+    assert!(
+        shown.contains(&format!("{sign} Draw the office")),
+        "{shown}"
+    );
+    let state = "Code Reviewer · searching the code";
+    assert!(shown.contains(state), "{shown}");
 }
 
 #[test]
@@ -192,19 +194,19 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
     repair(&mut view);
     let said = says(&view, "worker:office");
     assert!(
-        said.contains("Round 3. I am fixing / broken: The lamp is lit"),
+        said.contains("I am fixing / broken: The lamp is lit"),
         "{said}"
     );
     assert!(!said.contains("fine:"), "{said}");
-    assert!(says(&view, "worker:docs").contains("I wait for office / and 1 more."));
+    assert!(says(&view, "worker:docs").contains("I wait for office / and checks."));
     let failed = view.tasks.iter_mut().find(|task| task.id == "checks");
     failed.unwrap().reason = Some("529 overloaded".into());
-    assert!(says(&view, "worker:checks").contains("529 overloaded / Press u and I start again."));
+    assert_eq!(says(&view, "worker:checks"), "529 overloaded");
     assert!(says(&view, ORCHESTRATOR).contains("checks is stuck."));
     ask(&mut view);
     let said = says(&view, "worker:office");
     assert!(
-        said.contains("I need a yes or a no for this: / cargo test"),
+        said.contains("I stop here until you decide: / cargo test"),
         "{said}"
     );
     // Another activity, other words and another screen.
@@ -216,6 +218,35 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
     );
     let act = |view: &View| with_brief(view, "worker:office", |brief| brief.act);
     assert_ne!(act(&team()), act(&reading));
+}
+
+#[test]
+fn what_stands_below_a_room_is_not_said_in_it_again() {
+    let mut repairing = team();
+    repair(&mut repairing);
+    let mut asking = team();
+    ask(&mut asking);
+    let mut waiting = team();
+    set(&mut waiting, "office", "waiting", false);
+    let mut failed = team();
+    set(&mut failed, "office", "failed", false);
+    for view in [&mut waiting, &mut failed] {
+        let task = view.tasks.iter_mut().find(|task| task.id == "office");
+        task.unwrap().reason = Some("the oven is on fire".into());
+    }
+    let mut queued = team();
+    set(&mut queued, "office", "queued", false);
+    for view in [team(), repairing, asking, waiting, failed, queued] {
+        let (first, second) = front(&view, "worker:office");
+        let below = format!("{first} {second}").to_lowercase();
+        for line in says(&view, "worker:office").split(['\n', '/']) {
+            let line = line.trim().trim_end_matches(['.', ':']).to_lowercase();
+            assert!(
+                !line.is_empty() && !below.contains(&line),
+                "{line}: {below}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -260,8 +291,9 @@ fn the_board_and_the_strip_show_how_far_the_checks_are() {
         [Note::Passed, Note::InRepair, Note::Open]
     );
     assert_eq!(board(&view).round, 3);
-    let (_, second) = front(&view, "");
-    assert!(second.trim_end().ends_with("round 3 · ✓ 1/3"), "{second}");
+    let (first, second) = front(&view, "");
+    assert!(first.trim_end().ends_with("✓ 1/3"), "{first}");
+    assert!(second.contains(" round 3 · "), "{second}");
     // However many checks there are, what did not hold is on the board.
     for index in 0..40 {
         judge(&mut view, &format!("c{index}"), "ok");
@@ -343,9 +375,12 @@ fn a_room_says_that_project_checks_run_after_its_worker_finished() {
     });
     view.agents.get_mut("worker:office").unwrap().running = false;
     let shown = text(&view, (118, 44), 0);
-    assert!(shown.contains("project checks · check 2/3"), "{shown}");
+    assert!(
+        shown.contains("Software Engineer · project checks"),
+        "{shown}"
+    );
     let said = says(&view, "worker:office");
-    assert!(said.contains("Check 2 of 3: / make test"), "{said}");
+    assert!(said.contains("Now check 2 of 3: / make test"), "{said}");
 }
 
 #[test]
@@ -373,10 +408,9 @@ fn the_app_shows_the_office_in_its_graph_even_in_a_small_terminal() {
             .map(|cell| cell.symbol())
             .collect();
         assert!(
-            shown.contains(" Software Engineer "),
+            shown.contains("Software Engineer · editing files"),
             "{width}x{height}: {shown}"
         );
-        assert!(shown.contains("editing files"), "{width}x{height}");
     }
 }
 
@@ -389,7 +423,8 @@ fn set(view: &mut View, id: &str, status: &str, running: bool) {
     }
 }
 
-/// What stands below the room of the task `office`: its state and its title.
+/// What stands below the room of the task `office`: the task with what came of
+/// it, then who is on it and how it goes.
 fn front(view: &View, selected: &str) -> (String, String) {
     let viewport = (170, 60);
     let graph = graph(view, viewport);
@@ -420,19 +455,23 @@ fn what_to_act_on_outranks_what_holds_the_work_back() {
     let paused = theme.glyphs().paused;
     let failed = theme.glyphs().failed;
     let mut view = team();
-    let mut says = |change: &dyn Fn(&mut View), state: &str, aside: &str| {
+    let mut says = |change: &dyn Fn(&mut View), sign: &str, state: &str, aside: &str| {
         change(&mut view);
         let (first, second) = front(&view, "");
-        assert!(first.contains(state), "{state}: {first}");
-        assert!(second.contains(aside), "{state}, {aside}: {second}");
+        let title = format!("{sign} Draw the office");
+        assert!(first.contains(&title), "{title}: {first}");
+        assert!(first.contains(aside), "{state}, {aside}: {first}");
+        let state = format!("Software Engineer · {state}");
+        assert!(second.contains(&state), "{state}: {second}");
     };
-    says(&|view| view.paused = true, &format!("{paused} paused"), "");
+    says(&|view| view.paused = true, paused, "paused", "");
     says(
         &|view| {
             view.paused = false;
             view.execution_queue.insert("worker:office".into(), 2);
         },
-        "2 ⏸ in line",
+        "2 ⏸",
+        "in line",
         "",
     );
     says(
@@ -440,43 +479,50 @@ fn what_to_act_on_outranks_what_holds_the_work_back() {
             view.execution_queue.clear();
             view.task_meta.entry("office".into()).or_default().deferred = true;
         },
-        "⏸ held",
+        paused,
+        "held",
         "",
     );
     // A stopped task says so even when held.
     says(
         &|view| set(view, "office", "failed", false),
-        &format!("{failed} failed"),
+        failed,
+        "failed",
         "u unblocks",
     );
     says(
         &|view| set(view, "office", "needs_user", false),
-        "! blocked · needs you",
+        "!",
+        "needs you",
         "u unblocks",
     );
     says(
         &|view| set(view, "office", "coordinating", false),
-        &format!("{paused} blocked"),
+        paused,
+        "blocked",
         "with orchestrator",
     );
-    says(&ask, "! needs your decision", "answer below");
+    says(&ask, "!", "needs your decision", "answer below");
     says(
         &|view| {
             view.approvals.clear();
             view.task_meta.get_mut("office").unwrap().deferred = false;
             set(view, "office", "waiting", false);
         },
-        &format!("{paused} waiting"),
+        paused,
+        "waiting",
         "u unblocks",
     );
     says(
         &|view| set(view, "office", "cancelled", false),
-        "– cancelled",
+        "–",
+        "cancelled",
         "",
     );
     says(
         &|view| set(view, "office", "approved", false),
-        &format!("{} done", theme.glyphs().done),
+        theme.glyphs().done,
+        "done",
         "",
     );
 }
@@ -508,10 +554,10 @@ fn the_room_offers_u_only_where_it_reaches_what_stopped() {
     set(&mut view, "opt", "failed", false);
     set(&mut view, "office", "queued", false);
     let (first, second) = front(&view, "worker:office");
-    assert!(first.contains("failed"), "{first}");
+    assert!(second.contains("failed"), "{second}");
     // `u` would open the queued owner: say how to get to the failed stage.
-    assert!(second.contains("Tab to Solutions Engineer · u"), "{second}");
-    assert!(!second.contains("u unblocks"), "{second}");
+    assert!(first.contains("Tab to Solutions Engineer · u"), "{first}");
+    assert!(!first.contains("u unblocks"), "{first}");
     // Those keys do reach it.
     let mut app = crate::lean::tui::App::test_app();
     app.view = std::mem::take(&mut view);
@@ -526,8 +572,8 @@ fn the_room_offers_u_only_where_it_reaches_what_stopped() {
 
     set(&mut view, "opt", "approved", false);
     set(&mut view, "office", "failed", false);
-    let (_, second) = front(&view, "worker:office");
-    assert!(second.contains("u unblocks"), "{second}");
+    let (first, _) = front(&view, "worker:office");
+    assert!(first.contains("u unblocks"), "{first}");
 }
 
 #[test]
@@ -550,7 +596,7 @@ fn a_stopped_final_audit_offers_its_retry() {
     let node = graph.node(AUDITOR).unwrap();
     let mut canvas = paint(&view, viewport, AUDITOR, 0);
     let row: String = (node.x..node.right())
-        .map(|x| Canvas::glyph(canvas.cell(x, node.y + node.height - 1).unwrap()).to_owned())
+        .map(|x| Canvas::glyph(canvas.cell(x, node.y + node.height - 2).unwrap()).to_owned())
         .collect();
     assert!(row.contains("u unblocks"), "{row}");
 }

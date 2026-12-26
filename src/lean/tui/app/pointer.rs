@@ -102,6 +102,9 @@ impl App {
             self.selected.clone(),
             self.details.as_ref().map(|details| details.key.clone()),
         );
+        if mouse.kind != MouseEventKind::Moved {
+            self.graph_follow.rest();
+        }
         let result = self.mouse_inner(mouse);
         let after = (
             self.navigation.clone(),

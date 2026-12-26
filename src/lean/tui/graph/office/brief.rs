@@ -17,6 +17,69 @@ pub(super) enum Stop {
     Coordinating,
 }
 
+/// What a unit of the work asks of the user right now, the most first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Attention {
+    /// It stands still until the user decides or helps.
+    NeedsUser,
+    /// It stopped, and the user can start it again.
+    Failed,
+    /// It stopped, and the orchestrator works out what to do.
+    Blocked,
+    Working,
+    Reviewing,
+    Waiting,
+    Done,
+}
+
+impl Attention {
+    /// The sign and the words for `count` units like this, of `all` tasks.
+    pub(in crate::lean::tui) fn count(self, count: usize, all: usize, theme: &Theme) -> String {
+        let glyphs = theme.glyphs();
+        match self {
+            Self::NeedsUser if count == 1 => "! 1 needs you".into(),
+            Self::NeedsUser => format!("! {count} need you"),
+            Self::Failed => format!("{} {count} failed", glyphs.failed),
+            Self::Blocked => format!("{} {count} blocked", glyphs.paused),
+            Self::Working => format!(
+                "{} {count} working",
+                theme.status_glyph(Health::Working.name())
+            ),
+            Self::Reviewing => format!("{} {count} reviewing", glyphs.reviewer),
+            Self::Waiting => format!(
+                "{} {count} waiting",
+                theme.status_glyph(Health::Idle.name())
+            ),
+            Self::Done => format!("{} {count} of {all} done", glyphs.done),
+        }
+    }
+
+    pub(in crate::lean::tui) const ALL: [Self; 7] = [
+        Self::NeedsUser,
+        Self::Failed,
+        Self::Blocked,
+        Self::Working,
+        Self::Reviewing,
+        Self::Waiting,
+        Self::Done,
+    ];
+
+    /// Whether the user has something to do here.
+    pub(in crate::lean::tui) fn calls(self) -> bool {
+        matches!(self, Self::NeedsUser | Self::Failed)
+    }
+
+    /// Whether an agent is at it.
+    pub(in crate::lean::tui) fn at_work(self) -> bool {
+        matches!(self, Self::Working | Self::Reviewing)
+    }
+
+    /// Whether nothing happens here.
+    pub(in crate::lean::tui) fn is_quiet(self) -> bool {
+        matches!(self, Self::Waiting | Self::Done)
+    }
+}
+
 pub(super) struct Brief<'a> {
     pub(super) view: &'a View,
     pub(super) unit: &'a WorkUnit,
@@ -147,65 +210,62 @@ impl<'a> Brief<'a> {
             .unwrap_or(Stop::Failed)
     }
 
-    /// The state in a sign and in words, so it never depends on color alone.
+    pub(super) fn attention(&self) -> Attention {
+        match self.state {
+            State::Asking => Attention::NeedsUser,
+            State::Failed => match self.stop() {
+                Stop::NeedsUser => Attention::NeedsUser,
+                Stop::Failed => Attention::Failed,
+                Stop::Coordinating => Attention::Blocked,
+            },
+            State::Working => Attention::Working,
+            State::Reviewing => Attention::Reviewing,
+            State::Done => Attention::Done,
+            State::Waiting | State::Planned | State::Shared => Attention::Waiting,
+        }
+    }
+
+    /// The state as a sign and in words, so it never depends on color alone.
     /// What the user has to act on comes first, then what holds the work back.
-    pub(super) fn state_text(&self, theme: &Theme) -> String {
+    /// Why it is so is what the people say, and stands nowhere else.
+    pub(super) fn standing(&self, theme: &Theme) -> (String, &'a str) {
         let view = self.view;
         let health = self.unit.health(view);
         let status = self.task.map_or("", |task| task.status.as_str());
         let sign = |health: Health| theme.status_glyph(health.name()).to_owned();
         let paused = theme.glyphs().paused.to_owned();
         let checked = self.task.filter(|task| task.check.is_some());
-        let (sign, label, detail) = match self.state {
-            State::Asking => return "! needs your decision".into(),
-            State::Failed => {
-                let (sign, label) = match self.stop() {
-                    Stop::NeedsUser => ("!".into(), "blocked · needs you"),
-                    Stop::Coordinating => (paused, "blocked"),
-                    Stop::Failed => (theme.glyphs().failed.into(), "failed"),
-                };
-                (sign, label, self.detail(health))
-            }
-            State::Done => (sign(health), "done", String::new()),
-            _ if self.is_held() => return "⏸ held".into(),
-            _ if let Some(task) = checked => (
-                sign(health),
-                taskinfo::state_label(task),
-                taskinfo::check_activity(task).unwrap_or_default(),
-            ),
-            _ if status == status::WAITING => {
-                let reason = self.task.and_then(taskinfo::cause).unwrap_or_default();
-                (paused, "waiting", reason)
-            }
-            State::Waiting if view.paused => (paused, "paused", String::new()),
+        match self.state {
+            State::Asking => ("!".into(), "needs your decision"),
+            State::Failed => match self.stop() {
+                Stop::NeedsUser => ("!".into(), "needs you"),
+                Stop::Coordinating => (paused, "blocked"),
+                Stop::Failed => (theme.glyphs().failed.into(), "failed"),
+            },
+            State::Done => (sign(health), "done"),
+            _ if self.is_held() => (paused, "held"),
+            _ if let Some(task) = checked => (sign(health), taskinfo::state_label(task)),
+            _ if status == status::WAITING => (paused, "waiting"),
+            State::Waiting if view.paused => (paused, "paused"),
             _ if view.queued_position(self.stage).is_some() => {
-                let sign = health::stage_glyph(view, self.stage, theme);
-                (sign, "in line", String::new())
+                (health::stage_glyph(view, self.stage, theme), "in line")
             }
             State::Working | State::Reviewing => {
                 let doing = view.doing.get(self.stage).map(|doing| doing_label(*doing));
-                let detail = self.detail(health);
+                // Checking somebody's work is not doing it.
                 if self.state == State::Reviewing {
-                    // Checking somebody's work is not doing it. The activity
-                    // takes the place of the longer detail to stay whole.
-                    let detail = doing.map_or(detail, Into::into);
-                    (theme.glyphs().reviewer.into(), "reviewing", detail)
+                    (theme.glyphs().reviewer.into(), doing.unwrap_or("reviewing"))
                 } else {
-                    (sign(health), doing.unwrap_or("working"), detail)
+                    (sign(health), doing.unwrap_or("working"))
                 }
             }
             _ => match status {
                 status::SKIPPED | status::CANCELLED | status::REVISED => {
-                    ("–".into(), status_label(status), String::new())
+                    ("–".into(), status_label(status))
                 }
-                status::PROPOSED => (sign(health), status, String::new()),
-                _ => (sign(health), health.name(), self.awaited()),
+                status::PROPOSED => (sign(health), status),
+                _ => (sign(health), health.name()),
             },
-        };
-        if detail.is_empty() || detail == label {
-            format!("{sign} {label}")
-        } else {
-            format!("{sign} {label} · {detail}")
         }
     }
 
@@ -215,24 +275,11 @@ impl<'a> Brief<'a> {
             .map_or_else(Vec::new, |task| taskinfo::waiting_on(self.view, task))
     }
 
-    fn awaited(&self) -> String {
-        let waiting = self.waiting_on();
-        if waiting.is_empty() {
-            String::new()
-        } else {
-            format!("after {}", waiting.join(", "))
-        }
-    }
-
-    /// The agent's own words; before it has any, who the agent is.
-    fn detail(&self, health: Health) -> String {
+    /// What the agent says it does, in its own words, once it has any.
+    pub(super) fn own_words(&self) -> &'a str {
         let agent = self.view.agents.get(self.stage);
-        let starting = agent.is_some_and(|agent| agent.activity == "starting turn");
-        if starting {
-            self.model().unwrap_or_default()
-        } else {
-            grouped::activity(self.view, self.unit, self.stage, health)
-        }
+        let words = agent.map_or("", |agent| agent.activity.trim());
+        if words == "starting turn" { "" } else { words }
     }
 
     /// The CLI and the model at work here.
@@ -287,8 +334,20 @@ impl<'a> Brief<'a> {
         })
     }
 
-    /// Beside the title, when nothing is to be done: how far the work is.
-    pub(super) fn progress(&self) -> String {
+    /// How many checks hold, or how much is planned.
+    pub(super) fn result(&self) -> String {
+        let (_, total) = score(self.view);
+        match self.tally().filter(|_| self.unit.task.is_some()) {
+            Some((0, total)) if self.checks().is_none() => format!("{total} checks"),
+            Some((ok, total)) => format!("✓ {ok}/{total}"),
+            None if total == 0 => String::new(),
+            None if self.stage == crate::lean::PLANNER => format!("{total} tasks"),
+            None => String::new(),
+        }
+    }
+
+    /// The round the work is in, and the comments still open on it.
+    pub(super) fn history(&self) -> String {
         let mut parts = Vec::new();
         let comments = self
             .unit
@@ -302,22 +361,8 @@ impl<'a> Brief<'a> {
             1 => parts.push("1 comment".into()),
             count => parts.push(format!("{count} comments")),
         }
-        if self.unit.task.is_none() {
-            let (done, total) = score(self.view);
-            if self.job == Job::TechLead && total > 0 {
-                parts.push(format!("{done} of {total} done"));
-            } else if self.stage == crate::lean::PLANNER && total > 0 {
-                parts.push(format!("{total} tasks"));
-            }
-            return parts.join(" · ");
-        }
-        if self.round() > 0 {
+        if self.unit.task.is_some() && self.round() > 0 {
             parts.push(format!("round {}", self.round()));
-        }
-        match self.tally() {
-            Some((0, total)) if self.checks().is_none() => parts.push(format!("{total} checks")),
-            Some((ok, total)) => parts.push(format!("✓ {ok}/{total}")),
-            None => {}
         }
         parts.join(" · ")
     }

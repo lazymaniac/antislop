@@ -42,8 +42,10 @@ impl App {
         amount: u16,
         sideways: bool,
     ) {
-        // The user moved the view: there is nothing to return to.
+        // The user moved the view: there is nothing to return to, and nobody
+        // else may move it now.
         self.graph_resize_anchors.forget();
+        self.graph_follow.stop();
         let (width, height) = self.graph_viewport.unwrap_or((40, 10));
         let (offset, max) = if sideways {
             (&mut self.offset.0, graph.width.saturating_sub(width))
@@ -68,6 +70,7 @@ impl App {
                 });
         self.selected = work.card_key(&key);
         self.graph_visibility_exception = None;
+        self.graph_follow.stop();
     }
 
     pub fn toggle_selected_collapse(&mut self) {
@@ -93,7 +96,7 @@ impl App {
             .iter()
             .any(|node| node.visible && node.key == self.selected)
         {
-            self.selected = self.visible_selection(&graph);
+            self.replace_selection(self.visible_selection(&graph));
         }
     }
 
@@ -173,6 +176,7 @@ impl App {
         let work = WorkUnits::new(&self.view);
         if let Some(unit) = work.for_stage(&key) {
             self.select_unit_stage(unit, Some(StageId(key)));
+            self.graph_follow.stop();
         }
     }
 

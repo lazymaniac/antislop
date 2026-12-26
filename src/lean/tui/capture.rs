@@ -2559,7 +2559,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "flow-editor-error" => "Err PgUp/Dn",
         // Office markers name the painted state. The 12-column minimum keeps
         // only a cut status word.
-        "office-empty" if geometry.width >= 80 => "○ queued",
+        "office-empty" if geometry.width >= 80 => "· queued",
         "office-empty" if geometry.width >= 40 => "○ que",
         "office-empty" => "que",
         // Idle and initial share the manager's "done" row; the header tells
@@ -2573,7 +2573,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "office-navigated" => "don",
         "office-waiting" if geometry.width < 40 => "wai",
         "office-waiting" if geometry.width < 80 => "Waiting for upstream capture",
-        "office-waiting" if geometry.width < 120 => "‖ waiting",
+        "office-waiting" if geometry.width < 120 => "· waiting",
         "office-blocked" if geometry.width < 40 => "Allow o",
         "office-blocked" if geometry.width < 80 => "Run the fixture che",
         "office-blocked" if geometry.width < 120 => "Run the fixture check",
@@ -4441,13 +4441,15 @@ fn graph_scroll_markers_stay_out_of_header_outcome_and_hidden_graph() {
             }
             assert_eq!(reversed, expected, "{case}");
         }
-        // Scrolling changes nothing above the graph but the marker's cell.
+        // Scrolling changes nothing above the graph but the marker's cell and
+        // what is beside it; the summary goes with the graph.
         let rows_above = usize::from(width) * usize::from(area.y);
         for (before, after) in top.iter().zip(&scrolled).take(rows_above) {
-            if !(upper && after["x"] == marker_x && after["y"] == above) {
-                assert_eq!(before, after, "{case}");
-            } else {
+            let beside = after["y"] == above && after["x"].as_u64() > Some(marker_x);
+            if upper && after["x"] == marker_x && after["y"] == above {
                 assert_eq!(before["text"], " ", "{case} marker replaced text");
+            } else if !(upper && beside || inspector && after["y"] == above) {
+                assert_eq!(before, after, "{case}");
             }
         }
     }

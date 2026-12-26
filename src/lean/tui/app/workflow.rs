@@ -70,6 +70,7 @@ impl App {
             self.plan_history.is_some(),
             self.editor.is_some(),
         );
+        self.graph_follow.rest();
         let keep_running = self.key_inner(key);
         if self.navigation != before
             || overlay_before

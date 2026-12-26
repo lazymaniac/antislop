@@ -1,4 +1,5 @@
 use super::app::confirm::Confirm;
+use super::app::follow::Follow;
 use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
@@ -224,6 +225,8 @@ pub struct App {
     /// The card last scrolled into view; the graph follows the selection
     /// only when it changes, so the user can scroll away from it.
     pub graph_revealed: Option<String>,
+    /// Whom the graph follows on its own.
+    pub(super) graph_follow: Follow,
     /// The graph's views in earlier viewports, to return to.
     pub(super) graph_resize_anchors: ResizeAnchors,
     pub graph_collapsed: std::collections::HashSet<String>,
@@ -420,6 +423,7 @@ macro_rules! initial_app {
             graph_scope: graph::Scope::default(),
             graph_visibility_exception: None,
             graph_revealed: None,
+            graph_follow: Follow::default(),
             graph_resize_anchors: ResizeAnchors::default(),
             graph_collapsed: std::collections::HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),

@@ -60,6 +60,7 @@ pub(super) const GRAPH: Keys = &[
     ('g', "grouping (dependencies / state)"),
     ('f', "filters"),
     ('m', "menu of the selected card"),
+    ('a', "follow who works; again: the next one"),
     ('z', "fold / unfold card"),
     ('1', "dependencies (or first card tab)"),
     ('2', "review (or second card tab)"),
