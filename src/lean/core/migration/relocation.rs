@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStringExt;
 
 mod histories;
 mod link;
-use histories::keep_history_at;
+mod repair;
 use link::{Link, examine};
 
 const CHECKOUTS: [&str; 3] = ["worktrees", "session-worktrees", "session-merges"];
@@ -94,12 +94,8 @@ impl Migration<'_> {
             for name in entries(&root)? {
                 let path = root.join(&name);
                 match examine(&path, &former.join(directory).join(&name)) {
-                    Link::Current => {}
-                    Link::Former(_) => {
-                        let repository = project_identity(&path).ok();
-                        repairs.push((path, repository));
-                    }
-                    Link::Unreachable => repairs.push((path, None)),
+                    Link::Current(_) => {}
+                    Link::Former(_) | Link::Unreachable => repairs.push(path),
                     Link::Foreign(why) => reports.push(self.untouched(&path, &why)),
                 }
             }
@@ -115,63 +111,6 @@ impl Migration<'_> {
             repairs: &repairs,
             moved: &moved,
         })
-    }
-
-    fn repair_checkouts(&mut self, reports: &mut Vec<Report>) -> std::result::Result<(), Failure> {
-        for repair in self.store.pending_repairs()? {
-            if removed(&repair.current) {
-                self.store.forget_repair(&repair)?;
-                continue;
-            }
-            if let Err(error) = self.repair(&repair) {
-                let path = repair.current.display();
-                reports.push(Report {
-                    conversation: self.checkout_conversation(&repair.current),
-                    text: format!(
-                        "{path} still needs its Git link repaired: {error}. It is retried at \
-                         every start, and kept from pruning and cleanup until then. To clear \
-                         this, restore its repository, or remove {path} if its work is no \
-                         longer needed; antislop never removes it"
-                    ),
-                });
-            }
-            self.completed_step()?;
-        }
-        Ok(())
-    }
-
-    fn repair(&self, repair: &PendingRepair) -> Result<()> {
-        let PendingRepair { former, current } = repair;
-        match examine(current, former) {
-            Link::Current => {}
-            Link::Foreign(why) => return Err(Error::Invalid(why)),
-            Link::Unreachable => {
-                git::ok(current, &["status", "--porcelain"])?;
-                return Err(Error::Invalid("its repository cannot be read".into()));
-            }
-            Link::Former(common) => {
-                if let Ok(repository) = project_identity(current) {
-                    self.store.set_repair_repository(repair, &repository)?;
-                }
-                let path = current.to_string_lossy();
-                let output = git::git(&common, &["worktree", "repair", &path])?;
-                require(
-                    matches!(examine(current, former), Link::Current),
-                    &format!(
-                        "git worktree repair: {}",
-                        String::from_utf8_lossy(&output.stderr).trim()
-                    ),
-                )?;
-            }
-        }
-        git::ok(current, &["status", "--porcelain"])?;
-        keep_history_at(
-            current,
-            &git::view_history_commits(current)?,
-            former,
-            current,
-        )?;
-        self.store.finish_repair(repair)
     }
 
     fn move_session_records(&self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {

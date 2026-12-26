@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
+mod batched;
 mod citations;
 
 const STARTS: usize = 20;

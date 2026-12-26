@@ -2,7 +2,7 @@ use super::*;
 use std::path::Component;
 
 pub(super) enum Link {
-    Current,
+    Current(PathBuf),
     Former(PathBuf),
     Unreachable,
     Foreign(String),
@@ -34,7 +34,7 @@ fn linked(checkout: &Path, former: &Path) -> Examined<Link> {
     }
     let registered = registered_checkout(&admin)?;
     if registered == dot_git {
-        Ok(Link::Current)
+        Ok(Link::Current(common.to_path_buf()))
     } else if registered == former.join(".git") {
         Ok(Link::Former(common.to_path_buf()))
     } else {

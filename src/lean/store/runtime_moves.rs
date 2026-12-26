@@ -48,7 +48,7 @@ pub(in crate::lean) struct PendingRepair {
 pub(in crate::lean) struct Relocation<'a> {
     pub former: &'a Path,
     pub current: &'a Path,
-    pub repairs: &'a [(PathBuf, Option<String>)],
+    pub repairs: &'a [PathBuf],
     pub moved: &'a [PathBuf],
 }
 
@@ -75,11 +75,10 @@ impl Store {
                 params![utf8(&was(path)?)?, utf8(path)?],
             )?;
         }
-        for (path, repository) in *repairs {
+        for path in *repairs {
             tx.execute(
-                "INSERT OR REPLACE INTO runtime_moves(former,current,repository,done)
-                 VALUES(?1,?2,?3,0)",
-                params![utf8(&was(path)?)?, utf8(path)?, repository],
+                "INSERT OR REPLACE INTO runtime_moves(former,current,done) VALUES(?1,?2,0)",
+                params![utf8(&was(path)?)?, utf8(path)?],
             )?;
         }
         tx.commit()?;
