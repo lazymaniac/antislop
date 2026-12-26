@@ -32,10 +32,7 @@ const CLAUDE: &[Rule] = &[
         Quota,
         &["⚠ Usage limit reached · limit resets {clock}< · /upgrade for higher limits>"],
     ),
-    Rule(
-        Quota,
-        &["{error_mark} You've hit your {spend_limit}<{spend_advice}><{spend_note}>"],
-    ),
+    Rule(Quota, &["{error_mark} You've hit your {spend_message}"]),
     Rule(Quota, &["{error_mark} Credit balance is too low"]),
     Rule(
         Quota,

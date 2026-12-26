@@ -3,6 +3,9 @@ use std::iter;
 
 const MOST_WORDS_IN_A_CLOCK: usize = 2;
 const CLAUDE_CAPACITY_SENTENCE: &str = "this may be a temporary capacity issue";
+pub(super) const WINDOW_NAMES: [&str; 7] = [
+    "", "5-hour ", "session ", "weekly ", "usage ", "Opus ", "Sonnet ",
+];
 
 struct Opening<'a> {
     words: &'a str,
@@ -76,15 +79,12 @@ fn leading_words(shape: &str) -> &str {
     shape.split(['<', '{']).next().unwrap_or_default()
 }
 
-fn hole_accepts(kind: &str, value: &str) -> bool {
+pub(super) fn hole_accepts(kind: &str, value: &str) -> bool {
     let only = |allowed: fn(char) -> bool| !value.is_empty() && value.chars().all(allowed);
     match kind {
         "error_mark" => ["⎿", "∷"].contains(&value),
         "status_page" => names_status_page_or_gateway(value),
-        "optional_window_name" => [
-            "", "5-hour ", "session ", "weekly ", "usage ", "Opus ", "Sonnet ",
-        ]
-        .contains(&value),
+        "optional_window_name" => WINDOW_NAMES.contains(&value),
         "clock" => parse_leading_clock(value).is_some_and(|(_, _, rest)| rest.is_empty()),
         "possibly_dated_time" => clock_with_optional_date(value),
         "retry_advice" => is_retry_advice(value),
