@@ -7,6 +7,7 @@ impl App {
             PlanAction::Accept => self.accept_plan(),
             PlanAction::Reject => self.open_plan_rejection(),
             PlanAction::None => {}
+            PlanAction::Unavailable(reason) => self.notice = Some(format!("✗ {reason}")),
             PlanAction::CommentLine { line, .. } => self.open_plan_comment(Some(line)),
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),
@@ -42,15 +43,6 @@ impl App {
         self.open_comment_editor(target);
     }
 
-    pub(super) fn open_comment_editor(&mut self, target: String) {
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
-    }
-
     fn submit_plan_review(&self) {
         if let Some(plan) = self
             .view
@@ -69,28 +61,49 @@ impl App {
         }
     }
 
-    pub fn key(&mut self, key: event::KeyEvent) -> bool {
-        let before = self.navigation.clone();
-        let overlay_before = (
+    /// The layers whose opening or closing counts as navigation too.
+    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, [bool; 6]) {
+        (
             self.help,
-            self.picker.is_some(),
-            self.plan_view.is_some(),
-            self.plan_history.is_some(),
-            self.editor.is_some(),
-        );
+            [
+                self.picker.is_some(),
+                self.plan_view.is_some(),
+                self.plan_history.is_some(),
+                self.editor.is_some(),
+                self.agent_menu.is_some(),
+                self.confirm.is_some(),
+            ],
+        )
+    }
+
+    pub fn key(&mut self, key: event::KeyEvent) -> bool {
+        self.graph_follow.rest();
+        if self.holds_back(&key) {
+            return true;
+        }
+        if key.kind != event::KeyEventKind::Release {
+            self.jump_guard = None;
+            if self.repeats_spent_key(&key) {
+                return true;
+            }
+        }
+        self.dispatch_key(key)
+    }
+
+    pub(in crate::lean::tui) fn dispatch_key(&mut self, key: event::KeyEvent) -> bool {
+        if self.held_overlay_consumes(&key) {
+            return true;
+        }
+        let before = (self.navigation.clone(), self.open_layers());
+        let revision = self.navigation_revision;
         let keep_running = self.key_inner(key);
-        if self.navigation != before
-            || overlay_before
-                != (
-                    self.help,
-                    self.picker.is_some(),
-                    self.plan_view.is_some(),
-                    self.plan_history.is_some(),
-                    self.editor.is_some(),
-                )
+        if before != (self.navigation.clone(), self.open_layers())
+            && self.navigation_revision == revision
         {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
+            self.cancel_superseded_attention_landing();
         }
+        self.settle_attention_landing();
         self.text_selection
             .invalidate_context(&self.selection_context());
         if self.selection_blocked() {

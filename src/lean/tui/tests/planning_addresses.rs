@@ -50,13 +50,13 @@ fn editor(attempt: &str, text: &str) -> Editor {
 }
 
 fn result(
-    conversation: &str,
+    conversation: &ConversationKey,
     request_id: u64,
     editor: Editor,
     result: std::result::Result<(), String>,
 ) -> Update {
     Update::CommentResult {
-        conversation: conversation.into(),
+        conversation: conversation.clone(),
         plan: None,
         operation_id: id(),
         generation: 0,
@@ -88,9 +88,9 @@ fn refusing_app() -> (TestDir, App, UpdateReceiver, Receiver<Request>) {
     (directory, app, updates, requests)
 }
 
-fn details_with_draft(app: &mut App, text: &str) -> (String, String) {
+fn details_with_draft(app: &mut App, text: &str) -> (ConversationKey, String) {
     let mut details = Details::new(FAMILY.into());
-    details.conversation = app.conversation.clone();
+    details.bind(app.active_conversation_key());
     details.drafts = app.agent_drafts.clone();
     let key = details.composer_key();
     app.agent_drafts
@@ -227,7 +227,7 @@ fn specialist_comment_drafts_survive_a_retry_and_other_attempts_sends() {
     assert_eq!(restored.target, role("b"));
     assert_eq!(restored.input.text, "note 👩‍💻");
 
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
     let finish = |app: &mut App, editor: Editor, reply| {
         app.sending_comment = true;
         let request = app.comment_request_id;
@@ -263,6 +263,7 @@ fn background_specialist_drafts_follow_the_family() {
     ] {
         let mut app = test_app();
         app.open("first".into());
+        let first = app.active_conversation_key();
         app.sending_comment = true;
         app.comment_request_id = 7;
         app.editor = Some(Editor {
@@ -274,7 +275,7 @@ fn background_specialist_drafts_follow_the_family() {
             app.save_comment_draft(&role("b"), InputBuffer::with_text(text));
         }
         app.open("second".into());
-        app.apply_update(result("first", 7, editor("a", "sent to a"), reply));
+        app.apply_update(result(&first, 7, editor("a", "sent to a"), reply));
         app.open("first".into());
         attempt_event(&mut app, "b", "turn_queued");
         app.selected = FAMILY.into();

@@ -17,6 +17,9 @@ pub enum TurnResult {
         addressed: Option<Vec<u64>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audit_response: Option<AuditReply>,
+        /// The turn ended on a blocker it cannot get past.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        blocker: bool,
     },
     /// A task graph from `submit_plan`, already checked in the turn.
     Plan {

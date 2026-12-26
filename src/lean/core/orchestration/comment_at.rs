@@ -271,6 +271,7 @@ impl Core {
                 &format!("could not stop session cleanup: {error}"),
             );
         }
+        self.cancel_unwaited_parks(conversation);
         for (owner, flag) in self
             .activity
             .task_cancels
@@ -304,6 +305,7 @@ impl Core {
                 flag.store(true, Ordering::SeqCst);
             }
         }
+        self.cancel_released_results(conversation);
         if let Err(error) = crate::lean::daemon::activation::cancel_conversation(self, conversation)
         {
             self.notice(
@@ -318,23 +320,6 @@ impl Core {
         // Read those two slots in the same order to observe that handoff atomically.
         let plans = self.activity.plans.lock().expect("plans mutex");
         self.is_idle_with_plans(conversation, &plans)
-    }
-
-    /// Delete only while no in-memory worker is active, excluding a concurrent wake.
-    pub fn delete_session(&self, conversation: &str) -> Result<()> {
-        // Keep the established plan-to-running lock order used by idle checks.
-        let plans = self.activity.plans.lock().expect("plans mutex");
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
-        require(
-            self.is_idle_with_plans(conversation, &plans),
-            "stop this session's work before deleting it",
-        )?;
-        self.release_code_review(conversation)?;
-        self.store.delete_session(conversation)
     }
 
     pub(in crate::lean::core) fn is_idle_with_plans(

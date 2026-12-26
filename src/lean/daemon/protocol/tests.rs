@@ -2,6 +2,7 @@ use super::{
     ControlRequest, ConversationRequest, HistoryRequest, Request, SessionActionKind,
     SessionActionResult, SessionRequest, TerminalRequest, WireRequest,
 };
+use crate::lean::AttentionSnapshot;
 use serde_json::json;
 
 #[test]
@@ -83,6 +84,14 @@ fn grouped_requests_keep_the_tagged_wire_shape() {
         let decoded: Request = serde_json::from_value(expected.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_healthy_attention_snapshot_has_no_failures_key() {
+    let healthy = json!({"items":[],"watermark":7,"complete":true});
+    let snapshot: AttentionSnapshot = serde_json::from_value(healthy.clone()).unwrap();
+    assert!(snapshot.failures.is_empty());
+    assert_eq!(serde_json::to_value(&snapshot).unwrap(), healthy);
 }
 
 #[test]
@@ -168,7 +177,7 @@ mod fixtures;
 fn every_operation_matches_frozen_messages_in_both_directions() {
     let mut fixtures = fixtures::fixtures();
     fixtures.extend(fixtures::code_review::fixtures());
-    assert_eq!(fixtures.len(), 70);
+    assert_eq!(fixtures.len(), 71);
     let mut operations = std::collections::BTreeSet::new();
     for fixture in fixtures {
         let expected = fixture.expected;

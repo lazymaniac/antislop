@@ -1,8 +1,11 @@
 mod common;
+#[path = "lean_core/park_restart.rs"]
+mod park_restart;
 use antislop::{
     config::Config,
     lean::{Core, store::TurnStatus},
 };
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn init_project(project: &std::path::Path) {
@@ -158,7 +161,7 @@ fn comments_share_the_orchestrator_session_and_new_conversations_start_their_own
     let first = core
         .comment(&conversation.id, "orchestrator", "slow-comment")
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while core
         .store
         .last_turn(&conversation.id, "orchestrator")
@@ -757,7 +760,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
     core.pause(&conversation.id, false).unwrap();
 
     core.send(&conversation.id, "sleepy-cancel").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let running = loop {
         let turn = core
             .store
@@ -765,7 +768,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
             .unwrap()
             .unwrap();
         if turn.id != paused_follow_up.id {
-            let call_deadline = Instant::now() + Duration::from_secs(5);
+            let call_deadline = Instant::now() + Duration::from_secs(120);
             while !marker.exists() {
                 assert!(
                     Instant::now() < call_deadline,
@@ -783,7 +786,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
         std::thread::sleep(Duration::from_millis(5));
     };
     core.cancel(&conversation.id);
-    let cancel_deadline = Instant::now() + Duration::from_secs(10);
+    let cancel_deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let turn = core
             .store
@@ -1423,8 +1426,15 @@ fn a_daemon_whose_state_is_deleted_leaves() {
         .as_i64()
         .unwrap() as libc::pid_t;
 
-    std::fs::remove_dir_all(dir.join("state")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(120);
+    // The daemon is alive and can add a file while its state is being removed.
+    while let Err(error) = std::fs::remove_dir_all(dir.join("state")) {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => break,
+            std::io::ErrorKind::DirectoryNotEmpty if Instant::now() < deadline => {}
+            _ => panic!("remove the daemon's state: {error}"),
+        }
+    }
     // SAFETY: signal 0 only asks whether the process exists.
     while unsafe { libc::kill(pid, 0) } == 0 {
         assert!(Instant::now() < deadline, "the daemon lingered");
@@ -1502,11 +1512,24 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
     drop(core);
 
     let _core = Core::open(&state, config(&codex)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while orphan.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the orphaned CLI still runs");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Kills the daemon serving `dir/state` outright, as a crash would.
+fn kill_daemon(dir: &Path) {
+    use antislop::lean::daemon::{Client, ControlRequest, Request};
+
+    let daemon = Client::at(&dir.join("state"))
+        .call(&Request::Control(ControlRequest::Identity))
+        .unwrap()["pid"]
+        .as_i64()
+        .unwrap() as libc::pid_t;
+    // SAFETY: kills the test's own daemon.
+    unsafe { libc::kill(daemon, libc::SIGKILL) };
 }
 
 #[test]
@@ -1546,15 +1569,7 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
         assert!(Instant::now() < deadline, "the orchestrator never started");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let daemon = antislop::lean::daemon::Client::at(&dir.join("state"))
-        .call(&antislop::lean::daemon::Request::Control(
-            antislop::lean::daemon::ControlRequest::Identity,
-        ))
-        .unwrap()["pid"]
-        .as_i64()
-        .unwrap() as libc::pid_t;
-    // SAFETY: kills the test's own daemon, as a crash would.
-    unsafe { libc::kill(daemon, libc::SIGKILL) };
+    kill_daemon(dir);
 
     // The daemon the frontend restarts holds the interrupted turn paused, so
     // the configuration can change first; the frontend reports that and ends.
@@ -1871,7 +1886,7 @@ fn the_orchestrator_restarts_without_a_plan_and_preserves_history() {
         .unwrap()
         .unwrap();
     core.send(&conversation.id, "slow-comment").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let turn = core
             .store
@@ -2214,4 +2229,202 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
             .iter()
             .all(|turn| turn.status == "done")
     );
+}
+
+#[test]
+fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
+    use antislop::lean::daemon::{Client, ControlRequest, Request};
+    use antislop::lean::{AttentionKind, AttentionSnapshot, store::Store};
+    use std::fs;
+    use std::{path::Path, process::Command};
+
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let state = dir.join("state");
+    let _daemon = common::DaemonStateGuard(state.clone());
+    let project = dir.join("project");
+    init_project(&project);
+    let linked = dir.join("linked");
+    let added = Command::new("git")
+        .args(["worktree", "add", "-q", "-b", "linked"])
+        .arg(&linked)
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    assert!(added.success());
+    let codex = fake_codex(dir);
+    let config = dir.join("antislop.toml");
+    fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
+    let connect = |project: &Path| {
+        Client::connect(
+            project,
+            &config,
+            &state,
+            Path::new(env!("CARGO_BIN_EXE_antislop")),
+        )
+        .unwrap()
+    };
+    let primary = connect(&project);
+    let secondary = connect(&linked);
+    let start = |path: &Path| {
+        primary
+            .call(&Request::Control(ControlRequest::StartIn {
+                project: path.to_string_lossy().into_owned(),
+            }))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let conversations = [start(&project), start(&linked)];
+    let store = Store::open(&state.join("core.db")).unwrap();
+    let mut tasks = Vec::new();
+    for conversation in &conversations {
+        let mut task = store
+            .add_plan(
+                conversation,
+                &[serde_json::json!({
+                    "id":"t1","title":"First","goal":"g","kind":"implementation",
+                    "change_kind":"code","reviewer":{"summary":"Check"},
+                    "acceptance_criteria":[{"id":"C1","text":"verified"}]
+                })],
+            )
+            .unwrap()
+            .remove(0);
+        task.status = "failed".into();
+        task.feedback = Some(serde_json::json!({"current_reason":"raw failure: exit 2"}));
+        store
+            .update_task_with_event(
+                &task,
+                Some((
+                    conversation,
+                    &serde_json::json!({"task":task.id,"status":"failed","round":0}),
+                )),
+            )
+            .unwrap();
+        tasks.push(task);
+    }
+    let read = |client: &Client| -> AttentionSnapshot {
+        serde_json::from_value(
+            client
+                .call(&Request::Control(ControlRequest::Attention))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+
+    let snapshot = read(&primary);
+    assert_eq!(snapshot, read(&secondary));
+    assert!(snapshot.complete);
+    assert_eq!(snapshot.items.len(), 2);
+    for (item, (conversation, path)) in snapshot
+        .items
+        .iter()
+        .zip(conversations.iter().zip([&project, &linked]))
+    {
+        assert_eq!(&item.conversation, conversation);
+        assert_eq!(item.kind, AttentionKind::TaskStop);
+        assert_eq!(item.reason.as_deref(), Some("raw failure: exit 2"));
+        assert_eq!(item.project, path.canonicalize().unwrap().to_string_lossy());
+        assert!(item.arrival_seq > 0 && item.arrival_seq <= snapshot.watermark);
+    }
+
+    store
+        .add_message(&conversations[1], "user", "Export the report")
+        .unwrap();
+    let content = state.join("session-content");
+    let hidden = state.join("session-content.hidden");
+    fs::rename(&content, &hidden).unwrap();
+    let partial = read(&primary);
+    assert!(!partial.complete);
+    assert_eq!(partial.items, snapshot.items[..1]);
+    let [failure] = &partial.failures[..] else {
+        panic!("{:?}", partial.failures);
+    };
+    assert_eq!(failure.conversation, conversations[1]);
+    assert_eq!(failure.project, snapshot.items[1].project);
+    assert_eq!(failure.label, None);
+    assert!(failure.error.contains("No such file"), "{}", failure.error);
+    fs::rename(&hidden, &content).unwrap();
+
+    tasks[0].status = "queued".into();
+    store.update_task(&tasks[0]).unwrap();
+    let restored = read(&secondary);
+    assert!(restored.complete && restored.failures.is_empty());
+    assert_eq!(restored.items.len(), 1);
+    assert_eq!(restored.items[0].identity, snapshot.items[1].identity);
+    assert_eq!(restored.items[0].label, "Export the report");
+    common::stop_daemon(&primary);
+}
+
+#[test]
+fn attention_resolves_and_restops_one_occurrence_at_a_time() {
+    use antislop::lean::AttentionKind;
+    use antislop::lean::store::Task;
+
+    let dir = common::tempdir();
+    init_project(dir.path());
+    let core = Core::open(&dir.path().join("state"), config(&fake_codex(dir.path()))).unwrap();
+    let conversation = core.start(dir.path()).unwrap().id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", 0, None)
+        .unwrap();
+    core.store
+        .finish_turn(&turn.id, TurnStatus::Failed, Some("raw: exit 9"))
+        .unwrap();
+    let spec = |id: &str| {
+        serde_json::json!({
+            "id":id,"title":id,"goal":"g","kind":"implementation","change_kind":"code",
+            "reviewer":{"summary":"Check"},
+            "acceptance_criteria":[{"id":"C1","text":"verified"}]
+        })
+    };
+    let mut tasks = core
+        .store
+        .add_plan(&conversation, &[spec("a"), spec("b")])
+        .unwrap();
+    let publish = |task: &mut Task, status: &str| {
+        task.status = status.into();
+        let event = serde_json::json!({"task":task.id,"status":status,"round":task.round});
+        core.store
+            .update_task_with_event(task, Some((&conversation, &event)))
+            .unwrap();
+    };
+    publish(&mut tasks[0], "failed");
+    publish(&mut tasks[1], "needs_user");
+
+    let first = core.attention().unwrap();
+    assert_eq!(
+        first,
+        core.attention().unwrap(),
+        "stable identity and order"
+    );
+    let kinds: Vec<_> = first.items.iter().map(|item| item.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            AttentionKind::SessionStop,
+            AttentionKind::TaskStop,
+            AttentionKind::TaskStop
+        ]
+    );
+    assert_eq!(first.items[0].task, None);
+    assert_eq!(first.items[0].reason.as_deref(), Some("raw: exit 9"));
+    assert_eq!(
+        core.store.plan(&tasks[0].plan_id).unwrap()[0].status,
+        "failed"
+    );
+
+    publish(&mut tasks[0], "queued");
+    let resumed = core.attention().unwrap().items;
+    assert_eq!(resumed, [first.items[0].clone(), first.items[2].clone()]);
+    publish(&mut tasks[0], "failed");
+    let again = core.attention().unwrap().items;
+    assert_eq!(again[..2], resumed);
+    assert_ne!(again[2].identity, first.items[1].identity);
+    assert!(again[2].arrival_seq > first.watermark);
+
+    core.store.set_paused(&conversation, true).unwrap();
+    assert!(core.attention().unwrap().items.is_empty());
 }

@@ -6,7 +6,7 @@ pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
-    prompt: impl FnOnce(
+    mut prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
@@ -407,6 +407,7 @@ mod tests {
                             inbox: vec![],
                             history_mail: Default::default(),
                             comments: vec![],
+                            upto_message: 0,
                             turn,
                         };
                         let spec = agent::Spec {
@@ -619,6 +620,7 @@ mod tests {
                     inbox: vec![],
                     history_mail: Default::default(),
                     comments: vec![],
+                    upto_message: 0,
                     turn,
                 };
                 // The reviewing roles carry their boundary the way production
@@ -765,6 +767,7 @@ mod tests {
                 inbox: vec![],
                 history_mail: Default::default(),
                 comments: vec![],
+                upto_message: 0,
                 turn,
             };
             let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
@@ -831,6 +834,7 @@ mod tests {
             inbox: vec![],
             history_mail: Default::default(),
             comments: vec![],
+            upto_message: 0,
             turn,
         };
         let mut spec = spec_at(&project);

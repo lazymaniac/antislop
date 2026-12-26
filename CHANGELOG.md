@@ -5,6 +5,43 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- When a review sends work back or a question is answered, the worker and the
+  reviewer continue their own previous session in the next round. A changed
+  profile or task input, a failed or stopped turn, a retry or restart, and work
+  reopened after its approval still start a fresh one, as does a session its CLI
+  refuses to resume.
+- `antislop stop` also stops a daemon that is still starting. Before, it said
+  "daemon is not running" and the daemon stayed.
+- One list shows what needs you in every session of the open projects: decisions,
+  questions, and stopped agents and tasks. The header counts them as
+  `[F9 Attention: n]`. `J`, or `F9` while you write, opens the list, and `Enter`
+  jumps to the item. An `Enter` still held down after a jump answers nothing.
+- While antislop runs a project's own checks on a finished result, every view
+  says so instead of "working": which command of how many, for how long, and
+  whether it waits for another task's checks or compares with the code before
+  the task. The agent's PTY tab shows the command's live output, read-only;
+  `t` and PgUp scroll back.
+- An empty agent terminal names the real reason, for example that the session
+  ended, instead of always "native session has not started".
+- Code reviews check quality directly: reuse of existing code (H006), structure
+  (H007), misuse (H008), simplicity (H009) and readability (H010). Each issue
+  must name a better version. Workers get the same rules before they start,
+  planners name existing code to reuse, and reviewers report all defects at once.
+- The whitespace check (H002) is gone from reviews, because the runtime measures
+  it. The shipped risk R022 (repeated code) is now part of H006.
+- Two checks join the final stage: a failure must say what failed and on what
+  (R331, code quality), and existing databases, configuration and clients must
+  keep working (R332, testing).
+- Deleting a session removes everything it owned: its agents, checkouts, task
+  branches, working files and history references. Before, only its records went.
+  Work that exists nowhere else is named and needs a second confirmation. The
+  session's branch stays when `main` does not contain it.
+- Directories left by sessions deleted earlier are reported when a project is
+  opened; they are never removed on their own.
+- An agent CLI that dies before its first prompt is always started again; on a
+  busy machine the turn could fail instead.
+- Opening a project waits up to a minute for a daemon that is still starting.
+- Long documents in the TUI are laid out with far fewer disk writes.
 - antislop can run a project's own checks on every committed code result:
   `[verification] commands = [...]` in `antislop.toml`. Failures go back to the
   worker in the same round, before any review; the reviewer gets the results for
@@ -42,13 +79,37 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.
-- The office view of the agent graph is an open space now: everybody has a desk,
-  an office job and a face of their own, talks in a bubble and does what the
-  agent is doing (typing, reading, searching, running commands). The desk front
-  names the state in words, with a sign, and lights up in gold when a decision
-  is yours. Desks and people have the color; a few colleagues, dogs and cats live
-  far behind them as dim silhouettes. It needs color and Unicode;
-  `ANTISLOP_PIXELS=octant|quadrant` overrides the detected glyphs.
+- The office view of the agent graph is a building now, seen from outside at
+  night. Every agent has a furnished room of their own, a job of a development
+  team (Tech Lead, Software Engineer, QA Engineer, Code Reviewer) and a face.
+  They do what the agent does and talk about its work: which check they repair,
+  what they wait for, why they stopped. Whoever you select tells the whole of
+  it, such as the full summary of a finished task. The board in the room shows
+  the checks,
+  the front of its floor the task, the state in words, the round and how many
+  checks hold. Lamps burn where somebody works; everything else steps back, and
+  only the floor of who needs you is lit up in gold or red. The row above the
+  building counts who needs you, works or waits, and the markers beside it say
+  who is out of sight; a click goes there. Results
+  travel between dependent tasks through pipes, corners mark the selected room,
+  and the airship over the roof carries the number of finished tasks. It needs
+  color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
+  glyphs.
+- In the office view the author of a result waits for CI while the project's own
+  checks run, and says in changing words whether it is building, testing,
+  linting or formatting, or in line behind another task.
+- The agent graph shows how much every writer changed: the files, new ones
+  included, and the lines added and removed. It counts while the agent works
+  and hangs as a sign in its room; in the other looks it stands beside
+  "Changes" in the side panel.
+- `m` or a right click on a card of the agent graph opens its menu: answer its
+  question, unblock it, open its terminal or changes, message it, and edit,
+  split, link, hold or retire its task. It lists the checks of the task, those
+  that did not hold first. It works in every graph style.
+- The agent graph goes to the first agent at work on its own, to the next one
+  when that one is through, and to whoever asks you something new. It stays put
+  once you select a card or scroll, and while you type. `a` lets it follow again;
+  pressed again, it goes round everybody who needs you or works.
 - Arrow keys in the agent graph go to the nearest card in the row, then to the
   nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own

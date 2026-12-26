@@ -446,14 +446,13 @@ pub(crate) const CLEAN_IMPLEMENTER_FOCUS: &str =
 
 pub(crate) const CODE_QUALITY_TITLE: &str = "Code Quality & Static Analysis";
 
-pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
+pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, making new errors and logs say what failed and on what, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
 
 pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warnings and strict adherence to project formatting and rules, without structural refactoring";
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
-pub(crate) const REVIEW_TESTING_FOCUS: &str =
-    "Real code paths and edge cases exercised by automated tests with green runs observed";
+pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
@@ -534,7 +533,7 @@ pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION:\n\
     - Order shared-contract changes first. Assign affected callers, tests, and fixtures to that first task, or name the compatibility bridge and the follow-up task that removes it.\n\
     - Add depends_on only when a task actually needs another task's code, artifact, or report. Runtime-generated Options and quality gates do not count as decomposition.\n\
     - Never plan a task that merges this session's result into main, prepares or verifies that merge, or moves main. The orchestrator does it after delivery; mention a requested merge in the plan text only.\n\
-    - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
+    - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself. For code, also name the existing functions, types, and patterns to reuse, with their paths, when you have seen them in the repository; never guess them. Write all this out, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
 
 pub(crate) const PLAN_FORMAT: &str = concat!(
     "VERIFICATION & CONTRACTS:\n",
@@ -590,7 +589,7 @@ pub(crate) const READ_ONLY_REVIEW: &str = "Review only: do not modify, create, d
 macro_rules! task_review_rules {
     ($closure:literal) => {
         concat!(
-            "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + the evidence ID of the recorded failing output); ",
+            "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Go through the whole change before you decide, and report every defect you find in this one review, so that the worker can fix them together. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + the evidence ID of the recorded failing output); ",
             $closure,
             " Keep new in-scope defects at their actual severity. Report only concrete defects or evidence gaps, not allocation or receipt mismatches."
         )
@@ -609,6 +608,9 @@ pub(crate) const REPORT_REVIEW_RULES: &str = task_review_rules!(
 );
 
 pub(crate) const COVERAGE_FORMAT: &str = "Provide `status` (`ok`, `issue`, `blocked`, `n/a`) and evidence `note` for every listed check (plus `evidence` where required). Runtime approves only when every check is `ok` or `n/a` and no finding is `critical`, `high`, or `medium`. Keep `low` findings separate from failed checks. Use `blocked` for missing evidence or denied commands, and `n/a` only with a task-specific reason. Cite fixed earlier IDs in `resolved` (with `resolution_evidence` for reproduced defects) and retain unchanged reproduced IDs in `carry_findings`.";
+
+/// Keeps matters of taste from sending a change back.
+pub(crate) const QUALITY_CHECK_RULES: &str = "H004 and H006 to H010 cover only what this change adds or makes worse. An issue there names the place and a concrete better version; without one, leave the check ok and report at most a low finding.";
 
 pub(crate) const PREVIOUS_REVIEW_FINDINGS: &str = "Use the earlier findings listed for this turn; full verdict: read_dependency_result dependency=self, view=review with the relevant round.";
 
@@ -632,7 +634,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 // tasks/prompts/worker.rs
 pub(crate) const READ_ONLY_CODE_REVIEW_WORKER_RULES: &str = "Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix. Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Use the project's terms, layout and error handling. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -733,6 +735,10 @@ pub(crate) const SIZE_REMOVE_SPACES: &str = "Remove the spaces or tabs at the en
 
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
+
+/// Typed instead of the original prompt after a provider limit, which may
+/// have interrupted work already under way.
+pub(crate) const PARKED_CONTINUATION: &str = "A provider usage limit interrupted this assignment. Do not start it over. Inspect your retained history and the current state of your work (files, messages and earlier tool results), continue only what is unfinished, and do not apply completed effects again.";
 
 macro_rules! template {
     (PLAIN_FINDING) => { "- {text}" };
@@ -958,7 +964,7 @@ macro_rules! template {
     (FORMAT_EARLIER_FINDING) => { "- {} [{}, {}] {issue}" };
     (REVIEWER_FOLLOWUP) => { "Review the updated result for this task.\n{report}\n{changes}{check_comments}\nObligations:\n{obligations}\n\nRe-verify earlier findings and any changed paths independently. End with `review`: {COVERAGE_FORMAT}\n{blocker}" };
     (CODE_REVIEW_PROMPT) => { "You are an independent Code Reviewer examining a user-requested change in {dir}. {READ_ONLY_REVIEW} This review reports findings to the orchestrator and does not change the task's status.\n\n\
-         What to check:\nInspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, and the task obligations below.\n\
+         What to check:\nInspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, duplicated code or rules, and the task obligations below.\n\
          {task_context}\nTask obligations:\n{obligations}\n{risks}\n{comments}Evidence and verdict:\nRun read-only checks when useful and report only checks you actually ran. If a requested diff, file, or required input is unavailable or ambiguous, state what is missing in `report` and record a concrete finding in `findings` (do not try to ask interactively—only `review` is available).\n\
          End with `review`: put the reviewed scope, checks run with outcomes, and any coverage gaps in `report`, and list concrete defects or evidence gaps in `findings` (`severity`, `issue`, `where`). Critical, high, and medium findings reject; use `low` for non-blocking notes. An empty `findings` list is valid when no defects are found." };
     (COMMIT_DIFF_RANGE) => { "`git diff {base} {result}`" };
@@ -1019,7 +1025,7 @@ macro_rules! template {
     (SIZE_NOTE_UNMEASURED) => { "Functions not measured in {files}" };
     // code_review/brief.rs
     (TARGET_CHANGE) => { "Target: a change on base {base}; inspect it with {range}. Judge what the change adds or makes worse compared with that base. A problem the base already had and the change does not worsen does not count." };
-    (SIZE_CHECK_RULES) => { "\nH005: its text speaks of a worker, a reason and `ok`; none of that applies here, nor its rule to mark it ok without a measurement. The check is violated by a place over a limit when a split would make the code clearer, by functions cut into pieces without a purpose of their own and by lines squeezed together to pass a limit.\n{measured}\n" };
+    (SIZE_CHECK_RULES) => { "\nH005: its text speaks of a worker, a reason and `ok`; none of that applies here, nor its rule for a change without a measurement. The check is violated by a place over a limit when a split would make the code clearer, by functions cut into pieces without a purpose of their own and by lines squeezed together to pass a limit.\n{measured}\n" };
     (SIZE_PLACES) => { "The runtime measured these places of the part; do not count again, and judge each one.\n{places}" };
     (CHECK_AGENT_PROMPT) => { "You are an independent code checker in {dir}. Look for problems in the part of the code named below; a second agent tests your findings. {read_only}\n\n\
          Files of this part (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\

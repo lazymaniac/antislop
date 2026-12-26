@@ -1,14 +1,9 @@
 //! What a start does with the work that the previous process left in flight.
 
-use super::{InterruptedWork, Startup};
+use super::{InterruptedWork, Startup, hold::hold_interrupted_work};
 use crate::lean::core::worktree::paths::release_settled_views;
 use crate::lean::daemon::activation;
 use crate::lean::*;
-use std::collections::BTreeSet;
-
-const RESTART_HOLD_NOTICE: &str = "the daemon restarted while this session had work in progress; \
-     the session is paused so you can change the configuration first. \
-     Continue the session to resume the interrupted work";
 
 pub(super) fn restore_startup(
     core: &Arc<Core>,
@@ -28,6 +23,9 @@ pub(super) fn restore_startup(
     if accepting && startup == Startup::Hold {
         hold_interrupted_work(core, &interrupted, &runnable, &reviews)?;
     }
+    if accepting {
+        core.restore_parks()?;
+    }
     wake_where(core, awaits_planning)?;
     if accepting {
         // First, before anything that keeps a review from taking its slot.
@@ -45,6 +43,9 @@ fn restore_records(core: &Arc<Core>) -> Result<()> {
         eprintln!("antislop: settled task checkouts were not removed: {error}");
     }
     core.remove_review_leftovers();
+    if let Err(error) = core.report_leftovers() {
+        eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
+    }
     finish_interviews(core)
 }
 
@@ -82,38 +83,6 @@ fn finish_interviews(core: &Arc<Core>) -> Result<()> {
 
 fn awaits_planning(core: &Arc<Core>, conversation: &str) -> Result<bool> {
     Ok(core.store.workflow(conversation)?.planning() && core.unanswered(conversation)?.is_some())
-}
-
-/// Pauses every conversation whose work this start would otherwise resume,
-/// and tells the user why it waits.
-fn hold_interrupted_work(
-    core: &Arc<Core>,
-    interrupted: &InterruptedWork,
-    runnable: &[(String, String)],
-    reviews: &[(String, String)],
-) -> Result<()> {
-    let mut held: BTreeSet<String> = interrupted.cut_off.iter().cloned().collect();
-    held.extend(interrupted.running.iter().cloned());
-    let keyed = runnable.iter().chain(reviews);
-    held.extend(keyed.map(|(conversation, _)| conversation.clone()));
-    held.extend(core.store.pending_mail_conversations()?);
-    for conversation in core.store.conversations()? {
-        if core.reframing_handoff_due(&conversation.id)?.is_some()
-            || core.delivered_answers_pending(&conversation.id)?
-        {
-            held.insert(conversation.id);
-        }
-    }
-    held.iter()
-        .try_for_each(|conversation| pause_for_restart(core, conversation))
-}
-
-fn pause_for_restart(core: &Arc<Core>, conversation: &str) -> Result<()> {
-    if !core.store.paused(conversation)? {
-        core.store.set_paused(conversation, true)?;
-        core.notice(conversation, RESTART_HOLD_NOTICE);
-    }
-    Ok(())
 }
 
 /// Wakes every conversation `due` selects, unless the user paused it.

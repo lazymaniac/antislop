@@ -47,6 +47,7 @@ use crate::{
     config::{Config, ResolvedProfile, RoleKind, WorkKind},
     require,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -65,7 +66,7 @@ pub(crate) fn task_role(key: &str) -> Option<(&str, bool)> {
         .or_else(|| key.strip_prefix("worker:").map(|id| (id, false)))
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationSummary {
     pub id: String,
     pub goal: String,
@@ -82,7 +83,83 @@ pub struct ConversationSummary {
     pub revision_token: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Why a conversation needs the user's attention. Decisions name the
+/// decision a frontend can act on; stops name work that ended without a
+/// successor. Serialized snake_case, matching the other wire enums.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    Approval,
+    UserDecision,
+    InterviewQuestion,
+    ScopeConfirmation,
+    /// A task agent's question the orchestrator deferred to the user.
+    AgentQuestion,
+    SessionCompletion,
+    TaskStop,
+    SessionStop,
+}
+
+/// One actionable decision or stopped occurrence in a daemon-wide snapshot.
+/// `identity` is stable across repeated reads of the same occurrence;
+/// `arrival_seq` is the event sequence at which it first became actionable
+/// (escalation re-stamps approvals), and `created_ms` is that event's time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttentionItem {
+    pub conversation: String,
+    /// The conversation's recorded owning project/worktree path, not the
+    /// daemon's launch worktree.
+    pub project: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    pub kind: AttentionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+    pub identity: String,
+    pub arrival_seq: u64,
+    pub created_ms: i64,
+    pub title: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl AttentionItem {
+    pub(in crate::lean) fn arrival_order(&self) -> (u64, &str, &str) {
+        (self.arrival_seq, &self.conversation, &self.identity)
+    }
+}
+
+/// A conversation whose records could not be read; the snapshot holds none
+/// of its items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttentionFailure {
+    pub conversation: String,
+    pub project: String,
+    /// Absent when the label itself could not be read.
+    pub label: Option<String>,
+    pub error: String,
+}
+
+/// A read-only snapshot of every conversation the daemon serves. `watermark`
+/// is the daemon-wide event high-water sequence from the same read view as
+/// `items`, so a caller can reconcile against later events. It is `complete`
+/// unless `failures` names conversations it had to leave out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttentionSnapshot {
+    pub items: Vec<AttentionItem>,
+    pub watermark: u64,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<AttentionFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryAction {
     IntegrateWithConsent,
@@ -93,7 +170,7 @@ pub enum RecoveryAction {
     CancelTask,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRecoveryRequest {
     pub conversation: String,
@@ -107,7 +184,7 @@ pub struct TaskRecoveryRequest {
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRecoveryResponse {
     pub task: String,
     pub status: String,
@@ -201,6 +278,7 @@ pub struct Core {
     execution: Arc<core::execution::Execution>,
     activity: core::state::Activity,
     revisions: core::state::RevisionState,
+    changes: core::task::changes::ChangeStats,
     worktrees: core::state::WorktreeState,
     locks: core::state::Locks,
     /// The review scope each frontend was last shown.
@@ -248,11 +326,11 @@ fn record_message_and_wake(
         !operation.cancel.load(Ordering::SeqCst),
         "message wake cancelled",
     )?;
-    wake_locked(core, conversation);
+    wake_locked(core, conversation, &AtomicBool::new(false));
     Ok(message)
 }
 
-fn wake_locked(core: &Arc<Core>, conversation: &str) {
+fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     if daemon::activation::pending(core)
         || core.state.join("stopped").exists()
         || core
@@ -261,12 +339,17 @@ fn wake_locked(core: &Arc<Core>, conversation: &str) {
             .lock()
             .expect("session finish mutex")
             .contains(conversation)
+        || core.recovered_park_holds_orchestration(conversation)
     {
         return;
     }
     let Some(cancel) = core.activity.start_orchestrator(conversation) else {
         return;
     };
+    if cancelled.load(Ordering::SeqCst) {
+        core.stop_orchestrator(conversation);
+        return;
+    }
     let core = core.clone();
     let conversation = conversation.to_owned();
     std::thread::spawn(move || core.orchestrate(&conversation, &cancel));
@@ -278,6 +361,15 @@ struct PlanProposal<'a> {
     scope: Option<&'a str>,
     config: &'a Config,
     specs: &'a [TaskContract],
+}
+
+/// Who runs a turn, where the role alone does not say how to go on with its
+/// result: repair and manual review reuse the task's worker and reviewer roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lean) enum TurnCaller {
+    Role,
+    IntegrationRepair,
+    ManualReview,
 }
 
 #[derive(Clone, Debug)]

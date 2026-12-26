@@ -5,6 +5,31 @@ mod edges;
 mod units;
 
 impl Graph {
+    /// The rows to have in view with `node` where `rows` fit: the first one
+    /// and how many. In the office people talk above their room, some of them
+    /// at length, and the uppermost floor comes with the roof.
+    pub(in crate::lean::tui) fn shown_around(
+        &self,
+        view: &View,
+        node: &Node,
+        rows: u16,
+    ) -> (u16, u16) {
+        // One more row below for the frame around the room in focus.
+        let below = node.y + node.height + 1;
+        let unit = self.work.for_stage(&node.key);
+        let Some(unit) = unit.filter(|_| self.office && node.height < rows) else {
+            return (node.y, node.height);
+        };
+        if node.y == self.building.roof && below <= rows {
+            return (0, below);
+        }
+        // Whoever says little now may soon need a second line. The edge of
+        // the bubble takes a row as well.
+        let speech = office::speech_rows(view, unit, node.width).max(2) + 1;
+        let top = node.y - speech.min(node.y).min(rows - node.height - 1);
+        (top, below - top)
+    }
+
     pub fn new_with_viewport(
         view: &View,
         scope: &Scope,

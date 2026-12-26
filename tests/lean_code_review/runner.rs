@@ -220,7 +220,10 @@ fn delete_with_a_leftover_checkout(project: &Project, review: &str, commit: &str
     let pinned = ["for-each-ref", "refs/antislop/code-review"];
     assert!(run(&project.root, &pinned).contains(commit));
 
-    project.core.delete_session(&project.conversation).unwrap();
+    project
+        .core
+        .delete_session(&project.conversation, false)
+        .unwrap();
 
     assert!(!checkouts.exists());
     assert_eq!(run(&project.root, &pinned), "");

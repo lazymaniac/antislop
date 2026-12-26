@@ -157,7 +157,7 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
     assert!(identity.contains("> antislop  beta  main"), "{identity:?}");
 
     // Messages go to the daemon of the project on screen.
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = antislop::lean::tui::InputBuffer::with_text("hello beta");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     pump(&mut app, &rx, |app| {
@@ -199,7 +199,8 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
             .iter()
             .any(|c| c["id"] == beta_id && c["status"] == "idle")
     });
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     pump(&mut app, &rx, |app| {
         app.picker
             .as_ref()

@@ -1,5 +1,6 @@
 use super::super::view::{CODE_CHECKS, planning_family};
 use super::*;
+use crate::lean::tui::ConversationKey;
 
 impl Details {
     pub(in crate::lean::tui) fn prepare_workbench_details(
@@ -136,10 +137,22 @@ impl Details {
         }
     }
 
-    pub fn composer_key(&self) -> (String, String) {
+    pub(in crate::lean::tui) fn bind(&mut self, key: ConversationKey) {
+        self.daemon = key.daemon;
+        self.conversation = key.conversation;
+    }
+
+    pub fn conversation_key(&self) -> ConversationKey {
+        ConversationKey {
+            daemon: self.daemon.clone(),
+            conversation: self.conversation.clone(),
+        }
+    }
+
+    pub fn composer_key(&self) -> (ConversationKey, String) {
         let keys = self.session_keys();
         let key = keys.get(self.active_panel).unwrap_or(&self.key);
-        (self.conversation.clone(), self.draft_owner(key))
+        (self.conversation_key(), self.draft_owner(key))
     }
 
     pub(in crate::lean::tui) fn draft_owner(&self, key: &str) -> String {

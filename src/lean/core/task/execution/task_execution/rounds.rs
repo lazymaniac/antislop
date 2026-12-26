@@ -1,7 +1,9 @@
 use super::{Execution, RoundState};
 use super::{review, worker};
-use crate::lean::core::task::verification::Report;
+use crate::lean::core::task::verification::{Report, Step, Subject};
+use crate::lean::daemon::activation::gate_approval;
 use crate::lean::*;
+use std::time::SystemTime;
 
 struct FinishedWorker {
     report: String,
@@ -10,12 +12,109 @@ struct FinishedWorker {
 }
 
 impl Execution<'_> {
+    pub(super) fn recover(mut self, round: u32, answer: String, reviewer: bool) -> Result<()> {
+        if self.spec.integration_batch {
+            return self.run_batch_integration();
+        }
+        if self.resume_approved_writer()? {
+            return self.integrate_approved();
+        }
+        let mut state = self.round_state()?;
+        let next = if reviewer {
+            self.recover_reviewer_round(round, &mut state, answer)?
+        } else {
+            self.recover_worker_round(round, &mut state, answer)?
+        };
+        if !next {
+            return Ok(());
+        }
+        self.run_rounds(round + 1, &mut state)
+    }
+
+    pub(super) fn run_rounds(&mut self, first: u32, state: &mut RoundState) -> Result<()> {
+        for round in first.. {
+            if !self.run_round(round, state)? {
+                return Ok(());
+            }
+        }
+        self.exhausted()
+    }
+
+    fn recover_worker_round(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        answer: String,
+    ) -> Result<bool> {
+        self.task.round = round;
+        self.task.verdict = None;
+        self.finish_round(round, state, false, Some(answer), SystemTime::now())
+    }
+
+    fn recover_reviewer_round(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        answer: String,
+    ) -> Result<bool> {
+        self.task.round = round;
+        if let Some(verdict) = self
+            .task
+            .verdict
+            .as_ref()
+            .filter(|verdict| verdict["round"] == round)
+        {
+            if verdict["approved"] != true {
+                return Ok(true);
+            }
+            self.approve_round()?;
+            return Ok(false);
+        }
+        let started = SystemTime::now();
+        let raw = self
+            .core
+            .store
+            .completed_task_output(self.task)?
+            .to_string();
+        let Some(finished) = self.finish_worker_report(round, raw)? else {
+            return Ok(false);
+        };
+        let Some(verdict) = review::parse_verdict(
+            self.core,
+            self.conversation,
+            self.task,
+            answer,
+            &finished.report,
+        )?
+        else {
+            return Ok(false);
+        };
+        // The pin of this generation, which the parked reviewer was given.
+        let selected_risks = self.core.pin_review_risks(self.task, &self.spec)?;
+        self.settle_round(state, verdict, finished, started, &selected_risks)
+    }
+
     pub(super) fn run_round(&mut self, round: u32, state: &mut RoundState) -> Result<bool> {
         self.task.round = round;
         self.task.verdict = None;
-        let started = std::time::SystemTime::now();
+        let started = SystemTime::now();
         let recheck = self.prepare_round(state)?;
-        let Some((finished, verified)) = self.verified_report(round, state, recheck)? else {
+        self.finish_round(round, state, recheck, None, started)
+    }
+
+    /// Checks and reviews what the round's worker delivers. `answer` is a
+    /// worker's answer that a restart recovered, so that worker does not run
+    /// again. Returns whether another round follows.
+    fn finish_round(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        recheck: bool,
+        answer: Option<String>,
+        started: SystemTime,
+    ) -> Result<bool> {
+        let Some((finished, verified)) = self.verified_report(round, state, recheck, answer)?
+        else {
             return Ok(false);
         };
         let changes = match (&finished.changes, verified) {
@@ -45,18 +144,22 @@ impl Execution<'_> {
         round: u32,
         state: &RoundState,
         recheck: bool,
+        mut answer: Option<String>,
     ) -> Result<Option<(FinishedWorker, Option<Report>)>> {
         let mut failed: Option<Report> = None;
         loop {
             let failure = failed.as_ref().map(Report::for_worker);
-            let Some(report) = self.worker_or_stop(round, state, recheck, failure.as_deref())?
-            else {
+            let report = match answer.take() {
+                Some(answer) => Some(answer),
+                None => self.worker_or_stop(round, state, recheck, failure.as_deref())?,
+            };
+            let Some(report) = report else {
                 return Ok(None);
             };
             let Some(finished) = self.finish_worker_report(round, report)? else {
                 return Ok(None);
             };
-            if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
+            if gate_approval(self.core, self.task)? {
                 return Ok(None);
             }
             let commands = self.core.config_snapshot().verification.commands.clone();
@@ -76,11 +179,14 @@ impl Execution<'_> {
             }
             let Some(verified) = self.core.verify_result(
                 &commands,
-                &self.project,
-                worktree,
-                base,
-                result,
+                Subject {
+                    project: &self.project,
+                    worktree,
+                    base,
+                    result,
+                },
                 self.cancel,
+                &|step| self.announce_check(step),
             )?
             else {
                 self.core.stop(
@@ -110,6 +216,20 @@ impl Execution<'_> {
                 ),
             );
             failed = Some(verified);
+        }
+    }
+
+    /// The agents are idle while the checks run, so the screen must say what
+    /// happens. A lost announcement must not fail the checks themselves.
+    fn announce_check(&self, step: Step<'_>) {
+        if let Err(error) = self.core.store.append_event(
+            self.conversation,
+            None,
+            Some(&self.task.plan_id),
+            "project_check",
+            &step.payload(&self.spec.id, &self.task.id),
+        ) {
+            eprintln!("antislop: could not record a project check step: {error}");
         }
     }
 
@@ -259,7 +379,7 @@ impl Execution<'_> {
         state: &mut RoundState,
         mut verdict: Verdict,
         finished: FinishedWorker,
-        started: std::time::SystemTime,
+        started: SystemTime,
         selected_risks: &[(String, String)],
     ) -> Result<bool> {
         let obligations = tasks::review_obligations(&self.spec, selected_risks);
@@ -306,7 +426,7 @@ impl Execution<'_> {
 
     /// Removes runtime entries the settled round no longer cites. A sweep
     /// failure is reported and never stops the task.
-    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: std::time::SystemTime) {
+    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: SystemTime) {
         use crate::lean::core::task::runtime;
         let swept = serde_json::to_string(verdict)
             .map_err(Error::from)

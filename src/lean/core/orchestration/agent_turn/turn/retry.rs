@@ -15,6 +15,7 @@ pub(super) fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool 
             "session has expired",
             "cannot resume session",
             "unable to resume thread",
+            "no conversation found",
         ]
         .iter()
         .any(|marker| diagnostic.contains(marker))

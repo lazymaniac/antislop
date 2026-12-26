@@ -1,8 +1,11 @@
 use super::super::{dashboard, document, native_view};
 use super::*;
 use crate::lean::store::SessionInfo;
+use crate::lean::tui::ConversationKey;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 mod chat;
@@ -178,7 +181,7 @@ pub struct Composer {
     pub mode: crate::lean::store::Delivery,
 }
 
-pub type Drafts = std::rc::Rc<std::cell::RefCell<HashMap<(String, String), Composer>>>;
+pub type Drafts = Rc<RefCell<HashMap<(ConversationKey, String), Composer>>>;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Details {
@@ -187,6 +190,8 @@ pub struct Details {
     /// An earlier round was chosen and its session is being resumed to look at.
     pub resume_round: bool,
     pub native_areas: [Rect; 2],
+    /// Live output of a project check, shown in place of the terminal.
+    pub(in crate::lean::tui) check_output: super::super::check_output::CheckOutput,
     /// Last rendered document viewport, excluding the scrollbar.
     pub text_area: Rect,
     /// None follows the current round; an explicit older round freezes selection.
@@ -216,6 +221,7 @@ pub struct Details {
     pub fetched_events: u64,
     pub fetch_in_flight: bool,
     pub task_uuid: Option<String>,
+    pub daemon: PathBuf,
     pub conversation: String,
     pub drafts: Drafts,
     pub(in crate::lean::tui) kept_draft_role: Option<String>,

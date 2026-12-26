@@ -244,7 +244,11 @@ fn push_wrapped_unit(
     rows: &mut Vec<Vec<usize>>,
 ) {
     let width = unit_width(builder, &units[unit]);
-    if !row.is_empty() && used.saturating_add(GAP_X + width) > limit {
+    let full = match builder.size.across {
+        Some(rooms) => row.len() >= rooms,
+        None => used.saturating_add(GAP_X + width) > limit,
+    };
+    if !row.is_empty() && full {
         rows.push(std::mem::take(row));
         *used = 0;
     }
@@ -288,16 +292,17 @@ pub(super) fn card_height(builder: &Builder<'_>, key: &str, folded: bool) -> u16
         match (builder.graph.office, folded) {
             (false, false) => 8,
             (false, true) => 4,
-            (true, false) => office::DESK_HEIGHT,
-            (true, true) => office::EMPTY_DESK_HEIGHT,
+            (true, false) => office::ROOM_HEIGHT,
+            (true, true) => office::DONE_HEIGHT,
         }
     }
 }
 
 pub(super) fn measure(builder: &Builder<'_>, units: &[Unit], rows: &[Vec<usize>]) -> Vec<Placed> {
-    let mut placed = Vec::new();
+    let mut placed: Vec<Placed> = Vec::new();
     for (row, members) in rows.iter().enumerate() {
         let mut x = 0;
+        let first = placed.len();
         for &unit in members {
             let shown = shown_members(builder, &units[unit]);
             let width = unit_width(builder, &units[unit]);
@@ -318,9 +323,51 @@ pub(super) fn measure(builder: &Builder<'_>, units: &[Unit], rows: &[Vec<usize>]
                     } else {
                         2 * FRAME_Y
                     },
+                band: (0, 0),
             });
             x += width + GAP_X;
         }
+        let right = x.saturating_sub(GAP_X);
+        for spot in &mut placed[first..] {
+            spot.band = (0, right);
+        }
+    }
+    if builder.graph.office {
+        assign_rooms(builder, units, &mut placed);
     }
     placed
+}
+
+/// On a floor of the office every unit gets one of the building's places,
+/// below what it depends on if it can, and all rooms are equally high. The
+/// expanded card has its row to itself.
+fn assign_rooms(builder: &Builder<'_>, units: &[Unit], placed: &mut [Placed]) {
+    let building = &builder.graph.building;
+    let width = building.width();
+    let mut slot_of = HashMap::<usize, usize>::new();
+    for floor in placed.chunk_by_mut(|a, b| a.row == b.row) {
+        if floor.iter().any(|spot| spot.width != building.room) {
+            continue;
+        }
+        let wanted: Vec<Option<f64>> = floor
+            .iter()
+            .map(|spot| {
+                let parents: Vec<f64> = units[spot.unit]
+                    .parents
+                    .iter()
+                    .filter_map(|parent| slot_of.get(parent))
+                    .map(|&slot| slot as f64)
+                    .collect();
+                (!parents.is_empty()).then(|| parents.iter().sum::<f64>() / parents.len() as f64)
+            })
+            .collect();
+        let slots = office::assign_slots(&wanted, building.slots.into(), floor[0].row);
+        let height = floor.iter().map(|spot| spot.height).max().unwrap_or(0);
+        for (spot, slot) in floor.iter_mut().zip(slots) {
+            slot_of.insert(spot.unit, slot);
+            spot.x = building.column(slot as u16);
+            spot.height = height;
+            spot.band = (0, width);
+        }
+    }
 }

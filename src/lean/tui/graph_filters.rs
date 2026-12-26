@@ -2,6 +2,7 @@
 //! it keeps by state and by provider. Every row is a checkbox switched on and
 //! off by itself; an empty state or provider set keeps every card.
 
+use super::app::jump_guard::move_hint;
 use super::graph::{Health, RELATIONS, Relations, Scope};
 use super::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -18,11 +19,12 @@ enum Row {
     Provider(String),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FilterMenu {
     cursor: usize,
     /// Screen row of each checkbox as last drawn, for clicks.
     rows: Vec<(u16, Rect)>,
+    pub(in crate::lean::tui) held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +109,18 @@ impl FilterMenu {
         Outcome::Stay
     }
 
+    fn row_at(&self, column: u16, row: u16) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|(_, rect)| rect.y == row && column >= rect.x && column < rect.x + rect.width)
+    }
+
+    pub(in crate::lean::tui) fn select_at(&mut self, column: u16, row: u16) -> bool {
+        let hit = self.row_at(column, row);
+        self.cursor = hit.unwrap_or(self.cursor);
+        hit.is_some()
+    }
+
     /// Toggles the row under the pointer; a click outside closes the menu.
     pub fn click(
         &mut self,
@@ -116,10 +130,7 @@ impl FilterMenu {
         relations: &mut Relations,
         scope: &mut Scope,
     ) -> Outcome {
-        let hit = self.rows.iter().position(|(_, rect)| {
-            rect.y == row && column >= rect.x && column < rect.x + rect.width
-        });
-        let Some(index) = hit else {
+        let Some(index) = self.row_at(column, row) else {
             let inside = self.rows.first().is_some_and(|(_, first)| {
                 column >= first.x.saturating_sub(1) && column <= first.x + first.width
             });
@@ -157,8 +168,11 @@ impl FilterMenu {
             .border_set(theme.borders())
             .border_style(theme.separator(true))
             .title(" Graph filters ");
-        let inner = block.inner(boxed);
+        let mut inner = block.inner(boxed);
         frame.render_widget(block, boxed);
+        if self.held {
+            inner = draw_move_hint(frame, &theme, inner);
+        }
         let lines = self.draw_rows(&rows, relations, scope, inner);
         frame.render_widget(Paragraph::new(lines), inner);
     }
@@ -186,13 +200,30 @@ impl FilterMenu {
                 index == self.cursor,
             ));
         }
-        lines.push(Line::default());
-        lines.push(Line::styled(
-            Theme::from_env().chrome("space toggle · 1-4 relations · r reset · esc close"),
-            Theme::from_env().dim(),
-        ));
+        if !self.held {
+            append_key_hint(&mut lines);
+        }
         lines
     }
+}
+
+fn draw_move_hint(frame: &mut Frame, theme: &Theme, mut inner: Rect) -> Rect {
+    if inner.height > 0 {
+        inner.height -= 1;
+        let hint = move_hint(theme, usize::from(inner.width), true);
+        let row = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+        frame.render_widget(Paragraph::new(hint).style(theme.dim()), row);
+    }
+    inner
+}
+
+fn append_key_hint(lines: &mut Vec<Line<'static>>) {
+    let theme = Theme::from_env();
+    lines.push(Line::default());
+    lines.push(Line::styled(
+        theme.chrome("space toggle · 1-4 relations · r reset · esc close"),
+        theme.dim(),
+    ));
 }
 
 fn menu_area(area: Rect, wanted: u16) -> Rect {

@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthStr;
 /// chunks, including ZWJ sequences, combining marks and regional indicators.
 pub(super) fn wrap_range(
     path: &Path,
-    output: &mut File,
+    output: &mut impl Write,
     start: u64,
     end: u64,
     width: usize,
@@ -74,7 +74,7 @@ impl WrapState {
         }
     }
 
-    fn consume_ready(&mut self, width: usize, index: &mut LineIndex<'_>) -> Result<()> {
+    fn consume_ready(&mut self, width: usize, index: &mut LineIndex<'_, impl Write>) -> Result<()> {
         let keep = ready_length(&self.pending, self.remaining == 0);
         index.consume(&self.pending[..keep], self.base, &mut self.cursor, width)?;
         self.pending.drain(..keep);
@@ -88,7 +88,7 @@ fn consume_file(
     width: usize,
     alive: &Weak<()>,
     state: &mut WrapState,
-    index: &mut LineIndex<'_>,
+    index: &mut LineIndex<'_, impl Write>,
 ) -> Result<()> {
     loop {
         crate::require(alive.strong_count() > 0, "inspection view was closed")?;
@@ -115,13 +115,13 @@ fn ready_length(pending: &str, complete: bool) -> usize {
         .map_or(0, |(index, _)| index)
 }
 
-struct LineIndex<'a> {
-    output: &'a mut File,
+struct LineIndex<'a, W> {
+    output: &'a mut W,
     dim: bool,
     count: usize,
 }
 
-impl LineIndex<'_> {
+impl<W: Write> LineIndex<'_, W> {
     fn emit(&mut self, start: u64, end: u64) -> Result<()> {
         self.output.write_all(&start.to_le_bytes())?;
         self.output.write_all(&end.to_le_bytes())?;

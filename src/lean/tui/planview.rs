@@ -9,6 +9,7 @@ mod render;
 #[path = "planview/tests.rs"]
 mod wrap_tests;
 
+use super::app::jump_guard::move_hint;
 use super::theme::{Theme, Tone};
 use super::view::{Comment, TaskRow, View, clean, fit_hint, status_label};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -23,6 +24,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 pub enum PlanAction {
     None,
     Close,
+    Unavailable(&'static str),
     Accept,
     Reject,
     CommentLine {
@@ -127,6 +129,8 @@ pub struct PlanView {
     pub task_rects: Vec<(Rect, usize)>,
     pub(in crate::lean::tui) graph_reveal: bool,
     task_scroll: usize,
+    pending_g: bool,
+    pub(in crate::lean::tui) held: bool,
 }
 
 /// Columns taken by the line number and its separator.
@@ -158,6 +162,8 @@ impl PlanView {
             task_rects: Vec::new(),
             graph_reveal: true,
             task_scroll: 0,
+            pending_g: false,
+            held: false,
         }
     }
 

@@ -68,7 +68,7 @@ impl<'a> Judged<'a> {
     fn turn(
         &self,
         prefix: &str,
-        prompt: impl FnOnce(&Brief<'_>, &mut TurnInputs) -> String,
+        mut prompt: impl FnMut(&Brief<'_>, &mut TurnInputs) -> String,
     ) -> Result<String> {
         require(!self.job.stopped(), "the review was stopped")?;
         let core = &self.job.slot.core;

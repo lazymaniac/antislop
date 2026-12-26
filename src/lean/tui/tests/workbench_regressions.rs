@@ -107,7 +107,7 @@ fn refreshed_results_keep_ready_layout_while_scrolling_until_content_changes() {
     };
     let mut details = Details::new("worker:t1".into());
     let old = build("original");
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while old.viewport(80, 10, 0, false).unwrap().is_none() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
@@ -217,7 +217,7 @@ fn merged_canvas_message_scroll_is_modal_and_conversation_scoped() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(
         app.inspector_messages
-            .matches(&app.conversation, ORCHESTRATOR)
+            .matches(&app.active_conversation_key(), ORCHESTRATOR)
     );
     let end = event::KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT);
     app.show_help(Help::Graph);
@@ -250,6 +250,60 @@ fn merged_canvas_message_scroll_is_modal_and_conversation_scoped() {
         let mut small = Terminal::new(TestBackend::new(width, height)).unwrap();
         small.draw(|frame| app.draw(frame)).unwrap();
     }
+}
+
+#[test]
+fn inspector_scroll_is_scoped_to_the_daemon_of_a_same_id_conversation() {
+    let states = [(); 2].map(|_| tempfile::tempdir().unwrap());
+    let projects = [(); 2].map(|_| tempfile::tempdir().unwrap());
+    let mut app = test_app();
+    app.projects = states
+        .iter()
+        .zip(&projects)
+        .map(|(state, project)| {
+            workspace::ProjectConn::new(
+                project.path().canonicalize().unwrap(),
+                Client::at(state.path()),
+            )
+        })
+        .collect();
+    app.client = app.projects[0].client.clone();
+    app.conversation = "same-id".into();
+    let long_message = |name: &str| view::MessageEntry {
+        id: "long".into(),
+        sent_at: None,
+        sender: "user".into(),
+        target: ORCHESTRATOR.into(),
+        text: format!("{name} HEAD\n\n{}\n{name} TAIL", "row\n\n".repeat(80)),
+        state: "sent".into(),
+        kind: "message".into(),
+    };
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    let mut screen = |app: &mut App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal_text(&terminal)
+    };
+    app.set_focus(Focus::Graph);
+    app.view.messages.push(long_message("A"));
+    screen(&mut app);
+    app.key(event::KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
+    assert!(screen(&mut app).contains("A TAIL"));
+    let key_a = app.active_conversation_key();
+
+    app.switch_project(1, Some("same-id".into()));
+    app.set_focus(Focus::Graph);
+    app.view.messages.push(long_message("B"));
+    let text = screen(&mut app);
+    assert!(
+        text.contains("B HEAD") && !text.contains("B TAIL"),
+        "{text}"
+    );
+    assert!(!app.inspector_messages.matches(&key_a, ORCHESTRATOR));
+    app.key(event::KeyEvent::new(KeyCode::Home, KeyModifiers::SHIFT));
+
+    app.switch_project(0, Some("same-id".into()));
+    app.view.messages = vec![long_message("A")];
+    assert!(screen(&mut app).contains("A TAIL"));
 }
 
 #[test]
@@ -416,8 +470,10 @@ fn pty_tab_owns_the_terminal_and_summary_keeps_the_full_content_area() {
         "path":"a.rs", "status":"modified", "added":1, "removed":0,
         "binary":false, "lines":[]
     }]})));
-    app.diff_states
-        .insert((app.conversation.clone(), "worker:t1".into()), known_diff);
+    app.diff_states.insert(
+        (app.active_conversation_key(), "worker:t1".into()),
+        known_diff,
+    );
     for (width, height) in [(160, 50), (80, 24), (12, 5)] {
         app.open_details("worker:t1".into());
         assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);

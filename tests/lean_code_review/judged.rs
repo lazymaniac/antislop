@@ -45,10 +45,10 @@ fn assert_confirmed_and_rejected(agents: &Agents, review: &CodeReview, line: usi
     assert_eq!(found, [expected("H001", line), expected("R900", line)]);
     assert_eq!(status(review, "H001"), CheckStatus::Failed);
     assert_eq!(status(review, "R900"), CheckStatus::Failed);
-    let rejected = result(review, "H002");
+    let rejected = result(review, "H003");
     assert_eq!(rejected.status, CheckStatus::Passed, "{rejected:?}");
     assert!(rejected.note.contains("rejected"), "{rejected:?}");
-    assert_eq!(status(review, "H003"), CheckStatus::Passed);
+    assert_eq!(status(review, "H004"), CheckStatus::Passed);
 }
 
 #[test]
@@ -129,10 +129,10 @@ fn a_failed_turn_leaves_its_checks_not_reached_and_only_it_runs_again() {
 
     assert_eq!(failed.state, ReviewState::Complete);
     assert_failed_parts(&failed);
-    for check in ["R900", "H001", "H002"] {
+    for check in ["R900", "H001", "H003"] {
         assert_not_reached(&failed, check);
     }
-    assert_eq!(status(&failed, "H003"), CheckStatus::Passed);
+    assert_eq!(status(&failed, "H004"), CheckStatus::Passed);
     assert!(agents.judged_findings(&review).is_empty());
     let before = agents.marks().len();
 
@@ -281,7 +281,7 @@ fn a_stopped_review_keeps_what_was_saved_and_continues_the_rest() {
     assert_eq!(stopped.state, ReviewState::Stopped);
     assert_eq!(status(&stopped, "R900"), CheckStatus::Failed);
     assert_eq!(status(&stopped, "H001"), CheckStatus::NotReached);
-    assert_eq!(status(&stopped, "H003"), CheckStatus::Passed);
+    assert_eq!(status(&stopped, "H004"), CheckStatus::Passed);
     let before = agents.marks().len();
     agents.unset(".hold.code-confirm");
     agents.project.core.continue_code_review(&review).unwrap();

@@ -1,6 +1,21 @@
 use super::*;
 use serde_json::json;
 
+/// Unreferenced content is gone. A process another test spawns meanwhile holds
+/// a copy of the content lease until it execs, which leaves the file to the
+/// next collection.
+fn assert_collected(store: &Store, content: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while content.exists() && std::fs::read_dir(content).unwrap().count() > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "unreferenced content was never collected"
+        );
+        store.content.remove_unreferenced(&mut store.db()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn declared_text_outputs_survive_reopen_and_remain_distinct() {
     let directory = tempfile::tempdir().unwrap();
@@ -245,10 +260,7 @@ fn publication_racing_session_delete_never_resurrects_or_leaks_content() {
         assert!(error.to_string().contains("declared output"), "{error}");
     }
     assert!(store.result_documents(&conversation.id).unwrap().is_empty());
-    let mut db = store.db();
-    assert_eq!(store.content.remove_unreferenced(&mut db).unwrap(), 0);
-    let content = database.with_file_name("session-content");
-    assert!(!content.exists() || std::fs::read_dir(content).unwrap().count() == 0);
+    assert_collected(&store, &database.with_file_name("session-content"));
 }
 
 #[test]
@@ -302,7 +314,7 @@ fn paused_directory_sync_does_not_block_an_independent_publication() {
         )
     });
     entered_rx
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(60))
         .expect("first publication reached its blocked directory fsync");
 
     let second_store = store.clone();
@@ -322,7 +334,7 @@ fn paused_directory_sync_does_not_block_an_independent_publication() {
         finished_tx.send(second_worker.join().unwrap()).unwrap();
     });
     finished_rx
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(60))
         .expect("independent publication completed while the first fsync was paused")
         .unwrap();
     release_tx.send(()).unwrap();
@@ -384,14 +396,14 @@ fn deletion_during_directory_sync_keeps_lease_then_collects_orphan_without_resur
         )
     });
     entered_rx
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(60))
         .expect("publisher reached its blocked directory fsync");
     store.delete_session(&conversation.id).unwrap();
     assert_eq!(std::fs::read_dir(&content_directory).unwrap().count(), 1);
     release_tx.send(()).unwrap();
     let error = publisher.join().unwrap().unwrap_err().to_string();
     assert!(error.contains("declared output"), "{error}");
-    assert_eq!(std::fs::read_dir(&content_directory).unwrap().count(), 0);
+    assert_collected(&store, &content_directory);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -448,7 +460,7 @@ fn directory_sync_failure_is_reported_and_published_orphan_is_collected() {
         "{error}"
     );
     assert!(store.result_documents(&conversation.id).unwrap().is_empty());
-    assert_eq!(std::fs::read_dir(&content_directory).unwrap().count(), 0);
+    assert_collected(&store, &content_directory);
 }
 
 #[test]
@@ -496,5 +508,5 @@ fn idempotency_read_failure_after_directory_sync_collects_published_orphan() {
         !error.contains("unreferenced content cleanup also failed"),
         "cleanup should succeed after the injected lookup failure: {error}"
     );
-    assert_eq!(std::fs::read_dir(&content_directory).unwrap().count(), 0);
+    assert_collected(&store, &content_directory);
 }

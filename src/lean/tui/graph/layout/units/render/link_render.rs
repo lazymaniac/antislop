@@ -5,8 +5,8 @@ use super::*;
 use std::collections::HashMap;
 
 /// The column where a unit's bus enters its frame: the middle of the top
-/// border, or the port of its first desk in the office, where the middle is
-/// under a speech bubble or between the desks of a team.
+/// border, or the port of its first room in the office, where the middle is
+/// under a speech bubble or between the rooms of a team.
 pub(in crate::lean::tui::graph::layout::units) fn entry_columns(
     builder: &Builder<'_>,
     units: &[Unit],
@@ -18,16 +18,16 @@ pub(in crate::lean::tui::graph::layout::units) fn entry_columns(
         .iter()
         .map(|bus| {
             let frame = spot[&bus.to];
-            let x = desk_port(builder, &units[bus.to], frame).unwrap_or(frame.x + frame.width / 2);
+            let x = room_port(builder, &units[bus.to], frame).unwrap_or(frame.x + frame.width / 2);
             (bus.to, x)
         })
         .collect()
 }
 
-/// The column of a unit's first desk where its dependencies arrive and a
-/// single one leaves, so that a chain of desks is joined by straight lines.
-/// A unit holding the expanded card is a panel rather than a desk.
-fn desk_port(builder: &Builder<'_>, unit: &Unit, frame: &Placed) -> Option<u16> {
+/// The column of a unit's first room where its dependencies arrive and a
+/// single one leaves, so that a chain of rooms is joined by straight lines.
+/// A unit holding the expanded card is a panel rather than a room.
+fn room_port(builder: &Builder<'_>, unit: &Unit, frame: &Placed) -> Option<u16> {
     let expanded = builder.size.expanded_key.as_ref();
     let opened =
         expanded.is_some_and(|key| member_keys(builder.view, unit).iter().any(|k| k == key));
@@ -69,7 +69,7 @@ pub(in crate::lean::tui::graph::layout::units) fn push_links(
     let mut exits = exit_columns(links, &spot, &lanes, entries);
     for (number, link) in links.iter().enumerate() {
         let alone = links.iter().filter(|other| other.from == link.from).count() == 1;
-        if alone && let Some(port) = desk_port(builder, &units[link.from], spot[&link.from]) {
+        if alone && let Some(port) = room_port(builder, &units[link.from], spot[&link.from]) {
             exits.insert(number, port);
         }
     }

@@ -3,16 +3,16 @@ mod actions;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
-    pub(in crate::lean::tui) fn details_key(&mut self, key: event::KeyEvent) {
+    pub(in crate::lean::tui) fn details_key(&mut self, key: event::KeyEvent) -> bool {
         if self.details_edit_key(key) || self.details_search_key(key) {
-            return;
+            return true;
         }
-        self.details_screen_key(key);
+        self.details_screen_key(key)
     }
 
-    fn details_screen_key(&mut self, key: KeyEvent) {
+    fn details_screen_key(&mut self, key: KeyEvent) -> bool {
         let Some(details) = &mut self.details else {
-            return;
+            return false;
         };
         let plain = !key
             .modifiers
@@ -28,14 +28,12 @@ impl App {
             } else {
                 details.pending_g = true;
             }
-            return;
+            return true;
         }
         details.pending_g = false;
-        if self.details_route_action(key, plain) {
-            self.details_fetch_current_task();
-            return;
-        }
+        let handled = self.details_route_action(key, plain);
         self.details_fetch_current_task();
+        handled
     }
 
     fn details_route_action(&mut self, key: KeyEvent, plain: bool) -> bool {
@@ -68,8 +66,8 @@ impl App {
             return true;
         }
         if key.code == KeyCode::Esc {
-            self.navigation.focus = NavigationFocus::WorkbenchContent;
             details.editing = false;
+            self.leave_composer();
             return true;
         }
         if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::ALT) {

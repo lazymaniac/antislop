@@ -114,9 +114,9 @@ if os.path.exists(here + ".mutate"):
     open("left-behind", "w").close()
 mark("end")
 if matches(".fail." + kind):
-    # Like a CLI at its limit: it says so and stays; the runtime has to end it.
+    # Like a CLI whose login ended: it says so and stays; the runtime has to end it.
     with open("/dev/tty", "w") as screen:
-        screen.write(f"\r\nYou've hit your usage limit: the fixture fails this {kind} turn\r\n")
+        screen.write(f"\r\nNot logged in: the fixture fails this {kind} turn\r\n")
 elif kind == "code-check":
     report()
 else:

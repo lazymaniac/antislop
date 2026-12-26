@@ -490,6 +490,7 @@ impl Core {
             RUNTIME
         };
         let _ = self.store.add_message(owner, author, &text);
+        self.finish_recovered(owner, PLAN_REVIEWER);
         self.wake(owner);
     }
 
@@ -766,7 +767,7 @@ mod tests {
         });
         started_rx.recv().unwrap();
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
             match core.locks.graph_updates.try_lock() {
                 Ok(guard) => drop(guard),

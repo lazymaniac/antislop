@@ -20,10 +20,10 @@ impl App {
                 result,
             } => self.apply_conversations(state_dir, request_id, result),
             Update::ConversationDeleted {
+                conversation,
                 project,
-                id,
                 result,
-            } => self.apply_conversation_deleted(project, id, result),
+            } => self.apply_conversation_deleted(conversation, project, result),
             update @ Update::SessionAction { .. } => self.apply_session_action_result(update),
             Update::ResultDocument {
                 conversation,
@@ -33,7 +33,7 @@ impl App {
                 id,
                 result,
             } => {
-                if conversation == self.conversation
+                if conversation == self.active_conversation_key()
                     && generation == self.generation
                     && let Some(details) = self.details.as_mut().filter(|details| {
                         details.key == key && details.result_metadata.contains_key(&id)
@@ -74,7 +74,7 @@ impl App {
                 {
                     self.workbench_sessions_inflight = None;
                 }
-                if conversation == self.conversation
+                if conversation == self.active_conversation_key()
                     && generation == self.generation
                     && request_id == self.workbench_sessions_request_id
                     && !self.workbench_sessions_pending
@@ -106,7 +106,7 @@ impl App {
                 generation,
                 roles,
             } => {
-                if conversation == self.conversation && generation == self.generation {
+                if conversation == self.active_conversation_key() && generation == self.generation {
                     let mut doing_map = HashMap::new();
                     for (role, doing) in roles {
                         let key = self.view.agent_key(&role);
@@ -125,12 +125,21 @@ impl App {
                     self.view.doing = doing_map;
                 }
             }
+            Update::Changes {
+                conversation,
+                generation,
+                tasks,
+            } => {
+                if conversation == self.active_conversation_key() && generation == self.generation {
+                    self.view.changes = tasks;
+                }
+            }
             Update::ExecutionQueue {
                 conversation,
                 generation,
                 positions,
             } => {
-                if conversation == self.conversation && generation == self.generation {
+                if conversation == self.active_conversation_key() && generation == self.generation {
                     self.view.execution_queue = positions
                         .into_iter()
                         .map(|(role, position)| match planning_family(&role) {
@@ -145,6 +154,7 @@ impl App {
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
             update @ Update::ProjectReady { .. } => self.apply_project_ready(update),
             update @ Update::ProjectStatus { .. } => self.apply_project_status(update),
+            update @ Update::Attention { .. } => self.apply_attention(update),
             update @ Update::Notice { .. } => self.apply_notice(update),
             Update::RecoveryConsent {
                 conversation,
@@ -153,7 +163,7 @@ impl App {
                 task: _,
                 result,
             } => {
-                if conversation == self.conversation
+                if conversation == self.active_conversation_key()
                     && generation == self.generation
                     && self.view.plan.as_deref() == Some(&plan)
                 {
@@ -204,8 +214,8 @@ mod tests {
         app.details = Some(Details::new("conversation".into()));
         app.workbench_sessions = vec![session("old")];
         app.workbench_sessions_request_id = 1;
-        app.workbench_sessions_inflight = Some((app.conversation.clone(), app.generation, 1));
-        app.apply_update(Update::Events { conversation: app.conversation.clone(), generation: app.generation,
+        app.workbench_sessions_inflight = Some((app.active_conversation_key(), app.generation, 1));
+        app.apply_update(Update::Events { conversation: app.active_conversation_key(), generation: app.generation,
             events: vec![serde_json::json!({"seq":1,"kind":"turn_started","payload":{"role":"orchestrator","provider":"codex"}})], idle:false, observer:false });
         assert!(app.workbench_sessions.is_empty());
         assert!(app.workbench_sessions_pending);
@@ -219,7 +229,7 @@ mod tests {
             assert_eq!(app.workbench_sessions_request_id, 1);
         }
         app.apply_update(Update::WorkbenchSessions {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             request_id: 1,
             result: Ok(vec![session("stale")]),
@@ -234,7 +244,7 @@ mod tests {
         assert_eq!(app.workbench_sessions_after, 1);
         assert_eq!(app.workbench_sessions_fetch_after, 1);
         app.apply_update(Update::WorkbenchSessions {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             request_id: 2,
             result: Ok(vec![session("fresh")]),
@@ -262,12 +272,12 @@ mod tests {
         app.navigation
             .update_presentation(|state| state.native_input = true);
         app.workbench_sessions_request_id = 1;
-        app.workbench_sessions_inflight = Some((app.conversation.clone(), app.generation, 1));
+        app.workbench_sessions_inflight = Some((app.active_conversation_key(), app.generation, 1));
         let apply = |app: &mut App, attempt: &str, kind: &str| {
             let event = json!({"seq": app.view.after + 1, "turn_id": attempt, "kind": kind,
                 "payload": {"role": format!("{FAMILY}:{attempt}"), "status": "done"}});
             app.apply_update(Update::Events {
-                conversation: app.conversation.clone(),
+                conversation: app.active_conversation_key(),
                 generation: app.generation,
                 events: vec![event],
                 idle: false,
@@ -301,7 +311,7 @@ mod tests {
         app.workbench_sessions = vec![session("latest")];
 
         app.apply_update(Update::WorkbenchSessions {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             request_id: 1,
             result: Ok(vec![session("stale")]),
@@ -319,7 +329,7 @@ mod tests {
         app.workbench_sessions_request_id = 2;
 
         app.apply_update(Update::WorkbenchSessions {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             request_id: 2,
             result: Ok(vec![session("current")]),

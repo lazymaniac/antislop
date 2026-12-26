@@ -1,17 +1,19 @@
 use super::super::super::*;
 
 mod inspector;
+mod summary;
 
 impl App {
     /// `spacer_above` says that the row directly above `area` is the header's
-    /// blank spacer, so the upper scroll marker may use it.
+    /// blank spacer, so the summary and the upper scroll marker may use it.
+    /// Returns how many of the user's decisions the summary tells of.
     pub(super) fn draw_graph(
         &mut self,
         frame: &mut Frame,
         area: Rect,
         spacer_above: bool,
         theme: &Theme,
-    ) {
+    ) -> usize {
         let theme = &theme.with_office(self.office_view);
         // Keys and the pointer lay the graph out for the theme on screen.
         self.graph_theme = Some(*theme);
@@ -37,7 +39,7 @@ impl App {
                 step,
             },
         );
-        self.selected = graph.work.card_key(&self.selected);
+        self.replace_selection(graph.work.card_key(&self.selected));
         self.now_click_targets = progress
             .iter()
             .map(|entry| {
@@ -50,6 +52,7 @@ impl App {
                 })
             })
             .collect();
+        self.follow_work(&graph);
         self.keep_graph_selection_visible(&graph);
         if step < graph::FULL_STEP {
             self.center_animated_card(&graph, step);
@@ -60,6 +63,12 @@ impl App {
             inner.y > area.y || spacer_above,
             inner.bottom() < area.bottom(),
         );
+        let summary = Rect::new(inner.x, area.y.saturating_sub(1), inner.width, 1);
+        let told = if spacer_above && theme.office_cards() && !inner.is_empty() {
+            self.draw_graph_summary(frame, summary, &graph, theme)
+        } else {
+            0
+        };
         self.draw_graph_position_markers(frame, inner, margins, &graph, theme);
         let mut canvas =
             Canvas::new_window(self.offset.0, self.offset.1, inner.width, inner.height);
@@ -87,6 +96,8 @@ impl App {
             self.draw_expanded_entry_arrows(frame, inner, &graph, theme);
         }
         self.draw_progress(frame, now_area, &progress, theme);
+        self.draw_agent_menu(frame, inner, theme);
+        told
     }
 
     /// Restore incoming arrows after the expanded title has painted its row.
@@ -185,7 +196,7 @@ impl App {
     }
 
     fn draw_graph_position_markers(
-        &self,
+        &mut self,
         frame: &mut Frame,
         viewport: Rect,
         (has_top_margin, has_bottom_margin): (bool, bool),
@@ -195,7 +206,7 @@ impl App {
         if viewport.is_empty() {
             return;
         }
-        let bottom_y = viewport.bottom();
+        let (top, bottom_y) = (self.offset.1, viewport.bottom());
         let (above, below) = graph_vertical_markers(graph, self.offset.1, viewport.height);
         if !above && !below {
             return;
@@ -208,10 +219,21 @@ impl App {
             frame
                 .buffer_mut()
                 .set_string(x, viewport.y - 1, marker, style);
+            let place = (x, viewport.y - 1);
+            // The end of the row may tell of decisions.
+            let width = (viewport.width / 2).saturating_sub(24);
+            if theme.office_cards() {
+                self.draw_out_of_sight(frame, place, width, |row| row < top, graph, theme);
+            }
         }
         if below && has_bottom_margin {
             let marker = graph_position_marker_glyph(false, theme.ascii);
             frame.buffer_mut().set_string(x, bottom_y, marker, style);
+            let (place, end) = ((x, bottom_y), top.saturating_add(viewport.height));
+            if theme.office_cards() {
+                let width = viewport.width / 2;
+                self.draw_out_of_sight(frame, place, width, |row| row >= end, graph, theme);
+            }
         }
     }
 
@@ -399,7 +421,7 @@ impl App {
             .selected_work_stage()
             .unwrap_or_else(|| unit.active_stage(&self.view).id.0.clone());
         self.inspector_area = area;
-        let preview_key = (self.conversation.clone(), selected.clone());
+        let preview_key = (self.active_conversation_key(), selected.clone());
         if self.inspector_preview_key != preview_key {
             self.inspector_preview_key = preview_key;
             self.inspector_preview_offset = 0;
@@ -509,7 +531,17 @@ impl App {
         lines.push(Line::styled(theme.chrome("PTY · t"), theme.accent()));
         if has_diff {
             hits.push((lines.len(), InspectorAction::Diff(selected.clone())));
-            lines.push(Line::styled(theme.chrome("Changes · v"), theme.accent()));
+            // The room of the office says how much they are.
+            let much = task
+                .filter(|_| !theme.office_cards())
+                .and_then(|task| self.view.change_stat(task))
+                .map_or_else(String::new, |stat| {
+                    format!(" · {}", view::change_words(stat).join(" "))
+                });
+            lines.push(Line::styled(
+                theme.chrome(&format!("Changes · v{much}")),
+                theme.accent(),
+            ));
         }
         if has_recovery {
             hits.push((lines.len(), InspectorAction::Recovery(selected.clone())));
@@ -519,7 +551,7 @@ impl App {
             ));
         }
         lines.push(Line::styled(
-            theme.chrome("Enter Workbench · Tab stage"),
+            theme.chrome("m menu · Enter Workbench · Tab stage"),
             theme.dim(),
         ));
         if decisions > 0 {
@@ -640,6 +672,7 @@ impl App {
         body.extend(lines);
         frame.render_widget(Paragraph::new(body).style(theme.text()), content);
         if messages {
+            let conversation = self.active_conversation_key();
             let height = preview_height.min(available.saturating_sub(message_row));
             self.inspector_messages.draw(
                 frame,
@@ -650,7 +683,7 @@ impl App {
                     height as u16,
                 ),
                 &self.view,
-                &self.conversation,
+                &conversation,
                 &selected,
                 theme,
             );
@@ -735,7 +768,7 @@ impl App {
             .split_once(':')
             .map(|(_, id)| format!("worker:{id}"));
         self.graph_visibility_exception = None;
-        self.selected = worker
+        let selected = worker
             .filter(|key| graph.node(key).is_some_and(|node| node.visible))
             .or_else(|| {
                 graph
@@ -752,12 +785,14 @@ impl App {
                     .map(|node| node.key.clone())
             })
             .unwrap_or_else(|| ORCHESTRATOR.into());
+        self.replace_selection(selected);
     }
 
     fn fit_graph_offset(&mut self, graph: &Graph) {
         let Some((width, height)) = self.graph_viewport else {
             return;
         };
+        let height = height - self.rows_under_menu(height);
         self.offset.0 = self.offset.0.min(graph.width.saturating_sub(width));
         self.offset.1 = self.offset.1.min(graph.height.saturating_sub(height));
     }
@@ -790,12 +825,11 @@ impl App {
             self.graph_viewport.map_or(0, |v| v.0),
             3,
         );
-        reveal_tall_axis(
-            top,
-            node.y,
-            node.height,
-            self.graph_viewport.map_or(0, |v| v.1),
-        );
+        let rows = self.graph_viewport.map_or(0, |v| v.1);
+        let menu = self.agent_menu.as_ref();
+        let rows = rows - menu.map_or(0, |menu| menu.rows_over(rows));
+        let (y, height) = graph.shown_around(&self.view, node, rows);
+        reveal_tall_axis(top, y, height, rows);
     }
 
     fn draw_progress(

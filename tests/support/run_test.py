@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Cargo runner: establish immutable in-process test environment before launch."""
 from pathlib import Path
+import os
+import shlex
 import sys
 sys.dont_write_bytecode = True
 from resources import resources, process
@@ -19,6 +21,25 @@ GIT_SELECTORS = (
 )
 
 
+# Agent CLIs a developer machine may have installed. A test that forgets its
+# fixture would start the real one, spend its quota and leave it running.
+AGENTS = ('agy', 'claude', 'codex', 'gemini', 'omlx', 'opencode', 'pi')
+# These tests are run by hand, and some of them need the real CLIs.
+BY_HAND = ('--ignored', '--include-ignored')
+
+
+def hide_agents(env, diagnostic):
+    """Shadow the installed agent CLIs with ones that only report their use."""
+    directory = Path(env['ANTISLOP_TEST_ROOT']) / 'no-agents'
+    directory.mkdir(mode=0o700)
+    for name in AGENTS:
+        stub = directory / name
+        stub.write_text(f'#!/bin/sh\necho "$0 $*" >> {shlex.quote(str(diagnostic / "agents.log"))}\n'
+                        f'echo "{name} is not available in tests; use a fixture CLI" >&2\nexit 127\n')
+        stub.chmod(0o700)
+    env['PATH'] = os.pathsep.join(filter(None, [str(directory), env.get('PATH')]))
+
+
 def main():
     with resources() as (active, diagnostic, env):
         for name in GIT_SELECTORS:
@@ -31,6 +52,8 @@ def main():
         template = Path(env['ANTISLOP_TEST_ROOT']) / 'git-template'
         template.mkdir(mode=0o700, exist_ok=True)
         env['GIT_TEMPLATE_DIR'] = str(template)
+        if not any(argument in BY_HAND for argument in sys.argv[2:]):
+            hide_agents(env, diagnostic)
         print(f'test diagnostics: {diagnostic}', file=sys.stderr, flush=True)
         external_cwd = env.pop('ANTISLOP_TEST_EXTERNAL_CWD', None)
         if external_cwd not in (None, '1'):

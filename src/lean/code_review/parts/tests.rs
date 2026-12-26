@@ -187,9 +187,9 @@ fn one_profile_keeps_the_inventory_order_and_whole_work_kinds() {
     let lanes = lanes(&config, &checks, &[file("a.rs", &[10])]).unwrap();
     let lists = lists(&lanes);
 
-    assert_eq!(judged(&checks).len(), 97);
+    assert_eq!(judged(&checks).len(), 102);
     assert_eq!(lists.concat(), judged(&checks));
-    assert_eq!(lists.len(), 97_usize.div_ceil(PART_CHECKS));
+    assert_eq!(lists.len(), 102_usize.div_ceil(PART_CHECKS));
     assert!(lanes.iter().all(|lane| lane.reviewer.profile == "agent"));
     for source in checks.iter().map(|check| check.source) {
         let of_source: Vec<&str> = checks

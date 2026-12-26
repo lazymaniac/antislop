@@ -3,6 +3,109 @@ use super::*;
 mod paste;
 
 impl App {
+    pub(super) fn enter_composer(&mut self) {
+        self.release_question();
+        if self.navigation.focus != NavigationFocus::Composer {
+            self.navigation.composer_return =
+                Some((self.navigation.focus, self.navigation.background_focus));
+        }
+        self.navigation.focus = NavigationFocus::Composer;
+        self.navigation.background_focus = Focus::Chat;
+    }
+
+    pub(super) fn open_editor(&mut self, editor: Editor) {
+        self.release_question();
+        self.editor = Some(editor);
+    }
+
+    pub(super) fn open_comment_editor(&mut self, target: String) {
+        let input = self.get_comment_draft(&target);
+        self.open_editor(Editor {
+            target,
+            input,
+            diff_anchor: None,
+        });
+    }
+
+    pub(super) fn leave_composer(&mut self) {
+        let fallback = if self.navigation.screen == Screen::Graph {
+            (NavigationFocus::Graph, Focus::Graph)
+        } else {
+            (
+                NavigationFocus::WorkbenchContent,
+                self.navigation.background_focus,
+            )
+        };
+        let (focus, background) = self.navigation.composer_return.take().unwrap_or(fallback);
+        match focus {
+            NavigationFocus::Graph
+                if self.diff.is_none() && self.navigation.screen != Screen::Graph =>
+            {
+                self.close_workbench()
+            }
+            NavigationFocus::WorkbenchList
+            | NavigationFocus::WorkbenchContent
+            | NavigationFocus::WorkbenchTerminal
+                if self.details.is_none() && self.navigation.screen == Screen::Graph =>
+            {
+                let key = match &self.navigation.target {
+                    WorkbenchTarget::Session => "conversation".to_owned(),
+                    WorkbenchTarget::Agent(key) => key.clone(),
+                };
+                self.open_details(key);
+            }
+            _ => {}
+        }
+        self.navigation.focus = focus;
+        self.navigation.background_focus = background;
+    }
+
+    pub(super) fn start_composer(&mut self) -> bool {
+        if self.plan_view.is_some()
+            || self.editor.is_some()
+            || self.flow_editor.is_some()
+            || self.graph_filters.is_some()
+            || self
+                .details
+                .as_ref()
+                .is_some_and(|details| details.editing || details.searching)
+        {
+            return false;
+        }
+        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
+            && self.navigation.screen == Screen::Workbench
+            && self.details.is_some()
+            && !self.prepare_message_editor()
+        {
+            return true;
+        }
+        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
+            && self.navigation.screen == Screen::Workbench
+            && let Some(details) = &mut self.details
+        {
+            if details.selected_round.is_some()
+                && super::view::planning_specialist(&details.key).is_none()
+            {
+                self.notice = Some("Select the live round to send a message.".into());
+                return true;
+            }
+            details.editing = true;
+        }
+        self.enter_composer();
+        self.rearm_dismissed_decision();
+        true
+    }
+
+    pub(super) fn rearm_dismissed_decision(&mut self) {
+        if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
+            self.prompt_focus = if self.decision_queue().is_empty() {
+                decision_queue::PromptFocus::Idle
+            } else {
+                decision_queue::PromptFocus::Focused
+            };
+        }
+    }
+
     pub fn comment_key(conversation: &str, plan: Option<&str>, target: &str) -> String {
         match plan {
             Some(p) => format!("{conversation}:{p}:{target}"),
@@ -34,7 +137,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn take_comment_draft(
+    pub(super) fn take_comment_draft(
         &mut self,
         key: &str,
     ) -> Option<(InputBuffer, Option<DiffCommentAnchor>)> {
@@ -55,13 +158,18 @@ impl App {
         });
     }
 
-    pub(super) fn save_comment_editor(&mut self, mut editor: Editor) {
+    /// Where `editor` saves its text: under the plan it comments on.
+    pub(super) fn draft_key(&self, editor: &Editor) -> String {
         let plan = editor
             .diff_anchor
             .as_ref()
             .map(|anchor| anchor.plan.as_str())
             .or(self.view.plan.as_deref());
-        let key = Self::comment_draft_key(&self.conversation, plan, &editor.target);
+        Self::comment_draft_key(&self.conversation, plan, &editor.target)
+    }
+
+    pub(super) fn save_comment_editor(&mut self, mut editor: Editor) {
+        let key = self.draft_key(&editor);
         keep_stored_attempt_draft(self.comment_drafts.get(&key), &mut editor);
         self.comment_draft_cursors.insert(
             key.clone(),
@@ -185,37 +293,26 @@ impl App {
             KeyCode::Backspace if alt => self.remove_last_image_attachment(),
             KeyCode::Esc => self.chat_escape(),
             KeyCode::Char('a') if control => self.input.move_home(),
-            KeyCode::Char('r') if control => self.chat_history_or_resume(),
-            KeyCode::Char('x') if control => self.run_workflow(Command::Cancel),
-            KeyCode::Char('u') if control && self.input.is_empty() => self.scroll += 5,
-            KeyCode::Char('d') if control && self.input.is_empty() => {
-                self.scroll = self.scroll.saturating_sub(5);
-            }
             KeyCode::Char('s') if control => self.submit(),
             // What reaches this arm is a send, because the queue head takes the
             // key it claims before the composer route gets here: Ctrl+Enter
-            // always, and a plain Enter when nothing is queued or when the
-            // terminal cannot tell the two chords apart and a draft is waiting.
-            // Alt+Enter is left to `edit_key` below, which keeps the newline.
+            // always, and a plain Enter when the head claims none, which
+            // includes every composer holding text or an image. Alt+Enter is
+            // left to `edit_key` below, which keeps the newline.
             KeyCode::Enter if !alt => self.submit(),
             KeyCode::End if alt || control => self.chat_buffer_end(),
             KeyCode::PageUp => self.scroll += 10,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
             KeyCode::Up => self.chat_up(),
             KeyCode::Down => self.chat_down(),
-            KeyCode::Char('@') if !control && self.input.is_empty() => {
-                self.picker = Some(Picker::new(Kind::Recipients));
-            }
-            KeyCode::Char('/') if !control && self.input.is_empty() => {
-                self.picker = Some(Picker::new(Kind::SlashCommands));
-            }
             _ => self.input.edit_key(key),
         }
         true
     }
 
     fn remove_last_image_attachment(&mut self) {
-        if let Some(images) = self.image_drafts.get_mut(&self.conversation)
+        let active = self.active_conversation_key();
+        if let Some(images) = self.image_drafts.get_mut(&active)
             && let Some(path) = images.pop()
         {
             self.notice = Some(format!(
@@ -228,7 +325,7 @@ impl App {
     fn paste_clipboard_image(&mut self) {
         match super::clipboard::read_image() {
             Ok(bytes) => {
-                let directory = self.client.state_dir().join("clipboard-images");
+                let directory = self.daemon_key().join("clipboard-images");
                 let result = (|| -> crate::Result<std::path::PathBuf> {
                     crate::lean::daemon::private_directory(&directory)?;
                     let path = directory.join(format!("{}.png", crate::id()));
@@ -256,20 +353,6 @@ impl App {
                 self.history_draft_cursor,
                 self.history_draft_preferred_col,
             );
-        } else if !self.input.is_empty() {
-            self.history_draft = self.input.text.clone();
-            self.history_draft_cursor = self.input.cursor;
-            self.history_draft_preferred_col = self.input.preferred_col;
-            self.input.clear();
-            self.input_shown = 0;
-        }
-    }
-
-    fn chat_history_or_resume(&mut self) {
-        if self.input.is_empty() && self.view.plan_resumable() {
-            self.run_workflow(Command::Resume);
-        } else {
-            self.picker = Some(Picker::new(Kind::History));
         }
     }
 

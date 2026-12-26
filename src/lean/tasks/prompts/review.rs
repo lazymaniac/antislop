@@ -23,7 +23,7 @@ fn render_reviewer_prompt(
 ) -> String {
     let task_context = reviewer_task_context(task);
     let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
-    let obligations = obligations_text(&review_obligations(task, selected_risks));
+    let obligations = review_checks_text(task, selected_risks);
     let binding = reviewer_binding(task);
     let risks = risks_note(task);
     let artifact_note = if task.change_kind() == ChangeKind::Artifact {
@@ -126,6 +126,7 @@ pub fn reviewer_turn_prompt(turn: ReviewerTurnPrompt<'_>) -> String {
     )
 }
 
+#[derive(Clone)]
 pub(crate) enum ReviewReport<'a> {
     Text(&'a str),
     Retained(String),
@@ -283,7 +284,7 @@ fn render_reviewer_followup(
         report = report,
         changes = change_note(changes),
         check_comments = check_comments.to_owned(),
-        obligations = obligations_text(&review_obligations(task, selected_risks)),
+        obligations = review_checks_text(task, selected_risks),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )

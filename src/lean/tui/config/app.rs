@@ -2,6 +2,7 @@ use super::super::App;
 use super::super::Help;
 use super::super::Update;
 use super::super::config;
+use super::super::keymap;
 use crate::lean::daemon::Request;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -14,9 +15,11 @@ impl App {
         {
             return false;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-            return false;
-        } else if key.code == KeyCode::F(1) {
+        let typing = self
+            .config_editor
+            .as_ref()
+            .is_some_and(|editor| editor.accepts_text());
+        if !typing && keymap::plain_char(key) == Some('?') {
             self.show_help(Help::Config);
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
             self.reload_config();
@@ -177,12 +180,17 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn open_config(&mut self) {
+        if let Some(cover) = self.landing_cover.as_mut() {
+            cover.settings = false;
+        }
         if let Some(editor) = &mut self.config_editor {
             editor.visible = true;
             if editor.pending {
                 return;
             }
             editor.pending = true;
+        } else {
+            self.config_opening = true;
         }
         self.config_request(
             Request::Control(crate::lean::daemon::ControlRequest::GetConfig),
@@ -233,7 +241,7 @@ fn config_reply(
             )
         })?;
         if current.base_source != source || current.path != path {
-            return Err("Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.".into());
+            return Err("Configuration changed externally. Reopen it (C) or use Ctrl+R to reload; draft preserved.".into());
         }
     }
     client.call(&request).map_err(|error| error.to_string())

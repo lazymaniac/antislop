@@ -18,7 +18,7 @@ impl App {
             KeyCode::Down => details.dash_move(1),
             KeyCode::Char('k') if plain => details.dash_move(-1),
             KeyCode::Char('j') if plain => details.dash_move(1),
-            KeyCode::Enter | KeyCode::Char(' ') => details.dash_cycle(),
+            KeyCode::Enter => details.dash_cycle(),
             KeyCode::Char('e') if plain => details.dash_expand_all(),
             KeyCode::PageDown => details.dash_scroll(10),
             KeyCode::PageUp => details.dash_scroll(-10),
@@ -34,7 +34,11 @@ impl App {
         let Some(details) = &mut self.details else {
             return false;
         };
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w') {
+        if key.code == KeyCode::Char('W')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
             self.result_fetch.cancel_document_fetch();
             details.switch_role();
             return true;
@@ -81,7 +85,7 @@ impl App {
         if self.details_check_key(key) {
             return true;
         }
-        if self.details_round_key(key) || self.details_control_scroll_key(key) {
+        if self.details_round_key(key) {
             return true;
         }
         self.details_scroll_key(key, plain)
@@ -107,8 +111,7 @@ impl App {
 
     fn details_round_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => return false,
-            KeyCode::Char('d') => {
+            KeyCode::Char('v') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if let Some(details) = &self.details {
                     self.open_diff(&details.key.clone());
                     return true;
@@ -125,26 +128,6 @@ impl App {
             _ => {}
         }
         false
-    }
-
-    fn details_control_scroll_key(&mut self, key: KeyEvent) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if !key.modifiers.contains(KeyModifiers::CONTROL) {
-            return false;
-        }
-        match key.code {
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                details.scroll = details.scroll.saturating_add(10)
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                details.follow = false;
-                details.scroll = details.scroll.saturating_sub(10);
-            }
-            _ => return false,
-        }
-        true
     }
 
     fn details_scroll_key(&mut self, key: KeyEvent, plain: bool) -> bool {

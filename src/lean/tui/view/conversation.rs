@@ -16,6 +16,13 @@ impl View {
         self.cards.get(index)
     }
 
+    pub(in crate::lean::tui) fn active_completion_seq(&self) -> Option<u64> {
+        match self.active_completion()? {
+            TranscriptCard::Completion { seq, .. } => Some(*seq),
+            _ => None,
+        }
+    }
+
     /// The same completion card, ready to record a choice on it.
     pub(in crate::lean::tui) fn active_completion_mut(&mut self) -> Option<&mut TranscriptCard> {
         let index = self.active_completion_index()?;

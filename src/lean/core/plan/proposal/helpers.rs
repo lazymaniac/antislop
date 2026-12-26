@@ -145,8 +145,8 @@ impl Core {
 }
 pub(super) struct PreparedPlan {
     pub(super) id: String,
-    tasks: Vec<Task>,
-    answered: u64,
+    pub(super) tasks: Vec<Task>,
+    pub(super) answered: u64,
 }
 
 pub(super) fn record_addressed_comments(

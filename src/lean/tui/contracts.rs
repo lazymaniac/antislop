@@ -1,6 +1,7 @@
 use super::config::DiscoveryTarget;
 use super::state::ResizeAnchors;
 use super::*;
+use std::path::PathBuf;
 
 pub enum Update {
     Conversations {
@@ -9,12 +10,12 @@ pub enum Update {
         result: std::result::Result<Value, String>,
     },
     ConversationDeleted {
+        conversation: ConversationKey,
         project: String,
-        id: String,
         result: std::result::Result<Value, String>,
     },
     SessionAction {
-        conversation: String,
+        conversation: ConversationKey,
         completion: u64,
         operation_id: String,
         action: crate::lean::daemon::SessionActionKind,
@@ -22,7 +23,7 @@ pub enum Update {
         delivery_uncertain: bool,
     },
     ResultDocument {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         key: String,
         selection: u64,
@@ -30,37 +31,37 @@ pub enum Update {
         result: std::result::Result<document::Document, String>,
     },
     NativeInputRejected {
-        conversation: String,
+        conversation: ConversationKey,
         role: String,
         input: crate::lean::terminal::Input,
         error: String,
     },
     WorkbenchSessions {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         request_id: u64,
         result: std::result::Result<Vec<crate::lean::store::SessionInfo>, String>,
     },
     PlanHistory {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         offset: usize,
         reply: std::result::Result<crate::lean::store::PlansPage, String>,
     },
     InterviewResult {
-        conversation: String,
+        conversation: ConversationKey,
         question: u64,
         result: std::result::Result<(), String>,
     },
     ApprovalResult {
-        conversation: String,
+        conversation: ConversationKey,
         request: String,
         operation_id: String,
         result: std::result::Result<(), String>,
         delivery_uncertain: bool,
     },
     AgentMessage {
-        conversation: String,
+        conversation: ConversationKey,
         recipient: String,
         operation: String,
         text: String,
@@ -88,33 +89,39 @@ pub enum Update {
         result: crate::config::ModelListing,
     },
     Doing {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         roles: std::collections::HashMap<String, crate::lean::native::Doing>,
     },
+    /// How much each writer changed so far, by the id of its task.
+    Changes {
+        conversation: ConversationKey,
+        generation: u64,
+        tasks: std::collections::HashMap<String, crate::lean::git::ChangeStat>,
+    },
     ExecutionQueue {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         positions: std::collections::HashMap<String, usize>,
     },
     Events {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         events: Vec<Value>,
         idle: bool,
         observer: bool,
     },
-    Conversation(String),
+    Conversation(ConversationKey),
     ConversationCreated {
-        project: std::path::PathBuf,
-        state_dir: std::path::PathBuf,
+        project: PathBuf,
+        state_dir: PathBuf,
         request_id: u64,
         generation: u64,
         result: std::result::Result<String, String>,
     },
     Notice(String),
     RecoveryConsent {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         plan: String,
         task: String,
@@ -128,12 +135,21 @@ pub enum Update {
     /// The directory must be trusted before it is opened.
     /// The conversations of a connected project, as it last listed them.
     ProjectStatus {
-        path: std::path::PathBuf,
+        daemon: PathBuf,
+        path: PathBuf,
         conversations: Vec<Value>,
+    },
+    /// A daemon's reply to one attention poll. `generation` names the choice
+    /// of polling connection and `serial` the order of its requests.
+    Attention {
+        daemon: PathBuf,
+        generation: u64,
+        serial: u64,
+        reply: std::result::Result<Value, String>,
     },
     /// A task's change, for the diff view of `task`.
     Diff {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         generation: u64,
         request_id: u64,
@@ -144,7 +160,7 @@ pub enum Update {
     /// is the task's round when the fetch was issued; a reply for a round
     /// that already moved on is dropped instead of shown stale.
     Task {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         generation: u64,
         request_id: u64,
@@ -154,7 +170,7 @@ pub enum Update {
         documents: std::collections::HashMap<String, document::Document>,
     },
     TaskFailed {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         plan: String,
         request_id: u64,
@@ -162,14 +178,14 @@ pub enum Update {
         error: String,
     },
     SendResult {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         request_id: u64,
         sent_text: String,
         result: std::result::Result<(), String>,
     },
     CommentResult {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         operation_id: String,
         generation: u64,
@@ -178,7 +194,7 @@ pub enum Update {
         result: std::result::Result<(), String>,
     },
     PlanRevisionResult {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         revision: crate::lean::store::PlanRevision,
         request_ai_review: bool,
@@ -247,7 +263,7 @@ impl WorkbenchTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NavigationFocus {
     #[default]
-    Chat,
+    Navigation,
     Graph,
     WorkbenchList,
     WorkbenchContent,
@@ -304,6 +320,7 @@ pub struct NavigationState {
     pub target: WorkbenchTarget,
     pub focus: NavigationFocus,
     pub presentations: std::collections::HashMap<WorkbenchTarget, WorkbenchPresentation>,
+    pub composer_return: Option<(NavigationFocus, Focus)>,
     pub session_delivery: crate::lean::store::Delivery,
     pub compact_secondary: bool,
     pub work_selection: Option<super::work_units::WorkSelection>,
@@ -315,7 +332,7 @@ impl NavigationState {
     pub fn set_surface_focus(&mut self, focus: Focus) {
         self.background_focus = focus;
         self.focus = match focus {
-            Focus::Chat => NavigationFocus::Chat,
+            Focus::Chat => NavigationFocus::Navigation,
             Focus::Graph => NavigationFocus::Graph,
         };
     }
@@ -371,6 +388,7 @@ pub struct ConversationState {
     pub diff: Option<DiffView>,
     pub plan_view: Option<PlanView>,
     pub scroll: usize,
+    pub found: Option<usize>,
     pub task_request_id: u64,
     pub diff_request_id: u64,
     pub navigation: NavigationState,
@@ -382,11 +400,18 @@ pub struct ConversationState {
     pub workbench_memory: std::collections::HashMap<(String, WorkbenchTab), (usize, String)>,
     pub details_query_memory: std::collections::HashMap<(String, usize), String>,
     pub graph_viewport: Option<(u16, u16)>,
+    graph_follow: super::app::follow::Follow,
     /// Earlier scrolls of this conversation's graph.
     graph_resize_anchors: ResizeAnchors,
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
+    pub(in crate::lean::tui) unblock: Option<unblock::Unblock>,
+    pub(in crate::lean::tui) graph_filters: Option<graph_filters::FilterMenu>,
+    pub graph_expanded: Option<String>,
+    pub graph_tab: usize,
+    pub graph_card_scroll: usize,
+    pub observer: bool,
     /// Latest event known to supersede an earlier completion card.
     completion_history_after: u64,
 }
@@ -422,13 +447,19 @@ impl ConversationState {
         self.relations = app.relations;
         self.offset = app.offset;
         self.scroll = app.scroll;
+        self.found = app.found;
         self.navigation = app.navigation.clone();
         self.graph_scope = app.graph_scope.clone();
         self.graph_visibility_exception = app.graph_visibility_exception.clone();
         self.graph_collapsed = app.graph_collapsed.clone();
         self.graph_grouping = app.graph_grouping;
         self.graph_viewport = app.graph_viewport;
+        self.graph_follow = app.graph_follow.clone();
         self.graph_resize_anchors = app.graph_resize_anchors.clone();
+        self.graph_expanded = app.graph_expanded.clone();
+        self.graph_tab = app.graph_tab;
+        self.graph_card_scroll = app.graph_card_scroll;
+        self.observer = app.observer;
     }
 
     fn capture_overlays(&mut self, app: &App) {
@@ -438,6 +469,8 @@ impl ConversationState {
         self.flow_editor = app.flow_editor.clone();
         self.graph_link_source = app.graph_link_source.clone();
         self.recovery_consent = app.recovery_consent.clone();
+        self.unblock = app.unblock.clone();
+        self.graph_filters = app.graph_filters.clone();
     }
 
     fn capture_requests(&mut self, app: &App) {
@@ -454,6 +487,58 @@ impl ConversationState {
         self.restore_navigation(app);
         self.restore_overlays(app);
         self.restore_requests(app);
+    }
+
+    /// The agent whose Diff tab this view shows, on the expanded card or in
+    /// the Workbench.
+    pub(super) fn diff_owner(&self) -> Option<&str> {
+        if let Some(card) = &self.graph_expanded {
+            return (self.graph_tab == 2).then_some(card);
+        }
+        match &self.navigation.target {
+            WorkbenchTarget::Agent(key)
+                if self.navigation.screen == Screen::Workbench
+                    && self.navigation.presentation().tab == WorkbenchTab::Diff =>
+            {
+                Some(key)
+            }
+            _ => None,
+        }
+    }
+
+    /// Reopens the overlays of `saved` whose place is free. The Diff is the
+    /// content of a tab, so it returns only where this view shows that tab.
+    /// The editors, filters and recovery panels share one place: an older one
+    /// would take the keys from a newer one.
+    pub(super) fn resume_overlays(&mut self, saved: Self) {
+        let shown = self.diff_owner();
+        if shown.is_some() && shown == saved.diff_owner() {
+            self.diff = self.diff.take().or(saved.diff);
+        }
+        self.plan_view = self.plan_view.take().or(saved.plan_view);
+        if self.editor.is_none()
+            && self.flow_editor.is_none()
+            && self.graph_filters.is_none()
+            && self.recovery_consent.is_none()
+            && self.unblock.is_none()
+        {
+            self.editor = saved.editor;
+            self.flow_editor = saved.flow_editor;
+            self.graph_filters = saved.graph_filters;
+            self.recovery_consent = saved.recovery_consent;
+            self.unblock = saved.unblock;
+        }
+    }
+
+    /// Adds what an earlier landing closed to what this later one is closing.
+    pub(super) fn keep_earlier(&mut self, earlier: Self) {
+        if self.diff.is_none() {
+            self.diff = earlier.diff.clone();
+            self.navigation = earlier.navigation.clone();
+            self.graph_expanded = earlier.graph_expanded.clone();
+            self.graph_tab = earlier.graph_tab;
+        }
+        self.resume_overlays(earlier);
     }
 
     fn restore_composer(&self, app: &mut App) {
@@ -477,22 +562,32 @@ impl ConversationState {
         app.relations = self.relations;
         app.offset = self.offset;
         app.scroll = self.scroll;
+        app.found = self.found;
         app.navigation = self.navigation.clone();
         app.graph_scope = self.graph_scope.clone();
         app.graph_visibility_exception = self.graph_visibility_exception.clone();
         app.graph_collapsed = self.graph_collapsed.clone();
         app.graph_grouping = self.graph_grouping;
         app.graph_viewport = self.graph_viewport;
+        app.graph_follow = self.graph_follow.clone();
         app.graph_resize_anchors = self.graph_resize_anchors.clone();
+        app.graph_expanded = self.graph_expanded.clone();
+        app.graph_tab = self.graph_tab;
+        app.graph_card_scroll = self.graph_card_scroll;
+        app.graph_anim = None;
+        app.graph_anim_anchor = None;
+        app.observer = self.observer;
     }
 
-    fn restore_overlays(&self, app: &mut App) {
+    pub(super) fn restore_overlays(&self, app: &mut App) {
         app.details = self.details.clone();
         app.diff = self.diff.clone();
         app.plan_view = self.plan_view.clone();
         app.flow_editor = self.flow_editor.clone();
         app.graph_link_source = self.graph_link_source.clone();
         app.recovery_consent = self.recovery_consent.clone();
+        app.unblock = self.unblock.clone();
+        app.graph_filters = self.graph_filters.clone();
     }
 
     fn restore_requests(&self, app: &mut App) {

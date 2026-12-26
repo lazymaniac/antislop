@@ -2,14 +2,29 @@ use super::super::view::CODE_CHECKS;
 use super::super::*;
 use ratatui::layout::Margin;
 
+/// What stands in for an agent's terminal while the runtime checks its result.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TerminalStand<'a> {
+    pub notice: Option<&'a str>,
+    pub check_log: Option<&'a std::path::Path>,
+    /// The agent's turn runs, so a session may still appear.
+    pub running: bool,
+}
+
 impl Details {
     pub(super) fn draw_workbench_terminal_for(
         &mut self,
         frame: &mut Frame,
         area: Rect,
         key: &str,
+        stand: TerminalStand<'_>,
         theme: &Theme,
     ) {
+        let TerminalStand {
+            notice,
+            check_log,
+            running,
+        } = stand;
         if area.is_empty() {
             self.native_areas = [Rect::default(); 2];
             return;
@@ -20,13 +35,31 @@ impl Details {
         let (inner, footer) = terminal_areas(area);
         self.native_areas[0] = inner;
         let editing = std::mem::replace(&mut self.editing, false);
-        let rendered = self.draw_native_panel(frame, key, 0, true, inner, theme);
-        let error = self.terminal_error(key);
+        let rendered = if let Some(log) = check_log {
+            self.check_output.draw(frame, inner, log, theme);
+            true
+        } else {
+            self.draw_native_panel(frame, key, 0, true, inner, theme)
+        };
+        let error = check_log
+            .is_none()
+            .then(|| self.terminal_error(key))
+            .flatten();
         if !rendered {
-            frame.render_widget(absent_terminal(key, error, theme), inner);
+            let absent = self
+                .native
+                .get(key)
+                .and_then(|snapshot| snapshot.absent.as_deref())
+                .map(|absent| match absent {
+                    native_view::UNREPORTED if !running => native_view::ENDED,
+                    absent => absent,
+                });
+            let status = absent_terminal(key, error, notice, absent, theme);
+            frame.render_widget(status.wrap(ratatui::widgets::Wrap { trim: true }), inner);
         }
         let error = error.filter(|_| rendered || inner.is_empty());
-        frame.render_widget(terminal_footer(error, theme), footer);
+        let notice = notice.filter(|_| rendered);
+        frame.render_widget(terminal_footer(error, notice, theme), footer);
         self.editing = editing;
         self.text_area = content_area;
         self.scroll = content_scroll;
@@ -134,7 +167,7 @@ impl Details {
             self.scroll = 0;
         }
         let area = composer_status_area(inner);
-        let draft_key = (self.conversation.clone(), self.draft_owner(key));
+        let draft_key = (self.conversation_key(), self.draft_owner(key));
         let drafts = self.drafts.borrow();
         let composer = drafts.get(&draft_key);
         let title = format!(
@@ -227,22 +260,36 @@ fn terminal_areas(area: Rect) -> (Rect, Rect) {
     (inner.inner(margin), footer)
 }
 
-fn absent_terminal(key: &str, error: Option<&str>, theme: &Theme) -> Paragraph<'static> {
+fn absent_terminal(
+    key: &str,
+    error: Option<&str>,
+    notice: Option<&str>,
+    absent: Option<&str>,
+    theme: &Theme,
+) -> Paragraph<'static> {
     if let Some(error) = error {
         return Paragraph::new(theme.clean(error).to_string()).style(theme.warning());
     }
-    let status = if key == CODE_CHECKS {
-        "no terminal: ended check agents are collected here · Ctrl+] return"
-    } else {
-        "native session has not started · t input/retry · Ctrl+K direction"
-    };
-    Paragraph::new(theme.chrome(status).to_string()).style(theme.dim())
+    if let Some(notice) = notice {
+        return Paragraph::new(theme.clean(notice).to_string()).style(theme.text());
+    }
+    if key == CODE_CHECKS {
+        let status = "no terminal: ended check agents are collected here · Ctrl+] return";
+        return Paragraph::new(theme.chrome(status).to_string()).style(theme.dim());
+    }
+    Paragraph::new(format!(
+        "{}{}",
+        theme.clean(absent.unwrap_or("native session has not started")),
+        theme.chrome(" · t terminal · T retry · i direction")
+    ))
+    .style(theme.dim())
 }
 
-fn terminal_footer(error: Option<&str>, theme: &Theme) -> Paragraph<'static> {
-    let (text, style) = match error {
-        Some(error) => (theme.clean(error).to_string(), theme.warning()),
-        None => {
+fn terminal_footer(error: Option<&str>, notice: Option<&str>, theme: &Theme) -> Paragraph<'static> {
+    let (text, style) = match (error, notice) {
+        (Some(error), _) => (theme.clean(error).to_string(), theme.warning()),
+        (None, Some(notice)) => (theme.clean(notice).to_string(), theme.text()),
+        (None, None) => {
             let keys = "  t focus terminal    PgUp scrollback    Ctrl+] return";
             (theme.chrome(keys).to_string(), theme.dim())
         }
@@ -263,7 +310,7 @@ fn native_status(
         .unwrap_or(if details.native_focus && active {
             "Ctrl+] preview"
         } else {
-            "t native input · Ctrl+K message · r retry"
+            "t native input · i message · T retry"
         })
         .to_owned()
 }
@@ -298,13 +345,13 @@ fn composer_status(
         return error.to_owned();
     }
     if details.history_unavailable {
-        return "No retained historical CLI snapshot; press o to open that earlier CLI session."
+        return "No retained historical CLI snapshot; press L to open that earlier CLI session."
             .into();
     }
     if details.selected_round.is_some() {
-        theme.chrome("Earlier round · o resume this session (read-only)")
+        theme.chrome("Earlier round · L resume this session (read-only)")
     } else {
-        theme.chrome("Attaching terminal… · r retry")
+        theme.chrome("Attaching terminal… · T retry")
     }
 }
 
@@ -367,7 +414,13 @@ mod delivery_tests {
             let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
             terminal
                 .draw(|frame| {
-                    details.draw_workbench_terminal_for(frame, area, "orchestrator", &theme);
+                    details.draw_workbench_terminal_for(
+                        frame,
+                        area,
+                        "orchestrator",
+                        Default::default(),
+                        &theme,
+                    );
                 })
                 .unwrap();
             assert_eq!(details.text_area, content);
@@ -403,6 +456,7 @@ mod delivery_tests {
                     frame,
                     area,
                     "orchestrator",
+                    Default::default(),
                     &Theme::new(true, false),
                 );
             })
@@ -417,6 +471,59 @@ mod delivery_tests {
         assert!(text.contains("native session has not started"), "{text}");
         assert!(!text.contains("native terminal disconnected"), "{text}");
         assert!(!text.contains("To "), "{text}");
+    }
+
+    fn terminal_text(details: &mut Details, stand: TerminalStand<'_>) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal
+            .draw(|frame| {
+                let theme = Theme::new(true, false);
+                details.draw_workbench_terminal_for(
+                    frame,
+                    frame.area(),
+                    "worker:t1",
+                    stand,
+                    &theme,
+                );
+            })
+            .unwrap();
+        let cells = &terminal.backend().buffer().content;
+        cells.iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn an_empty_terminal_says_what_happens_or_why_nothing_shows() {
+        let mut details = Details::new("worker:t1".into());
+        let native = crate::lean::tui::native_view::Snapshot {
+            absent: Some("this session has ended".into()),
+            ..Default::default()
+        };
+        details.native.insert("worker:t1".into(), native);
+        let ended = terminal_text(&mut details, Default::default());
+        assert!(ended.contains("this session has ended"), "{ended}");
+        let checking = terminal_text(
+            &mut details,
+            TerminalStand {
+                notice: Some("antislop checks its result"),
+                ..Default::default()
+            },
+        );
+        assert!(
+            checking.contains("antislop checks its result"),
+            "{checking}"
+        );
+        assert!(!checking.contains("has ended"), "{checking}");
+
+        // Without an identifier only a running agent can still show a session.
+        let unreported = native_view::UNREPORTED;
+        details.native.get_mut("worker:t1").unwrap().absent = Some(unreported.into());
+        assert!(terminal_text(&mut details, Default::default()).contains(native_view::ENDED));
+        let running = TerminalStand {
+            running: true,
+            ..Default::default()
+        };
+        assert!(terminal_text(&mut details, running).contains(unreported));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Ctrl+P command palette and active-view help overlays.
+//! Command palette and active-view help overlays.
 mod app;
 mod catalog;
 mod help;

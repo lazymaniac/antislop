@@ -15,7 +15,9 @@ fn a_session_that_is_busy_reviewing_takes_no_second_start_and_keeps_its_rows() {
     let core = &fixture.core;
     let again = core.continue_code_review(&review).unwrap_err().to_string();
     assert_eq!(again, "a code review is already running");
-    let deleted = core.delete_session(&fixture.conversation).unwrap_err();
+    let deleted = core
+        .delete_session(&fixture.conversation, false)
+        .unwrap_err();
     assert!(deleted.to_string().contains("stop this session"));
 
     core.stop_code_review(&review).unwrap();

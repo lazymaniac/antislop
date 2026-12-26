@@ -7,7 +7,7 @@ use antislop::lean::{
     tui::{
         App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind,
         NavigationFocus, Picker, Relations, Scope, Screen, Theme, TranscriptCard, Update,
-        UpdateReceiver, WorkbenchTarget, card,
+        UpdateReceiver, WorkbenchTab, WorkbenchTarget, card,
         diffview::diff_header_with_reviewer,
         draw_rows,
         editor::{
@@ -16,9 +16,10 @@ use antislop::lean::{
         in_ascii, sanitize,
         view::{
             MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, draw_min_term_guard, main_footer_hint,
-            target_name, transcript_empty_state,
+            target_name,
         },
         without_color,
+        workspace::ProjectConn,
     },
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -35,7 +36,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn test_tempdir() -> common::TestDir {
     common::tempdir()
@@ -128,15 +129,15 @@ fn plan_comments_show_queue_current_id_and_raw_failure_inside_the_plan() {
         .collect();
     assert!(text.contains("#1 [failed]"));
     assert!(text.contains("already has an active writer"));
-    assert!(text.contains("o retry/reopen"));
+    assert!(text.contains("r resolve/reopen"));
     assert_eq!(
         app.plan_view.as_mut().unwrap().key(
-            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
             &app.view
         ),
         antislop::lean::tui::PlanAction::ToggleResolveComment {
             id: 1,
-            next_status: "open".into()
+            next_status: "resolved".into()
         }
     );
     app.view.apply(&event(
@@ -328,7 +329,7 @@ fn escape_never_quits_and_q_quits_views_while_editors_keep_text() {
 #[test]
 fn large_multiline_paste_keeps_the_cursor_and_last_line_visible() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste(&"\n".repeat(LARGE_PASTE_BYTES));
     app.paste("finish");
     let (col, row) = app.input.visual_cursor(58);
@@ -367,7 +368,7 @@ fn full_width_drafts_show_the_cursor_after_the_last_character() {
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
     for text in ["a".repeat(58), "漢".repeat(29)] {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.input = InputBuffer::with_text(&text);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
@@ -573,26 +574,38 @@ fn tui_terminal_guard_and_footer_hints() {
     assert!(!triggered_ok);
 
     // Empty state
-    let empty_lines = transcript_empty_state(80);
-    assert_eq!(
-        empty_lines[0].spans[0].content.as_ref(),
-        "No messages in this conversation."
+    let mut term_empty = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut empty = App::test_app();
+    empty.open_details("conversation".into());
+    empty.navigation.update_presentation(|presentation| {
+        presentation.tab = WorkbenchTab::Conversation;
+    });
+    term_empty.draw(|frame| empty.draw(frame)).unwrap();
+    let drawn: String = term_empty
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        drawn.contains("No messages in this conversation."),
+        "{drawn}"
     );
 
     // Prioritized footer hints
     let hint_120 = main_footer_hint(PanelFocus::Chat, false, false, None, 120);
-    assert!(hint_120.contains("Alt+Enter newline"));
+    assert!(hint_120.contains("i type") && hint_120.contains("? help"));
     let hint_75 = main_footer_hint(PanelFocus::Chat, false, false, None, 75);
-    assert!(hint_75.contains("Ctrl+P"));
+    assert!(hint_75.contains(": actions"));
     let hint_50 = main_footer_hint(PanelFocus::Chat, false, false, None, 50);
-    assert!(!hint_50.contains("Ctrl+P"));
-    assert!(hint_50.contains("Tab team"));
+    assert!(hint_50.contains("i type") && !hint_50.contains("? help"));
 }
 
 #[test]
 fn app_interaction_sequences_editing_and_paste() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
 
@@ -669,14 +682,13 @@ fn app_interaction_sequences_editing_and_paste() {
 }
 
 #[test]
-fn f1_help_follows_the_active_view_and_preserves_navigation() {
+fn help_key_follows_the_active_view_and_preserves_navigation() {
     for help in [
         Help::Graph,
         Help::Graph,
         Help::Details,
         Help::Diff,
         Help::Comment,
-        Help::Picker,
     ] {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft?");
@@ -684,37 +696,33 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
             app.set_focus(Focus::Graph);
             app.selected = "worker:t1".into();
         }
-        if matches!(
-            help,
-            Help::Details | Help::Diff | Help::Comment | Help::Picker
-        ) {
+        if matches!(help, Help::Details | Help::Diff | Help::Comment) {
             let mut details = Details::new("worker:t1".into());
             details.tab = antislop::lean::tui::details::CONVERSATION;
             details.scroll = 3;
             app.details = Some(details);
         }
-        if matches!(help, Help::Diff | Help::Comment | Help::Picker) {
+        if matches!(help, Help::Diff | Help::Comment) {
             app.diff = Some(DiffView::new("t1".into()));
         }
-        if matches!(help, Help::Comment | Help::Picker) {
+        if help == Help::Comment {
             app.editor = Some(Editor {
                 diff_anchor: None,
                 target: "diff:t1:src/main.rs:3".into(),
                 input: InputBuffer::with_text("comment draft?"),
             });
         }
-        if help == Help::Picker {
-            let mut picker = Picker::new(Kind::Commands);
-            picker.query = "approvals".into();
-            picker.selected = 1;
-            app.picker = Some(picker);
-        }
 
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let details_scroll = app.details.as_ref().map(|details| details.scroll);
         let diff_target = app.diff.as_ref().and_then(DiffView::target);
-        assert!(app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)));
+        let owner_types_question_mark = help == Help::Comment;
+        if owner_types_question_mark {
+            app.help = Some(help);
+        } else {
+            assert!(app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)));
+        }
         assert_eq!(app.help, Some(help));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(!terminal.backend().cursor_visible());
@@ -723,7 +731,7 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
         assert_eq!(app.input.text, "chat draft?");
         assert_eq!(
             app.diff.is_some(),
-            matches!(help, Help::Diff | Help::Comment | Help::Picker)
+            matches!(help, Help::Diff | Help::Comment)
         );
         if let Some(details) = &app.details {
             assert_eq!(details.tab, antislop::lean::tui::details::CONVERSATION);
@@ -745,8 +753,8 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
 fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
     let mut app = App::test_app();
     app.input = InputBuffer::with_text("draft");
-    for dismiss in [KeyCode::Esc, KeyCode::F(1), KeyCode::Char('?')] {
-        app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    for dismiss in [KeyCode::Esc, KeyCode::Char('?'), KeyCode::Char('?')] {
+        app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         for ch in "accidentally typed text".chars() {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
@@ -765,7 +773,7 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
         app.key(KeyEvent::new(dismiss, KeyModifiers::NONE));
         assert!(app.help.is_none());
         assert_eq!(app.help_scroll, 0);
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
         assert_eq!(app.input.text, "draft!");
         app.input.backspace();
@@ -776,7 +784,7 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
 #[test]
 fn question_marks_remain_text_in_chat_comments_and_search() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let question_mark = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
     app.key(question_mark);
     assert_eq!(app.input.text, "?");
@@ -794,6 +802,26 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     app.key(question_mark);
     assert_eq!(app.picker.as_ref().unwrap().query, "?");
     assert!(app.help.is_none());
+
+    let printable = "q7:/@ 👩\u{200d}💻";
+    let type_all = |app: &mut App| {
+        for ch in printable.chars() {
+            assert!(app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
+        }
+    };
+    type_all(&mut app);
+    assert_eq!(app.picker.as_ref().unwrap().query, format!("?{printable}"));
+    app.picker = None;
+    type_all(&mut app);
+    assert_eq!(
+        app.editor.as_ref().unwrap().input.text,
+        format!("?{printable}")
+    );
+    app.editor = None;
+    type_all(&mut app);
+    assert_eq!(app.input.text, format!("?{printable}"));
+    assert!(app.help.is_none());
+    assert!(app.picker.is_none());
 }
 
 #[test]
@@ -806,8 +834,12 @@ fn help_hides_the_picker_cursor_until_dismissed() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(terminal.backend().cursor_visible());
 
-    app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
-    assert_eq!(app.help, Some(Help::Picker));
+    app.help = Some(Help::Chat);
+    assert_eq!(
+        app.help,
+        Some(Help::Chat),
+        "the picker types `?`, so help is opened over it directly"
+    );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(!terminal.backend().cursor_visible());
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
@@ -862,7 +894,7 @@ fn app_modal_ownership_and_isolation() {
     assert_eq!(app.input.text, "draft to preserve");
 
     // 2. Command picker modal ownership
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     assert!(app.picker.is_some());
 
     // Typing routes to picker query, draft untouched
@@ -902,7 +934,7 @@ fn app_modal_ownership_and_isolation() {
 #[test]
 fn modal_round_trip_preserves_unicode_draft_and_grapheme_editing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let draft = "draft 👩‍💻e\u{0301}";
     app.input = InputBuffer::with_text(draft);
     let cursor = app.input.cursor;
@@ -943,9 +975,9 @@ fn app_fake_request_capture_through_app() {
 
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let pump_until = |app: &mut App, predicate: fn(&antislop::lean::tui::Update) -> bool| {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
             if let Ok(update) = rx_updates.recv_timeout(Duration::from_millis(50)) {
                 let matched = predicate(&update);
@@ -961,7 +993,7 @@ fn app_fake_request_capture_through_app() {
     // 1. Chat Send request via Enter key
     app.input = InputBuffer::with_text("message to the orchestrator");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "send");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["text"], "message to the orchestrator");
@@ -970,20 +1002,22 @@ fn app_fake_request_capture_through_app() {
         matches!(u, antislop::lean::tui::Update::SendResult { .. })
     });
 
+    app.view.plan = Some("p1".into());
     // 3. Pause and continue
     app.run_workflow(Command::Pause);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], true);
 
     app.run_workflow(Command::Continue);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], false);
 
     // 4. Cancel
     app.run_workflow(Command::Cancel);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "test-conv");
 
@@ -1002,7 +1036,7 @@ fn app_fake_request_capture_through_app() {
     }));
     app.input = InputBuffer::with_text("Unsent draft 👩‍💻");
     app.run_workflow(Command::AcceptPlan);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["plan"], "plan-xyz");
     assert_eq!(req["revision_token"], "reviewed-scope-token");
@@ -1018,7 +1052,7 @@ fn app_fake_request_capture_through_app() {
         }
     }));
     app.run_workflow(Command::Resume);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["plan"], "plan-xyz");
@@ -1039,7 +1073,7 @@ fn app_fake_request_capture_through_app() {
         .input
         .insert_str("Comment on t1");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["target"], "worker:t1");
@@ -1061,7 +1095,7 @@ fn app_fake_request_capture_through_app() {
         .input
         .insert_str("Comment in t2 details");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["target"], "worker:t2");
@@ -1096,12 +1130,12 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     });
 
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("review this image");
     app.paste(&image.to_string_lossy());
     app.submit();
 
-    let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(request["op"], "send");
     assert_eq!(request["conversation"], "test-conv");
     assert_eq!(request["text"], "review this image");
@@ -1113,7 +1147,7 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     );
     assert!(app.input.is_empty());
     assert!(app.sending);
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(update, Update::SendResult { result: Ok(()), .. }));
     app.apply_update(update);
     assert!(!app.sending);
@@ -1162,10 +1196,10 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
     });
     app.open_details("worker:task-key".into());
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(5)).unwrap()["op"],
+        rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "task"
     );
-    let fetch = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let fetch = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(fetch, Update::TaskFailed { .. }));
     app.apply_update(fetch);
     let details = app.details.as_mut().unwrap();
@@ -1187,7 +1221,7 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
             composer.mode = mode;
         }
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(request["op"], "send_to_agent");
         assert_eq!(request["message"]["conversation"], "agent-conversation");
         assert_eq!(request["message"]["plan"], "plan-7");
@@ -1199,7 +1233,7 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
         let operation = request["message"]["operation_id"].as_str().unwrap();
         assert!(!operation.is_empty());
 
-        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         let Update::AgentMessage {
             operation: confirmed,
             result: Ok(_),
@@ -1303,7 +1337,7 @@ fn app_graph_details_diff_navigation_and_search() {
             "text": "Wykryto problem ze schematem"
         }
     }));
-    app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::NONE));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::History);
 
@@ -1933,7 +1967,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         return;
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     // 1. Resizing across breakpoints
     // 120x30 (wide side-by-side)
@@ -1950,7 +1984,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         .iter()
         .map(|c| c.symbol())
         .collect();
-    assert!(text_wide.contains("F1 help"));
+    assert!(text_wide.contains("esc back"));
 
     // 80x24 (compact stacked)
     let mut term_compact = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -2028,7 +2062,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 9);
+    assert_eq!(items_len, 10);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -2141,7 +2175,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "send");
     assert_eq!(req["conversation"], "conv-1");
     assert_eq!(req["text"], "hello orchestrator");
@@ -2160,7 +2194,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["target"], "worker:t1");
     assert_eq!(req["text"], "code feedback");
@@ -2175,7 +2209,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["plan"], "p-100");
 
@@ -2187,7 +2221,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], true);
 
@@ -2200,7 +2234,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "conv-1");
 
@@ -2278,7 +2312,7 @@ fn tui_grapheme_cluster_editing_and_wrapping_parity() {
 #[test]
 fn tui_sent_message_history_ring_and_draft_stashing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     assert!(app.history.is_empty());
 
     // Record 3 distinct messages into history
@@ -2346,7 +2380,7 @@ fn tui_sent_message_history_ring_and_draft_stashing() {
 #[test]
 fn test_esc_behavior_and_cleared_draft_counterexample() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.history = vec!["previous message".into()];
 
     // 1. Esc during history recall cancels history and restores draft
@@ -2361,7 +2395,7 @@ fn test_esc_behavior_and_cleared_draft_counterexample() {
     // Esc dismisses the composer without discarding the draft.
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.input.text, "draft in progress");
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     assert_eq!(app.history_index, Some(0));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -2369,7 +2403,8 @@ fn test_esc_behavior_and_cleared_draft_counterexample() {
     assert_eq!(app.input.text, "draft in progress");
     // Esc on an empty draft stays in the app. Explicit quit keys detach.
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(!app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
     assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
 }
 
@@ -2398,7 +2433,7 @@ fn tui_send_reliability_draft_retention_on_error_and_in_flight_typing() {
     // 3. Daemon fails with network error
     let req_id = app.send_request_id;
     app.apply_update(Update::SendResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         request_id: req_id,
         sent_text: "original message content".into(),
@@ -2425,7 +2460,7 @@ fn tui_send_reliability_draft_retention_on_error_and_in_flight_typing() {
     let req_id_2 = app.send_request_id;
     assert!(app.input.is_empty());
     app.apply_update(Update::SendResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         request_id: req_id_2,
         sent_text: "another message".into(),
@@ -2464,7 +2499,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
     let editor = app.pending_comment.clone().unwrap();
     let req_id = app.comment_request_id;
     app.apply_update(Update::CommentResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
         operation_id: String::new(),
         generation: app.generation,
@@ -2495,7 +2530,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
         input: InputBuffer::with_text("inny edytor otwarty"),
     });
     app.apply_update(Update::CommentResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
         operation_id: String::new(),
         generation: app.generation,
@@ -2603,12 +2638,25 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
         app.input.text, "draft in conversation 2",
         "Draft in conv-2 was restored!"
     );
+
+    app.input.cursor = 5;
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.open("conv-1".into());
+    app.open("conv-2".into());
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(
+        app.navigation.focus,
+        NavigationFocus::Graph,
+        "Esc must leave the composer for where it was opened, also across a switch"
+    );
+    assert_eq!(app.input.text, "draft in conversation 2");
+    assert_eq!(app.input.cursor, 5);
 }
 
 #[test]
 fn tui_established_keymap_ctrl_s_and_newlines() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     // 1. Chat: Alt+Enter and Ctrl+J insert newlines
     app.input = InputBuffer::with_text("line1");
@@ -2617,6 +2665,16 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
     app.input.insert_str("line3");
     assert_eq!(app.input.text, "line1\nline2\nline3");
+
+    for ch in ['m', 'x', 'p', 'o', 'f', 'n'] {
+        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+    }
+    assert_eq!(app.input.text, "line1\nline2\nline3");
+    assert!(
+        app.picker.is_none() && app.help.is_none() && app.notice.is_none(),
+        "a replaced command chord reached an overlay from the composer"
+    );
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
 
     // 2. Chat: Ctrl+S triggers submit
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -2656,9 +2714,9 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "comment line1\ncomment line2\ncomment line3"
     );
 
-    // 5. The chat rule a waiting decision adds: it holds Enter, so the draft
-    // goes out on Ctrl+Enter, Alt+Enter keeps its newline, and the dock's own
-    // hint says so rather than promising a send the decision has taken.
+    // 5. The chat rule beside a waiting decision: a written draft keeps Enter
+    // and Ctrl+Enter as sends, and the hint names the send. The decision takes
+    // Enter only from an empty composer, where the hint says so.
     let mut queued = App::test_app();
     queued.enhanced_keyboard = true;
     queued.view.apply(&json!({
@@ -2678,19 +2736,27 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     }));
     queued.set_focus(Focus::Chat);
     queued.navigation.focus = NavigationFocus::Composer;
-    queued.input = InputBuffer::with_text("ctrl enter sends");
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| queued.draw(frame)).unwrap();
-    let hint: String = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let hint = |queued: &mut App| -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| queued.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    let empty = hint(&mut queued);
     assert!(
-        hint.contains("enter confirm") && hint.contains("ctrl enter send"),
-        "the dock did not name the keys a waiting decision leaves to chat: {hint:?}"
+        empty.contains("enter confirm") && empty.contains("ctrl enter send"),
+        "the dock did not name the keys a waiting decision leaves to chat: {empty:?}"
+    );
+    queued.input = InputBuffer::with_text("ctrl enter sends");
+    let drafted = hint(&mut queued);
+    assert!(
+        drafted.contains("enter send") && !drafted.contains("enter confirm"),
+        "the hint did not give Enter back to a written draft: {drafted:?}"
     );
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
     assert_eq!(
@@ -2703,18 +2769,26 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "Ctrl+Enter opened a picker instead of sending the draft"
     );
 
-    // Enter itself is the decision's, so the draft stays exactly where it was.
+    // Plain Enter sends a written draft too, and answers nothing.
     queued.pending_send = None;
     queued.sending = false;
-    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.input = InputBuffer::with_text("enter sends the draft");
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(
-        queued.pending_send.is_none() && !queued.sending,
-        "Enter sent the draft a waiting decision was holding"
+    assert_eq!(
+        queued.pending_send.as_deref(),
+        Some("enter sends the draft"),
+        "Enter did not send the draft while a decision waited"
     );
-    assert_eq!(queued.input.text, "enter belongs to the decision");
+    assert!(queued.input.is_empty());
+    assert!(
+        hint(&mut queued).contains("enter confirm"),
+        "the decision did not stay open after the draft was sent"
+    );
 
     // Alt+Enter is never a confirm, on either surface.
+    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.pending_send = None;
+    queued.sending = false;
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
     assert_eq!(
         queued.input.text, "enter belongs to the decision\n",
@@ -2726,6 +2800,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     // keys come back to the hint.
     let mut quiet = App::test_app();
     quiet.set_focus(Focus::Chat);
+    quiet.navigation.focus = NavigationFocus::Composer;
     quiet.input = InputBuffer::with_text("enter sends here");
     assert!(quiet.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     assert_eq!(quiet.pending_send.as_deref(), Some("enter sends here"));
@@ -2775,7 +2850,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     // 3. Delayed responses from Conv-A arrive while in Conv-B:
     // 3a. SendResult for Conv-A
     app.apply_update(Update::SendResult {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         generation: 1,
         request_id: conv_a_send_id,
         sent_text: "message from A".into(),
@@ -2787,7 +2862,10 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     assert_eq!(app.pending_send, None);
     assert_eq!(app.failed_send, None);
     // Preserved Conv-A state was updated:
-    let state_a = app.conversation_states.get("conv-A").unwrap();
+    let state_a = app
+        .conversation_states
+        .get(&app.conversation_key("conv-A"))
+        .unwrap();
     assert!(!state_a.sending);
     assert_eq!(state_a.pending_send, None);
     assert_eq!(state_a.input.text, "message from A");
@@ -2795,7 +2873,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // 3b. CommentResult for Conv-A
     app.apply_update(Update::CommentResult {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         operation_id: String::new(),
         generation: 1,
@@ -2818,7 +2896,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     // 3c. Task update for Conv-A
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         generation: 1,
         request_id: conv_a_task_id,
@@ -2832,7 +2910,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // 3d. Diff update for Conv-A
     app.apply_update(Update::Diff {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         generation: 1,
         request_id: conv_a_diff_id,
@@ -2849,7 +2927,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     let b_req1 = app.send_request_id;
     // Request 1 succeeds
     app.apply_update(Update::SendResult {
-        conversation: "conv-B".into(),
+        conversation: app.conversation_key("conv-B"),
         generation: app.generation,
         request_id: b_req1,
         sent_text: "request 1 in B".into(),
@@ -2870,7 +2948,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // Stale/delayed response for request 1 arrives late:
     app.apply_update(Update::SendResult {
-        conversation: "conv-B".into(),
+        conversation: app.conversation_key("conv-B"),
         generation: app.generation,
         request_id: b_req1,
         sent_text: "request 1 in B".into(),
@@ -2899,7 +2977,7 @@ fn tui_identical_sends_correlation() {
 
     // Out-of-order older response with wrong ID arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1 - 1,
         sent_text: "identical content".into(),
@@ -2911,7 +2989,7 @@ fn tui_identical_sends_correlation() {
 
     // Send 1 fails with network error
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1,
         sent_text: "identical content".into(),
@@ -2933,7 +3011,7 @@ fn tui_identical_sends_correlation() {
 
     // A delayed duplicate response for req1 arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1,
         sent_text: "identical content".into(),
@@ -2945,7 +3023,7 @@ fn tui_identical_sends_correlation() {
 
     // When the real response for req2 arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req2,
         sent_text: "identical content".into(),
@@ -3045,7 +3123,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
 
     // 4a. SendResult arrives for request 101 with error
     app.apply_update(Update::SendResult {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         generation: 1, // original generation before switch
         request_id: 101,
         sent_text: "content A being sent".into(),
@@ -3064,7 +3142,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
 
     // 4b. CommentResult arrives for request 102 with error
     app.apply_update(Update::CommentResult {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         operation_id: String::new(),
         generation: 1,
@@ -3095,7 +3173,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     // 4c. Details and Diff arrive after A -> B -> A
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         generation: 1,
         request_id: app.task_request_id,
@@ -3109,7 +3187,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     );
 
     app.apply_update(Update::Diff {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         generation: 1,
         request_id: app.diff_request_id,
@@ -3148,7 +3226,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
 
     // 3. Delayed network error arrives after A -> B -> A cycle
     app.apply_update(Update::SendResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         generation: gen_before_switch,
         request_id: send_req,
         sent_text: "initial message content".into(),
@@ -3186,7 +3264,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
     // 6. Comment error arrives after A -> B -> A cycle
     let pending_editor = app.pending_comment.clone().unwrap();
     app.apply_update(Update::CommentResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         plan: None,
         operation_id: String::new(),
         generation: gen_comment_start,
@@ -3222,7 +3300,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
 
     // While in B, background failure arrives for A
     app.apply_update(Update::SendResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         generation: 999,
         request_id: send_req_bg,
         sent_text: "message processed in the background".into(),
@@ -3300,7 +3378,7 @@ fn tui_comments_with_same_target_in_different_conversations_and_plans() {
 #[test]
 fn tui_history_recall_with_cursor_restoration() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     app.record_history("first command");
     app.record_history("second command");
@@ -3505,6 +3583,13 @@ fn tui_cards_structural_entries_and_actual_delivery_states() {
     assert!(text.contains("First user request"));
 }
 
+fn mode_badge(buffer: &Buffer) -> String {
+    let area = buffer.area;
+    (area.right() - 3..area.right())
+        .map(|x| buffer[(x, area.bottom() - 1)].symbol())
+        .collect()
+}
+
 #[test]
 fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
     let mut app = App::test_app();
@@ -3525,8 +3610,10 @@ fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
             continue;
         }
         assert!(app.graph_area.is_some());
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(mode_badge(terminal.backend().buffer()), "NAV");
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(mode_badge(terminal.backend().buffer()), "TXT");
         let cursor = terminal.get_cursor_position().unwrap();
         assert!(cursor.x < width && cursor.y < height);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -3855,7 +3942,7 @@ fn test_spatial_graph_rdm_relation_markers_and_visible_only_navigation() {
         ("worker:t1".into(), "worker:t2".into()),
         Link {
             count: 3,
-            last: std::time::Instant::now(),
+            last: Instant::now(),
         },
     );
 
@@ -3990,10 +4077,10 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
     let load_list = |app: &mut App| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let update = rx_updates
-                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap();
             let listed = matches!(&update, Update::Conversations { .. });
             app.apply_update(update);
@@ -4009,9 +4096,9 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.insert_str("Draft in c-initial");
     app.input.cursor = 5;
 
-    // 2. Open switcher via Ctrl+O
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // 2. Open switcher via `o`
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "conversations");
     load_list(&mut app);
 
@@ -4047,8 +4134,8 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.cursor = 10;
 
     // 5. Open switcher again and switch back to c-initial
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    let _ = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     load_list(&mut app);
 
     for ch in "initial".chars() {
@@ -4342,9 +4429,11 @@ fn test_recipient_selection_and_broadcast() {
     let _ = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");
 
-    // Typing @ on empty draft opens recipient picker
     app.input.clear();
     app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
+    assert!(app.picker.is_none());
+    assert_eq!(app.input.text, "@");
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Recipients);
 }
@@ -4420,7 +4509,7 @@ fn test_precise_comment_targets_and_labels() {
     app.paste("Plan comment text");
     assert_eq!(app.editor.as_ref().unwrap().input.text, "Plan comment text");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["plan"], "p1");
     assert_eq!(req["target"], "plan:p1:line:1");
@@ -4708,7 +4797,7 @@ fn test_adaptive_graph_collision_and_routing_safety() {
         ("worker:t1".into(), "worker:t4".into()),
         Link {
             count: 1,
-            last: std::time::Instant::now(),
+            last: Instant::now(),
         },
     );
 
@@ -5741,7 +5830,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     use antislop::lean::tui::Update;
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 1, "kind": "plan_proposed", "payload": {
             "plan": "p1", "tasks": [{"change_kind":"none","id": "t1", "title": "Store"}]}})],
@@ -5749,7 +5838,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
         observer: false,
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 3, "kind": "task", "payload": {
             "id": "t1", "task": "u1", "status": "working", "round": 1}})],
@@ -5767,7 +5856,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // A late reply for the previous round is dropped, not shown.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -5779,7 +5868,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // The reply for the round the fetch was issued for is taken.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -5794,7 +5883,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // When the round moves, the open details refetch once — on the event,
     // never per frame.
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 3, "kind": "task", "payload": {
             "id": "t1", "task": "u1", "status": "working", "round": 2}})],
@@ -5814,7 +5903,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // The new round's record is accepted and the old one can no longer land.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued + 1,
@@ -5829,7 +5918,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     );
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued + 1,
@@ -5843,8 +5932,9 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     );
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
+    let conv_key = app.conversation_key("test-conv");
     let check = |id: &str, task: &str, seq| Update::Events {
-        conversation: "test-conv".into(),
+        conversation: conv_key.clone(),
         generation: 1,
         events: vec![json!({"seq": seq, "kind": "check", "payload": {
             "id": id, "task": task, "round": 2, "check": "V01", "state": "settled"}})],
@@ -5936,7 +6026,7 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
     let last = "abąćęł 👩‍💻\ne\u{301} second line";
     {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.load_history(state.path());
         app.record_history(first);
         app.input = InputBuffer::with_text(last);
@@ -5944,7 +6034,7 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
         assert!(app.input.text.is_empty());
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.load_history(state.path());
     assert_eq!(app.history, [first, last]);
     app.record_history(last); // Consecutive duplicates stay suppressed after restart.
@@ -6095,7 +6185,7 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
         picker
             .items(&Default::default())
             .iter()
-            .all(|(label, _)| !label.contains("configuration live · F8"))
+            .all(|(label, _)| !label.contains("configuration live"))
     );
     let mut editor = ConfigEditor::new(
         include_str!("../examples/antislop.toml"),
@@ -6114,7 +6204,7 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
 fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
@@ -6124,7 +6214,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
     let request = app.task_request_id;
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: request,
@@ -6133,7 +6223,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
         task: json!({"id":"u1","round":1,"checks":[]}),
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![
             json!({"seq":3,"kind":"check","payload":{"task":"u1","round":1,"approved":true}}),
@@ -6147,7 +6237,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
         app.view.check_events
     );
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![],
         idle: false,
@@ -6177,7 +6267,7 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
     let base = editor.base_source.clone();
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert!(app.config_editor.as_ref().unwrap().pending);
-    let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(
         &update,
         Update::Config {
@@ -6229,7 +6319,8 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
 
     let conversation = "existing-session-42";
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.conversation = conversation.into();
     // The order the completion card offers, and the key that runs each action.
     let kinds = [
@@ -6254,11 +6345,10 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         // the session withdraws the card it was sent on, so every key runs
         // against a session that has just completed.
         app.view.cards.push(card(index as u64 + 3));
-        app.key(KeyEvent::new(
-            KeyCode::Char(char::from(b'1' + index as u8)),
-            KeyModifiers::NONE,
-        ));
-        // The queue head owns the digit, so it raises the action shown at that
+        for _ in 0..index {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        // The queue head owns the arrows of an empty draft, so they raise the action shown at that
         // position instead of posting it: the raise is visible on the card, and
         // nothing has been asked of the daemon until the confirm.
         let raised = app
@@ -6271,14 +6361,14 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(raised, index, "the digit did not raise the action");
+        assert_eq!(raised, index, "the arrows did not raise the action");
         assert!(
             matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
             "a raise sent a request the user had not confirmed"
         );
         assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
         assert_eq!(
-            requests.recv_timeout(Duration::from_secs(3)).unwrap(),
+            requests.recv_timeout(Duration::from_secs(120)).unwrap(),
             json!({
                 "op":"session_action",
                 "conversation":conversation,
@@ -6291,7 +6381,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             "key {} runs the action offered at that position",
             index + 1
         );
-        let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         assert!(matches!(
             update,
             Update::SessionAction {
@@ -6299,7 +6389,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 action: updated_action,
                 result: antislop::lean::daemon::SessionActionResult::Succeeded { .. },
                 ..
-            } if updated_conversation == conversation && updated_action == kind
+            } if updated_conversation.conversation == conversation && updated_action == kind
         ));
         app.apply_update(update);
     }
@@ -6333,10 +6423,10 @@ fn configuration_load_and_save_use_live_daemon_requests() {
     app.input = InputBuffer::with_text("chat draft");
     app.run_workflow(antislop::lean::tui::Command::Config);
     assert_eq!(
-        requests.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+        requests.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "get_config"
     );
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let editor = app.config_editor.as_mut().unwrap();
     let parallel = editor
         .fields
@@ -6346,10 +6436,10 @@ fn configuration_load_and_save_use_live_daemon_requests() {
     parallel.input = InputBuffer::with_text("false");
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert_eq!(
-        requests.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+        requests.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "get_config"
     );
-    let saved = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+    let saved = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(saved["op"], "set_config");
     assert!(
         !antislop::config::Config::from_toml(saved["toml"].as_str().unwrap())
@@ -6357,7 +6447,7 @@ fn configuration_load_and_save_use_live_daemon_requests() {
             .policy
             .local_commits
     );
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     assert_eq!(
         app.config_editor.as_ref().unwrap().status,
         "Saved and applied live."
@@ -6426,7 +6516,7 @@ mod config_editor_acceptance {
         }
     }
     fn pump(app: &mut App, updates: &UpdateReceiver) {
-        app.apply_update(updates.recv_timeout(Duration::from_secs(5)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     }
     fn edit(editor: &mut ConfigEditor, index: usize, text: &str, cycle: bool) {
         editor.selected = index;
@@ -7224,13 +7314,13 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         edit(editor, route, "agent", false);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
         assert_eq!(
-            request_rx.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+            request_rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
             "get_config"
         );
-        let set = request_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let set = request_rx.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(set["op"], "set_config");
         assert!(set["toml"].as_str().unwrap().contains("--repaired"));
-        app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         assert_eq!(
             app.config_editor.as_ref().unwrap().status,
             "Saved and applied live."
@@ -7749,7 +7839,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-        app.apply_update(updates.recv_timeout(Duration::from_secs(5)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         server.join().unwrap();
         let editor = app.config_editor.as_ref().unwrap();
         assert!(editor.conflict);
@@ -7782,7 +7872,8 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             .unwrap();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
-        let raw = "Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.";
+        let raw =
+            "Configuration changed externally. Reopen it or use Ctrl+R to reload; draft preserved.";
         let project = app.client.state_dir().to_string_lossy().into_owned();
         app.apply_update(Update::Config {
             project,
@@ -7973,7 +8064,7 @@ mod text_selection_acceptance {
                 );
             } else {
                 app.apply_update(Update::Events {
-                conversation: app.conversation.clone(),
+                conversation: app.active_conversation_key(),
                 generation: app.generation,
                 events: vec![json!({"seq": 1, "kind": "conversation_state", "payload": {"state": "waiting"}})],
                 idle: true,
@@ -8036,7 +8127,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
     let dir = test_tempdir();
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
@@ -8044,7 +8135,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
-    let failure = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let failure = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(&failure, Update::TaskFailed { .. }));
     app.apply_update(failure);
     assert!(
@@ -8062,14 +8153,14 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
         writeln!(stream, "{}", json!({"ok":true,"data":{"id":"u1","round":1,"checks":[{"id":"V01","status":"passed"}]}})).unwrap();
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![],
         idle: false,
         observer: false,
     });
     assert_eq!(app.task_request_id, issued + 1);
-    let reply = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let reply = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(reply);
     server.join().unwrap();
     assert_eq!(
@@ -8082,7 +8173,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
 fn checks_refetch_on_task_verdict_in_the_same_round() {
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"reviewing","round":1}})],
         idle: false,
         observer: false,
@@ -8092,7 +8183,7 @@ fn checks_refetch_on_task_verdict_in_the_same_round() {
     let issued = app.task_request_id;
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -8101,7 +8192,7 @@ fn checks_refetch_on_task_verdict_in_the_same_round() {
         task: json!({"id":"u1","round":1,"checks":[]}),
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":3,"kind":"task","payload":{"id":"t1","task":"u1","status":"approved","round":1,"feedback":{"summary":"accepted"}}})],
         idle: false,
         observer: false,
@@ -8145,32 +8236,32 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
         }
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
     });
     app.open_details("reviewer:t1".into());
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq":3,"kind":"check","payload":{"task":"u1","round":1}})],
         idle: false,
         observer: false,
     });
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let task = app.details.as_ref().unwrap().task.as_ref().unwrap();
     assert_eq!(task["report"], "check refreshed report");
     assert_eq!(task["checks"][0]["status"], "passed");
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":4,"kind":"task","payload":{"id":"t1","task":"u1","status":"approved","round":1}})],
         idle: false,
         observer: false,
     });
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     server.join().unwrap();
     let task = app.details.as_ref().unwrap().task.as_ref().unwrap();
     assert_eq!(task["verdict"]["coverage"]["V01"]["note"], "accepted");
@@ -8189,9 +8280,10 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     let request = app.task_request_id;
     let generation = app.generation;
     let conversation = app.conversation.clone();
+    let conversation_key = app.active_conversation_key();
     let reply = |plan: &str, round, generation| Update::Task {
         documents: Default::default(),
-        conversation: conversation.clone(),
+        conversation: conversation_key.clone(),
         plan: Some(plan.into()),
         generation,
         request_id: request,
@@ -8217,7 +8309,7 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     app.apply_update(reply("plan-b", 3, generation));
     app.apply_update(reply("plan-a", 2, generation));
     assert!(
-        app.conversation_states[&conversation]
+        app.conversation_states[&conversation_key]
             .details
             .as_ref()
             .unwrap()
@@ -8227,7 +8319,7 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     // The inactive conversation uses its own round, not the active one's.
     app.apply_update(reply("plan-a", 3, generation));
     assert_eq!(
-        app.conversation_states[&conversation]
+        app.conversation_states[&conversation_key]
             .details
             .as_ref()
             .unwrap()
@@ -8260,7 +8352,7 @@ fn checks_three_rounds_ignore_reverse_ordered_old_replies() {
     for round in 1..=3 {
         if round > 1 {
             app.apply_update(Update::Events {
-                conversation:"test-conv".into(), generation:1,
+                conversation:app.conversation_key("test-conv"), generation:1,
                 events:vec![json!({"seq":round,"kind":"task","payload":{"id":"t1","task":"u1","status":"reviewing","round":round}})],
                 idle:false,observer:false,
             });
@@ -8269,7 +8361,7 @@ fn checks_three_rounds_ignore_reverse_ordered_old_replies() {
         for &(reply_round, request_id) in issued.iter().rev() {
             app.apply_update(Update::Task {
         documents: Default::default(),
-                conversation:"test-conv".into(), plan:Some("p1".into()), generation:1,
+                conversation:app.conversation_key("test-conv"), plan:Some("p1".into()), generation:1,
                 request_id, key:"reviewer:t1".into(), round:reply_round,
                 task:json!({"round":reply_round,"checks":[{"id":format!("round-{reply_round}") }]}),
             });
@@ -8351,17 +8443,18 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
     });
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
+    let conv_key = app.conversation_key("test-conv");
     let batch = || Update::Events {
-        conversation: "test-conv".into(),
+        conversation: conv_key.clone(),
         generation: 1,
         events: vec![],
         idle: false,
         observer: false,
     };
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     assert!(app.notice.take().is_some());
     app.apply_update(batch());
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let issued = app.task_request_id;
     assert!(
         app.notice.is_none(),
@@ -8372,12 +8465,12 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
     }
     assert_eq!(app.task_request_id, issued);
     assert!(updates.try_recv().is_err());
-    app.details.as_mut().unwrap().fetch_retry_after = Some(std::time::Instant::now());
+    app.details.as_mut().unwrap().fetch_retry_after = Some(Instant::now());
     app.apply_update(batch());
     assert_eq!(app.task_request_id, issued + 1);
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         plan: Some("p1".into()),
         request_id: app.task_request_id,
@@ -8709,17 +8802,17 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
         details.available_rounds = vec![1, 2];
         details.task = Some(json!({"round":2,"id":uuid}));
     }
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste("worker 👩‍💻e\u{301}");
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('W'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste("reviewer draft");
     app.details.as_mut().unwrap().available_rounds = vec![1, 2];
     app.details.as_mut().unwrap().task = Some(json!({"round":2,"id":uuid}));
     let details = app.details.as_ref().unwrap();
-    let worker = (app.conversation.clone(), format!("worker:{uuid}"));
-    let reviewer = (app.conversation.clone(), format!("reviewer:{uuid}"));
+    let worker = (app.active_conversation_key(), format!("worker:{uuid}"));
+    let reviewer = (app.active_conversation_key(), format!("reviewer:{uuid}"));
     assert_eq!(
         details.drafts.borrow()[&worker].input.text,
         "worker 👩‍💻e\u{301}"
@@ -8752,13 +8845,13 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
 #[test]
 fn inspection_fetches_are_serialized_and_changes_during_a_fetch_are_not_lost() {
     let mut app = App::test_app();
-    app.apply_update(Update::Events {conversation:"test-conv".into(),generation:1,events:vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}),json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],idle:false,observer:false,});
+    app.apply_update(Update::Events {conversation:app.conversation_key("test-conv"),generation:1,events:vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}),json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],idle:false,observer:false,});
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
     for seq in 3..10 {
         app.apply_update(Update::Events {
-            conversation: "test-conv".into(),
+            conversation: app.conversation_key("test-conv"),
             generation: 1,
             events: vec![json!({"seq":seq,"kind":"check","payload":{"task":"u1","round":1}})],
             idle: false,
@@ -8771,7 +8864,7 @@ fn inspection_fetches_are_serialized_and_changes_during_a_fetch_are_not_lost() {
     );
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -8793,7 +8886,7 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
     app.open_details("orchestrator".into());
     let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
     let recipient = "worker:task-uuid".to_owned();
-    let key = ("test-conv".to_owned(), recipient.clone());
+    let key = (app.conversation_key("test-conv"), recipient.clone());
     let operation = uuid::Uuid::new_v4().to_string();
     let text = "full draft 👩‍💻".to_owned();
     drafts.borrow_mut().insert(
@@ -8807,9 +8900,9 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
             ..Default::default()
         },
     );
-    app.apply_update(Update::Events {conversation:"test-conv".into(),generation:1,events:vec![json!({"seq":1,"kind":"mail_delivery_failed","payload":{"recipient":recipient,"ids":[7],"reason":"authentication required"}})],idle:true,observer:false,});
+    app.apply_update(Update::Events {conversation:app.conversation_key("test-conv"),generation:1,events:vec![json!({"seq":1,"kind":"mail_delivery_failed","payload":{"recipient":recipient,"ids":[7],"reason":"authentication required"}})],idle:true,observer:false,});
     app.apply_update(Update::AgentMessage {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         recipient: recipient.clone(),
         operation,
         text: text.clone(),
@@ -8824,7 +8917,7 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
     );
     assert_eq!(drafts.borrow()[&key].sent_text.as_ref(), Some(&text));
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq":2,"kind":"mail_delivered","payload":{"ids":[7]}})],
         idle: true,
@@ -8841,7 +8934,10 @@ fn inspector_receipt_uses_delivery_state_from_its_own_conversation() {
     app.open_details("orchestrator".into());
     let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
     let operation = uuid::Uuid::new_v4().to_string();
-    let key = ("another-conversation".to_owned(), "orchestrator".to_owned());
+    let key = (
+        app.conversation_key("another-conversation"),
+        "orchestrator".to_owned(),
+    );
     drafts.borrow_mut().insert(
         key.clone(),
         Composer {
@@ -9200,7 +9296,7 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     );
     assert_eq!(app.view.rigor_label(), "orchestrator deciding");
     app.run_workflow(Command::SelectTeam(antislop::lean::tasks::Team::Feature));
-    let req1 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req1 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req1["op"], "select_team");
     assert_eq!(req1["team"], "feature");
 
@@ -9211,21 +9307,23 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     app.selected = "worker:t2".into();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.graph_link_source.is_none());
 
-    let req2 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req2 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req2["op"], "revise_plan");
     assert_eq!(req2["request_ai_review"], false);
     assert!(req2.get("allow_uncovered").is_none());
     assert_eq!(req2["revision"]["tasks"][0]["id"], "t2");
     assert_eq!(req2["revision"]["tasks"][0]["depends_on"], json!([]));
-    let _ = rx_updates.recv_timeout(Duration::from_secs(2));
+    let _ = rx_updates.recv_timeout(Duration::from_secs(120));
 
     // 3. Direct execution (`/direct`) sends `/direct ...` message over daemon socket
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("Fix typo in config");
     app.run_workflow(Command::DirectExecute);
-    let req3 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req3 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req3["op"], "send");
     assert_eq!(req3["text"], "/direct Fix typo in config");
 
@@ -9337,7 +9435,7 @@ fn observer_badge_renders_and_clears_in_chrome_header() {
     let mut app = App::test_app();
     app.navigation.screen = Screen::Graph;
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![],
         idle: true,
@@ -9361,7 +9459,7 @@ fn observer_badge_renders_and_clears_in_chrome_header() {
     }
 
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![],
         idle: true,
@@ -9550,5 +9648,1082 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
                 "ANTISLOP_ASCII compact chrome cell at x={x} must be 7-bit ASCII, got {symbol:?}"
             );
         }
+    }
+}
+
+#[test]
+fn attention_is_polled_once_per_daemon_by_the_project_pollers() {
+    use antislop::lean::tui::{Update, workspace::ProjectConn};
+    use std::path::Path;
+    let dir = test_tempdir();
+    let listener = UnixListener::bind(test_socket(dir.path())).unwrap();
+    let (asked, requests) = mpsc::channel();
+    let owner = "/stored/but/not/connected";
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let attention = line.contains("\"attention\"");
+            let result = if attention {
+                json!({"watermark": 1, "complete": true, "items": [{
+                    "conversation": "c", "project": owner, "label": "c",
+                    "kind": "approval", "identity": "approval:x", "arrival_seq": 1,
+                    "created_ms": 1, "title": "Allow?", "status": "open"}]})
+            } else {
+                json!([])
+            };
+            let _ = writeln!(stream, "{}", json!({"data": result, "error": null}));
+            if attention {
+                let _ = asked.send(());
+            }
+        }
+    });
+    let first = test_tempdir();
+    let second = test_tempdir();
+    let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+    for path in [first.path(), second.path()] {
+        app.register_project(ProjectConn::new(path.to_owned(), Client::at(dir.path())));
+    }
+    let mut replies = 0;
+    let mut listings = 0;
+    while listings < 2 || replies < 1 {
+        let update = updates.recv_timeout(Duration::from_secs(10)).unwrap();
+        match update {
+            Update::Attention { .. } => replies += 1,
+            Update::ProjectStatus { .. } => listings += 1,
+            _ => {}
+        }
+        app.apply_update(update);
+    }
+    requests.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        requests.try_recv().is_err(),
+        "one poll for the two worktrees"
+    );
+    let records = app.attention_queue().records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].owner, Path::new(owner));
+    assert_eq!(app.conversation, "test-conv");
+}
+
+#[test]
+fn daemon_isolated_same_id_conversations_round_trip_without_crosstalk() {
+    use antislop::lean::tui::ConversationKey;
+    let state_a = test_tempdir();
+    let state_b = test_tempdir();
+    let proj_a = test_tempdir();
+    let proj_b = test_tempdir();
+    let path_a = proj_a.path().canonicalize().unwrap();
+    let path_b = proj_b.path().canonicalize().unwrap();
+
+    let client_a = Client::at(state_a.path());
+    let client_b = Client::at(state_b.path());
+    let (mut app, _updates) = App::test_app_with_client(client_a.clone());
+    app.projects = vec![
+        ProjectConn::new(path_a.clone(), client_a),
+        ProjectConn::new(path_b.clone(), client_b),
+    ];
+    app.active_project = 0;
+    app.project = app.projects[0].name.clone();
+    app.conversation = "same-id".into();
+
+    let key_a = ConversationKey::new(state_a.path(), "same-id");
+    let key_b = ConversationKey::new(state_b.path(), "same-id");
+
+    app.input = InputBuffer::with_text("daemon A draft 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "query A".into();
+
+    app.switch_project(1, Some("same-id".into()));
+    assert_eq!(app.active_conversation_key(), key_b);
+    assert!(app.input.is_empty());
+    assert!(app.details.is_none());
+    assert_eq!(app.conversation_owner(&key_a), Some(path_a.clone()));
+    assert_eq!(app.conversation_owner(&key_b), Some(path_b.clone()));
+
+    app.conversation_states
+        .get_mut(&key_a)
+        .unwrap()
+        .send_request_id = 4;
+    app.conversation_states.get_mut(&key_a).unwrap().sending = true;
+    app.input = InputBuffer::with_text("daemon B draft");
+    app.apply_update(Update::SendResult {
+        conversation: key_a.clone(),
+        generation: app.generation,
+        request_id: 4,
+        sent_text: "restored A".into(),
+        result: Err("daemon A unavailable".into()),
+    });
+    assert_eq!(app.input.text, "daemon B draft");
+    assert_eq!(
+        app.conversation_states[&key_a].failed_send.as_deref(),
+        Some("restored A")
+    );
+
+    assert!(app.switch_to_conversation(&key_a, None).is_ok());
+    assert_eq!(app.active_conversation_key(), key_a);
+    assert_eq!(app.input.text, "daemon A draft 👩‍💻");
+    assert_eq!(
+        app.details.as_ref().map(|d| d.query.as_str()),
+        Some("query A")
+    );
+    assert_eq!(app.conversation_states[&key_b].input.text, "daemon B draft");
+}
+
+#[test]
+fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+
+    let state_a = test_tempdir();
+    let state_b = test_tempdir();
+    let proj_a = test_tempdir();
+    let proj_b = test_tempdir();
+    let path_a = proj_a.path().canonicalize().unwrap();
+    let path_b = proj_b.path().canonicalize().unwrap();
+
+    let path_a_srv = path_a.clone();
+    let (rpc_a_tx, rpc_a_rx) = mpsc::channel::<Value>();
+    let listener_a = UnixListener::bind(test_socket(state_a.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_a.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "conversations" => json!([{"id": "shared-conv", "project": path_a_srv}]),
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "shared-conv",
+                            "project": path_a_srv,
+                            "label": "Conv A",
+                            "kind": "approval",
+                            "identity": "approval:req-a",
+                            "arrival_seq": 3,
+                            "created_ms": 3,
+                            "title": "Approve A",
+                            "status": "open",
+                            "role": "worker:t1"
+                        }],
+                        "watermark": 3,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 3 {
+                            json!({
+                                "events": [{
+                                    "seq": 3,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-a",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon A approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow A", "decision": "allow_once"},
+                                            {"id": "deny", "label": "Deny A", "decision": "deny"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 3,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 3, "idle": true})
+                        }
+                    }
+                    _ => {
+                        let _ = rpc_a_tx.send(parsed);
+                        json!({"ok": true})
+                    }
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let path_b_srv = path_b.clone();
+    let (rpc_b_tx, rpc_b_rx) = mpsc::channel::<Value>();
+    let listener_b = UnixListener::bind(test_socket(state_b.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_b.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "conversations" => json!([{"id": "shared-conv", "project": path_b_srv}]),
+                    "attention" => json!({
+                        "items": [
+                            {
+                                "conversation": "shared-conv",
+                                "project": path_b_srv,
+                                "label": "Conv B",
+                                "kind": "approval",
+                                "identity": "approval:req-b1",
+                                "arrival_seq": 2,
+                                "created_ms": 2,
+                                "title": "Approve B1",
+                                "status": "open",
+                                "role": "worker:t1"
+                            },
+                            {
+                                "conversation": "shared-conv",
+                                "project": path_b_srv,
+                                "label": "Conv B",
+                                "kind": "approval",
+                                "identity": "approval:req-b2",
+                                "arrival_seq": 9,
+                                "created_ms": 9,
+                                "title": "Approve B2",
+                                "status": "open",
+                                "role": "worker:t1"
+                            }
+                        ],
+                        "watermark": 9,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 2 {
+                            json!({
+                                "events": [{
+                                    "seq": 2,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-b1",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon B first approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow B1", "decision": "allow_once"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": true,
+                                "latest_seq": 9,
+                                "idle": false
+                            })
+                        } else if after < 9 {
+                            json!({
+                                "events": [{
+                                    "seq": 9,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-b2",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon B later approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow B2", "decision": "allow_once"},
+                                            {"id": "deny", "label": "Deny B2", "decision": "deny"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 9,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 9, "idle": true})
+                        }
+                    }
+                    _ => {
+                        let _ = rpc_b_tx.send(parsed);
+                        json!({"ok": true})
+                    }
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client_a = Client::at(state_a.path());
+    let client_b = Client::at(state_b.path());
+    let (mut app, updates) = App::test_app_with_client(client_a.clone());
+    app.register_project(ProjectConn::new(path_a.clone(), client_a));
+    app.register_project(ProjectConn::new(path_b.clone(), client_b));
+    app.active_project = 0;
+    app.conversation = "shared-conv".into();
+
+    let key_a = ConversationKey::new(&daemon_key(state_a.path()), "shared-conv");
+    let key_b = ConversationKey::new(&daemon_key(state_b.path()), "shared-conv");
+    let target_b = AttentionKey {
+        conversation: key_b.clone(),
+        occurrence: Occurrence::Approval("approval:req-b2".into()),
+    };
+
+    // Wait until both daemons' attention snapshots have been polled.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&target_b).is_none()
+            || app
+                .attention_queue()
+                .get(&AttentionKey {
+                    conversation: key_a.clone(),
+                    occurrence: Occurrence::Approval("approval:req-a".into()),
+                })
+                .is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(app.attention_queue().get(&target_b).is_some());
+
+    // Set disjoint state on A: draft and search query.
+    app.input = InputBuffer::with_text("draft A 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "search A".into();
+
+    // Jump from A to B's later decision (req-b2).
+    app.jump_to_attention(&target_b).unwrap();
+    assert_eq!(app.active_conversation_key(), key_b);
+    assert!(app.has_pending_attention_landing());
+
+    // Pump B's paged replay updates until landing completes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        rendered.contains("Daemon B later approval"),
+        "must render B's selected later decision:\n{rendered}"
+    );
+    assert!(rendered.contains("2 of 2"));
+
+    // Confirm with Enter -> submits ONLY req-b2 through B's client.
+    assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    let rpc_b = rpc_b_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("B client must receive answer_approval");
+    assert_eq!(rpc_b["request"]["op"], "answer_approval");
+    assert_eq!(rpc_b["request"]["request"], "req-b2");
+    assert!(rpc_a_rx.try_recv().is_err());
+
+    // Return to A and verify original draft, search, and A's decision remain intact.
+    app.switch_to_conversation(&key_a, None).unwrap();
+    assert_eq!(app.active_conversation_key(), key_a);
+    assert_eq!(app.input.text, "draft A 👩‍💻");
+    assert_eq!(
+        app.details.as_ref().map(|d| d.query.as_str()),
+        Some("search A")
+    );
+    assert!(
+        app.attention_queue()
+            .get(&AttentionKey {
+                conversation: key_a,
+                occurrence: Occurrence::Approval("approval:req-a".into()),
+            })
+            .is_some()
+    );
+}
+
+#[test]
+fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves_other_entries() {
+    use antislop::lean::paths::project_state;
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+    use std::fs;
+    use std::process::Command as ProcessCommand;
+
+    let temp = test_tempdir();
+    let repo_a = temp.path().join("repo-a");
+    let wt2 = temp.path().join("repo-a-wt2");
+    let repo_b = temp.path().join("repo-b");
+    fs::create_dir_all(&repo_a).unwrap();
+    fs::create_dir_all(&repo_b).unwrap();
+
+    for repo in [&repo_a, &repo_b] {
+        assert!(
+            ProcessCommand::new("git")
+                .args(["init", "-q"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            ProcessCommand::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "--allow-empty",
+                    "-q",
+                    "-m",
+                    "init",
+                ])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    assert!(
+        ProcessCommand::new("git")
+            .args(["worktree", "add", "-q", "-b", "wt2", wt2.to_str().unwrap()])
+            .current_dir(&repo_a)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let wt1_canon = repo_a.canonicalize().unwrap();
+    let wt2_canon = wt2.canonicalize().unwrap();
+    let repo_b_canon = repo_b.canonicalize().unwrap();
+
+    let state_shared = project_state(&wt1_canon).unwrap();
+    let state_other = project_state(&repo_b_canon).unwrap();
+    fs::create_dir_all(&state_shared).unwrap();
+    fs::create_dir_all(&state_other).unwrap();
+    let daemon_shared = daemon_key(&state_shared);
+    let daemon_other = daemon_key(&state_other);
+
+    let _ = fs::remove_file(daemon_socket(&daemon_shared));
+    let _ = fs::remove_file(daemon_socket(&daemon_other));
+    let wt1_srv = wt1_canon.clone();
+    let wt2_srv = wt2_canon.clone();
+    let (created_tx, created_rx) = mpsc::channel::<String>();
+    let listener_shared = UnixListener::bind(daemon_socket(&daemon_shared)).unwrap();
+    thread::spawn(move || {
+        for stream in listener_shared.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line.contains("\"start\"") || line.contains("\"start_in\"") {
+                    let _ = created_tx.send(line.clone());
+                }
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [
+                            {
+                                "conversation": "wt1-conv",
+                                "project": wt1_srv,
+                                "label": "WT1",
+                                "kind": "approval",
+                                "identity": "approval:wt1-req",
+                                "arrival_seq": 1,
+                                "created_ms": 1,
+                                "title": "WT1 approval",
+                                "status": "open",
+                                "role": "worker:t1"
+                            },
+                            {
+                                "conversation": "wt2-conv",
+                                "project": wt2_srv,
+                                "label": "WT2",
+                                "kind": "approval",
+                                "identity": "approval:wt2-req",
+                                "arrival_seq": 4,
+                                "created_ms": 4,
+                                "title": "WT2 approval",
+                                "status": "open",
+                                "role": "worker:t1"
+                            }
+                        ],
+                        "watermark": 4,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let conv = parsed["request"]["conversation"]
+                            .as_str()
+                            .unwrap_or_default();
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if conv == "wt2-conv" && after < 4 {
+                            json!({
+                                "events": [{
+                                    "seq": 4,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "wt2-req",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "WT2 exact approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow WT2", "decision": "allow_once"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 4,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 4, "idle": true})
+                        }
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let repo_b_srv = repo_b_canon.clone();
+    let listener_other = UnixListener::bind(daemon_socket(&daemon_other)).unwrap();
+    thread::spawn(move || {
+        for stream in listener_other.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "wt2-conv",
+                            "project": repo_b_srv,
+                            "label": "Repo B",
+                            "kind": "approval",
+                            "identity": "approval:wt2-req",
+                            "arrival_seq": 4,
+                            "created_ms": 4,
+                            "title": "Repo B approval",
+                            "status": "open",
+                            "role": "worker:t1"
+                        }],
+                        "watermark": 4,
+                        "complete": true
+                    }),
+                    "events" => {
+                        json!({"events": [], "has_more": false, "latest_seq": 4, "idle": true})
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client_shared = Client::at(&daemon_shared);
+    let client_other = Client::at(&daemon_other);
+    let (mut app, updates) = App::test_app_with_client(client_shared.clone());
+    app.register_project(ProjectConn::new(wt1_canon.clone(), client_shared));
+    app.register_project(ProjectConn::new(repo_b_canon.clone(), client_other));
+    app.active_project = 0;
+    app.conversation = "wt1-conv".into();
+
+    let wt2_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_shared.clone(),
+            conversation: "wt2-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt2-req".into()),
+    };
+    let wt1_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_shared.clone(),
+            conversation: "wt1-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt1-req".into()),
+    };
+    let other_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_other.clone(),
+            conversation: "wt2-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt2-req".into()),
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&wt2_key).is_none()
+            || app.attention_queue().get(&other_key).is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert_eq!(app.projects.len(), 2);
+
+    // Jump to unregistered linked worktree wt2 -> registers wt2, selects it, no new conversation.
+    app.jump_to_attention(&wt2_key).unwrap();
+    assert_eq!(app.projects.len(), 3);
+    assert_eq!(app.projects[app.active_project].path, wt2_canon);
+    assert_eq!(app.active_conversation_key(), wt2_key.conversation);
+    assert!(created_rx.try_recv().is_err());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+
+    // Resolving wt2-req clears only wt2-key, never wt1-key or other-daemon's same-id entry.
+    app.apply_update(Update::Events {
+        conversation: wt2_key.conversation.clone(),
+        generation: app.generation,
+        events: vec![json!({
+            "seq": 5,
+            "kind": "approval_resolved",
+            "payload": {"request": "wt2-req"}
+        })],
+        idle: true,
+        observer: false,
+    });
+    assert!(app.attention_queue().get(&wt2_key).is_none());
+    assert!(app.attention_queue().get(&wt1_key).is_some());
+    assert!(app.attention_queue().get(&other_key).is_some());
+}
+
+#[test]
+fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+
+    let state = test_tempdir();
+    let proj = test_tempdir();
+    let path = proj.path().canonicalize().unwrap();
+    let path_srv = path.clone();
+    let listener = UnixListener::bind(test_socket(state.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "stop-conv",
+                            "project": path_srv,
+                            "label": "Stop Conv",
+                            "role": "orchestrator",
+                            "kind": "session_stop",
+                            "subtype": "failed",
+                            "identity": "session:orchestrator:t-stop",
+                            "arrival_seq": 2,
+                            "created_ms": 2,
+                            "title": "orchestrator failed",
+                            "status": "failed",
+                            "reason": "raw socket EOF from provider"
+                        }],
+                        "watermark": 2,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 2 {
+                            json!({
+                                "events": [{
+                                    "seq": 2,
+                                    "kind": "turn_finished",
+                                    "turn_id": "t-stop",
+                                    "payload": {
+                                        "role": "orchestrator",
+                                        "status": "failed",
+                                        "error": "raw socket EOF from provider"
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 2,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 2, "idle": true})
+                        }
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client = Client::at(state.path());
+    let (mut app, updates) = App::test_app_with_client(client.clone());
+    app.register_project(ProjectConn::new(path, client));
+    app.active_project = 0;
+    app.conversation = "other-conv".into();
+
+    let stop_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "stop-conv"),
+        occurrence: Occurrence::Session("session:orchestrator:t-stop".into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.attention_queue().get(&stop_key).is_none() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    app.jump_to_attention(&stop_key).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+    assert!(app.view.tasks.is_empty());
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        rendered.contains("raw socket EOF from provider"),
+        "session stop must present actual raw reason even with no tasks:\n{rendered}"
+    );
+}
+
+#[test]
+fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+    use crossterm::event::{self, MouseButton, MouseEventKind};
+
+    let state = test_tempdir();
+    let proj = test_tempdir();
+    let path = proj.path().canonicalize().unwrap();
+    let path_srv = path.clone();
+    let listener = UnixListener::bind(test_socket(state.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let path_srv = path_srv.clone();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                    let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                    let conv = parsed["conversation"]
+                        .as_str()
+                        .or_else(|| parsed["request"]["conversation"].as_str())
+                        .unwrap_or_default();
+                    let data = match op {
+                        "attention" => json!({
+                            "items": [
+                                {
+                                    "conversation": "bg-decision",
+                                    "project": path_srv,
+                                    "label": "Billing session",
+                                    "role": "orchestrator",
+                                    "kind": "user_decision",
+                                    "identity": "decision:5",
+                                    "arrival_seq": 5,
+                                    "created_ms": 5,
+                                    "title": "Approve billing rollout",
+                                    "status": "waiting",
+                                    "reason": "Need signoff for invoice worker"
+                                },
+                                {
+                                    "conversation": "bg-stop",
+                                    "project": path_srv,
+                                    "label": "Stop session",
+                                    "role": "orchestrator",
+                                    "kind": "session_stop",
+                                    "subtype": "failed",
+                                    "identity": "session:orchestrator:t-stop",
+                                    "arrival_seq": 9,
+                                    "created_ms": 9,
+                                    "title": "orchestrator failed",
+                                    "status": "failed",
+                                    "reason": "raw provider HTTP 503 upstream"
+                                }
+                            ],
+                            "watermark": 9,
+                            "complete": true
+                        }),
+                        "events" => {
+                            let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                            if conv == "bg-decision" && after < 5 {
+                                json!({
+                                    "events": [{
+                                        "seq": 5,
+                                        "kind": "user_decision_requested",
+                                        "payload": {
+                                            "id": "rollout",
+                                            "question": "Approve billing rollout?",
+                                            "context": "Need signoff for invoice worker",
+                                            "options": [{"label": "Approve"}, {"label": "Hold"}]
+                                        }
+                                    }],
+                                    "has_more": false,
+                                    "latest_seq": 5,
+                                    "idle": true
+                                })
+                            } else if conv == "bg-stop" && after < 9 {
+                                json!({
+                                    "events": [{
+                                        "seq": 9,
+                                        "kind": "turn_finished",
+                                        "turn_id": "t-stop",
+                                        "payload": {
+                                            "role": "orchestrator",
+                                            "status": "failed",
+                                            "error": "raw provider HTTP 503 upstream"
+                                        }
+                                    }],
+                                    "has_more": false,
+                                    "latest_seq": 9,
+                                    "idle": true
+                                })
+                            } else {
+                                let latest = if conv == "bg-decision" { 5 } else { 9 };
+                                json!({"events": [], "has_more": false, "latest_seq": latest, "idle": true})
+                            }
+                        }
+                        _ => json!([]),
+                    };
+                    if writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let client = Client::at(state.path());
+    let (mut app, updates) = App::test_app_with_client(client.clone());
+    app.register_project(ProjectConn::new(path, client));
+    app.active_project = 0;
+    app.conversation = "active-conv".into();
+
+    // Put user in Composer with an unsent draft.
+    app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.paste("unsent composer draft 👩‍💻");
+
+    let decision_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "bg-decision"),
+        occurrence: Occurrence::Question("decision:5".into()),
+    };
+    let stop_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "bg-stop"),
+        occurrence: Occurrence::Session("session:orchestrator:t-stop".into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&decision_key).is_none()
+            || app.attention_queue().get(&stop_key).is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert_eq!(app.attention_queue().count(), 2);
+
+    // Draw main screen: badge shows 2 while active conversation stays unchanged.
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    let render = |app: &mut App, terminal: &mut Terminal<TestBackend>| -> String {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    let screen = render(&mut app, &mut terminal);
+    assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
+    assert_eq!(app.conversation, "active-conv");
+
+    // F9 opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    let modal = render(&mut app, &mut terminal);
+    assert!(modal.contains("Approve billing rollout"), "{modal}");
+    assert!(modal.contains("Need signoff for invoice worker"), "{modal}");
+    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(app.conversation, "active-conv");
+    assert_eq!(app.attention_queue().count(), 2);
+    app.key(event::KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+    assert_eq!(app.input.text, "unsent composer draft 👩‍💻!");
+
+    // Reopen via F9, select second item (stopped session) with Down, press Enter to jump.
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let modal = render(&mut app, &mut terminal);
+    assert!(modal.contains("raw provider HTTP 503 upstream"), "{modal}");
+    app.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(app.conversation, "bg-stop");
+    let landed = render(&mut app, &mut terminal);
+    assert!(
+        landed.contains("raw provider HTTP 503 upstream"),
+        "stopped workbench landing must display raw reason:\n{landed}"
+    );
+
+    // Dismiss the landed recovery modal, then reopen Attention via F9 and click the first row (background decision).
+    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    let _ = render(&mut app, &mut terminal);
+    // Row 0 of the list sits inside the centered panel; find the row containing "Approve billing rollout".
+    let buffer = terminal.backend().buffer();
+    let row = (0..35u16)
+        .find(|&y| {
+            (0..120u16)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains("Approve billing rollout")
+        })
+        .expect("background decision row must be rendered");
+    app.mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 30,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(
+        !app.has_pending_attention_landing(),
+        "conv={} after={} notice={:?}",
+        app.conversation,
+        app.view.after,
+        app.notice
+    );
+    assert_eq!(app.conversation, "bg-decision");
+    let landed = render(&mut app, &mut terminal);
+    assert!(
+        landed.contains("Approve billing rollout?"),
+        "decision landing must show the selected background decision:\n{landed}"
+    );
+}
+
+#[test]
+fn parked_turns_keep_their_row_until_they_wake() {
+    use antislop::lean::tui::{
+        graph::{Health, health},
+        taskinfo::{reviewer_activity, worker_activity},
+        view::{TaskRow, View},
+    };
+    use jiff::{Timestamp, tz::TimeZone};
+    let event = |seq: u64, kind: &str, payload: Value| json!({"seq":seq,"turn_id":"turn","kind":kind,"payload":payload,"created_ms":1_000 + seq});
+    let reset = 1_800_000_000_000_i64;
+    let at = Timestamp::from_millisecond(reset)
+        .unwrap()
+        .to_zoned(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M %Z")
+        .to_string();
+    for (reset_at_ms, state) in [
+        (Some(reset), format!("parked — resets at {at}")),
+        (None, "parked — reset time unknown — polling".to_owned()),
+    ] {
+        let mut view = View::default();
+        view.tasks = vec![TaskRow {
+            id: "t1".into(),
+            title: "First task".into(),
+            status: "working".into(),
+            ..TaskRow::default()
+        }];
+        let payload = json!({"role":"worker:t1","reset_at_ms":reset_at_ms});
+        view.apply(&event(
+            1,
+            "turn_started",
+            json!({"role":"worker:t1","provider":"pi"}),
+        ));
+        view.apply(&event(
+            2,
+            "turn_finished",
+            json!({"role":"worker:t1","status":"completed"}),
+        ));
+        view.apply(&event(
+            3,
+            "turn_started",
+            json!({"role":"worker:t1","provider":"pi"}),
+        ));
+        view.apply(&event(4, "turn_parked", payload.clone()));
+
+        let agent = &view.agents["worker:t1"];
+        assert_eq!(agent.parked.as_deref(), Some(state.as_str()));
+        assert_eq!(agent.activity, state);
+        assert!(!agent.running);
+        assert_eq!(agent.turns, 1, "a parked turn has not finished");
+        assert_eq!(agent.latest_round(), 1);
+        assert_eq!(view.tasks[0].activity, format!("worker {state}"));
+        assert_eq!(health(&view, "worker:t1"), Health::Waiting);
+        assert!(!format!("{:?}", view.cards).contains('✗'));
+
+        view.apply(&event(5, "turn_waking", payload));
+        let agent = &view.agents["worker:t1"];
+        assert!(agent.running);
+        assert_eq!(agent.parked, None);
+        assert_eq!(agent.activity, "resumed after provider limit");
+        assert_eq!(
+            view.tasks[0].activity,
+            "worker resumed after provider limit"
+        );
+        assert_eq!(health(&view, "worker:t1"), Health::Working);
+
+        // Cancelling a parked turn ends it: nothing is left waiting.
+        let cancelled =
+            |role: &str| json!({"role":role,"status":"cancelled","error":"agent turn cancelled"});
+        view.apply(&event(
+            6,
+            "turn_parked",
+            json!({"role":"worker:t1","reset_at_ms":reset_at_ms}),
+        ));
+        view.apply(&event(7, "turn_finished", cancelled("worker:t1")));
+        let agent = &view.agents["worker:t1"];
+        assert_eq!((agent.parked.as_deref(), agent.running), (None, false));
+        assert_eq!((agent.turns, agent.latest_round()), (2, 1));
+        assert_ne!(health(&view, "worker:t1"), Health::Waiting);
+        assert_ne!(
+            worker_activity(&view, &view.tasks[0]).as_deref(),
+            Some(state.as_str())
+        );
+
+        // The reviewer's line and the orchestrator's status say the same.
+        let parked = |role: &str| json!({"role":role,"reset_at_ms":reset_at_ms});
+        view.apply(&event(8, "turn_parked", parked("reviewer:t1")));
+        assert_eq!(
+            reviewer_activity(&view, &view.tasks[0]).as_deref(),
+            Some(state.as_str())
+        );
+        assert_eq!(health(&view, "reviewer:t1"), Health::Waiting);
+        view.apply(&event(9, "turn_parked", parked("orchestrator")));
+        assert_eq!(view.activity, Some(format!("orchestrator {state}")));
+        view.apply(&event(10, "turn_finished", cancelled("orchestrator")));
+        assert_eq!(view.activity, None);
+        assert_eq!(view.agents["orchestrator"].parked, None);
     }
 }

@@ -13,12 +13,12 @@
 //! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
 //! for the rule the dock names in its key hint.
 
-use super::{Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
+use super::{ConversationKey, Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub(super) mod session_actions;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum PromptFocus {
     #[default]
     Idle,
@@ -217,10 +217,11 @@ impl super::App {
     /// The latest unresolved prompt directed to the user. Replayed copies
     /// retain their sequence, so unrelated events do not reacquire focus.
     pub(super) fn newest_prompt_arrival(&self) -> Option<u64> {
+        let active = self.active_conversation_key();
         let question = self.view.interview_question.as_ref().and_then(|(seq, _)| {
             let sent = self
                 .interview_forms
-                .get(&self.conversation)
+                .get(&active)
                 .is_some_and(|form| form.event == *seq && form.sent);
             (!sent).then_some(*seq)
         });
@@ -277,6 +278,58 @@ impl super::App {
         queue
     }
 
+    /// The currently selected decision, its 1-based position in the arrival-ordered
+    /// queue, and the total number of queued decisions. Defaults to the oldest
+    /// outstanding decision (position 1) unless an explicit selection is still live.
+    pub(in crate::lean::tui) fn selected_decision_slot(
+        &self,
+    ) -> Option<(Decision<'_>, usize, usize)> {
+        let mut queue = self.decision_queue();
+        if queue.is_empty() {
+            return None;
+        }
+        let total = queue.len();
+        let active = self.active_conversation_key();
+        let index = self
+            .selected_decisions
+            .get(&active)
+            .and_then(|wanted| queue.iter().position(|decision| decision.id == *wanted))
+            .unwrap_or(0);
+        Some((queue.swap_remove(index), index + 1, total))
+    }
+
+    /// The decision currently shown in the dock and addressed by dock actions.
+    pub(in crate::lean::tui) fn selected_decision(&self) -> Option<Decision<'_>> {
+        self.selected_decision_slot()
+            .map(|(decision, _, _)| decision)
+    }
+
+    /// Explicitly select `id` for the active conversation if it is currently queued.
+    pub(in crate::lean::tui) fn select_decision(&mut self, id: QueueId) -> bool {
+        if !self
+            .decision_queue()
+            .iter()
+            .any(|decision| decision.id == id)
+        {
+            return false;
+        }
+        let active = self.active_conversation_key();
+        self.selected_decisions.insert(active, id);
+        true
+    }
+
+    /// Whether the active conversation has an explicit selected decision that is
+    /// still live in the queue.
+    pub(in crate::lean::tui) fn explicit_selected_decision_live(&self) -> bool {
+        let active = self.active_conversation_key();
+        let Some(selected) = self.selected_decisions.get(&active) else {
+            return false;
+        };
+        self.decision_queue()
+            .iter()
+            .any(|decision| decision.id == *selected)
+    }
+
     /// How many decisions wait for an answer, which is what the header counts:
     /// every decision the dock can put in front of the user, plus a dialog the
     /// daemon asked the orchestrator to decide. The user cannot answer such a
@@ -305,7 +358,7 @@ impl super::App {
     pub(in crate::lean::tui) fn live_question(&self) -> Option<&interview::Form> {
         let (event, _) = self.view.interview_question.as_ref()?;
         self.interview_forms
-            .get(&self.conversation)
+            .get(&self.active_conversation_key())
             .filter(|form| form.event == *event && !form.sent)
     }
 
@@ -313,13 +366,16 @@ impl super::App {
     /// item no one has answered yet is [`Submit::Idle`].
     pub(in crate::lean::tui) fn submission(&self, id: &QueueId) -> Submit {
         self.decision_submissions
-            .get(&(self.conversation.clone(), id.clone()))
+            .get(&(self.active_conversation_key(), id.clone()))
             .cloned()
             .unwrap_or(Submit::Idle)
     }
 
-    pub(super) fn retire_decision(&mut self, conversation: &str, id: QueueId) {
-        let key = (conversation.to_owned(), id);
+    pub(super) fn retire_decision(&mut self, conversation: &ConversationKey, id: QueueId) {
+        if self.selected_decisions.get(conversation) == Some(&id) {
+            self.selected_decisions.remove(conversation);
+        }
+        let key = (conversation.clone(), id);
         self.decision_submissions.remove(&key);
         self.raised_options.remove(&key);
     }
@@ -338,7 +394,7 @@ impl super::App {
         };
         let raised = self
             .raised_options
-            .get(&(self.conversation.clone(), decision.id.clone()))
+            .get(&(self.active_conversation_key(), decision.id.clone()))
             .copied()
             .unwrap_or(default);
         // A re-published dialog or a rebuilt card can offer fewer options than
@@ -352,11 +408,12 @@ impl super::App {
     /// to show wherever that decision carries its own cursor: the interview
     /// form and the session completion card.
     pub(in crate::lean::tui) fn raise_head_option(&mut self, id: &QueueId, option: usize) {
+        let active = self.active_conversation_key();
         self.raised_options
-            .insert((self.conversation.clone(), id.clone()), option);
+            .insert((active.clone(), id.clone()), option);
         match id {
             QueueId::Question(event) => {
-                if let Some(form) = self.interview_forms.get_mut(&self.conversation)
+                if let Some(form) = self.interview_forms.get_mut(&active)
                     && form.event == *event
                 {
                     form.selected = option;
@@ -382,7 +439,7 @@ impl super::App {
     }
 
     pub(in crate::lean::tui) fn click_head_option(&mut self, option: usize) {
-        if let Some(head) = self.decision_queue().into_iter().next()
+        if let Some(head) = self.selected_decision()
             && let Some(retry) = self.completion_retry(&head.id, option)
             && !retry.retry_armed
         {
@@ -398,7 +455,7 @@ impl super::App {
     /// while an answer is pending. After refusal the selected option is sent,
     /// whether the user keeps the same choice or deliberately changes it.
     fn head_confirmation(&self, option: usize) -> Option<Confirmation> {
-        let head = self.decision_queue().into_iter().next()?;
+        let head = self.selected_decision()?;
         match head.subject {
             Subject::Approval(approval) => {
                 let choice = approval.options.get(option).map(|(id, ..)| id.clone())?;
@@ -439,19 +496,20 @@ impl super::App {
                 }
             }
             Confirmation::OpenAnswer { event, option } => {
+                let active = self.active_conversation_key();
                 if let Some(form) = self
                     .interview_forms
-                    .get_mut(&self.conversation)
+                    .get_mut(&active)
                     .filter(|form| form.event == event)
                 {
                     form.selected = option;
-                    form.visible = true;
+                    form.summon();
                 }
             }
         }
     }
 
-    /// The chat surface the queue head may hold, and nothing else: the graph,
+    /// The composer the queue head may hold, and nothing else: the graph,
     /// the workbench panes and the attached CLI, the agent composer, the plan
     /// review and an open comment editor each keep their own Enter and their own
     /// digits, and an expanded graph card keeps the dock's rows. The focus test
@@ -460,10 +518,7 @@ impl super::App {
     /// rule would take a digit that belongs to a tab.
     fn chat_surface_holds_keys(&self) -> bool {
         self.navigation.background_focus == Focus::Chat
-            && matches!(
-                self.navigation.focus,
-                NavigationFocus::Chat | NavigationFocus::Composer
-            )
+            && self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
             && self.plan_view.is_none()
             && !self.details.as_ref().is_some_and(|details| details.editing)
@@ -483,23 +538,26 @@ impl super::App {
     /// keys, for a caller that already knows a decision waits — a frame reads
     /// that off the head it built, a keystroke off the snapshot it read.
     ///
-    /// `confirm` claims plain Enter; `selection` claims the option keys. With
-    /// an enhanced-keyboard draft, the head keeps Enter and the composer keeps
-    /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
-    /// under the same draft rules and offers no options.
+    /// `confirm` claims plain Enter; `selection` claims the option keys. A
+    /// composer that holds text or an attached image keeps both, on every
+    /// terminal, so Enter sends what was written and the decision stays
+    /// waiting. An uncertain completion claims Enter under the same draft
+    /// rule and offers no options.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
-        if self.input_owner(super::input_owner::InputKind::Key)
-            == super::input_owner::InputOwner::Decision
-        {
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        if owner == InputOwner::Decision {
             return HeadKeys {
                 confirm: true,
                 selection: !delivery_uncertain,
             };
         }
-        let held = self.prompt_focus != PromptFocus::Dismissed && self.chat_surface_holds_keys();
-        let drafted = !self.input.is_empty();
+        let held = self.prompt_focus != PromptFocus::Dismissed
+            && owner != InputOwner::DetailsInput
+            && self.chat_surface_holds_keys();
+        let drafted = !self.input.is_empty() || self.has_pending_images();
         HeadKeys {
-            confirm: held && (!drafted || self.enhanced_keyboard),
+            confirm: held && !drafted,
             selection: held && !drafted && !delivery_uncertain,
         }
     }
@@ -536,11 +594,13 @@ impl super::App {
     /// Give one chat key to the queue head, or delegate it. `Some` is the head
     /// consuming the key, so no second surface sees it.
     ///
-    /// Enter confirms the highlighted option. Retrying a failed completion
-    /// first requires Alt+R, including on terminals that report Ctrl+Enter.
-    /// Ctrl+Enter goes to chat. Alt+Enter is delegated so that it keeps
-    /// inserting a newline and can never gain a confirm or a scroll meaning.
-    /// Up/Down and Tab/BackTab move the highlight and a digit names one,
+    /// Enter confirms the highlighted option while the composer holds neither
+    /// text nor an image; otherwise the head leaves it to chat. Retrying a
+    /// failed completion first requires Alt+R. Ctrl+Enter goes to chat.
+    /// Alt+Enter is delegated so that it keeps inserting a newline and can
+    /// never gain a confirm or a scroll meaning.
+    /// Up/Down and Tab/BackTab move the highlight and, outside the composer, a
+    /// digit names one;
     /// PgUp/PgDn page the body the dock paints under this head — all only while
     /// nothing is written to send, so a draft keeps today's history recall,
     /// focus cycle and transcript scroll. A head the dock shows as its rows
@@ -561,9 +621,12 @@ impl super::App {
         {
             return Some(true);
         }
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        let docked = owner == InputOwner::Decision;
         if key.code == KeyCode::Enter && !alt && head.keys.confirm {
             if control {
-                if self.prompt_focus != PromptFocus::Focused {
+                if !docked {
                     self.submit();
                 }
             } else if key.kind == KeyEventKind::Press
@@ -584,7 +647,7 @@ impl super::App {
                 self.raise_head_option(&head.id, option);
                 Some(true)
             }
-            KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
+            KeyCode::Char(digit @ '1'..='9') if docked && !control && !alt => {
                 let option = head.named(digit)?;
                 self.raise_head_option(&head.id, option);
                 Some(true)
@@ -603,7 +666,7 @@ impl super::App {
     /// snapshot of the queue rather than a borrow of it, because raising an
     /// option changes the view the queue reads.
     fn keystroke_head(&self) -> Option<HeadSnapshot> {
-        let head = self.decision_queue().into_iter().next()?;
+        let head = self.selected_decision()?;
         let delivery_uncertain = self
             .completion_delivery_failures(&head.id)
             .any(|(attempt, _)| attempt.delivery_uncertain);
@@ -647,9 +710,10 @@ impl super::App {
     /// that queued it. Only a question head has one; every other head leaves
     /// PgUp and PgDn as the transcript scroll `chat_key` gives them.
     fn scroll_head_body(&mut self, event: u64, down: bool) {
+        let active = self.active_conversation_key();
         if let Some(form) = self
             .interview_forms
-            .get_mut(&self.conversation)
+            .get_mut(&active)
             .filter(|form| form.event == event)
         {
             form.scroll_question_rows(down);
@@ -667,7 +731,20 @@ impl super::App {
                 Some("Wait for session history to catch up before answering an approval.".into());
             return;
         }
-        let conversation = self.conversation.clone();
+        let Some(approval) = self
+            .view
+            .approvals
+            .iter()
+            .find(|approval| approval.request == request && approval.awaits_user())
+        else {
+            self.notice = Some("That approval is no longer waiting for your decision.".into());
+            return;
+        };
+        if !approval.options.iter().any(|(opt_id, ..)| opt_id == choice) {
+            self.notice = Some("That approval option is no longer available.".into());
+            return;
+        }
+        let conversation = self.active_conversation_key();
         let operation_id = crate::id();
         let answer = choice.to_owned();
         self.decision_submissions.insert(
@@ -682,7 +759,7 @@ impl super::App {
         let choice = choice.to_owned();
         std::thread::spawn(move || {
             let (result, delivery_uncertain) = client.submit_approval_answer(
-                conversation.clone(),
+                conversation.conversation.clone(),
                 request.clone(),
                 operation_id.clone(),
                 choice,
@@ -745,4 +822,4 @@ impl super::App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::lean::tui) mod tests;

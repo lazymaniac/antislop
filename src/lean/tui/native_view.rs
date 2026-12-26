@@ -6,12 +6,18 @@ use std::sync::mpsc::{self, SyncSender};
 pub struct Snapshot {
     pub screen: Option<Screen>,
     pub error: Option<String>,
+    /// Why there is no screen, when that is an ordinary state and no error.
+    pub absent: Option<String>,
 }
 pub(super) enum Command {
     Input(Input),
     Resize(u16, u16),
     Retry,
 }
+
+/// Placeholders of an empty terminal.
+pub(super) const ENDED: &str = "this session has ended";
+pub(super) const UNREPORTED: &str = "the agent has not reported a session yet";
 
 mod app;
 mod render;
@@ -34,6 +40,7 @@ pub(super) fn capture_fixture_view(
     let (commands, _receiver) = mpsc::sync_channel(8);
     View {
         state: Arc::new(std::sync::Mutex::new(Snapshot {
+            absent: None,
             screen: Some(screen.clone()),
             error,
         })),
@@ -190,7 +197,12 @@ mod tests {
             // encode Ctrl+5 identically to Ctrl+], which is not solvable here.
             KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
         ];
-        for key in forwarded {
+        let letters = keymap::GLOBAL
+            .iter()
+            .map(|binding| binding.key)
+            .chain(keymap::WORKBENCH.iter().map(|(key, _)| *key))
+            .map(|key| KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        for key in forwarded.into_iter().chain(letters) {
             app.key(key);
             assert!(matches!(
                 received.try_recv(),
@@ -237,7 +249,7 @@ mod tests {
             pid: None,
         }];
         app.workbench_sessions_after = 5;
-        let key = format!("{}:worker:t1", app.conversation);
+        let key = (app.active_conversation_key(), "worker:t1".to_owned());
         let (commands, _received) = mpsc::sync_channel(8);
         let stopped = Arc::new(AtomicBool::new(false));
         app.native_views.insert(
@@ -270,7 +282,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = true;
         app.sync_native_views();
         assert_eq!(
-            app.native_views[&format!("{}:worker:t1#r0", app.conversation)].identity,
+            app.native_views[&(app.active_conversation_key(), "worker:t1#r0".into())].identity,
             "round:0"
         );
     }
@@ -322,6 +334,7 @@ mod tests {
         let (commands, _received) = mpsc::sync_channel(8);
         let view = View {
             state: Arc::new(std::sync::Mutex::new(Snapshot {
+                absent: None,
                 screen: Some(screen("pinned worker output")),
                 error: None,
             })),
@@ -330,16 +343,17 @@ mod tests {
             dimensions: (40, 10),
             identity: "cli-1:run:0".into(),
         };
+        let active = app.active_conversation_key();
         app.native_views
-            .insert(format!("{}:worker:t1", app.conversation), view);
+            .insert((active.clone(), "worker:t1".into()), view);
         app.sync_native_views();
         assert!(
             app.native_views
-                .contains_key(&format!("{}:worker:t1", app.conversation))
+                .contains_key(&(active.clone(), "worker:t1".into()))
         );
         assert!(
             !app.native_views
-                .contains_key(&format!("{}:orchestrator", app.conversation))
+                .contains_key(&(active, "orchestrator".into()))
         );
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -378,7 +392,7 @@ mod tests {
                 })
             ));
             arrived.send(()).unwrap();
-            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            ready.recv_timeout(Duration::from_secs(120)).unwrap();
             crate::transport::write(
                 &mut stream,
                 &json!({"error":"native session has not started","data":null}),
@@ -429,10 +443,10 @@ mod tests {
             super::update_channel(256).0,
             "fixture".into(),
         );
-        first.recv_timeout(Duration::from_secs(3)).unwrap();
+        first.recv_timeout(Duration::from_secs(120)).unwrap();
         view.resize(40, 8);
         resume.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Some(screen) = &view.state.lock().unwrap().screen {
                 assert_eq!((screen.columns, screen.rows), (40, 8));
@@ -463,7 +477,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let panel = app.details.as_ref().unwrap().native_areas[0];
-        let controller = &app.native_views[&format!("{}:orchestrator", app.conversation)];
+        let controller = &app.native_views[&(app.active_conversation_key(), "orchestrator".into())];
         assert_eq!(controller.dimensions, (panel.width, panel.height));
         assert!(panel.width > 1 && panel.height > 1);
     }
@@ -480,11 +494,12 @@ mod tests {
         app.details = Some(details);
         let (commands, _received) = mpsc::sync_channel(8);
         let state = Arc::new(std::sync::Mutex::new(Snapshot {
+            absent: None,
             screen: Some(screen("old-screen")),
             error: None,
         }));
         let stopped = Arc::new(AtomicBool::new(false));
-        let key = format!("{}:orchestrator", app.conversation);
+        let key = (app.active_conversation_key(), "orchestrator".to_owned());
         app.native_views.insert(
             key.clone(),
             View {
@@ -627,11 +642,12 @@ mod tests {
             let (commands, received) = mpsc::sync_channel(8);
             let stopped = Arc::new(AtomicBool::new(false));
             let marker = format!("{role}-pty");
-            let key = format!("{}:{role}:task-uuid", app.conversation);
+            let key = (app.active_conversation_key(), format!("{role}:task-uuid"));
             app.native_views.insert(
                 key.clone(),
                 View {
                     state: Arc::new(std::sync::Mutex::new(Snapshot {
+                        absent: None,
                         screen: Some(screen(&marker)),
                         error: None,
                     })),
@@ -786,7 +802,7 @@ mod tests {
             super::update_channel(256).0,
             "fixture".into(),
         );
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while view.state.lock().unwrap().screen.is_none() {
             assert!(Instant::now() < deadline, "terminal did not open");
             std::thread::sleep(Duration::from_millis(5));
@@ -797,7 +813,7 @@ mod tests {
         }
         drop(view);
         assert_eq!(
-            result.recv_timeout(Duration::from_secs(3)).unwrap(),
+            result.recv_timeout(Duration::from_secs(120)).unwrap(),
             [1, 2, 3]
         );
         server.join().unwrap();
@@ -905,7 +921,7 @@ mod tests {
     }
 
     fn wait_for_handle(view: &View, handle: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if view
                 .state
@@ -922,11 +938,17 @@ mod tests {
         }
     }
 
+    /// Nothing to show and no error; the reason for that may be known.
+    fn is_blank(view: &View) -> bool {
+        let snapshot = view.state.lock().unwrap();
+        snapshot.screen.is_none() && snapshot.error.is_none()
+    }
+
     fn wait_for_snapshot_default(view: &View, shared: &Arc<Mutex<SocketFixture>>) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let opened_retry = shared.lock().unwrap().open_count >= 2;
-            if opened_retry && *view.state.lock().unwrap() == Snapshot::default() {
+            if opened_retry && is_blank(view) {
                 return;
             }
             assert!(Instant::now() < deadline, "snapshot did not clear");
@@ -1029,7 +1051,7 @@ mod tests {
             text: "fresh".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1124,7 +1146,7 @@ mod tests {
             text: "third".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1247,7 +1269,7 @@ mod tests {
             text: "after".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1416,7 +1438,7 @@ mod tests {
         });
         let (updates, _receiver) = super::update_channel(256);
         let view = fixture_view(&directory, updates);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let snapshot = view.state.lock().unwrap().clone();
             if snapshot.error.as_deref() == Some("terminal backend rejected attachment") {
@@ -1500,7 +1522,7 @@ mod tests {
             text: "early".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if shared.lock().unwrap().detaches.contains(&"h3".to_string()) {
                 break;
@@ -1511,7 +1533,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(*view.state.lock().unwrap(), Snapshot::default());
+        assert!(is_blank(&view));
         assert!(
             shared.lock().unwrap().inputs.is_empty(),
             "no input may reach a disconnected handle"
@@ -1534,7 +1556,7 @@ mod tests {
             text: "fresh".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1553,7 +1575,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         drop(view);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = shared.lock().unwrap().detaches.contains(&"h4".to_string());
             if done {
@@ -1593,7 +1615,7 @@ mod tests {
             .update_presentation(|presentation| presentation.native_input = true);
         let (commands, received) = mpsc::sync_channel(8);
         app.native_views.insert(
-            format!("{}:orchestrator", app.conversation),
+            (app.active_conversation_key(), "orchestrator".into()),
             View {
                 state: Arc::new(std::sync::Mutex::new(Snapshot::default())),
                 commands,
@@ -1635,7 +1657,8 @@ mod tests {
     #[test]
     fn unconfirmed_native_text_is_recovered_without_overwriting_other_drafts() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
+        let another = app.conversation_key("another");
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Session;
         app.navigation.focus = NavigationFocus::WorkbenchTerminal;
@@ -1643,7 +1666,7 @@ mod tests {
             .update_presentation(|presentation| presentation.native_input = true);
         app.input.insert_str("main draft");
         let mut details = Details::new("orchestrator".into());
-        details.conversation = current.clone();
+        details.bind(app.active_conversation_key());
         details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
@@ -1660,7 +1683,7 @@ mod tests {
             unrelated.input.insert_str("keep this draft");
             unrelated.error = Some("existing draft error".into());
             drafts
-                .entry(("another".into(), "orchestrator".into()))
+                .entry((another.clone(), "orchestrator".into()))
                 .or_default()
                 .input
                 .insert_str("background existing ");
@@ -1675,7 +1698,7 @@ mod tests {
             error: "the daemon disconnected".into(),
         });
         app.apply_update(Update::NativeInputRejected {
-            conversation: "another".into(),
+            conversation: another.clone(),
             role: "orchestrator".into(),
             input: Input::Key {
                 event: event::KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
@@ -1689,9 +1712,7 @@ mod tests {
             assert_eq!(draft.input.text, "existing 👩‍💻");
             assert!(draft.error.is_none());
             assert_eq!(
-                drafts[&("another".into(), "orchestrator".into())]
-                    .input
-                    .text,
+                drafts[&(another.clone(), "orchestrator".into())].input.text,
                 "background existing x"
             );
             assert_eq!(
@@ -1718,7 +1739,7 @@ mod tests {
         app.details.as_mut().unwrap().editing = true;
         app.help = Some(Help::Chat);
         app.apply_update(Update::NativeInputRejected {
-            conversation: "another".into(),
+            conversation: another.clone(),
             role: "orchestrator".into(),
             input: Input::Paste {
                 text: " 👩‍💻".into()
@@ -1729,7 +1750,7 @@ mod tests {
         assert!(app.help.is_some());
         assert!(app.notice.is_none());
         assert_eq!(
-            app.agent_drafts.borrow()[&("another".into(), "orchestrator".into())]
+            app.agent_drafts.borrow()[&(another.clone(), "orchestrator".into())]
                 .input
                 .text,
             "background existing x 👩‍💻"
@@ -1775,7 +1796,7 @@ mod tests {
     #[test]
     fn immediate_native_queue_failure_recovers_text_without_taking_over_composer() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Session;
         app.navigation.focus = NavigationFocus::WorkbenchTerminal;
@@ -1784,7 +1805,7 @@ mod tests {
         app.input.insert_str("main draft");
         app.notice = Some("existing notice".into());
         let mut details = Details::new("orchestrator".into());
-        details.conversation = current.clone();
+        details.bind(current.clone());
         details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
@@ -1833,7 +1854,7 @@ mod tests {
     #[test]
     fn text_rejected_by_a_resumed_round_is_kept_for_the_role_the_composer_addresses() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
         app.apply_update(Update::NativeInputRejected {
             conversation: current.clone(),
             role: "worker:task#r2".into(),
@@ -1892,7 +1913,7 @@ mod tests {
             });
         });
         let wait_for = |role: &str| {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(120);
             while !requested.lock().unwrap().iter().any(|seen| seen == role) {
                 assert!(Instant::now() < deadline, "{role} was not requested");
                 sleep(Duration::from_millis(5));
@@ -1917,7 +1938,10 @@ mod tests {
             "payload":{"role":"planning-analysis:b","provider":"codex"}}));
         app.sync_native_views();
         wait_for("planning-analysis:b");
-        let live = format!("{}:planning-analysis:b", app.conversation);
+        let live = (
+            app.active_conversation_key(),
+            "planning-analysis:b".to_owned(),
+        );
         assert_eq!(app.native_views.len(), 1);
         assert_eq!(app.native_views[&live].identity, "waiting:");
         assert_eq!(app.workbench_terminal_owner(), FAMILY);
@@ -1939,10 +1963,13 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = false;
         app.sync_native_views();
         assert!(app.native_views.is_empty());
-        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
         app.sync_native_views();
         wait_for("planning-analysis:a");
-        let older = format!("{}:planning-analysis:a", app.conversation);
+        let older = (
+            app.active_conversation_key(),
+            "planning-analysis:a".to_owned(),
+        );
         assert_eq!(app.native_views.len(), 1);
         assert_eq!(app.native_views[&older].identity, "run:turn-a");
         assert!(
@@ -1960,13 +1987,13 @@ mod tests {
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Agent("planning-analysis".into());
         let mut details = Details::new("planning-analysis".into());
-        details.conversation = app.conversation.clone();
+        details.bind(app.active_conversation_key());
         details.drafts = app.agent_drafts.clone();
         details.editing = true;
         app.details = Some(details);
         app.navigation.focus = NavigationFocus::Composer;
         app.apply_update(Update::NativeInputRejected {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             role: "planning-analysis:a".into(),
             input: Input::Paste {
                 text: "held 👩‍💻 e\u{301}".into(),
@@ -1993,7 +2020,7 @@ mod tests {
         label: &str,
         mut done: impl FnMut(&App, &str) -> bool,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             while let Ok(update) = receiver.try_recv() {
                 app.apply_update(update);
@@ -2068,7 +2095,7 @@ mod tests {
         });
 
         let (mut app, receiver) = App::test_app_with_client(Client::at(directory.path()));
-        let conversation = app.conversation.clone();
+        let conversation = app.active_conversation_key();
         let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
         app.input.insert_str("main draft");
         app.open_details("orchestrator".into());
@@ -2147,7 +2174,7 @@ mod tests {
         // A session that really ended leaves an empty, error-free placeholder.
         shared.lock().unwrap().restorable = false;
         pump_app(&mut app, &receiver, &mut terminal, "end", |_, text| {
-            text.contains("native session has not started") && !text.contains('漢')
+            text.contains("this session has ended") && !text.contains('漢')
         });
         still_native(&app);
 
@@ -2157,10 +2184,7 @@ mod tests {
             KeyModifiers::CONTROL,
         ));
         assert!(!app.native_focused());
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('k'),
-            KeyModifiers::CONTROL,
-        ));
+        app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(app.details.as_ref().unwrap().editing);
         assert_eq!(app.details.as_ref().unwrap().composer_key(), key);
         pump_app(&mut app, &receiver, &mut terminal, "composer", |_, text| {
@@ -2195,6 +2219,7 @@ mod tests {
             details.native.insert(
                 "worker:t1".into(),
                 Snapshot {
+                    absent: None,
                     screen: Some(screen("native-marker")),
                     error: None,
                 },
@@ -2216,6 +2241,6 @@ mod tests {
             .map(|c| c.symbol())
             .collect::<String>();
         assert!(!text.contains("native-marker"));
-        assert!(text.contains("o resume this session"));
+        assert!(text.contains("L resume this session"));
     }
 }

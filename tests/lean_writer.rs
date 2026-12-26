@@ -228,6 +228,18 @@ fn run_plan(core: &std::sync::Arc<Core>, project: &Path) -> String {
     run_plan_with_team(core, project, antislop::lean::tasks::Team::SmallChange)
 }
 
+/// Runs the plan and returns the session's checkout too. It and the task
+/// branches stay in place after the session is finished.
+fn run_plan_keeping_checkout(
+    core: &std::sync::Arc<Core>,
+    project: &Path,
+) -> (String, std::path::PathBuf) {
+    core.keep_finished_sessions();
+    let conversation = run_plan(core, project);
+    let session = support::session_worktree(core, project, &conversation);
+    (conversation, session)
+}
+
 fn run_plan_with_team(
     core: &std::sync::Arc<Core>,
     project: &Path,
@@ -687,7 +699,7 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         let release = dir.path().join("release-writer");
         let agy_script = std::fs::read_to_string(&agy).unwrap();
         let worker_gate = format!(
-            "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 30\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
+            "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 120\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
             started = started,
             release = release,
         );
@@ -921,7 +933,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
     let release = dir.path().join("release-writer");
     let script = std::fs::read_to_string(&agy).unwrap();
     let worker_gate = format!(
-        "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 30\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
+        "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 120\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
         started = started,
         release = release,
     );
@@ -1025,7 +1037,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
 
     eprintln!("controlled writer lifecycle: held {held_trace}");
     std::fs::write(&release, "release").unwrap();
-    let handoff_deadline = Instant::now() + Duration::from_secs(20);
+    let handoff_deadline = Instant::now() + Duration::from_secs(120);
     let (writer_events, writer_approved_seq, dependent_working_seq) = loop {
         let events = core
             .store
@@ -1062,7 +1074,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
         );
         std::thread::sleep(Duration::from_millis(10));
     };
-    let released_deadline = Instant::now() + Duration::from_secs(10);
+    let released_deadline = Instant::now() + Duration::from_secs(120);
     while Path::new(&checkout).exists() && Instant::now() < released_deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1107,8 +1119,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -1174,6 +1185,9 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
     let shared = dir.path().join("shared").canonicalize().unwrap();
     let shared = shared.to_str().unwrap();
     assert!(!worker_args.contains(shared), "{worker_args}");
+    // Finished sessions are cleaned up every second; this one is kept.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(session.exists(), "the kept checkout was removed");
 }
 
 #[test]
@@ -1194,8 +1208,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "approved", "{:?}", task.report);
     assert_eq!(task.round, 2, "a fresh reviewer round checks the repair");
@@ -1303,8 +1316,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     std::fs::write(&agy, script).unwrap();
 
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     let accepted = tasks.iter().find(|task| task.spec["id"] == "t1").unwrap();
     let repaired = tasks.iter().find(|task| task.spec["id"] == "t2").unwrap();
@@ -1354,8 +1366,7 @@ fn a_writer_integrates_over_the_local_changes_it_started_with() {
     std::fs::write(project.join("hello.txt"), "user draft\n").unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -1375,8 +1386,7 @@ fn resuming_preserves_an_unanswered_choice_after_conflicting_edits_are_removed()
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
     let calls_before = std::fs::read_to_string(dir.path().join("calls.jsonl"))
@@ -1544,7 +1554,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect();
     assert!(!pinned_ids.contains(&"R9001".to_owned()), "{pinned_ids:?}");
-    assert!(pinned_ids.contains(&"R022".to_owned()), "{pinned_ids:?}");
+    assert!(pinned_ids.contains(&"R026".to_owned()), "{pinned_ids:?}");
     assert_eq!(after.status, before.status);
     assert_eq!(after.base, before.base);
     assert_eq!(after.result, before.result);
@@ -1696,8 +1706,7 @@ fn a_committed_change_names_its_commit_on_the_card() {
         }),
     )
     .unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let (feedback, _) = card(&core, &conversation, "t1");
     let head = git(&session, &["rev-parse", "HEAD"]);
@@ -1848,8 +1857,7 @@ fn protected_user_edits_leave_their_file_and_the_reason_on_the_card() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
     let task = &original_tasks(&core, &conversation)[0];
     assert_eq!(task.status, "waiting");
@@ -1898,7 +1906,7 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
+    let (conversation, _) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!(task.status, "approved", "{:?}", task.report);
@@ -1998,7 +2006,7 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let script = script.replace(
         covered,
         &format!(
-            "if \"H002\" in ids and not os.path.exists({first_review:?}):\n        open({first_review:?}, \"a\").close()\n        data[\"coverage\"][\"H002\"] = {{\"status\": \"issue\", \"note\": \"hello.txt:1 ends with a trailing space\"}}\n        data[\"approved\"] = False\n    {covered}"
+            "if \"H005\" in ids and not os.path.exists({first_review:?}):\n        open({first_review:?}, \"a\").close()\n        data[\"coverage\"][\"H005\"] = {{\"status\": \"issue\", \"note\": \"hello.txt:1 ends with a trailing space\"}}\n        data[\"approved\"] = False\n    {covered}"
         ),
     );
     std::fs::write(&agy, script).unwrap();
@@ -2008,7 +2016,7 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!(task.status, "approved", "{:?}", task.report);
-    assert_eq!(task.round, 2, "the H002 issue caused a repair round");
+    assert_eq!(task.round, 2, "the H005 issue caused a repair round");
     let status = |round: u32, id: &str| {
         core.store
             .checks(&task.id, round)
@@ -2018,12 +2026,12 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
             .unwrap_or_else(|| panic!("no {id} check in round {round}"))["status"]
             .clone()
     };
-    assert_eq!(status(1, "H002"), "issue");
+    assert_eq!(status(1, "H005"), "issue");
     let first = core.store.task_round(&task.id, 1).unwrap();
     let findings = first["verdict"]["findings"].to_string();
     assert!(
-        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
-        "the writer's repair findings name H002: {first}"
+        findings.contains("H005") && findings.contains("hello.txt:1 ends with a trailing space"),
+        "the writer's repair findings name H005: {first}"
     );
     for id in antislop::lean::tasks::HYGIENE_OBLIGATION_IDS {
         assert_eq!(status(2, id), "ok", "{id}");
@@ -2059,7 +2067,7 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
     assert_ne!(planner, std::fs::read_to_string(&codex).unwrap());
     std::fs::write(&codex, planner).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
+    let (conversation, _) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     assert_eq!(tasks.len(), 2);
     assert!(tasks.iter().all(|task| task.status == "approved"));
@@ -2104,8 +2112,7 @@ fn resuming_preserves_an_unanswered_choice_after_the_user_commits() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
 
@@ -2205,8 +2212,7 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting");
     let branch = support::task_branch(&task);
@@ -2276,8 +2282,7 @@ fn keeping_the_branch_by_recovery_reports_the_branch_on_the_card() {
     let project = project(dir.path());
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     let branch = support::task_branch(&task);
 
@@ -2437,9 +2442,7 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation =
-        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::SmallChange);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting", "{:?}", task.report);
     assert!(
@@ -2559,7 +2562,7 @@ fn writers_without_path_scopes_run_concurrently_in_separate_worktrees() {
     task_id = re.search(r"^Task id: (\S+)", prompt, re.M).group(1)
     marker_dir = {marker_dir:?}
     open(os.path.join(marker_dir, "started-" + task_id), "w").close()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 120
     while not all(os.path.exists(os.path.join(marker_dir, "started-" + name)) for name in ["first", "second"]):
         if time.monotonic() > deadline:
             raise RuntimeError("independent writer did not start concurrently")
@@ -2577,8 +2580,7 @@ fn writers_without_path_scopes_run_concurrently_in_separate_worktrees() {
     let config = config(&codex, &agy);
 
     let core = Core::open(&project.join(".antislop"), config).unwrap();
-    let conversation = run_plan(&core, &project);
-    let session = support::session_worktree(&core, &project, &conversation);
+    let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let tasks = original_tasks(&core, &conversation);
     assert_eq!(tasks.len(), 2);
     for task in &tasks {

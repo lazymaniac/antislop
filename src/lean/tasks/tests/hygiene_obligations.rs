@@ -48,34 +48,6 @@ const H001_CONFLICT: &[&str] = &[
     "pub fn parse_value(value: crate::other::Value) -> crate::other::Value { value }",
 ];
 
-const H002_BEFORE: &[&str] = &[
-    "use crate::other::Value;",
-    "",
-    "pub fn parse_value(value: Value) -> Value { value }",
-    "}",
-];
-// The diff region is after lines 2-5: line 2 is space-only, line 3 is
-// tab-only, line 4 ends with a space, and line 5 ends with a tab.
-const H002_DIRTY: &[&str] = &[
-    "use crate::other::Value;",
-    "   ",
-    "\t",
-    "pub fn parse_value(value: Value) -> Value { value } ",
-    "    // trailing tab\t",
-    "}",
-];
-// Line 1 has a pre-existing trailing space and is unchanged. Only line 3 is
-// added, and it is clean.
-const H002_CLEAN_BEFORE: &[&str] = &["pub fn legacy() -> i32 { ", "", "}"];
-const H002_CLEAN_AFTER: &[&str] = &[
-    "pub fn legacy() -> i32 { ",
-    "",
-    "pub fn parse_value(value: Value) -> Value { value }",
-    "}",
-];
-const H002_BINARY_BYTES: &[u8] = &[0x00, 0xff, 0x10, 0x0d];
-const H002_BINARY_DIFF: &str = "Binary files a/assets/logo.bin and b/assets/logo.bin differ";
-
 struct PathInventory {
     delivered: &'static [&'static str],
     checkout: &'static [&'static str],
@@ -194,27 +166,6 @@ fn changed_lines<'a>(before: &[&str], after: &'a [&str]) -> Vec<(usize, &'a str)
         .collect()
 }
 
-fn whitespace_kind(line: &str) -> Option<&'static str> {
-    if !line.is_empty() && line.chars().all(|c| c == ' ') {
-        Some("space-only blank line")
-    } else if !line.is_empty() && line.chars().all(|c| c == '\t') {
-        Some("tab-only blank line")
-    } else if line.ends_with(' ') {
-        Some("trailing space")
-    } else if line.ends_with('\t') {
-        Some("trailing tab")
-    } else {
-        None
-    }
-}
-
-fn whitespace_violations(before: &[&str], after: &[&str]) -> Vec<(usize, &'static str)> {
-    changed_lines(before, after)
-        .into_iter()
-        .filter_map(|(line, text)| whitespace_kind(text).map(|kind| (line, kind)))
-        .collect()
-}
-
 fn scratch_in<'a>(inventory: &PathInventory, paths: &'a [&str]) -> Vec<&'a str> {
     paths
         .iter()
@@ -243,8 +194,6 @@ fn clean_checks(task: &TaskContract, role: &str) -> serde_json::Map<String, serd
         .collect();
     coverage["H001"] = serde_json::json!({"status": "ok", "note":
         format!("{SOURCE_PATH}:3 qualifies crate::other::Value because line 1 imports crate::local::Value; the before image also imports both Value types, so this resolves a real conflict")});
-    coverage["H002"] = serde_json::json!({"status": "ok", "note":
-        format!("added line 3 in {SOURCE_PATH} is clean; unchanged line 1 has a pre-existing trailing space; {H002_BINARY_DIFF}; binary bytes {:?} are excluded", H002_BINARY_BYTES)});
     coverage["H003"] = serde_json::json!({"status": "ok", "note":
         "delivered contains intentional src/lib.rs, tests/fixtures/sample.json and declared output/report.md; checkout also preserves required Cargo.toml/README.md, baseline docs/baseline.md and user docs/user-notes.md; no scratch paths"});
     coverage["H004"] = serde_json::json!({"status": "ok", "note":
@@ -332,7 +281,7 @@ fn assert_clean_approves(task: &TaskContract, role: &str) {
 // --- Obligation list, applicability and reserved ids -------------------------
 
 #[test]
-fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_checks() {
+fn independent_code_review_appends_the_hygiene_checks_exactly_once_after_authored_checks() {
     let task = code_task("t1");
     let authored_obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
     let authored: Vec<String> = authored_obligations
@@ -346,13 +295,7 @@ fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_chec
     )
     .unwrap();
     let mut expected = authored.clone();
-    expected.extend([
-        "H001".to_owned(),
-        "H002".to_owned(),
-        "H003".to_owned(),
-        "H004".to_owned(),
-        "H005".to_owned(),
-    ]);
+    expected.extend(HYGIENE_OBLIGATION_IDS.map(str::to_owned));
     assert_eq!(
         reviewed
             .iter()
@@ -365,7 +308,7 @@ fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_chec
     assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H001"));
     assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H005"));
     assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H004"));
-    assert!(reviewer_followup(&task, "report", None, &risks).contains("H002"));
+    assert!(reviewer_followup(&task, "report", None, &risks).contains("H006"));
     // The plain, user-requested review keeps the authored list only.
     assert!(!code_review_prompt("/p", &task, "base", Some("result"), &[], &risks).contains("H001"));
 }
@@ -465,8 +408,8 @@ fn hygiene_checks_skip_options_report_only_batch_non_code_and_other_review_roles
 fn authored_hygiene_ids_are_reserved() {
     let mut task = code_task("t1");
     task.acceptance_criteria.push(AcceptanceCriterion {
-        id: "H002".into(),
-        text: "Authored whitespace check".into(),
+        id: "H006".into(),
+        text: "Authored reuse check".into(),
     });
     assert!(
         task_review_obligations(
@@ -479,7 +422,7 @@ fn authored_hygiene_ids_are_reserved() {
     assert!(validate(&[task]).is_err());
 }
 
-// --- Concrete H001/H002 fixtures --------------------------------------------
+// --- Concrete H001 fixtures --------------------------------------------
 
 #[test]
 fn h001_style_only_is_an_issue_but_a_real_name_conflict_approves() {
@@ -502,40 +445,6 @@ fn h001_style_only_is_an_issue_but_a_real_name_conflict_approves() {
         ),
     );
     assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H001", "src/lib.rs:3");
-    assert_clean_approves(&task, role);
-}
-
-#[test]
-fn h002_changed_whitespace_is_an_issue_but_clean_and_binary_exceptions_approve() {
-    let violations = whitespace_violations(H002_BEFORE, H002_DIRTY);
-    assert_eq!(
-        violations,
-        vec![
-            (2, "space-only blank line"),
-            (3, "tab-only blank line"),
-            (4, "trailing space"),
-            (5, "trailing tab"),
-        ]
-    );
-    assert_eq!(
-        changed_lines(H002_CLEAN_BEFORE, H002_CLEAN_AFTER),
-        vec![(3, H002_CLEAN_AFTER[2])]
-    );
-    assert!(whitespace_violations(H002_CLEAN_BEFORE, H002_CLEAN_AFTER).is_empty());
-    assert_eq!(H002_CLEAN_BEFORE[0], H002_CLEAN_AFTER[0]);
-    assert!(H002_CLEAN_BEFORE[0].ends_with(' '));
-    assert!(H002_BINARY_BYTES.contains(&0xff));
-    assert!(H002_BINARY_DIFF.contains("assets/logo.bin"));
-
-    let task = code_task("t1");
-    let role = "reviewer:t1";
-    let note = violations
-        .iter()
-        .map(|(line, kind)| format!("{SOURCE_PATH}:{line} {kind}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let verdict = issue_verdict(&task, role, "H002", note);
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H002", "src/lib.rs:2");
     assert_clean_approves(&task, role);
 }
 
@@ -638,6 +547,47 @@ fn a_size_violation_blocks_and_the_writer_knows_the_limits() {
     assert_clean_approves(&task, role);
 }
 
+// --- Code quality checks -------------------------------------------------------
+
+#[test]
+fn quality_checks_reach_the_reviewer_the_writer_and_the_planner() {
+    let task = code_task("t1");
+    let risks = crate::lean::risks::default_for_task(&task);
+    let first = reviewer_prompt("/p", &task, "report", None, &risks);
+    let followup = reviewer_followup(&task, "report", None, &risks);
+    for prompt in [&first, &followup] {
+        for id in HYGIENE_OBLIGATION_IDS {
+            assert_eq!(prompt.matches(&format!("- {id}: ")).count(), 1, "{id}");
+        }
+        assert!(prompt.contains("names the place and a concrete better version"));
+        assert!(!prompt.contains("H002"));
+    }
+    assert!(first.contains("report every defect you find in this one review"));
+    assert!(worker_prompt("/p", &task).contains("search the repository for an existing one"));
+    assert!(planner_instructions().contains("existing functions, types, and patterns to reuse"));
+
+    let mut report = code_task("t1");
+    report.change_kind = ChangeKind::None;
+    let prompt = reviewer_prompt("/p", &report, "report", None, &risks);
+    assert!(!prompt.contains("a concrete better version"));
+    assert!(!worker_prompt("/p", &report).contains("search the repository for an existing one"));
+}
+
+#[test]
+fn repeated_code_blocks_but_taste_alone_does_not() {
+    let task = code_task("t1");
+    let role = "reviewer:t1";
+    let note = format!("{SOURCE_PATH}:9 repeats parse_value in src/value.rs; call that instead");
+    let verdict = issue_verdict(&task, role, "H006", note);
+    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H006", "src/lib.rs:9");
+
+    let taste = serde_json::json!([{"check": "H010", "severity": "low",
+        "issue": "a shorter name is possible", "where": "src/lib.rs:9"}]);
+    let mut verdict = review_verdict(&task, clean_checks(&task, role), taste);
+    settle_review(&task, role, &mut verdict);
+    assert!(verdict.approved, "{:?}", verdict.findings);
+}
+
 // --- Ordinary settlement edges ------------------------------------------------
 
 #[test]
@@ -648,8 +598,8 @@ fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
         task_review_obligations(&task, role, &crate::lean::risks::default_for_task(&task)).unwrap();
 
     let mut na_checks = clean_checks(&task, role);
-    na_checks["H002"] = serde_json::json!({"status": "n/a", "note":
-        format!("only {H002_BINARY_DIFF}; bytes {:?} are not text; no added or changed text lines", H002_BINARY_BYTES)});
+    na_checks["H008"] = serde_json::json!({"status": "n/a", "note":
+        "the change only renames a private helper; it adds no parameter, type or state"});
     let mut na = review_verdict(&task, na_checks, serde_json::json!([]));
     settle(&mut na, &obligations);
     assert!(na.approved, "reasoned n/a must approve: {:?}", na.findings);

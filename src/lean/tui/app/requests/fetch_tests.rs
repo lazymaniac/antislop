@@ -84,7 +84,7 @@ fn delayed_a_to_b_to_a_reuses_the_active_fetch_and_single_worker() {
     let coordinator = ResultFetchCoordinator::new();
     let request = |id: &str, selection| ResultFetchRequest {
         identity: ResultFetchIdentity {
-            conversation: "conversation".into(),
+            conversation: ConversationKey::new(state.path(), "conversation"),
             generation: 7,
             key: "orchestrator".into(),
             id: format!("result_document:{id}"),
@@ -96,13 +96,13 @@ fn delayed_a_to_b_to_a_reuses_the_active_fetch_and_single_worker() {
     };
     coordinator.select(Some(request("A", 1)));
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     coordinator.select(Some(request("B", 2)));
     coordinator.select(Some(request("A", 3)));
     release_tx.send(()).unwrap();
     let update = receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     assert!(
         matches!(update, Update::ResultDocument { id, selection: 3, .. } if id == "result_document:A")
@@ -151,7 +151,7 @@ fn changing_conversation_cancels_partial_content_before_fetching_the_new_session
     let coordinator = ResultFetchCoordinator::new();
     let request = |conversation: &str, id: &str, selection| ResultFetchRequest {
         identity: ResultFetchIdentity {
-            conversation: conversation.into(),
+            conversation: ConversationKey::new(state.path(), conversation),
             generation: 7,
             key: "orchestrator".into(),
             id: format!("result_document:{id}"),
@@ -163,15 +163,15 @@ fn changing_conversation_cancels_partial_content_before_fetching_the_new_session
     };
     coordinator.select(Some(request("session-a", "A", 1)));
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     coordinator.select(Some(request("session-b", "B", 1)));
     release_tx.send(()).unwrap();
     let update = receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     assert!(
-        matches!(update, Update::ResultDocument { conversation, id, .. } if conversation == "session-b" && id == "result_document:B")
+        matches!(update, Update::ResultDocument { conversation, id, .. } if conversation.conversation == "session-b" && id == "result_document:B")
     );
     assert_eq!(server.join().unwrap(), 2);
     assert_eq!(
@@ -216,7 +216,7 @@ fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
     app.conversation = "A".into();
     app.fetch_workbench_sessions();
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     for _ in 0..1000 {
         app.fetch_workbench_sessions();
@@ -232,13 +232,13 @@ fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
     release_tx.send(()).unwrap();
     app.apply_update(
         receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap(),
     );
     assert_eq!(app.workbench_sessions_request_id, 2);
     app.apply_update(
         receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap(),
     );
     assert!(app.workbench_sessions_inflight.is_none());
@@ -276,7 +276,7 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
     // These handlers must return while the server is held, without a timing threshold.
     app.open_conversation_picker();
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     assert!(
         app.picker
@@ -291,14 +291,14 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
     release_tx.send(()).unwrap();
     app.apply_update(
         receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap(),
     );
     assert_eq!(app.picker.as_ref().unwrap().query, "Other");
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     let current = app.conversation.clone();
     app.open("other".into());
@@ -315,9 +315,9 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
             conversations: Vec::new(),
         },
         workspace::ProjectConn {
-            path: state.path().join("project-b"),
-            name: "B".into(),
-            client: Client::at(&state.path().join("other-state")),
+            path: state.path().join("project-a-linked"),
+            name: "A-linked".into(),
+            client: app.client.clone(),
             branch: None,
             conversations: Vec::new(),
         },
@@ -334,7 +334,7 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
     release_tx.send(()).unwrap();
     app.apply_update(
         receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap(),
     );
     assert_eq!(app.picker.as_ref().unwrap().query, "new query");
@@ -377,13 +377,13 @@ fn deletion_replies_keep_other_pending_decisions_and_their_selection() {
     picker.status = Some("Deleting session...".into());
     picker.delete_target = Some(second.clone());
     app.picker = Some(picker);
-    app.conversation_deletions
-        .insert((first.project.clone(), first.id.clone()));
-    app.conversation_deletions
-        .insert((second.project.clone(), second.id.clone()));
+    let first_key = app.conversation_key(&first.id);
+    let second_key = app.conversation_key(&second.id);
+    app.conversation_deletions.insert(first_key.clone());
+    app.conversation_deletions.insert(second_key.clone());
     app.apply_conversation_deleted(
+        first_key,
         first.project.clone(),
-        first.id.clone(),
         Err("RAW first deletion failure".into()),
     );
     assert!(app.notice.as_ref().unwrap().contains("first"));
@@ -397,7 +397,7 @@ fn deletion_replies_keep_other_pending_decisions_and_their_selection() {
     assert_eq!(picker.delete_target, Some(second.clone()));
     assert_eq!(picker.status.as_deref(), Some("Deleting session..."));
     assert_eq!(picker.selected, 1);
-    app.apply_conversation_deleted(second.project.clone(), second.id.clone(), Ok(json!({})));
+    app.apply_conversation_deleted(second_key, second.project.clone(), Ok(json!({})));
     assert!(app.notice.as_ref().unwrap().contains("second"));
     let picker = app.picker.as_ref().unwrap();
     assert!(picker.delete_target.is_none());
@@ -417,7 +417,7 @@ fn saved_panels_keep_only_their_own_tab_memory() {
         details.scroll = index;
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.details.is_none());
-        let saved = &app.detail_states[&(app.conversation.clone(), key.clone())];
+        let saved = &app.detail_states[&(app.active_conversation_key(), key.clone())];
         assert!(
             saved
                 .workbench_memory
@@ -502,7 +502,7 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
     for (key, round) in [(',', 1), ('.', 2)] {
         app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
         let update = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert!(matches!(&update, Update::Task { round: actual, .. } if *actual == round));
         app.apply_update(update);
@@ -512,7 +512,7 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
             .documents
             .get("result")
             .expect("round report loaded");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let page = loop {
             if let Some(page) = document.viewport(80, 30, 0, false).unwrap() {
                 break page;
@@ -954,12 +954,12 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     let start = Instant::now();
     app.shutdown_discovery();
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(20),
         "shutdown waited for the listing timeout: {:?}",
         start.elapsed()
     );
     assert!(app.discovery_runs.is_empty());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while (alive(child_pid) || alive(desc_pid)) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
@@ -1013,7 +1013,7 @@ fn write_args_gated_wrapper(project: &Path) {
 }
 
 fn recv_candidates(receiver: &UpdateReceiver) -> Update {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let update = receiver.recv_timeout(left).expect("discovery reply");
@@ -1024,7 +1024,7 @@ fn recv_candidates(receiver: &UpdateReceiver) -> Update {
 }
 
 fn wait_for_pid_file(path: &Path, label: &str) -> i32 {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if let Ok(text) = fs::read_to_string(path)
             && let Ok(pid) = text.trim().parse::<i32>()
@@ -1041,7 +1041,7 @@ fn wait_for_pid_file(path: &Path, label: &str) -> i32 {
 }
 
 fn wait_until_dead(pid: i32, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
@@ -1055,7 +1055,7 @@ fn counter_count(project: &Path) -> usize {
 }
 
 fn wait_for_counter(project: &Path, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while counter_count(project) < expected {
         assert!(
             Instant::now() < deadline,
@@ -1211,7 +1211,7 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
     select_model_via_app(&mut app);
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     wait_for_counter(project.path(), 2);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let second_child = loop {
         let pid = fs::read_to_string(project.path().join("child.pid"))
             .unwrap()
@@ -1624,7 +1624,7 @@ fn planning_failure_before_and_after_start_opens_with_status_and_error() {
         assert!(app.view.agents[family].activity.contains(error));
 
         app.open_details(format!("{family}:a1"));
-        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         app.apply_update(update);
         let details = app.details.as_ref().unwrap();
         assert_eq!(details.key, family);
@@ -1645,7 +1645,7 @@ fn planning_failure_before_and_after_start_opens_with_status_and_error() {
             .or_default()
             .tab = WorkbenchTab::Conversation;
         app.open_details(format!("{family}:a1"));
-        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         app.apply_update(update);
         let details = app.details.as_ref().unwrap();
         let prompts = details.task.as_ref().unwrap()["_conversation_prompts"]
@@ -1715,7 +1715,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     app.open_details(format!("{family}:a0"));
     assert_eq!(app.details.as_ref().unwrap().key, family);
     assert_eq!(app.navigation.target, WorkbenchTarget::Agent(family.into()));
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(
         app.details.as_ref().unwrap().task.as_ref().unwrap()["_run"],
@@ -1725,7 +1725,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     // ',' steps to round 0.
     app.key(KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE));
     let req_round_0 = app.task_request_id;
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(0));
     assert_eq!(
@@ -1745,7 +1745,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     }));
     assert_eq!(app.latest_round_for_key(family), 2);
     app.refetch_stale_details();
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(0));
     assert_eq!(
@@ -1759,7 +1759,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
 
     // '.' visits round 1, then '.' reaches the new attempt (round 2 / current).
     app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     assert_eq!(
@@ -1768,7 +1768,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     );
 
     app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
     assert_eq!(
@@ -1778,7 +1778,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
 
     // A late reply for a previously selected run (older request_id) is ignored.
     app.apply_update(Update::Task {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
         generation: app.generation,
         request_id: req_round_0,

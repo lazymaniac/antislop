@@ -3,6 +3,8 @@ use restart::restore_startup;
 
 mod restart;
 
+mod hold;
+
 /// Work the previous process left in flight.
 struct InterruptedWork {
     /// Conversations whose orchestrator turn was cut off.
@@ -20,7 +22,10 @@ pub enum Startup {
     Resume,
     /// Pause each conversation with interrupted work, so the user can change
     /// the configuration before any agent starts; continuing it resumes the
-    /// work with the configuration current at that moment.
+    /// work with the configuration current at that moment. A turn parked on a
+    /// provider limit keeps its launch settings, so it holds nothing and wakes
+    /// by itself. In a held conversation a reply it ends with is stored at
+    /// once; any other result is applied when the user continues.
     Hold,
 }
 
@@ -103,11 +108,7 @@ fn try_lock(lock: &std::fs::File) -> bool {
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
     native::recover(store, state)?;
     reap_orphaned_agents(store)?;
-    let running = store
-        .db()
-        .prepare("SELECT DISTINCT conversation_id FROM turns WHERE status='running'")?
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
+    let running = store.conversations_with_unparked_turns()?;
     let cut_off = store.interrupt_running_turns()?;
     let plans = store.interrupt_unfinished_tasks()?;
     Ok(InterruptedWork {
@@ -138,6 +139,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         opened_ms: store::now_ms(),
         activity: Default::default(),
         revisions: Default::default(),
+        changes: Default::default(),
         worktrees: Default::default(),
         locks: Default::default(),
         previews: Default::default(),

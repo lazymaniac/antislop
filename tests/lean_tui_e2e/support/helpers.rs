@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use super::{Fixture, Foreground};
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -16,26 +17,12 @@ pub const LEFT: &[u8] = b"\x1b[D";
 pub const PAGE_UP: &[u8] = b"\x1b[5~";
 pub const PAGE_DOWN: &[u8] = b"\x1b[6~";
 
-pub const F1: &[u8] = b"\x1b[1P";
-pub const F4: &[u8] = b"\x1b[1S";
-pub const F5: &[u8] = b"\x1b[15~";
-pub const F6: &[u8] = b"\x1b[17~";
-pub const F7: &[u8] = b"\x1b[18~";
-pub const F8: &[u8] = b"\x1b[19~";
-
 pub const CTRL_C: &[u8] = b"\x03";
-pub const CTRL_G: &[u8] = b"\x07";
-pub const CTRL_K: &[u8] = b"\x0b";
-pub const CTRL_L: &[u8] = b"\x0c";
-/// Kitty enhanced CSI-u sequence for Ctrl+M (raw 0x0d is parsed as Enter).
-pub const CTRL_M: &[u8] = b"\x1b[109;5u";
 pub const CTRL_O: &[u8] = b"\x0f";
-pub const CTRL_P: &[u8] = b"\x10";
 pub const CTRL_R: &[u8] = b"\x12";
 pub const CTRL_S: &[u8] = b"\x13";
 pub const CTRL_T: &[u8] = b"\x14";
 pub const CTRL_W: &[u8] = b"\x17";
-pub const CTRL_X: &[u8] = b"\x18";
 pub const CTRL_Y: &[u8] = b"\x19";
 pub const CTRL_ENTER: &[u8] = b"\x1b[13;5u";
 pub const ALT_ENTER: &[u8] = b"\x1b\r";
@@ -47,18 +34,7 @@ pub const QUIT: &[u8] = CTRL_C;
 /// tick, so a settled frame is observed between ticks even while the app
 /// emits small cosmetic protocol bytes.
 pub fn settle(tui: &mut Foreground) {
-    let quiet = Duration::from_millis(400);
-    let mut last_change = Instant::now();
-    let mut last_text = String::new();
-    tui.wait_for("frame settles", |display| {
-        let now = Instant::now();
-        let text = display.text();
-        if text != last_text {
-            last_text = text;
-            last_change = now;
-        }
-        now.duration_since(last_change) >= quiet
-    });
+    tui.settle();
 }
 
 /// Press Escape and wait for the frame to settle, never batching it with the
@@ -66,6 +42,58 @@ pub fn settle(tui: &mut Foreground) {
 pub fn escape(tui: &mut Foreground) {
     tui.key(ESC);
     settle(tui);
+}
+
+/// Select the orchestrator at the top of the graph. The graph goes to whoever
+/// works on its own; once a card is selected here, it stays there.
+pub fn select_orchestrator(tui: &mut Foreground) {
+    for _ in 0..3 {
+        tui.key(PAGE_UP);
+    }
+    settle(tui);
+    let (x, y) = tui.wait_text("Orchestration");
+    tui.click(x, y);
+    settle(tui);
+}
+
+/// Press `key` until `expected` appears, again each time the frontend answers
+/// `refused` because the session's data has not arrived yet.
+pub fn press_until(tui: &mut Foreground, key: &[u8], expected: &str, refused: &str) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        tui.key(key);
+        // The refusal is a notice that can go before it is seen, and a refresh
+        // can undo the step: without either answer the key is pressed again.
+        let answer = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < answer
+            && tui.display.find(expected).is_none()
+            && tui.display.find(refused).is_none()
+        {
+            tui.pump_for(Duration::from_millis(50));
+        }
+        settle(tui);
+        if tui.display.find(expected).is_some() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "still refused: {refused}");
+    }
+}
+
+/// Wait until the interactive provider has read `count` submitted prompts.
+/// Input typed before that can reach the CLI ahead of raw mode, or share one
+/// read with the prompt, and is then not echoed.
+pub fn wait_for_submits(tui: &mut Foreground, state: &Path, count: usize) {
+    let log = state.parent().unwrap().join("pty-events.log");
+    tui.wait_for(&format!("{count} prompts read by the provider"), |_| {
+        std::fs::read_to_string(&log)
+            .is_ok_and(|log| log.lines().filter(|line| *line == "SUBMIT").count() >= count)
+    });
+}
+
+pub fn leave_autofocused_composer(tui: &mut Foreground) {
+    tui.wait_text("TXT");
+    escape(tui);
+    tui.wait_text("NAV");
 }
 
 /// Wait until `needle` disappears from the decoded terminal screen.
@@ -89,4 +117,13 @@ pub fn open_writable(db: &Path) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open(db).unwrap();
     connection.busy_timeout(Duration::from_secs(5)).unwrap();
     connection
+}
+
+pub fn wait_for_prompt_read(tui: &mut Foreground, log: &Path, request: &str) {
+    tui.wait_for(&format!("provider read {request:?}"), |_| {
+        fs::read_to_string(log).is_ok_and(|log| {
+            log.lines()
+                .any(|line| line.starts_with("PASTE:") && line.contains(request))
+        })
+    });
 }

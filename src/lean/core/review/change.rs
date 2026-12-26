@@ -1,4 +1,6 @@
+use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::core::task::feedback_helpers::review_json;
+use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
 impl Core {
@@ -17,13 +19,14 @@ impl Core {
         self.require_accepting()?;
         self.require_not_finishing(conversation)?;
         let work = self.prepare_code_review(conversation, plan, id)?;
-        if let Err(error) = self.store.append_event(
-            conversation,
-            None,
-            Some(plan),
-            "code_review",
-            &json!({"id": id, "status": "running"}),
-        ) {
+        // A restart may continue this review; it reads the selection from here.
+        let mut running = json!({"id": id, "status": "running"});
+        let retained = retain_selection(self, &work.selected_risks, &mut running);
+        let started =
+            self.store
+                .append_event(conversation, None, Some(plan), "code_review", &running);
+        drop(retained);
+        if let Err(error) = started {
             self.activity
                 .reviews
                 .lock()
@@ -38,17 +41,29 @@ impl Core {
 
     fn prepare_code_review(&self, conversation: &str, plan: &str, id: &str) -> Result<CodeReview> {
         let task = self.task_unscoped(plan, id)?;
-        let spec = serde_json::from_value(task.spec.clone())?;
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         // Capture the ordered selected risks now, so later project edits
         // cannot change this request: the effective selection from the
         // active project's Config snapshot, with WorkKind/light filtering.
         let selected_risks =
             crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?;
+        let mut work = self.load_code_review(conversation, plan, task, selected_risks)?;
+        work.cancel = self.reserve_review(conversation)?;
+        Ok(work)
+    }
+
+    fn load_code_review(
+        &self,
+        conversation: &str,
+        plan: &str,
+        task: Task,
+        selected_risks: Vec<(String, String)>,
+    ) -> Result<CodeReview> {
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         let (dir, base, result) = self.change(conversation, &task)?;
-        let comments = review_comments(&self.store, conversation, plan, id)?;
-        let cancel = self.reserve_review(conversation)?;
+        let comments = review_comments(&self.store, conversation, plan, &spec.id)?;
         Ok(CodeReview {
-            cancel,
+            cancel: Arc::default(),
             conversation: conversation.to_owned(),
             plan: plan.to_owned(),
             task_id: task.id,
@@ -80,7 +95,19 @@ impl Core {
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
-        publish_code_review(&self, &work, &review);
+        if let Err(error) = publish_code_review(&self, &work, &review, (false, false)) {
+            self.notice(
+                &work.conversation,
+                &format!(
+                    "could not store the code review of task {}: {error}",
+                    work.spec.id
+                ),
+            );
+        }
+        self.finish_recovered(
+            &work.conversation,
+            &format!("{CODE_REVIEW}:{}", work.task_id),
+        );
         if !work.cancel.load(Ordering::SeqCst) {
             self.wake(&work.conversation);
         }
@@ -89,6 +116,45 @@ impl Core {
             .lock()
             .expect("reviews mutex")
             .remove(&work.conversation);
+    }
+
+    /// Publishes a recovered code review, unless it already was. False when a
+    /// cancellation came first.
+    pub(in crate::lean) fn recover_code_review(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan: &str,
+        task_id: &str,
+        turn_id: &str,
+        answer: Option<String>,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        let task = self.task_unscoped(plan, task_id)?;
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+        let published =
+            self.store
+                .code_review_published(turn_id, &spec.id, &review_heading(&spec))?;
+        if published == (true, true) {
+            return Ok(true);
+        }
+        let started_with = self
+            .store
+            .code_review_selection(turn_id, [&task.id, &spec.id])?;
+        let selected_risks = match started_with {
+            Some(selection) => selection,
+            None => crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?,
+        };
+        let work = self.load_code_review(conversation, plan, task, selected_risks)?;
+        let review = review_outcome(self, &work, answer);
+        let _plans = self.activity.plans.lock().expect("plans mutex");
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let stored = publish_code_review(self, &work, &review, published);
+        if !cancel.load(Ordering::SeqCst) {
+            self.wake(conversation);
+        }
+        stored.map(|()| true)
     }
 
     /// Open comments targeting the plan document or whole plan `plan_id`.
@@ -221,8 +287,16 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
     let answer = core
         .turn(setup, &work.cancel, |_, inputs| review_prompt(work, inputs))
         .map_err(|error| error.to_string())?;
+    review_outcome(core, work, answer)
+}
+
+fn review_outcome(
+    core: &Core,
+    work: &CodeReview,
+    answer: Option<String>,
+) -> std::result::Result<Verdict, String> {
     match answer {
-        Some(answer) => crate::lean::turn_result::TurnResult::review_verdict(&answer)
+        Some(answer) => TurnResult::review_verdict(&answer)
             .ok_or_else(|| "the code review ended without a review".to_owned()),
         None => Err(review_failure(core, work)),
     }
@@ -247,17 +321,11 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
     }
 }
 
-fn review_prompt(
-    work: &CodeReview,
-    inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-) -> String {
+fn review_prompt(work: &CodeReview, inputs: &mut TurnInputs) -> String {
     // Register the full contract for `read_turn_input` when it is large
     // enough to offload, but build obligations from the original spec:
     // the offloaded substitute drops the goal and authored criteria.
-    let _ = inputs.task_contract(
-        &work.spec,
-        crate::lean::agent_tools::turn_inputs::ReadFor::Review,
-    );
+    let _ = inputs.task_contract(&work.spec, ReadFor::Review);
     tasks::code_review_prompt(
         &work.dir.to_string_lossy(),
         &work.spec,
@@ -278,25 +346,42 @@ fn review_failure(core: &Core, work: &CodeReview) -> String {
         .unwrap_or_else(|| "no reason recorded".into())
 }
 
+/// Stores the review's event and message, except those already stored. A
+/// failure of one does not keep the other from being stored.
 fn publish_code_review(
     core: &Core,
     work: &CodeReview,
     review: &std::result::Result<Verdict, String>,
-) {
-    let mut payload = review_json(review);
-    payload["id"] = json!(work.spec.id);
-    payload["status"] = json!("done");
-    // Retain the exact ordered list captured at preparation by reference, so
-    // the completion evidence shows what this request actually reviewed
-    // against, regardless of later project edits.
+    (recorded, posted): (bool, bool),
+) -> Result<()> {
+    let event = if recorded {
+        Ok(())
+    } else {
+        record_code_review(core, work, review)
+    };
+    let message = match review {
+        Ok(verdict) if !posted => publish_review_message(core, work, verdict),
+        _ => Ok(()),
+    };
+    event.and(message)
+}
+
+/// Retains the exact ordered selection by reference in `payload`, so the event
+/// shows what this request reviews against, regardless of later project edits.
+/// Hold the returned lease until the event holds the reference: it keeps
+/// cleanup away.
+fn retain_selection(
+    core: &Core,
+    selected_risks: &[(String, String)],
+    payload: &mut serde_json::Value,
+) -> Result<crate::lean::content::PublishedContent> {
     let selection = json!(
-        work.selected_risks
+        selected_risks
             .iter()
             .map(|(id, text)| json!({"id": id, "text": text}))
             .collect::<Vec<_>>()
     );
-    let count = work.selected_risks.len();
-    // The lease keeps cleanup away until the event holds the reference.
+    let count = selected_risks.len();
     let retained = core.store.publish_durable_text(&selection.to_string());
     match &retained {
         Ok(published) => {
@@ -310,38 +395,51 @@ fn publish_code_review(
             ));
         }
     }
-    let _ = core.store.append_event(
+    retained
+}
+
+fn record_code_review(
+    core: &Core,
+    work: &CodeReview,
+    review: &std::result::Result<Verdict, String>,
+) -> Result<()> {
+    let mut payload = review_json(review);
+    payload["id"] = json!(work.spec.id);
+    payload["status"] = json!("done");
+    let retained = retain_selection(core, &work.selected_risks, &mut payload);
+    core.store.append_event(
         &work.conversation,
         None,
         Some(&work.plan),
         "code_review",
         &payload,
-    );
+    )?;
     drop(retained);
-    if let Ok(verdict) = review {
-        publish_review_message(core, work, verdict);
-    }
+    Ok(())
 }
 
-fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) {
+fn review_heading(spec: &TaskContract) -> String {
+    format!(
+        "{CODE_REVIEW_PREFIX} of task {} \"{}\", requested by the user]",
+        spec.id, spec.title
+    )
+}
+
+fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) -> Result<()> {
     let findings = if verdict.findings.is_empty() {
         "No findings.".to_owned()
     } else {
         tasks::findings_text(&verdict.findings)
     };
-    let text = format!(
-        "{CODE_REVIEW_PREFIX} of task {} \"{}\", requested by the user]\n{findings}",
-        work.spec.id, work.spec.title
-    );
-    let _ = core
-        .store
-        .add_message(&work.conversation, CODE_REVIEW, &text);
+    let text = format!("{}\n{findings}", review_heading(&work.spec));
+    core.store
+        .add_message(&work.conversation, CODE_REVIEW, &text)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::agent_tools::turn_inputs::TurnInputs;
     use crate::lean::store::Event;
     use serde_json::Value;
     use std::sync::atomic::AtomicBool;
@@ -437,7 +535,7 @@ mod tests {
     ) -> Event {
         let mut work = review_work(review_spec("Reject incompatible images".into()), selection);
         work.conversation = conversation.to_owned();
-        publish_code_review(core, &work, &review);
+        publish_code_review(core, &work, &review, (false, false)).unwrap();
         core.store
             .events_since(conversation, 0, 10_000)
             .unwrap()
@@ -621,7 +719,8 @@ mod tests {
             .expect("session lifecycle mutex");
         let deleting_core = core.clone();
         let conversation = session.id.clone();
-        let deleting = std::thread::spawn(move || deleting_core.delete_session(&conversation));
+        let deleting =
+            std::thread::spawn(move || deleting_core.delete_session(&conversation, false));
         while core.activity.plans.try_lock().is_ok() {
             std::thread::yield_now();
         }

@@ -5,6 +5,7 @@ pub(super) fn draw_plan_history(app: &mut App, frame: &mut Frame, theme: &Theme)
         return false;
     }
     let area = super::chrome::branded_area(app, frame, theme);
+    let area = super::chrome::notice_row(app, frame, area, theme);
     app.plan_history
         .as_mut()
         .unwrap()

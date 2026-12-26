@@ -43,7 +43,7 @@ pub(in crate::lean::tui) fn stage_glyph(view: &View, key: &str, theme: &Theme) -
 }
 
 pub fn health(view: &View, key: &str) -> Health {
-    if view.queued_position(key).is_some() {
+    if view.queued_position(key).is_some() || parked(view, key) {
         return Health::Waiting;
     }
     match task_card(view, key) {
@@ -51,6 +51,18 @@ pub fn health(view: &View, key: &str) -> Health {
         Some((task, Role::Reviewer)) => reviewer_health(view, task),
         Some((task, Role::Pair)) => task_health(view, task),
         None => admin_health(view, key),
+    }
+}
+
+fn parked(view: &View, key: &str) -> bool {
+    let parked = |key: &str| view.agents.get(key).is_some_and(|a| a.parked.is_some());
+    match task_card(view, key) {
+        Some((task, Role::Worker)) => parked(&format!("worker:{}", task.id)),
+        Some((task, Role::Reviewer)) => parked(&format!("reviewer:{}", task.id)),
+        Some((task, Role::Pair)) => ["worker", "reviewer"]
+            .iter()
+            .any(|role| parked(&format!("{role}:{}", task.id))),
+        None => parked(key),
     }
 }
 

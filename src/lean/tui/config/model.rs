@@ -53,6 +53,7 @@ pub struct ConfigEditor {
     /// Section and entry diagnostics have no leaf to own them (for example a
     /// deleted route or an empty Providers card).
     pub(in crate::lean::tui) section_errors: BTreeMap<Vec<String>, String>,
+    pub(in crate::lean::tui) held: bool,
     pub(super) adding: Option<(String, Vec<String>, usize)>,
     /// Latest model-discovery fetch for one profile entry. Deliberately
     /// independent of the `pending` latch: fields stay editable while a
@@ -316,6 +317,7 @@ impl ConfigEditor {
             baseline: BTreeMap::new(),
             issues: vec![],
             section_errors: BTreeMap::new(),
+            held: false,
             adding: None,
             discovery: None,
             model_picker: None,

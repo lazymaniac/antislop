@@ -57,8 +57,8 @@ fn default_inventory_holds_every_check_of_every_source() {
         BTreeSet::from(hygiene)
     );
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
-    assert_eq!((risk.len(), gates.len()), (92, 3));
-    assert_eq!(checks.len(), 5 + 2 + 92 + 5 + 3, "no id repeats");
+    assert_eq!((risk.len(), gates.len()), (93, 3));
+    assert_eq!(checks.len(), 5 + 2 + 93 + 9 + 3, "no id repeats");
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));

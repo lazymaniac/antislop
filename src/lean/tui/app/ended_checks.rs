@@ -112,7 +112,7 @@ fn find_kept_draft_role(view: &View, details: &Details) -> Option<String> {
     let mut left: Vec<&String> = drafts
         .iter()
         .filter(|((conversation, role), composer)| {
-            *conversation == details.conversation
+            *conversation == details.conversation_key()
                 && is_check_role(role)
                 && !view.agents.contains_key(role)
                 && !composer.input.text.is_empty()

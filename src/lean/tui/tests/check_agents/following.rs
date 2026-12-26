@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 fn deliver(app: &mut App, events: Vec<Value>) {
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events,
         idle: false,
@@ -44,7 +44,7 @@ fn drawn(app: &mut App) -> String {
 }
 
 fn draft(app: &App, role: &str) -> String {
-    let key = (app.conversation.clone(), role.to_owned());
+    let key = (app.active_conversation_key(), role.to_owned());
     app.agent_drafts.borrow()[&key].input.text.clone()
 }
 
@@ -88,7 +88,7 @@ fn the_view_of_an_ended_check_agent_moves_to_the_collected_entry() {
 fn details_left_open_by_a_history_search_follow_an_ended_check_agent() {
     for closed_before_the_end in [true, false] {
         let mut app = app_on_a_check_agent();
-        app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        press(&mut app, KeyCode::Char('F'));
         if closed_before_the_end {
             press(&mut app, KeyCode::Esc);
         }
@@ -103,44 +103,40 @@ fn details_left_open_by_a_history_search_follow_an_ended_check_agent() {
 
 #[test]
 fn text_typed_for_an_ended_check_agent_stays_in_its_draft() {
-    for (opener, modifiers) in [('k', KeyModifiers::CONTROL), ('i', KeyModifiers::NONE)] {
-        let mut app = app_on_a_check_agent();
-        app.key(KeyEvent::new(KeyCode::Char(opener), modifiers));
-        type_text(&mut app, "stop ");
-        let focus = app.navigation.focus;
-        end_check(&mut app, "done");
-        type_text(&mut app, "that");
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.navigation.focus, focus);
-        assert_eq!(app.input.text, "");
-        assert_eq!(draft(&app, "code-check:7"), "stop that");
-        let notice = app.notice.as_deref().unwrap();
-        assert!(notice.starts_with("code check 7 has ended"), "{notice}");
-        let drafts = app.agent_drafts.borrow();
-        assert!(drafts.values().all(|composer| !composer.sending));
-        assert_eq!(drafts.len(), 1);
-    }
+    let mut app = app_on_a_check_agent();
+    press(&mut app, KeyCode::Char('i'));
+    type_text(&mut app, "stop ");
+    let focus = app.navigation.focus;
+    end_check(&mut app, "done");
+    type_text(&mut app, "that");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.navigation.focus, focus);
+    assert_eq!(app.input.text, "");
+    assert_eq!(draft(&app, "code-check:7"), "stop that");
+    let notice = app.notice.as_deref().unwrap();
+    assert!(notice.starts_with("code check 7 has ended"), "{notice}");
+    let drafts = app.agent_drafts.borrow();
+    assert!(drafts.values().all(|composer| !composer.sending));
+    assert_eq!(drafts.len(), 1);
 }
 
 #[test]
 fn the_collected_entry_opens_an_editor_only_for_a_kept_draft() {
-    for (opener, modifiers) in [('k', KeyModifiers::CONTROL), ('i', KeyModifiers::NONE)] {
-        let mut app = app_on_a_check_agent();
-        end_check(&mut app, "done");
-        app.key(KeyEvent::new(KeyCode::Char(opener), modifiers));
-        assert!(!app.details.as_ref().unwrap().editing);
-        assert_eq!(app.notice.as_deref(), Some("code checks takes no messages"));
+    let mut app = app_on_a_check_agent();
+    end_check(&mut app, "done");
+    press(&mut app, KeyCode::Char('i'));
+    assert!(!app.details.as_ref().unwrap().editing);
+    assert_eq!(app.notice.as_deref(), Some("code checks takes no messages"));
 
-        let mut app = app_on_a_check_agent();
-        press(&mut app, KeyCode::Char('i'));
-        type_text(&mut app, "later");
-        press(&mut app, KeyCode::Esc);
-        end_check(&mut app, "done");
-        app.key(KeyEvent::new(KeyCode::Char(opener), modifiers));
-        type_text(&mut app, "!");
-        assert!(app.details.as_ref().unwrap().editing);
-        assert_eq!(draft(&app, "code-check:7"), "later!");
-    }
+    let mut app = app_on_a_check_agent();
+    press(&mut app, KeyCode::Char('i'));
+    type_text(&mut app, "later");
+    press(&mut app, KeyCode::Esc);
+    end_check(&mut app, "done");
+    press(&mut app, KeyCode::Char('i'));
+    type_text(&mut app, "!");
+    assert!(app.details.as_ref().unwrap().editing);
+    assert_eq!(draft(&app, "code-check:7"), "later!");
 }
 
 #[test]

@@ -3,13 +3,15 @@ use super::dependencies::page_text;
 use crate::lean::prompt_context::{markdown, untrusted};
 use crate::lean::tasks::TaskContract;
 use crate::{Result, invalid, require};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const INLINE_BYTES: usize = 8 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ReadFor {
     Plan,
     Work,
@@ -45,6 +47,36 @@ impl ReadFor {
     }
 }
 
+/// One indexed input and how far the turn has read it, so a parked turn keeps
+/// its read attestations. `B` is the text, or its reference once stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ParkedInput<B = String> {
+    pub id: String,
+    pub label: String,
+    pub body: B,
+    pub required: ReadFor,
+    pub next: Option<String>,
+    pub served: BTreeSet<Option<String>>,
+    pub complete: bool,
+}
+
+impl<B> ParkedInput<B> {
+    pub(crate) fn with_body<C>(
+        &self,
+        convert: impl FnOnce(&B) -> Result<C>,
+    ) -> Result<ParkedInput<C>> {
+        Ok(ParkedInput {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            body: convert(&self.body)?,
+            required: self.required,
+            next: self.next.clone(),
+            served: self.served.clone(),
+            complete: self.complete,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TurnInputs {
     entries: BTreeMap<String, Entry>,
@@ -65,6 +97,42 @@ impl TurnInputs {
         Self {
             inline_only: true,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<ParkedInput> {
+        self.entries
+            .iter()
+            .map(|(id, entry)| ParkedInput {
+                id: id.clone(),
+                label: entry.label.clone(),
+                body: entry.body.clone(),
+                required: entry.required,
+                next: entry.next.clone(),
+                served: entry.served.clone(),
+                complete: entry.complete,
+            })
+            .collect()
+    }
+
+    pub(crate) fn restore(inputs: Vec<ParkedInput>) -> Self {
+        let entries = inputs
+            .into_iter()
+            .map(|input| {
+                let entry = Entry {
+                    label: input.label,
+                    body: input.body,
+                    required: input.required,
+                    next: input.next,
+                    served: input.served,
+                    complete: input.complete,
+                };
+                (input.id, entry)
+            })
+            .collect();
+        Self {
+            entries,
+            inline_only: false,
         }
     }
 

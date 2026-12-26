@@ -139,8 +139,8 @@ fn both_agents_get_the_size_places_of_the_part_over_the_h005_text() {
     let sizes = measured(&places);
     for prompt in prompts_for(Target::Existing, &[size_check()], Some(&sizes)) {
         let (text, rules) = prompt.split_once("\nH005: its text").unwrap();
-        assert!(text.contains("Without a measurement, mark this ok"));
-        assert!(rules.contains("nor its rule to mark it ok without a measurement"));
+        assert!(text.contains("Without a measurement, only check"));
+        assert!(rules.contains("nor its rule for a change without a measurement"));
         assert!(rules.contains("`src/a.rs:long_one:function_lines` (line 20): 44 lines"));
         assert!(
             !rules.contains("line 200") && !rules.contains("src/other.rs"),

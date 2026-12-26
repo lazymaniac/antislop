@@ -139,10 +139,14 @@ mod tests {
             "R9001": {"status": "ok", "note": "custom checked"},
             "R086": {"status": "ok", "note": "edited checked"},
             "H001": {"status": "ok", "note": "imports checked"},
-            "H002": {"status": "ok", "note": "whitespace checked"},
             "H003": {"status": "ok", "note": "cleanup checked"},
             "H004": {"status": "ok", "note": "clarity checked"},
-            "H005": {"status": "ok", "note": "sizes checked"}
+            "H005": {"status": "ok", "note": "sizes checked"},
+            "H006": {"status": "ok", "note": "quality checked"},
+            "H007": {"status": "ok", "note": "quality checked"},
+            "H008": {"status": "ok", "note": "quality checked"},
+            "H009": {"status": "ok", "note": "quality checked"},
+            "H010": {"status": "ok", "note": "quality checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -168,10 +172,14 @@ mod tests {
             "R9001": {"status": "ok"},
             "R086": {"status": "ok", "note": "edited checked"},
             "H001": {"status": "ok", "note": "imports checked"},
-            "H002": {"status": "ok", "note": "whitespace checked"},
             "H003": {"status": "ok", "note": "cleanup checked"},
             "H004": {"status": "ok", "note": "clarity checked"},
-            "H005": {"status": "ok", "note": "sizes checked"}
+            "H005": {"status": "ok", "note": "sizes checked"},
+            "H006": {"status": "ok", "note": "quality checked"},
+            "H007": {"status": "ok", "note": "quality checked"},
+            "H008": {"status": "ok", "note": "quality checked"},
+            "H009": {"status": "ok", "note": "quality checked"},
+            "H010": {"status": "ok", "note": "quality checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -198,10 +206,14 @@ mod tests {
                 "goal": {"status": "ok", "note": "goal checked"},
                 "C1": {"status": "ok", "note": "criteria checked"},
                 "H001": {"status": "ok", "note": "imports checked"},
-                "H002": {"status": "ok", "note": "whitespace checked"},
                 "H003": {"status": "ok", "note": "cleanup checked"},
                 "H004": {"status": "ok", "note": "clarity checked"},
-                "H005": {"status": "ok", "note": "sizes checked"}
+                "H005": {"status": "ok", "note": "sizes checked"},
+                "H006": {"status": "ok", "note": "quality checked"},
+                "H007": {"status": "ok", "note": "quality checked"},
+                "H008": {"status": "ok", "note": "quality checked"},
+                "H009": {"status": "ok", "note": "quality checked"},
+                "H010": {"status": "ok", "note": "quality checked"}
             }}
         }))
         .unwrap();
@@ -362,7 +374,7 @@ mod tests {
         let incomplete = task_tool_result("review", &json!({"report": "Reviewed", "checks": missing, "findings": []})).unwrap();
         assert!(incomplete.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).is_err());
 
-        // Concrete H002 fixture: line 2 is space-only, line 3 ends with a space.
+        // Concrete H005 fixture: line 2 is space-only, line 3 ends with a space.
         const AFTER: &[&str] = &[
             "use crate::other::Value;",
             "   ",
@@ -371,7 +383,7 @@ mod tests {
         assert_eq!(AFTER[1], "   ");
         assert!(AFTER[2].ends_with(' '));
         let mut violating = scoped_checks(&spec, "reviewer:local");
-        violating["H002"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line and src/lib.rs:3 ends with a trailing space"});
+        violating["H005"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line and src/lib.rs:3 ends with a trailing space"});
         // Note-only: admitted by ordinary coverage/consistency, but not approved;
         // ordinary settlement supplies the blocking check finding.
         let note_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating.clone(), "findings": []})).unwrap();
@@ -380,9 +392,9 @@ mod tests {
         assert!(!verdict.approved);
         crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved);
-        assert!(verdict.findings.iter().any(|finding| finding["check"] == "H002" && finding["severity"] == "medium" && finding["issue"].as_str().unwrap_or_default().contains("src/lib.rs:2")), "{:?}", verdict.findings);
+        assert!(verdict.findings.iter().any(|finding| finding["check"] == "H005" && finding["severity"] == "medium" && finding["issue"].as_str().unwrap_or_default().contains("src/lib.rs:2")), "{:?}", verdict.findings);
         // An ordinary blocking linked finding is also admitted and cannot approve.
-        let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating, "findings": [{"check": "H002", "severity": "high", "issue": "H002: src/lib.rs:2 is a space-only blank line", "where": "src/lib.rs:2"}]} )).unwrap();
+        let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating, "findings": [{"check": "H005", "severity": "high", "issue": "H005: src/lib.rs:2 is a space-only blank line", "where": "src/lib.rs:2"}]} )).unwrap();
         linked.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         let TurnResult::Review { mut verdict, .. } = linked else { panic!("a review") };
         assert!(!verdict.approved);
@@ -390,8 +402,8 @@ mod tests {
         assert!(!verdict.approved && verdict.findings.len() == 1 && verdict.findings[0]["severity"] == "high");
         // Generic consistency still rejects an issue whose only finding is low.
         let mut low = scoped_checks(&spec, "reviewer:local");
-        low["H002"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line"});
-        let low_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": low, "findings": [{"check": "H002", "severity": "low", "issue": "tidy whitespace", "where": "src/lib.rs:2"}]} )).unwrap();
+        low["H005"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line"});
+        let low_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": low, "findings": [{"check": "H005", "severity": "low", "issue": "tidy whitespace", "where": "src/lib.rs:2"}]} )).unwrap();
         assert!(low_only.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap_err().to_string().contains("all low"));
         // Blocked cannot approve, either by derivation or by settlement.
         let mut blocked = scoped_checks(&spec, "reviewer:local");
@@ -404,7 +416,7 @@ mod tests {
         assert!(!verdict.approved && verdict.findings.iter().any(|finding| finding["check"] == "H001"));
         // An empty note is rejected when the review is built.
         let mut empty = scoped_checks(&spec, "reviewer:local");
-        empty["H002"] = json!({"status": "ok", "note": " "});
+        empty["H005"] = json!({"status": "ok", "note": " "});
         assert!(task_tool_result("review", &json!({"report": "Reviewed", "checks": empty, "findings": []})).is_err());
     }
 
@@ -412,7 +424,7 @@ mod tests {
     fn reviewer_admission_admits_a_reasoned_h_na() {
         let spec = task();
         let mut checks = scoped_checks(&spec, "reviewer:local");
-        checks["H002"] = json!({"status": "n/a", "note": "only assets/logo.bin changed: Binary files a/assets/logo.bin and b/assets/logo.bin differ; no added or changed text lines"});
+        checks["H005"] = json!({"status": "n/a", "note": "only assets/logo.bin changed: Binary files a/assets/logo.bin and b/assets/logo.bin differ; no added or changed text lines"});
         let na = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": []})).unwrap();
         na.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         assert!(matches!(na, TurnResult::Review { verdict, .. } if verdict.approved));

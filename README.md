@@ -58,7 +58,10 @@ antislop turns that into a small supervised team:
 ## What it looks like
 
 The canvas shows the running job: orchestration, planning and each task with its
-worker and reviewer stages.
+worker and reviewer stages. It follows who works until you select a card; `a` goes
+on to the next one who needs you or works. `m` or a right click opens the menu of
+a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
+office building.
 
 ![Canvas](docs/images/tui-canvas.png)
 
@@ -89,12 +92,13 @@ mid-turn.
    product decisions. The confirmed scope stays attached to the plan.
 2. **Planning.** A planner commissions discovery/impact/dependency analysis and
    architecture/verification design, then drafts tasks with goals, dependencies
-   and acceptance criteria.
+   and acceptance criteria. Code tasks that combine separate outcomes are split.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
    You accept the plan before anything runs; rejected plans are corrected and
    reviewed again.
 4. **Execution.** Workers implement in isolated worktrees; independent tasks run
-   concurrently. Code tasks get their options analysis and quality gates,
+   concurrently. Written code is measured and your project's own checks run
+   before any review. Code tasks get their options analysis and quality gates,
    according to the chosen rigor.
 5. **Review.** Dedicated reviewers inspect results and evidence and may run
    checks themselves. Findings go back to the worker for correction.
@@ -103,6 +107,10 @@ mid-turn.
 7. **End-to-end & final audit.** One last independent pass checks end-to-end
    integration and verifies the combined result against the scope, the original
    sources and the task criteria before the request is reported complete.
+8. **Delivery.** The result stays on the session's own branch. Choose "Create PR",
+   "Merge with main" or "Continue work". Merging keeps your uncommitted changes
+   in `main` and saves their earlier version under `refs/antislop/local-changes/`;
+   the orchestrator resolves conflicts in a separate checkout first.
 
 ## Installation
 
@@ -148,8 +156,8 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has four simple parts
-and one optional one:
+[examples/antislop.toml](examples/antislop.toml)). It has five required
+parts and a few optional ones:
 
 - **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
@@ -159,13 +167,22 @@ and one optional one:
 - **`[routing.*]`** — which profile does which kind of work. Each kind names an
   `executor` (produces the result) and a `reviewer` (checks it, always in its own
   session). `[orchestrator].profile` picks the agent that talks to you.
+- **`[policy]`** — `local_commits = true` commits each approved change
+  to the session's branch, `false` leaves it uncommitted there;
+  `single_agent = true` runs agents one at a time, for local models.
 - **`[verification]`** *(optional)* — `commands`, a list of shell commands
   antislop runs itself, in order, on every committed code result. A failure goes
   back to the worker before review, unless the command also fails on the task's
-  base; the reviewer sees all results. Without it nothing extra runs.
+  base; the reviewer sees all results. Without it nothing extra runs. See
+  [Project checks](#project-checks-verification).
+- **`[code_size]`** *(optional)* — [limits on the size of written code](#size-of-written-code-code_size).
+- **`[review_risks]`** *(optional)* — [your own reviewer checks](#reviewer-risk-catalog-review_risks).
 
 ```toml
 schema_version = 6
+
+[policy]
+local_commits = true
 
 [providers.codex]
 binary = "codex"
@@ -191,17 +208,42 @@ reviewer = "review"
 # ... one [routing.*] table per work kind; see the example file for the full set.
 ```
 
-You can also configure from inside the TUI: open the configuration editor from
-the actions menu, edit fields, validate and apply without leaving your session.
+You can also configure from inside the TUI: open the configuration editor with
+`C`, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
 model backends) are edited there too. Below 40 columns or 9 rows the editor
 switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
 the model picker becomes a full-area bounded window. Every action stays
 keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
-refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
-pointer use is optional. Terminals below 12×5 show a minimum-size guard
-instead of the panel.
+refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F2 detail pages,
+`?` help from a detail page or a list) and pointer use is optional. Terminals
+below 12×5 show a minimum-size guard instead of the panel.
+
+### Project checks (`[verification]`)
+
+```toml
+[verification]
+commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+```
+
+Each command runs with `sh -c` in the task's own checkout, so list what must
+pass for the project to be healthy: formatter, linter, tests. Choose commands that
+
+- work in a fresh checkout, without files that Git does not track;
+- pass on the current code, because a command that already fails on the task's
+  base is not held against the worker and so catches nothing;
+- leave no files behind that Git would see as new.
+
+The commands can use any language or tool; antislop only looks at the exit
+status. While they run, the task shows `project checks` with the current command
+and its time, and the agent's PTY tab shows the live output of that command. A
+program that holds its output back when it does not write to a terminal appears
+there late. One task is checked at a time, so another may wait for its turn.
+
+The commands run again for every corrected result, so a slow suite adds its time
+to each round. Versions of antislop without this feature reject a file that
+contains the section.
 
 ### Size of written code (`[code_size]`)
 
@@ -227,12 +269,32 @@ exclude = ["vendor/**"]
 Edit this section as TOML; the configuration editor keeps it unchanged. Versions
 of antislop without this feature reject a file that contains it.
 
+### What every code review checks
+
+Besides the task's goal and acceptance criteria, nine checks apply to written
+code and cannot be turned off:
+
+| Check | What it asks |
+|---|---|
+| H001 | Imports are minimal. |
+| H003 | No leftover files. |
+| H004 | Code is clear without comments; a comment only says why code is unusual. |
+| H005 | The measured size is within limits or has a good reason. |
+| H006 | Nothing repeats code or a rule that already exists. |
+| H007 | Each function does one thing. |
+| H008 | The code is hard to misuse. |
+| H009 | There is no clearly simpler solution. |
+| H010 | Names, layout and error handling follow the project. |
+
+They cover what the change adds or makes worse. For H004 and H006–H010 an issue
+must name the place and a better version; otherwise it does not block.
+
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **92 checks** across the work kinds
-(implementation 14, security/performance 13, code quality 11, planning 10,
-architecture 9, delivery/options/research/testing 6 each, analysis 5,
+reviews — the "risks". The binary ships **93 checks** across the work kinds
+(implementation 13, security/performance 13, code quality 12, planning 10,
+architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A
 project may override the catalog in its own `antislop.toml`; overrides change
@@ -373,14 +435,49 @@ antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
 
-Inside the TUI, `F1` explains what every key does in the current context, and
-the actions menu (`Ctrl+P`) keeps plan acceptance, task editing, recovery,
-rigor, approval mode and configuration one search away. No key list can cover
-every screen — the interface teaches itself.
+### Keys
+
+The TUI has two modes, shown in the bottom-right corner. In **navigation** mode
+(`NAV`) single keys run commands. In **text** mode (`TXT`, or `PTY` while a live
+CLI terminal has the keyboard) printable keys are typed. `i` opens the composer
+and `Esc` leaves text mode keeping the draft; `Ctrl+]` leaves a native terminal.
+A prompt arriving while you type does not take letters or digits.
+
+`Enter` in the composer sends your text or attached image on every terminal and
+leaves a waiting decision open. With an empty composer, `Enter` answers the
+decision's highlighted choice (a failed action takes `Alt+R` first).
+`Ctrl+Enter` (where the terminal reports it) and `Ctrl+S` also send, and
+`Alt+Enter` inserts a newline.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `:` | command palette | `p` | open plan |
+| `?` | help for this screen | `h` | plan history |
+| `i` | write a message | `I` | answer interview |
+| `w` | Workbench | `u` | task actions |
+| `/` | search here | `Space` | pause / continue |
+| `F` | search history | `R` | resume plan |
+| `n` | new session | `X` | cancel work (asks first) |
+| `o` | switch session | `x` | reject proposed plan |
+| `O` | open projects | `C` | configuration |
+| `y` | copy selection | `M` | workflow rigor |
+| `q` | quit; daemon work continues | `J` | what needs you, in every session |
+
+`J` lists the decisions, stopped agents and questions that wait for you in any
+session of the open projects, and jumps to the one you pick. `F9` opens the same
+list while you write; `[F9 Attention: n]` in the header shows how many wait.
+
+While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
+`Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
+further keys of its own: `?` lists them, and the palette keeps plan acceptance,
+task editing, recovery, rigor and approval mode one search away.
 
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.
+Deleting a session (`Delete` in the session list, `o`) removes its files,
+checkouts and task branches too. It asks again when work would be lost, and
+keeps the session's branch when `main` does not contain it.
 
 ## Development
 
