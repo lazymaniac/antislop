@@ -4,6 +4,7 @@ use crate::lean::core::execution::Lease;
 use crate::lean::core::orchestration::RecoveredReply;
 use crate::lean::core::state::{RecoveredResult, ScopedOperation};
 use crate::lean::mcp::CANCELLED;
+use crate::lean::native::TurnDirectory;
 use crate::lean::store::parked_turns::{
     Continuation, LaunchAuthority, ParkPolicy, ParkStage, ParkedTask, ParkedTurn,
 };
@@ -955,9 +956,20 @@ fn recorded_identity(core: &Core, parked: &ParkedTurn) -> Result<Option<String>>
             .flatten());
     }
     let since = launches.iter().map(|launch| launch.started_ms).min();
-    Ok(since
-        .filter(|_| parked.context.provider == "codex")
-        .and_then(|since| core.native.codex_rollout(&parked.context.cwd, id, since)))
+    match since.filter(|_| parked.context.provider == "codex") {
+        Some(since) => rollout_session(core, parked, since),
+        None => Ok(None),
+    }
+}
+
+fn rollout_session(core: &Core, parked: &ParkedTurn, since_ms: i64) -> Result<Option<String>> {
+    let id = parked.context.turn_id.as_str();
+    let former = core.store.turn_moved_from(id)?.map(PathBuf::from);
+    let ran_in = TurnDirectory {
+        current: &parked.context.cwd,
+        former: former.as_deref(),
+    };
+    Ok(core.native.codex_rollout(ran_in, id, since_ms))
 }
 
 fn caller_for(continuation: &Continuation) -> TurnCaller {

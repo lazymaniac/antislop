@@ -23,6 +23,7 @@ pub(crate) mod reset_time;
 mod startup;
 mod stops;
 pub(in crate::lean) mod transport;
+pub(in crate::lean) use discovery::TurnDirectory;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
 mod session;
@@ -82,11 +83,11 @@ impl Registry {
     /// The Codex session whose rollout holds `turn`'s prompt, when exactly one.
     pub(in crate::lean) fn codex_rollout(
         &self,
-        cwd: &Path,
+        ran_in: TurnDirectory<'_>,
         turn: &str,
         since_ms: i64,
     ) -> Option<String> {
-        discovery::codex_session(&self.codex_home()?, cwd, turn, since_ms, &self.claimed())
+        discovery::codex_session(&self.codex_home()?, ran_in, turn, since_ms, &self.claimed())
     }
 
     /// Where Codex keeps the sessions its CLI writes.

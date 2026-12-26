@@ -113,3 +113,57 @@ fn parked_recovery_lifecycle_wakes_in_the_renamed_state_directory() {
         assert_woken_in(&harness, &turn);
     }
 }
+
+/// Parks an unlearned Codex turn below the state, renames the state and then
+/// lets it search a temporary Codex home. `rollouts` fills that home, given the
+/// former working directory and the turn.
+fn wake_renamed_codex(rollouts: impl FnOnce(&Path, &Path, &str)) -> (Harness, String) {
+    let mut harness = Harness::new(ProviderKind::Codex);
+    let cwd = harness.core.state.join("scratch/parked");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let turn = park_unlearned_codex(&harness, Some(cwd.clone()));
+    // A stopped runtime restores no park, so none looks before the home is set.
+    std::fs::write(harness.core.state.join("stopped"), []).unwrap();
+    harness.reopen_renamed(Startup::Resume);
+    let home = harness.directory.path().join("codex-home");
+    rollouts(&home, &cwd, &turn);
+    *harness.core.native.park.codex_home.lock().unwrap() = Some(home);
+    std::fs::remove_file(harness.core.state.join("stopped")).unwrap();
+    harness.core.restore_parks().unwrap();
+    (harness, turn)
+}
+
+#[test]
+fn parked_recovery_identity_finds_the_rollout_of_a_renamed_state_directory() {
+    let (harness, turn) = wake_renamed_codex(|home, former, turn| {
+        write_rollout(home, "former", former, turn);
+    });
+    until("the rollout identity is bound", || {
+        harness.turn(ORCHESTRATOR).unwrap().session_id.as_deref() == Some("former")
+    });
+    harness.assert_still_parked(&turn);
+    harness.core.cancel(&harness.conversation);
+    assert_eq!(harness.settled(&turn), store::TurnStatus::Cancelled);
+}
+
+#[test]
+fn parked_recovery_identity_binds_no_doubtful_rollout_after_a_rename() {
+    type Rollouts = fn(&Path, &Path, &str);
+    let cases: [Rollouts; 3] = [
+        |home, former, turn| write_rollout(home, "unrelated", &former.join("other"), turn),
+        |home, former, _| write_rollout(home, "other-turn", former, "another turn"),
+        |home, former, turn| {
+            write_rollout(home, "first", former, turn);
+            write_rollout(home, "second", former, turn);
+        },
+    ];
+    for rollouts in cases {
+        let (harness, turn) = wake_renamed_codex(rollouts);
+        // The lost session is reported only after a search found none.
+        until("the search fails", || harness.loss_reported());
+        assert_eq!(harness.turn(ORCHESTRATOR).unwrap().session_id, None);
+        harness.assert_still_parked(&turn);
+        harness.core.cancel(&harness.conversation);
+        assert_eq!(harness.settled(&turn), store::TurnStatus::Cancelled);
+    }
+}

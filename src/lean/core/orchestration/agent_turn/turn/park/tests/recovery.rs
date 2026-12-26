@@ -661,19 +661,26 @@ fn parked_recovery_lifecycle_requeues_the_task_of_a_finished_worker() {
     assert_eq!(harness.prompts(), [(turn.clone(), true)]);
 }
 
-#[test]
-fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
-    let mut harness = Harness::new(ProviderKind::Codex);
+/// A parked Codex orchestrator turn whose session was not learned.
+fn park_unlearned_codex(harness: &Harness, cwd: Option<PathBuf>) -> String {
     let record = Parked {
         provider: ProviderKind::Codex,
         session: None,
+        cwd,
         ..parked(ORCHESTRATOR)
     };
     let turn = harness.running(&record, None);
+    record_earlier_launch(harness, &turn);
+    harness.park_record(&record, &turn, None);
+    turn
+}
+
+/// A launch by an earlier daemon that learned no session.
+fn record_earlier_launch(harness: &Harness, turn: &str) {
     harness
         .core
         .store
-        .record_launch(&turn, &LaunchEvidence::default())
+        .record_launch(turn, &LaunchEvidence::default())
         .unwrap_err();
     harness
         .core
@@ -682,7 +689,7 @@ fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
         .execute(
             "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,0)",
             [
-                &turn,
+                turn,
                 &serde_json::to_string(&LaunchEvidence {
                     invocation: "earlier".into(),
                     ..LaunchEvidence::default()
@@ -691,17 +698,27 @@ fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
             ],
         )
         .unwrap();
-    harness.park_record(&record, &turn, None);
-    let home = harness.directory.path().join("codex-home");
+}
+
+/// The file Codex keeps below `home` for session `id`, run in `cwd`.
+fn write_rollout(home: &Path, id: &str, cwd: &Path, prompt: &str) {
     let sessions = home.join("sessions/2026/01/02");
     std::fs::create_dir_all(&sessions).unwrap();
-    let cwd = harness.directory.path().canonicalize().unwrap();
-    let meta = json!({"type":"session_meta","payload":{"id":"rollout-session","cwd":cwd}});
+    let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}});
     std::fs::write(
-        sessions.join("rollout-a.jsonl"),
-        format!("{meta}\n{turn}\n"),
+        sessions.join(format!("rollout-{id}.jsonl")),
+        format!("{meta}\n{prompt}\n"),
     )
     .unwrap();
+}
+
+#[test]
+fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
+    let mut harness = Harness::new(ProviderKind::Codex);
+    let turn = park_unlearned_codex(&harness, None);
+    let home = harness.directory.path().join("codex-home");
+    let cwd = harness.directory.path().canonicalize().unwrap();
+    write_rollout(&home, "rollout-session", &cwd, &turn);
     harness.reopen(Startup::Resume);
     *harness.core.native.park.codex_home.lock().unwrap() = Some(home);
     until("the rollout identity is bound", || {
