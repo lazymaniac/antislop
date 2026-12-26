@@ -328,11 +328,13 @@ impl ParkedRun<'_> {
     pub(super) fn next_send(&self, authority: &LaunchAuthority) -> Result<Send> {
         let turn = self.state.turn.id.as_str();
         match authority {
-            LaunchAuthority::OriginalPrompt { .. } => Ok(Send::original(self.prompt)),
+            LaunchAuthority::OriginalPrompt { .. } => {
+                Ok(Send::original(&self.after_move(self.prompt)?))
+            }
             // `Blocked` forbids only a launch: the live session that may
             // hold the prompt is asked to continue.
             LaunchAuthority::ResumeOnly { .. } | LaunchAuthority::Blocked => {
-                let text = prompts::PARKED_CONTINUATION.to_owned();
+                let text = self.after_move(prompts::PARKED_CONTINUATION)?;
                 Ok(Send {
                     attempt: self.core.store.prepare_continuation(turn, &text)?,
                     origin: PromptOrigin::Continuation,
@@ -343,6 +345,21 @@ impl ParkedRun<'_> {
                 "the parked turn already has its result".into(),
             )),
         }
+    }
+
+    /// `text`, preceded by where the working directory is now if it moved.
+    fn after_move(&self, text: &str) -> Result<String> {
+        let current = &self.state.cwd;
+        let turn = &self.state.turn.id;
+        Ok(match self.core.store.cwd_moved_from(turn, current)? {
+            Some(former) => format!(
+                prompts::template!(MOVED_DIRECTORY_TEXT),
+                former = former.display(),
+                current = current.display(),
+                text = text
+            ),
+            None => text.to_owned(),
+        })
     }
 }
 

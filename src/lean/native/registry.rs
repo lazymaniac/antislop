@@ -85,7 +85,7 @@ impl Registry {
         drop(_graph);
         let _context = recorded_context(core, conversation, &turn_id)?;
         let session = self.prepare_scoped(core, conversation, role_key, &spec, &scope);
-        match core.store.turn_moved_from(&turn_id)? {
+        match core.store.cwd_moved_from(&turn_id, &spec.cwd)? {
             Some(former) => report_moved(core, conversation, role_key, &former, &spec, session),
             None => session,
         }
@@ -355,13 +355,14 @@ fn report_moved(
     core: &Core,
     conversation: &str,
     role_key: &str,
-    former: &str,
+    former: &Path,
     spec: &agent::Spec,
     session: Result<Arc<Session>>,
 ) -> Result<Arc<Session>> {
     let text = format!(
-        "the {role_key} session ran in {former}; that directory is now {}, and the provider \
+        "the {role_key} session ran in {}; that directory is now {}, and the provider \
          may not resume the session from there",
+        former.display(),
         spec.cwd.display()
     );
     match session {

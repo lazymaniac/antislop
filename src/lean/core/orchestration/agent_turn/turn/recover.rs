@@ -964,7 +964,7 @@ fn recorded_identity(core: &Core, parked: &ParkedTurn) -> Result<Option<String>>
 
 fn rollout_session(core: &Core, parked: &ParkedTurn, since_ms: i64) -> Result<Option<String>> {
     let id = parked.context.turn_id.as_str();
-    let former = core.store.turn_moved_from(id)?.map(PathBuf::from);
+    let former = core.store.cwd_moved_from(id, &parked.context.cwd)?;
     let ran_in = TurnDirectory {
         current: &parked.context.cwd,
         former: former.as_deref(),

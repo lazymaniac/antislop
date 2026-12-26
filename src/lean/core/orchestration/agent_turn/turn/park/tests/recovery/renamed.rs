@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::lean::paths::RENAMED_FROM;
+use crate::lean::prompts;
 use std::os::unix::ffi::OsStrExt;
 
 impl Harness {
@@ -165,5 +166,82 @@ fn parked_recovery_identity_binds_no_doubtful_rollout_after_a_rename() {
         harness.assert_still_parked(&turn);
         harness.core.cancel(&harness.conversation);
         assert_eq!(harness.settled(&turn), store::TurnStatus::Cancelled);
+    }
+}
+
+/// Both texts a woken turn can receive, by what the earlier daemon had typed.
+const SENDS: [(SubmissionState, &str); 2] = [
+    (SubmissionState::ProvenUnsubmitted, "Synthetic assignment"),
+    (
+        SubmissionState::PossiblySubmitted,
+        prompts::PARKED_CONTINUATION,
+    ),
+];
+
+/// Parks `record`, restarts the daemon, renaming the state if asked, and
+/// returns the turn with the text the CLI received on waking.
+fn woken(harness: &mut Harness, record: &Parked, rename: bool) -> (String, String) {
+    let turn = harness.fabricate(record);
+    if rename {
+        harness.reopen_renamed(Startup::Resume);
+    } else {
+        harness.reopen(Startup::Resume);
+    }
+    harness.advance_to(record.reset_at_ms.unwrap() + 200);
+    assert_eq!(harness.settled(&turn), store::TurnStatus::Done);
+    let received = harness.lines(".prompts");
+    assert_eq!(received.len(), 1, "{received:?}");
+    let received: Value = serde_json::from_str(&received[0]).unwrap();
+    (turn, received["prompt"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn parked_recovery_move_names_both_directories_before_the_text() {
+    for (state, text) in SENDS {
+        let mut harness = Harness::new(ProviderKind::Claude);
+        let former = harness.core.state.join("scratch/parked");
+        std::fs::create_dir_all(&former).unwrap();
+        let record = Parked {
+            state,
+            cwd: Some(former.clone()),
+            ..parked(ORCHESTRATOR)
+        };
+        let (turn, received) = woken(&mut harness, &record, true);
+        let current = harness.core.state.join("scratch/parked");
+        assert_ne!(former, current);
+        let expected = format!(
+            prompts::template!(MOVED_DIRECTORY_TEXT),
+            former = former.display(),
+            current = current.display(),
+            text = text
+        );
+        assert_eq!(received, expected);
+        let store = &harness.core.store;
+        let original = store.parked_turn(&turn).unwrap().unwrap().original.prompt;
+        assert_eq!(
+            store.content.read(&original).unwrap(),
+            "Synthetic assignment"
+        );
+    }
+}
+
+#[test]
+fn parked_recovery_move_leaves_the_text_while_the_directory_stays() {
+    for ((state, text), rename) in SENDS
+        .into_iter()
+        .flat_map(|send| [(send, false), (send, true)])
+    {
+        let mut harness = Harness::new(ProviderKind::Claude);
+        let session = harness.core.state.join("sessions/original.jsonl");
+        let record = Parked {
+            state,
+            session: Some(session.to_str().unwrap().into()),
+            ..parked(ORCHESTRATOR)
+        };
+        let (turn, received) = woken(&mut harness, &record, rename);
+        assert_eq!(received, text);
+        // A moved session file alone writes the row of a moved turn.
+        let row = harness.core.store.turn_moved_from(&turn).unwrap();
+        assert_eq!(row.is_some(), rename);
     }
 }

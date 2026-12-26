@@ -36,7 +36,11 @@ fn config(binary: &Path) -> Config {
     config
 }
 
-fn record_turn(core: &Core, conversation: &str, cwd: &Path) {
+/// Records a finished turn in `cwd`, resuming by id or by `session_file`.
+fn record_turn(fixture: &Moved, cwd: &Path, session_file: Option<&Path>) -> String {
+    let Moved {
+        core, conversation, ..
+    } = fixture;
     let turn = core
         .store
         .start_turn(conversation, ORCHESTRATOR, "opencode", 0, None)
@@ -44,41 +48,50 @@ fn record_turn(core: &Core, conversation: &str, cwd: &Path) {
     core.store
         .record_run_context(&RunContext {
             turn_id: turn.id.clone(),
-            conversation: conversation.into(),
+            conversation: conversation.clone(),
             role: ORCHESTRATOR.into(),
             provider: "opencode".into(),
             profile: "agent".into(),
             cwd: cwd.into(),
             add_dirs: vec![],
-            provider_thread_id: Some("ses_moved".into()),
-            provider_session_id: None,
+            provider_thread_id: session_file.is_none().then(|| "ses_moved".into()),
+            provider_session_id: session_file.map(|path| path.to_str().unwrap().into()),
         })
         .unwrap();
     core.store
         .finish_turn(&turn.id, TurnStatus::Done, None)
         .unwrap();
+    turn.id
 }
 
-fn moved(binary: impl FnOnce(&Path) -> PathBuf) -> Moved {
+fn opened(binary: impl FnOnce(&Path) -> PathBuf) -> Moved {
     let directory = tempdir();
     let former = directory.path().join("former");
     fs::create_dir(&former).unwrap();
     let config = config(&binary(directory.path()));
     let core = Core::open(&directory.path().join("state"), config).unwrap();
     let conversation = core.store.create_conversation("fixture").unwrap().id;
-    record_turn(&core, &conversation, &former);
-    let fixture = Moved {
+    Moved {
         directory,
         core,
         conversation,
         former,
-    };
+    }
+}
+
+/// Renames `former` and rewrites the stored paths below it, as an upgrade does.
+fn rename_former(fixture: &Moved) {
     fs::rename(&fixture.former, fixture.current()).unwrap();
     let mut db = fixture.core.store.db();
     let tx = db.transaction().unwrap();
     rewrite_stored_paths(&tx, &fixture.former, &fixture.current()).unwrap();
     tx.commit().unwrap();
-    drop(db);
+}
+
+fn moved(binary: impl FnOnce(&Path) -> PathBuf) -> Moved {
+    let fixture = opened(binary);
+    record_turn(&fixture, &fixture.former, None);
+    rename_former(&fixture);
     fixture
 }
 
@@ -130,4 +143,32 @@ fn a_failed_restore_of_a_moved_session_names_both_directories() {
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
     assert!(error.contains("may not resume the session"), "{error}");
+}
+
+#[test]
+fn a_restored_session_whose_directory_stayed_reports_no_move() {
+    let fixture = opened(idle_cli);
+    let project = fixture.directory.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let session_file = fixture.former.join("session.jsonl");
+    let turn = record_turn(&fixture, &project, Some(&session_file));
+    rename_former(&fixture);
+    let store = &fixture.core.store;
+    assert!(store.turn_moved_from(&turn).unwrap().is_some());
+
+    let session = fixture.restore().unwrap();
+
+    assert_eq!(session.spec.cwd, project);
+    let current = fixture.current().join("session.jsonl");
+    assert_eq!(session.spec.resume.as_deref(), current.to_str());
+    let events = store.events_since(&fixture.conversation, 0, 100).unwrap();
+    assert!(
+        events.iter().all(|event| event.kind != "notice"),
+        "{:?}",
+        events
+            .iter()
+            .map(|event| &event.payload)
+            .collect::<Vec<_>>()
+    );
+    fixture.core.native.shutdown().unwrap();
 }

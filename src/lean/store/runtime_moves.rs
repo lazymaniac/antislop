@@ -225,6 +225,18 @@ impl Store {
             .optional()?)
     }
 
+    /// Where `turn` worked before, if its working directory moved. A row
+    /// alone does not say so: a moved session file or added directory writes
+    /// one too, with the unchanged working directory as the former one.
+    pub(in crate::lean) fn cwd_moved_from(
+        &self,
+        turn: &str,
+        current: &Path,
+    ) -> Result<Option<PathBuf>> {
+        let former = self.turn_moved_from(turn)?.map(PathBuf::from);
+        Ok(former.filter(|former| former != current))
+    }
+
     pub(in crate::lean) fn former_paths(&self, current: &Path) -> Result<Vec<PathBuf>> {
         let db = self.db();
         let mut statement =
