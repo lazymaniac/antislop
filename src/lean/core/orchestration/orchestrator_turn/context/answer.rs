@@ -23,6 +23,7 @@ pub(super) fn finish(
             .store
             .last_turn(conversation, ORCHESTRATOR)?
             .ok_or_else(|| crate::invalid("the plan report reply has no orchestrator turn"))?;
+        core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
         core.store.reply_to_plan_report(
             conversation,
             &turn.id,
@@ -30,14 +31,26 @@ pub(super) fn finish(
             &text,
             audit_response.as_ref(),
         )?;
-        core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
         return Ok(());
     }
 
+    // Recorded atomically by the tool; nothing is published or finalized.
+    if matches!(result, TurnResult::Reframing { .. }) {
+        return Ok(());
+    }
     core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
     match result {
         TurnResult::Question { question } if context.interviewing => {
-            core.store.ask_interview_question(conversation, &question)?;
+            let asked = match context.recovered {
+                Some(turn) => {
+                    core.store
+                        .recorded_since_settling(turn, "interview_question", None)?
+                }
+                None => false,
+            };
+            if !asked {
+                core.store.ask_interview_question(conversation, &question)?;
+            }
         }
         TurnResult::Question { question } => {
             core.store.ask_user_decision(conversation, &question)?
@@ -66,6 +79,11 @@ pub(super) fn finish(
         _ => {}
     }
     core.store.add_message(conversation, ORCHESTRATOR, &text)?;
+    if context.interviewing
+        && let Some(turn) = core.store.last_turn(conversation, ORCHESTRATOR)?
+    {
+        core.complete_reframing_handoff(conversation, &turn.id)?;
+    }
     finish_interview(core, context, cancel)?;
     Ok(())
 }
@@ -189,7 +207,7 @@ mod tests {
             );
             let receipt = call("finish_turn", reply("blocked")).unwrap();
             let result: TurnResult = serde_json::from_value(receipt["result"].clone()).unwrap();
-            let context = super::super::prepare(core, conversation, message).unwrap();
+            let context = prepare(core, conversation, message, None).unwrap();
             finish(
                 core,
                 &context,
@@ -261,7 +279,7 @@ mod tests {
                 )
                 .unwrap();
             let result: TurnResult = serde_json::from_value(question["result"].clone()).unwrap();
-            let context = super::super::prepare(core, conversation, message).unwrap();
+            let context = prepare(core, conversation, message, None).unwrap();
             finish(
                 core,
                 &context,
@@ -311,7 +329,7 @@ mod tests {
                 )
                 .unwrap();
             let result: TurnResult = serde_json::from_value(receipt["result"].clone()).unwrap();
-            let context = super::super::prepare(core, conversation, message).unwrap();
+            let context = prepare(core, conversation, message, None).unwrap();
             let prompt = super::super::render_prompt(
                 &context,
                 crate::lean::prompt_context::SessionContext {
@@ -319,6 +337,7 @@ mod tests {
                     restarted: false,
                 },
                 &mut Default::default(),
+                false,
             );
             assert!(prompt.contains("Read the final auditor report with read_audit"));
             assert!(!prompt.contains("Use reported"));

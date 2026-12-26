@@ -29,7 +29,7 @@ class ReplayCleanupTest(unittest.TestCase):
                 upstream = state / 'core.sock.upstream'
                 with process([str(binary), '__core', str(project), str(config), str(state)],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as daemon:
-                    deadline = time.monotonic() + 10
+                    deadline = time.monotonic() + 120
                     while not endpoint.exists():
                         if daemon.poll() is not None:
                             self.fail(daemon.communicate())

@@ -92,6 +92,13 @@ fn is_ready_prompt(provider: ProviderKind, line: &str) -> bool {
     }
 }
 
+/// Whether `line` is the provider's empty composer, which it draws only below
+/// a finished history. Codex fills an empty one with a fixed placeholder.
+pub(super) fn is_composer(provider: ProviderKind, line: &str) -> bool {
+    is_ready_prompt(provider, line)
+        || (provider == ProviderKind::Codex && line.trim() == "› Ask Codex to do anything")
+}
+
 fn is_work_signal(provider: ProviderKind, line: &str) -> bool {
     let text_signal = is_status_label(provider, line);
     let animation = match provider {

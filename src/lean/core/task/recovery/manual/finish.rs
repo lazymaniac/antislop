@@ -1,13 +1,14 @@
+use super::outcome::{ManualReview, await_consent, persist_manual};
 use super::*;
 
 /// Record a positive review and leave integration pending explicit consent.
 pub(super) fn approve(
-    core: &Arc<Core>,
+    core: &Core,
     work: &mut RecoveryWork,
     review: &ManualReview,
     fixed: &[String],
 ) -> Result<()> {
-    super::await_consent(core, work, review, fixed)
+    await_consent(core, work, review, fixed)
 }
 
 pub(super) fn reject(
@@ -16,7 +17,6 @@ pub(super) fn reject(
     review: &ManualReview,
     fixed: &[String],
 ) -> Result<()> {
-    super::super::ensure_current(core, work)?;
     work.task.status = status::NEEDS_USER.into();
     let findings = tasks::findings_text(&review.verdict.findings);
     let notice = format!("manual fix review found open issues:\n{findings}");

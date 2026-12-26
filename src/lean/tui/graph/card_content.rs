@@ -84,7 +84,9 @@ impl Content {
 }
 
 pub(super) fn height(view: &View, key: &str, width: u16, limit: u16, folded: bool) -> u16 {
-    Content::new(view, key, width, limit, folded, &Theme::from_env()).height()
+    // No theme adds or drops a row, so the layout does not read the terminal's.
+    let theme = Theme::new(true, false);
+    Content::new(view, key, width, limit, folded, &theme).height()
 }
 
 pub(super) fn pair_finished(task: &TaskRow, role: Role) -> bool {

@@ -60,6 +60,7 @@ fn finish_deferred(fixture: &Renaming, state: &Path, mut client: Client, blocked
 fn delete(client: &Client, state: &Path, conversation: &str) {
     let request = SessionRequest::DeleteSession {
         conversation: conversation.to_owned(),
+        discard: true,
     };
     client.call(&Request::Session(request)).unwrap();
     for sql in [

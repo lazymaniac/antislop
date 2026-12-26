@@ -6,8 +6,9 @@ use crate::lean::core::worktree::paths::{is_foreign_checkout, release_view, task
 use crate::lean::store::runtime_names::CheckoutIdentity;
 use crate::lean::*;
 
+pub(in crate::lean::core) mod allocations;
 mod lease;
-mod session;
+pub(in crate::lean::core) mod session;
 pub(in crate::lean) use lease::{WorktreeLease, WorktreeLeaseState};
 
 impl Core {

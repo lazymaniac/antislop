@@ -8,6 +8,24 @@ use unicode_width::UnicodeWidthStr;
 #[cfg(test)]
 thread_local! {
     pub(super) static MATERIALIZED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Rendering variables pinned for this thread only. libtest runs tests on
+    /// parallel threads, so a fixture must not change the process environment.
+    pub(super) static PINNED_VARIABLES: std::cell::RefCell<Vec<(&'static str, Option<&'static str>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// An environment variable that selects how the terminal is painted.
+pub(super) fn rendering_variable(name: &str) -> Option<std::ffi::OsString> {
+    #[cfg(test)]
+    if let Some(value) = PINNED_VARIABLES.with_borrow(|pinned| {
+        pinned
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.map(Into::into))
+    }) {
+        return value;
+    }
+    std::env::var_os(name)
 }
 
 mod tokens;

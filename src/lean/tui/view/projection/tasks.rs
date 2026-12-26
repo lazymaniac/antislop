@@ -110,6 +110,11 @@ fn update_task_row(
         view.conversation_revision_token = Some(scope.to_owned());
     }
     clear_finished_activity(row);
+    // A task that starts over counts its rounds from the beginning.
+    let checks = view.review_checks.get(&row.id);
+    if checks.is_some_and(|checks| checks.round > row.round) {
+        view.review_checks.remove(&row.id);
+    }
     TaskProgress {
         title: row.title.clone(),
         previous_status,
@@ -133,6 +138,10 @@ fn update_task_identity(row: &mut TaskRow, payload: &Value, task_uuid: &str) -> 
 }
 
 fn clear_finished_activity(row: &mut TaskRow) {
+    // Checks belong to a working task; a stop or restart leaves no end event.
+    if row.status != status::WORKING {
+        row.check = None;
+    }
     if status::finished(&row.status) {
         row.activity.clear();
     }
@@ -187,7 +196,39 @@ pub(super) fn on_check(view: &mut View, event: &Value, payload: &Value, key: Str
     {
         view.task_check_events
             .insert(row.id.clone(), view.check_events);
+        let check = clean_line(&text("check"));
+        if !check.is_empty() {
+            let status = payload["status"].as_str().map(str::to_ascii_lowercase);
+            let round = payload["round"].as_u64().unwrap_or(row.round);
+            let checks = view.review_checks.entry(row.id.clone()).or_default();
+            checks.record(round, check, status);
+        }
     }
+}
+
+pub(super) fn on_project_check(view: &mut View, event: &Value, payload: &Value) {
+    let id = clean_line(payload["id"].as_str().unwrap_or_default());
+    let Some(row) = view.tasks.iter_mut().find(|row| row.id == id) else {
+        return;
+    };
+    let step = match payload["state"].as_str() {
+        Some("waiting") => Some(CheckStep::Waiting),
+        Some("running") => Some(CheckStep::Running {
+            command: bound(
+                &clean_line(payload["command"].as_str().unwrap_or_default()),
+                DETAIL_LIMIT,
+            ),
+            position: payload["position"].as_u64().unwrap_or_default(),
+            total: payload["total"].as_u64().unwrap_or_default(),
+            at_base: payload["at_base"] == true,
+            log: payload["log"].as_str().unwrap_or_default().into(),
+        }),
+        _ => None,
+    };
+    row.check = step.map(|step| ProjectCheck {
+        step,
+        since_ms: event["created_ms"].as_i64(),
+    });
 }
 
 pub(super) fn on_integration(view: &mut View, payload: &Value) {

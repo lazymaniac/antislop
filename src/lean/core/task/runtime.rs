@@ -10,7 +10,11 @@ use crate::lean::*;
 /// touched. Until migration moves legacy `task-state/<uuid>` directories, an
 /// existing `task-state/<uuid>` directory is reused in place (including when
 /// the task's effective checkout name is `<label>-<64 hex>`).
-fn owner_directory(store: &Store, state: &Path, task: &Task) -> Result<Option<PathBuf>> {
+pub(in crate::lean::core) fn owner_directory(
+    store: &Store,
+    state: &Path,
+    task: &Task,
+) -> Result<Option<PathBuf>> {
     let Ok(checkout) = checkout_name(task) else {
         return Ok(None);
     };

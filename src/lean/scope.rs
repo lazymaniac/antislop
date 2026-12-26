@@ -21,6 +21,18 @@ pub struct Source {
     pub reference: String,
 }
 
+/// [`Store::assert_task_inputs`] on a given connection, so a write can verify
+/// the generation inside its own transaction.
+pub(in crate::lean) fn require_task_inputs(
+    db: &rusqlite::Connection,
+    task: &store::Task,
+) -> Result<()> {
+    require(
+        db.query_row("SELECT i.generation FROM task_inputs i JOIN tasks t ON t.id=i.task_id WHERE t.id=?1 AND t.plan_id=?2",params![task.id,task.plan_id],|r|r.get::<_,i64>(0)).optional()? == Some(task.input_generation),
+        "stale task generation; result retained in turn history",
+    )
+}
+
 impl Store {
     pub fn create_scope(&self, conversation: &str, summary: &str) -> Result<Scope> {
         require(!summary.trim().is_empty(), "scope must not be empty")?;
@@ -123,10 +135,7 @@ impl Store {
     }
 
     pub fn assert_task_inputs(&self, task: &store::Task) -> Result<()> {
-        require(
-            self.db().query_row("SELECT i.generation FROM task_inputs i JOIN tasks t ON t.id=i.task_id WHERE t.id=?1 AND t.plan_id=?2",params![task.id,task.plan_id],|r|r.get::<_,i64>(0)).optional()? == Some(task.input_generation),
-            "stale task generation; result retained in turn history",
-        )
+        require_task_inputs(&self.db(), task)
     }
 
     pub fn register_source(&self, conversation: &str, text: &str) -> Result<Source> {

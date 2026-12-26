@@ -1,5 +1,6 @@
 use crate::lean::*;
 use rusqlite::OptionalExtension;
+mod delete;
 mod finish;
 mod naming;
 mod record;

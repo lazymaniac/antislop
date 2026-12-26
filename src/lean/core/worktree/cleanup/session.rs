@@ -55,7 +55,10 @@ impl<'a> SessionCheckouts<'a> {
 
 /// Only looks names up: a cleanup is retried every second, so it must neither
 /// register a row nor start Git for a task that never had a scratch checkout.
-fn scratch_names(store: &Store, tasks: &[Task]) -> Result<HashSet<String>> {
+pub(in crate::lean::core) fn scratch_names(
+    store: &Store,
+    tasks: &[Task],
+) -> Result<HashSet<String>> {
     let mut names = HashSet::new();
     for task in tasks {
         task_path_component(&task.id)?;

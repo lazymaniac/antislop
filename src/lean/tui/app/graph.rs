@@ -14,9 +14,10 @@ impl App {
     }
 
     /// Whether the graph is laid out, and so clicked and steered, as the
-    /// office; the same rule its painter applies.
-    fn office_layout(&self) -> bool {
-        Theme::from_env()
+    /// office; the same rule, and theme, its painter applied last.
+    pub(super) fn office_layout(&self) -> bool {
+        self.graph_theme
+            .unwrap_or_else(Theme::from_env)
             .with_office(self.office_view)
             .office_cards()
     }
@@ -41,6 +42,10 @@ impl App {
         amount: u16,
         sideways: bool,
     ) {
+        // The user moved the view: there is nothing to return to, and nobody
+        // else may move it now.
+        self.graph_resize_anchors.forget();
+        self.graph_follow.stop();
         let (width, height) = self.graph_viewport.unwrap_or((40, 10));
         let (offset, max) = if sideways {
             (&mut self.offset.0, graph.width.saturating_sub(width))
@@ -65,12 +70,14 @@ impl App {
                 });
         self.selected = work.card_key(&key);
         self.graph_visibility_exception = None;
+        self.graph_follow.stop();
     }
 
     pub fn toggle_selected_collapse(&mut self) {
         let task_id = if let Some((_, id)) = self.selected.split_once(':') {
             id.to_string()
         } else {
+            self.notice = Some("✗ there is no task card to fold".into());
             return;
         };
         if self.graph_collapsed.contains(&task_id) {
@@ -89,7 +96,7 @@ impl App {
             .iter()
             .any(|node| node.visible && node.key == self.selected)
         {
-            self.selected = self.visible_selection(&graph);
+            self.replace_selection(self.visible_selection(&graph));
         }
     }
 
@@ -169,6 +176,7 @@ impl App {
         let work = WorkUnits::new(&self.view);
         if let Some(unit) = work.for_stage(&key) {
             self.select_unit_stage(unit, Some(StageId(key)));
+            self.graph_follow.stop();
         }
     }
 

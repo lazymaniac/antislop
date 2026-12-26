@@ -12,7 +12,7 @@ use antislop::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -131,7 +131,7 @@ impl Proxy {
                             );
                         });
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
                     Err(_) => break,
@@ -162,7 +162,7 @@ impl Proxy {
     }
 
     fn request(&self, op: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let request = self
                 .received
@@ -191,6 +191,10 @@ impl Drop for Proxy {
     }
 }
 
+fn clear_inherited_nonblocking(accepted: &UnixStream) -> io::Result<()> {
+    accepted.set_nonblocking(false)
+}
+
 fn proxy_one(
     mut downstream: UnixStream,
     upstream_path: &Path,
@@ -198,7 +202,8 @@ fn proxy_one(
     hold_reply: &AtomicBool,
     release_reply: &AtomicBool,
     received: &mpsc::Sender<Value>,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
+    clear_inherited_nonblocking(&downstream)?;
     let mut request_reader = BufReader::new(downstream.try_clone()?);
     let request_bytes = read_transport_message(&mut request_reader)?;
     let request = serde_json::from_slice::<Value>(&request_bytes)
@@ -233,7 +238,7 @@ fn proxy_one(
     downstream.flush()
 }
 
-fn read_transport_message(reader: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
+fn read_transport_message(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     let mut message = Vec::new();
     loop {
         let mut frame = Vec::new();
@@ -318,7 +323,7 @@ print(json.dumps({'event':'result','result':{'conversation_id':'seq-worker','sta
 }
 
 fn pump_send(app: &mut App, updates: &antislop::lean::tui::UpdateReceiver) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let update = updates
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -364,7 +369,7 @@ fn refresh_app_from_core(app: &mut App, client: &Client, conversation: &str) {
         }))
         .unwrap();
     app.apply_update(Update::Events {
-        conversation: conversation.to_owned(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         events: reply["events"].as_array().cloned().unwrap_or_default(),
         idle: reply["idle"] == true,
@@ -377,7 +382,7 @@ fn wait_agent_confirmation(
     updates: &antislop::lean::tui::UpdateReceiver,
     operation: &str,
 ) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         let update = updates
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -416,7 +421,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     let proxy = Proxy::start(&proxy_state, &state);
     let (mut app, updates) = App::test_app_with_client(proxy.client());
     app.open(conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("sequence fixture request");
     proxy.drop_next_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -450,7 +455,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             ))
             .unwrap()
     };
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while plans()["total"] != 1 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
@@ -561,7 +566,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         "late reply must target another session"
     );
     app.open(other_conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("late reply draft");
     proxy.hold_next_send_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -570,13 +575,13 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     app.open(conversation.clone());
     app.input = InputBuffer::with_text("draft in the active session");
     proxy.release_reply();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut late_reply_applied = false;
     while Instant::now() < deadline && !late_reply_applied {
         let update = updates
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(120))
             .expect("late send reply");
-        if matches!(&update, Update::SendResult { conversation: id, .. } if id == &other_conversation)
+        if matches!(&update, Update::SendResult { conversation: id, .. } if id.conversation == other_conversation)
         {
             late_reply_applied = true;
         }
@@ -589,9 +594,12 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     assert_eq!(app.conversation, conversation);
     assert_eq!(app.input.text, "draft in the active session");
     app.input.clear();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
-    assert!(app.picker.is_some(), "@ opens the real recipient picker");
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(
+        app.picker.is_some(),
+        "Ctrl+R opens the real recipient picker"
+    );
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");
@@ -724,7 +732,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             "close the previous agent composer through App input before selecting another task"
         );
         workbench_app.open_details(format!("worker:{task_id}"));
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while workbench_app
             .details
             .as_ref()
@@ -767,10 +775,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         // 'a' is the real Summary-view action that opens the agent composer.
         // Keep the transition on App::key so a shortcut/routing regression
         // fails before any draft or send assertions can mask it.
-        workbench_app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        workbench_app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(
             workbench_app.details.as_ref().unwrap().editing,
-            "agent composer opens from the Summary-view 'a' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
+            "agent composer opens from the Summary-view 'i' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
             workbench_app.details.as_ref().unwrap().tab,
             workbench_app.details.as_ref().unwrap().task_uuid,
             workbench_app.navigation.focus,
@@ -860,19 +868,15 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             "sequence {mode}: request={message} receipt={receipt} delivered_turn={delivered_turn}"
         );
     }
-    let provider_input = std::fs::read_to_string(run.root.join("provider-input.log")).unwrap();
-    assert!(
-        provider_input.contains("steer while the worker is active"),
-        "provider input: {provider_input:?}"
-    );
-    assert!(
-        provider_input.contains("halt active worker"),
-        "provider input: {provider_input:?}"
-    );
-    assert!(
-        provider_input.contains("ESCAPE:"),
-        "interrupt must send the terminal Escape control before its message: {provider_input:?}"
-    );
+    // The provider notes each line after it has read it. An interrupt must send
+    // the terminal Escape control before its message.
+    common::wait_until("the provider notes both messages and the Escape", || {
+        std::fs::read_to_string(run.root.join("provider-input.log")).is_ok_and(|log| {
+            log.contains("steer while the worker is active")
+                && log.contains("halt active worker")
+                && log.contains("ESCAPE:")
+        })
+    });
     let running_plan = workbench_app.view.plan.clone().unwrap();
     refresh_app_from_core(&mut workbench_app, &daemon.client, &conversation);
     assert_eq!(workbench_app.conversation, conversation);

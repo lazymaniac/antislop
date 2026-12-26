@@ -58,7 +58,10 @@ antislop turns that into a small supervised team:
 ## What it looks like
 
 The canvas shows the running job: orchestration, planning and each task with its
-worker and reviewer stages.
+worker and reviewer stages. It follows who works until you select a card; `a` goes
+on to the next one who needs you or works. `m` or a right click opens the menu of
+a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
+office building.
 
 ![Canvas](docs/images/tui-canvas.png)
 
@@ -89,12 +92,13 @@ mid-turn.
    product decisions. The confirmed scope stays attached to the plan.
 2. **Planning.** A planner commissions discovery/impact/dependency analysis and
    architecture/verification design, then drafts tasks with goals, dependencies
-   and acceptance criteria.
+   and acceptance criteria. Code tasks that combine separate outcomes are split.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
    You accept the plan before anything runs; rejected plans are corrected and
    reviewed again.
 4. **Execution.** Workers implement in isolated worktrees; independent tasks run
-   concurrently. Code tasks get their options analysis and quality gates,
+   concurrently. Written code is measured and your project's own checks run
+   before any review. Code tasks get their options analysis and quality gates,
    according to the chosen rigor.
 5. **Review.** Dedicated reviewers inspect results and evidence and may run
    checks themselves. Findings go back to the worker for correction.
@@ -103,6 +107,10 @@ mid-turn.
 7. **End-to-end & final audit.** One last independent pass checks end-to-end
    integration and verifies the combined result against the scope, the original
    sources and the task criteria before the request is reported complete.
+8. **Delivery.** The result stays on the session's own branch. Choose "Create PR",
+   "Merge with main" or "Continue work". Merging keeps your uncommitted changes
+   in `main` and saves their earlier version under `refs/antislop/local-changes/`;
+   the orchestrator resolves conflicts in a separate checkout first.
 
 ## Installation
 
@@ -148,7 +156,8 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has four simple parts:
+[examples/antislop.toml](examples/antislop.toml)). It has five required
+parts and a few optional ones:
 
 - **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
@@ -158,9 +167,22 @@ Configuration is a single `antislop.toml` in your project (start from
 - **`[routing.*]`** — which profile does which kind of work. Each kind names an
   `executor` (produces the result) and a `reviewer` (checks it, always in its own
   session). `[orchestrator].profile` picks the agent that talks to you.
+- **`[policy]`** — `local_commits = true` commits each approved change
+  to the session's branch, `false` leaves it uncommitted there;
+  `single_agent = true` runs agents one at a time, for local models.
+- **`[verification]`** *(optional)* — `commands`, a list of shell commands
+  antislop runs itself, in order, on every committed code result. A failure goes
+  back to the worker before review, unless the command also fails on the task's
+  base; the reviewer sees all results. Without it nothing extra runs. See
+  [Project checks](#project-checks-verification).
+- **`[code_size]`** *(optional)* — [limits on the size of written code](#size-of-written-code-code_size).
+- **`[review_risks]`** *(optional)* — [your own reviewer checks](#reviewer-risk-catalog-review_risks).
 
 ```toml
 schema_version = 6
+
+[policy]
+local_commits = true
 
 [providers.codex]
 binary = "codex"
@@ -186,10 +208,211 @@ reviewer = "review"
 # ... one [routing.*] table per work kind; see the example file for the full set.
 ```
 
-You can also configure from inside the TUI: open the configuration editor from
-the actions menu, edit fields, validate and apply without leaving your session.
+You can also configure from inside the TUI: open the configuration editor with
+`C`, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
-model backends) are edited there too.
+model backends) are edited there too. Below 40 columns or 9 rows the editor
+switches to a compact pager: a section-position row plus a field window that
+scrolls to the selected field, with long errors wrapping below their field;
+the model picker becomes a full-area bounded window. Every action stays
+keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
+refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F2 detail pages,
+`?` help from a detail page or a list) and pointer use is optional. Terminals
+below 12×5 show a minimum-size guard instead of the panel.
+
+### Project checks (`[verification]`)
+
+```toml
+[verification]
+commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+```
+
+Each command runs with `sh -c` in the task's own checkout, so list what must
+pass for the project to be healthy: formatter, linter, tests. Choose commands that
+
+- work in a fresh checkout, without files that Git does not track;
+- pass on the current code, because a command that already fails on the task's
+  base is not held against the worker and so catches nothing;
+- leave no files behind that Git would see as new.
+
+The commands can use any language or tool; antislop only looks at the exit
+status. While they run, the task shows `project checks` with the current command
+and its time, and the agent's PTY tab shows the live output of that command. A
+program that holds its output back when it does not write to a terminal appears
+there late. One task is checked at a time, so another may wait for its turn.
+
+The commands run again for every corrected result, so a slow suite adds its time
+to each round. Versions of antislop without this feature reject a file that
+contains the section.
+
+### Size of written code (`[code_size]`)
+
+When a worker finishes a code task, antislop measures the change: lines of code
+per function (at most 29) and per file (299), nesting (3), parameters (5) and
+spaces at the end of lines. The worker gets the list of places to fix and
+continues in the same turn. A place may stay over a limit with a reason, which
+the reviewer judges.
+
+It works for any programming language, because it reads comments, text, brackets
+and indentation. Files it cannot read are named to the reviewer and never stop a
+task. Large functions and files in tests, and code that was over a limit before
+the change, do not stop a task either. Generated, vendored, data and
+documentation files are skipped.
+
+```toml
+[code_size]
+max_function_lines = 40
+exclude = ["vendor/**"]
+# enabled = false
+```
+
+Edit this section as TOML; the configuration editor keeps it unchanged. Versions
+of antislop without this feature reject a file that contains it.
+
+### What every code review checks
+
+Besides the task's goal and acceptance criteria, nine checks apply to written
+code and cannot be turned off:
+
+| Check | What it asks |
+|---|---|
+| H001 | Imports are minimal. |
+| H003 | No leftover files. |
+| H004 | Code is clear without comments; a comment only says why code is unusual. |
+| H005 | The measured size is within limits or has a good reason. |
+| H006 | Nothing repeats code or a rule that already exists. |
+| H007 | Each function does one thing. |
+| H008 | The code is hard to misuse. |
+| H009 | There is no clearly simpler solution. |
+| H010 | Names, layout and error handling follow the project. |
+
+They cover what the change adds or makes worse. For H004 and H006–H010 an issue
+must name the place and a better version; otherwise it does not block.
+
+### Reviewer risk catalog (`[review_risks]`)
+
+Every reviewer also checks a catalog of failure modes for the work kind it
+reviews — the "risks". The binary ships **93 checks** across the work kinds
+(implementation 13, security/performance 13, code quality 12, planning 10,
+architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
+orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
+`problem` to rule out, and a `detect` instruction for how to check it. A
+project may override the catalog in its own `antislop.toml`; overrides change
+only reviewer obligations, never routing, profiles, or the shipped catalog.
+
+```toml
+# Disable the code_quality catalog only; every other kind keeps its
+# shipped checks. Uncomment to use.
+# [review_risks]
+# code_quality = []
+
+# Replace the implementation catalog with exactly these entries. Uncomment
+# to use; copy any shipped entries you want to keep (see below).
+# [[review_risks.implementation]]
+# id = "R900"
+# problem = "A new failure mode to rule out for implementation tasks."
+# detect = "How the reviewer should check for it."
+```
+
+The rules, exactly as the parser and reviewer enforce them:
+
+- **Omit a kind and it inherits.** A kind with no `[review_risks]` entry uses
+  the shipped checks for that kind, in shipped order.
+- **A present list replaces the whole kind.** Naming a kind — with
+  `[[review_risks.<kind>]]` entries or an inline `[review_risks]` array —
+  replaces that kind's entire shipped list with exactly what you wrote, in
+  the order you wrote it. Other kinds are untouched. To keep a shipped check,
+  copy its `id`, `problem` and `detect` into your replacement list; editing
+  a shipped entry's text is fine, and dropping an entry removes it. The
+  shipped catalog is never copied into your file automatically.
+- **Explicit empty disables only that kind.** `code_quality = []` (or any
+  other kind) gives that kind no catalog risks. The task's goal and
+  acceptance criteria are still mandatory reviewer obligations, and every
+  other kind still inherits.
+- **IDs are `R` plus digits, unique in the effective catalog.** An `id` is
+  an uppercase `R` followed by one to fifteen ASCII digits (at most 16 ASCII
+  bytes total, for example `R900`); `goal` and `C<digits>` are reserved for
+  mandatory obligations and are rejected. `problem` and `detect` must be
+  non-blank, contain no control characters, and each be at most 256 UTF-8
+  bytes. The rendered entry is at most 527 UTF-8 bytes, including the exact
+  ` How to check: ` separator (256 + 15 + 256). An entry has exactly those
+  three fields. Every effective ID — shipped, inherited, or custom — must be
+  unique across all kinds, so a replacement list cannot repeat an ID or
+  borrow one used elsewhere. Built-in IDs keep their original domain
+  permanently: `R086` belongs to `analysis`, so it cannot be reused under
+  another kind, even if `analysis` is disabled or replaced. New IDs (not
+  shipped) may be used in any kind, subject to the same uniqueness rule.
+- **Each effective kind has a bounded selection.** Its compact JSON
+  encoding (including JSON escaping) and its rendered prompt contribution
+  must each be at most 1 MiB. This applies to inherited and explicitly empty
+  kinds as well as replacements. The limit accounts for the actual reviewer
+  prompt, `tools/list` schema, minimum mandatory coverage plus 256 KiB of
+  discretionary review result, and JSON-RPC framing with headroom under the
+  lean MCP gateway's absolute 64 MiB `BODY`. The worst case for entry count,
+  39,293 shortest-ID entries filling exactly 1 MiB encoded, measured 459,180
+  rendered bytes, a 21,465,715-byte schema, a 501,455-byte prompt and a
+  1,795,398-byte result; adding 256 KiB of discretionary result and a 64 KiB
+  framing allowance, even their 25,598,004-byte sum stays below
+  64 MiB. The daemon's separate 4 MiB `MAX_FRAME` chunks large messages;
+  chunking does not raise the 64 MiB MCP `BODY` ceiling.
+- **Ordinary filtering.** Selected risks become obligations after the
+  task's `goal` and acceptance criteria, which reviewers must always
+  account for. A reviewer verdict counts only when every obligation is
+  accounted for, so disabling a catalog never waives the goal or criteria.
+- **The light `small-change` code-quality gate is special.** A light
+  gate checks formatting, compilation and lints without refactoring, and
+  only four shipped static-analysis IDs survive there: `R181`, `R183`,
+  `R184`, `R186`. Edits to those entries (in `code_quality`) and removals
+  of them are honored in the light gate; new or custom IDs are ordinary
+  risks only and never appear in the light gate.
+
+Editing and loading:
+
+- Edit `antislop.toml` by hand, or use the TUI configuration editor. The
+  editor edits providers, profiles, routing, policy and project checks as fields and
+  preserves any `[review_risks]` section verbatim on save — edit the
+  catalog as TOML, not through the field editor. The editor validates the
+  whole file (including your catalog) before applying.
+- Hand-editing the file does not reload a running daemon: running work
+  keeps the configuration it started with, and the new file applies once
+  the daemon is reopened after work finishes. Applying from the TUI
+  editor (`SetConfig`) validates and replaces the running daemon's
+  configuration live, but already-pinned generations keep their selection
+  (below).
+- A malformed or over-limit catalog is rejected with an actionable error
+  naming the location (for example `review_risks.analysis[0].id`), the
+  reason, the byte limit, and a fix; offending values are not echoed. A
+  rejected `SetConfig` leaves both the file and the running configuration
+  unchanged. `antislop doctor` validates the file the same way.
+
+Pinning, per project, per input generation:
+
+- Overrides are per project: each project's daemon loads that project's
+  `antislop.toml`, and one project's overrides never affect another's or
+  the shipped defaults. `antislop init` writes a configuration with no
+  `[review_risks]`, so every kind inherits the shipped catalog.
+- When the first reviewer for a task's current input generation registers,
+  the effective selection is pinned durably before the reviewer launches.
+  Repeated reviews, manual-snapshot reviews, retries and restarts in the
+  same generation reuse that pinned list, even if the file changes.
+  A fresh input generation (for example after a plan revision changes the
+  contract or a dependency) adopts the then-current configuration on its
+  first review.
+- An independently requested review (the user-requested code review of a
+  task) is not generation-pinned: it captures the current configuration's
+  effective selection when the request is prepared and records it with
+  the completed review, so later edits do not change that request.
+- Old evidence keeps its original meaning: pinned selections are stored
+  with the task generation, and generations reviewed before pinning
+  existed are interpreted from the shipped defaults, not from the current
+  file. Structurally valid historical pins remain readable and are carried
+  exactly even when they exceed the new admission limits; no text is
+  truncated or obligations dropped. New candidates and new pins still obey
+  the limits. Malformed historical IDs, blank/control text, duplicates and
+  unpaired markers fail closed. If executing a historical selection would
+  exceed the 64 MiB MCP `BODY`, the runtime returns an explicit repair or
+  fresh-input-generation error rather than truncating it; the 4 MiB frame
+  chunker is not a workaround.
 
 The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
@@ -212,20 +435,56 @@ antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
 
-Inside the TUI, `F1` explains what every key does in the current context, and
-the actions menu (`Ctrl+P`) keeps plan acceptance, task editing, recovery,
-rigor, approval mode and configuration one search away. No key list can cover
-every screen — the interface teaches itself.
+### Keys
+
+The TUI has two modes, shown in the bottom-right corner. In **navigation** mode
+(`NAV`) single keys run commands. In **text** mode (`TXT`, or `PTY` while a live
+CLI terminal has the keyboard) printable keys are typed. `i` opens the composer
+and `Esc` leaves text mode keeping the draft; `Ctrl+]` leaves a native terminal.
+A prompt arriving while you type does not take letters or digits.
+
+`Enter` in the composer sends your text or attached image on every terminal and
+leaves a waiting decision open. With an empty composer, `Enter` answers the
+decision's highlighted choice (a failed action takes `Alt+R` first).
+`Ctrl+Enter` (where the terminal reports it) and `Ctrl+S` also send, and
+`Alt+Enter` inserts a newline.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `:` | command palette | `p` | open plan |
+| `?` | help for this screen | `h` | plan history |
+| `i` | write a message | `I` | answer interview |
+| `w` | Workbench | `u` | task actions |
+| `/` | search here | `Space` | pause / continue |
+| `F` | search history | `R` | resume plan |
+| `n` | new session | `X` | cancel work (asks first) |
+| `o` | switch session | `x` | reject proposed plan |
+| `O` | open projects | `C` | configuration |
+| `y` | copy selection | `M` | workflow rigor |
+| `q` | quit; daemon work continues | `J` | what needs you, in every session |
+
+`J` lists the decisions, stopped agents and questions that wait for you in any
+session of the open projects, and jumps to the one you pick. `F9` opens the same
+list while you write; `[F9 Attention: n]` in the header shows how many wait.
+
+While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
+`Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
+further keys of its own: `?` lists them, and the palette keeps plan acceptance,
+task editing, recovery, rigor and approval mode one search away.
 
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.
+Deleting a session (`Delete` in the session list, `o`) removes its files,
+checkouts and task branches too. It asks again when work would be lost, and
+keeps the session's branch when `main` does not contain it.
 
 ## Development
 
 ```sh
 ./cargo.sh build
 ./cargo.sh test --all-targets
+tests/run_parallel.py      # the same tests, several binaries at a time
 ./cargo.sh clippy --all-targets -- -D warnings
 ```
 

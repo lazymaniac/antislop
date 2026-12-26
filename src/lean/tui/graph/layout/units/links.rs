@@ -99,25 +99,18 @@ pub(super) fn buses(links: &[Link], placed: &[Placed]) -> Vec<Bus> {
 /// Each unit's offset from the middle of its row, doubled to stay whole.
 struct Lean<'a> {
     spot: HashMap<usize, &'a Placed>,
-    rows: HashMap<usize, u16>,
 }
 
 impl<'a> Lean<'a> {
     fn new(placed: &'a [Placed]) -> Self {
-        let mut rows = HashMap::<usize, u16>::new();
-        for spot in placed {
-            let right = rows.entry(spot.row).or_default();
-            *right = (*right).max(spot.x + spot.width);
-        }
         Self {
             spot: spots(placed),
-            rows,
         }
     }
 
     fn offset(&self, unit: usize) -> i32 {
         let spot = self.spot[&unit];
-        2 * i32::from(spot.x) + i32::from(spot.width) - i32::from(self.rows[&spot.row])
+        2 * i32::from(spot.x) + i32::from(spot.width) - i32::from(spot.band.1)
     }
 }
 
@@ -159,11 +152,14 @@ pub(super) fn lane_counts(buses: &[Bus]) -> (u16, u16) {
 }
 
 /// The columns each side keeps clear of the rows the lanes pass: one blank
-/// column between neighbouring lanes, the rows and the viewport's edge.
-pub(super) fn lane_reserve(buses: &[Bus]) -> u16 {
+/// column between neighbouring lanes, the rows and the viewport's edge. The
+/// lanes of the office run outside its walls.
+pub(super) fn lane_reserve(buses: &[Bus], office: bool) -> u16 {
     let (left, right) = lane_counts(buses);
     let lanes = left.max(right);
-    if lanes == 0 {
+    if office {
+        office::WALL + LANE_STEP * lanes
+    } else if lanes == 0 {
         0
     } else {
         MARGIN.max(1 + LANE_STEP * lanes)
@@ -179,21 +175,23 @@ pub(super) fn crossed(buses: &[Bus], row: usize) -> bool {
 }
 
 /// Put the lanes beside the rows they pass, hugging them on either side.
-pub(super) fn place_lanes(buses: &mut [Bus], placed: &[Placed]) {
+pub(super) fn place_lanes(buses: &mut [Bus], placed: &[Placed], office: bool) {
     let (left_count, right_count) = lane_counts(buses);
     let passed = placed
         .iter()
         .filter(|spot| crossed(buses, spot.row))
-        .map(|spot| (spot.x, spot.x + spot.width));
+        .map(|spot| spot.band);
     let Some((left, right)) = passed.reduce(|(l, r), (x, end)| (l.min(x), r.max(end))) else {
         return;
     };
+    let wall = if office { office::WALL } else { 0 };
+    let (near_left, near_right) = if office { (1, 1) } else { (2, 1) };
     for lane in buses.iter_mut().filter_map(|bus| bus.lane.as_mut()) {
         lane.x = match lane.side {
             Side::Left => left
-                .saturating_sub(2)
+                .saturating_sub(wall + near_left)
                 .saturating_sub(LANE_STEP * (left_count - 1 - lane.index)),
-            Side::Right => right + 1 + LANE_STEP * (right_count - 1 - lane.index),
+            Side::Right => right + wall + near_right + LANE_STEP * (right_count - 1 - lane.index),
         };
     }
 }

@@ -374,3 +374,118 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
         assert_eq!(twice[index].report, once[index].report);
     }
 }
+
+#[test]
+fn deleting_a_session_removes_pending_and_completed_interview_reframings() {
+    let dir = test_tempdir();
+    let path = dir.path().join("core.db");
+    let image = dir.path().join("sketch.png");
+    std::fs::write(&image, crate::lean::content::valid_png_fixture()).unwrap();
+    let store = Store::open(&path).unwrap();
+    let setup = |project: &str, complete: bool| {
+        let conversation = store.create_conversation(project).unwrap().id;
+        let request = store
+            .add_message_with_images(
+                &conversation,
+                "user",
+                &format!("{project} ").repeat(20_000),
+                std::slice::from_ref(&image),
+            )
+            .unwrap();
+        let turn = |session| {
+            let turn = store
+                .start_turn(&conversation, "orchestrator", "fixture", request.seq, None)
+                .unwrap();
+            store.set_session(&turn.id, session).unwrap();
+            turn.id
+        };
+        let origin = turn("origin");
+        store
+            .record_interview_reframing(
+                &conversation,
+                &origin,
+                &crate::lean::turn_result::TurnResult::Reframing {
+                    expert_contrast: "Experts measure".into(),
+                    rawest_material: "Raw logs".into(),
+                    methods_and_tools: "Benchmark".into(),
+                    independent_evidence: "Unavailable".into(),
+                    reframed_request: format!("Reframed {project}"),
+                },
+            )
+            .unwrap();
+        store.finish_turn(&origin, TurnStatus::Done, None).unwrap();
+        if complete {
+            let fresh = turn("fresh");
+            let entry = store.pending_interview_reframings(&conversation).unwrap()[0].entry_seq;
+            store
+                .bind_interview_reframing(&conversation, entry, &fresh, "fresh")
+                .unwrap();
+            store
+                .complete_interview_reframing(&conversation, entry, &fresh, "fresh")
+                .unwrap();
+            store.finish_turn(&fresh, TurnStatus::Done, None).unwrap();
+        }
+        (conversation, request.seq)
+    };
+    let pending = setup("/pending", false).0;
+    let completed = setup("/completed", true).0;
+    let (retained, retained_request) = setup("/retained", false);
+    // One external file referenced from two conversations.
+    store
+        .db()
+        .execute(
+            "INSERT INTO messages(conversation_id,author,text,created_ms) SELECT ?1,'user',text,created_ms FROM messages WHERE seq=?2",
+            rusqlite::params![pending, retained_request as i64],
+        )
+        .unwrap();
+    store
+        .db()
+        .execute(
+            "INSERT INTO message_images SELECT last_insert_rowid(),image_id,mime_type,bytes,name FROM message_images WHERE message_seq=?1",
+            [retained_request as i64],
+        )
+        .unwrap();
+    let count = |sql: &str| -> i64 { store.db().query_row(sql, [], |row| row.get(0)).unwrap() };
+    let files = |name: &str| std::fs::read_dir(dir.path().join(name)).unwrap().count();
+    assert_eq!(count("PRAGMA foreign_keys"), 1);
+    // The request and the five reframing fields of each conversation.
+    assert_eq!((files("session-content"), files("image-content")), (18, 3));
+
+    store.delete_session(&pending).unwrap();
+    store.delete_session(&completed).unwrap();
+    for table in [
+        "conversations",
+        "interview_reframings",
+        "agent_results",
+        "turns",
+        "messages",
+        "message_images",
+        "events WHERE kind='interview_reframing'",
+        "events WHERE kind='message'",
+    ] {
+        assert_eq!(
+            count(&format!("SELECT COUNT(*) FROM {table}")),
+            1,
+            "{table}"
+        );
+    }
+    assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+    assert_eq!((files("session-content"), files("image-content")), (6, 1));
+
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.conversation(&pending).is_err());
+    let kept = store.pending_interview_reframings(&retained).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].payload["reframed_request"], "Reframed /retained");
+    assert_eq!(kept[0].payload["source_text"], "/retained ".repeat(20_000));
+    assert_eq!(
+        store.messages_after(&retained, 0).unwrap()[0].text,
+        "/retained ".repeat(20_000)
+    );
+    let (_, linked) = store.linked_images(&retained).unwrap().remove(0);
+    assert_eq!(
+        store.read_image(&linked).unwrap(),
+        crate::lean::content::valid_png_fixture()
+    );
+}

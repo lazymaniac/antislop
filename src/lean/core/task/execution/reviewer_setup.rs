@@ -21,5 +21,6 @@ pub(in crate::lean) fn build<'a>(
         add_dirs,
 
         upto_message: 0,
+        review_generation: Some(task.input_generation),
     }
 }

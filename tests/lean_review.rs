@@ -39,6 +39,12 @@ def plan(*tasks):
 /// Fake codex (orchestrator) and agy (everyone else) whose answers are the
 /// given Python statements; each sets `answer` from `prompt`.
 fn open(dir: &Path, orchestrator: &str, agent: &str) -> Arc<Core> {
+    open_with_risks(dir, orchestrator, agent, "")
+}
+
+/// `open` with extra TOML appended to the project configuration, such
+/// as a replacement `[[review_risks.*]]` catalog.
+fn open_with_risks(dir: &Path, orchestrator: &str, agent: &str, extra: &str) -> Arc<Core> {
     let write = |name: &str, body: String| {
         let path = dir.join(name);
         std::fs::write(&path, body).unwrap();
@@ -67,7 +73,7 @@ if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(os.path
     while not os.path.exists(os.path.join(root,'plan-only-release')):time.sleep(0.01)
 "#;
     let agy = write("agy", format!("{header}{plan_gate}{agent}\n"));
-    let text = common::fixture_config_toml(&codex, Some(&agy));
+    let text = format!("{}{extra}", common::fixture_config_toml(&codex, Some(&agy)));
     std::fs::create_dir_all(dir.join("project")).unwrap();
     let mut configuration = Config::from_toml(&text).unwrap();
     configuration
@@ -802,4 +808,236 @@ if 'independent plan reviewer' in prompt or 'Updated plan:' in prompt:
             .as_str()
             .is_some_and(|s| s.contains("closure of a previous finding"))
     }));
+}
+
+fn reviewer_prompts(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("fixture-prompts.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|entry| entry["prompt"].as_str().map(str::to_owned))
+        .filter(|prompt| prompt.contains("independent Task Reviewer"))
+        .collect()
+}
+
+fn obligation_ids_of(core: &Core, plan: &str, id: &str) -> Vec<String> {
+    core.task_checks(plan, id)
+        .unwrap()
+        .obligations
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn configured_catalog_drives_review_and_reporting() {
+    // Two independent projects with differing replacement catalogs.
+    let cases: [(&str, &str, &str); 2] = [
+        (
+            "R9001",
+            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
+            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n",
+        ),
+        (
+            "R9002",
+            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
+            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n",
+        ),
+    ];
+    for (custom, _a, _b) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let extra = if custom == "R9001" {
+            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n"
+        } else {
+            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n"
+        };
+        let core = open_with_risks(
+            dir.path(),
+            r#"answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Analyse"))"#,
+            r#"
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
+    say("reviewer", verdict(True))
+elif "independent Task Reviewer" in prompt:
+    n = bump("review-attempts")
+    if n == 1:
+        # Incomplete coverage: only the goal, missing the custom and
+        # edited checks. The gateway must reject it; the retry covers all.
+        print(json.dumps({"event": "result", "result": {"conversation_id": "reviewer", "status": "SUCCESS", "response": "```verdict\n" + json.dumps({"approved": True, "findings": [], "coverage": {"goal": {"status": "ok", "note": "only goal"}}}) + "\n```", "usage": {}}}))
+    else:
+        say("reviewer", verdict(True))
+else:
+    say("worker", "analysis report")
+"#,
+            extra,
+        );
+        let conversation = ask(&core, dir.path(), "analyze");
+        let task = core.store.latest_plan(&conversation).unwrap().remove(0);
+        assert_eq!(task.status, "approved", "{task:?}");
+        let prompts = reviewer_prompts(dir.path());
+        assert!(!prompts.is_empty());
+        let last = prompts.last().unwrap();
+        assert!(last.contains(&format!("- {custom}:")), "{last:.400}");
+        if custom == "R9001" {
+            assert!(last.contains("Edited A problem"), "{last:.400}");
+            assert!(last.contains("- R086:"), "{last:.400}");
+            assert!(!last.contains("- R9002:"), "{last:.400}");
+        } else {
+            assert!(last.contains("Custom B problem"), "{last:.400}");
+            assert!(!last.contains("- R086:"), "{last:.400}");
+            assert!(!last.contains("- R9001:"), "{last:.400}");
+        }
+        assert!(!last.contains("- R001:"), "{last:.400}");
+        // Retained projections decode by check rows with the custom ids.
+        let ids = obligation_ids_of(&core, &task.plan_id, "t1");
+        assert_eq!(ids[0], "goal");
+        assert_eq!(ids[1], "C1");
+        assert!(ids.contains(&custom.to_owned()), "{ids:?}");
+        let shown = core.task_checks(&task.plan_id, "t1").unwrap();
+        let entries = shown.obligations.unwrap().as_array().unwrap().clone();
+        let custom_entry = entries.iter().find(|e| e["id"] == custom).unwrap();
+        assert!(
+            custom_entry["text"]
+                .as_str()
+                .unwrap()
+                .contains(if custom == "R9001" {
+                    "Custom A problem"
+                } else {
+                    "Custom B problem"
+                }),
+            "{custom_entry}"
+        );
+        // Exact stored counts/status/note over the pinned obligations.
+        let feedback = task.feedback.unwrap();
+        assert_eq!(feedback["coverage"]["total"], ids.len());
+        assert_eq!(feedback["coverage"]["ok"], ids.len());
+        assert_eq!(feedback["coverage"]["missing"], 0);
+        let verdict = task.verdict.unwrap();
+        for id in &ids {
+            assert_eq!(verdict["coverage"][id]["status"], "ok", "{id}");
+            assert!(verdict["coverage"][id]["note"].is_string(), "{id}");
+        }
+        // The pin persists across reopen with the same generation.
+        let config = (*core.config_snapshot()).clone();
+        drop(core);
+        let reopened = Core::open(&dir.path().join("state"), config).unwrap();
+        assert_eq!(obligation_ids_of(&reopened, &task.plan_id, "t1"), ids);
+    }
+}
+
+#[test]
+fn review_catalog_is_pinned_across_updates_and_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_with_risks(
+        dir.path(),
+        r#"answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Analyse"))"#,
+        r#"
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
+    say("reviewer", verdict(True))
+elif "independent Task Reviewer" in prompt:
+    if os.path.exists(os.path.join(os.path.dirname(__file__), "review-hold")) and not os.path.exists(os.path.join(os.path.dirname(__file__), "review-released")):
+        import time
+        open(os.path.join(os.path.dirname(__file__), "review-entered"), "w").close()
+        while not os.path.exists(os.path.join(os.path.dirname(__file__), "review-released")):
+            time.sleep(0.01)
+    say("reviewer", verdict(True))
+else:
+    say("worker", "analysis report")
+"#,
+        "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Catalog A problem\"\ndetect = \"Catalog A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
+    );
+    std::fs::write(dir.path().join("review-hold"), "").unwrap();
+    let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
+        .unwrap()
+        .id;
+    core.send(&conversation, "analyze").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(plan) = events(&core, &conversation, "plan_proposed")
+            .into_iter()
+            .rev()
+            .find(|event| event["review"]["approved"] == true)
+            .and_then(|event| event["plan"].as_str().map(str::to_owned))
+        {
+            core.resume_plan(&conversation, &plan).unwrap();
+            break;
+        }
+        assert!(Instant::now() < deadline, "plan was not proposed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Wait for the reviewer to enter its hold, then publish config B
+    // (removing R086/R9001, adding R9002) while it is awaiting completion.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !dir.path().join("review-entered").exists() {
+        assert!(Instant::now() < deadline, "reviewer did not enter hold");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut config_b = (*core.config_snapshot()).clone();
+    let toml_b = format!(
+        "{}\n[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Catalog B problem\"\ndetect = \"Catalog B detection\"\n",
+        include_str!("../examples/antislop.toml")
+    );
+    // Keep the fixture binaries: rebuild from the current config's
+    // profile binaries by reusing the A config's routing and only
+    // replacing the risk catalog through a fresh parse of A plus B.
+    let _ = &mut config_b;
+    let mut parsed_b = Config::from_toml(&toml_b).unwrap();
+    // Preserve the fixture codex/agy binaries from config A.
+    let a_config = core.config_snapshot();
+    parsed_b.providers = a_config.providers.clone();
+    parsed_b.profiles = a_config.profiles.clone();
+    parsed_b.routing = a_config.routing.clone();
+    parsed_b.orchestrator = a_config.orchestrator.clone();
+    core.replace_config(parsed_b);
+    std::fs::write(dir.path().join("review-released"), "").unwrap();
+    wait_idle(&core, &conversation);
+    let task = core.store.latest_plan(&conversation).unwrap().remove(0);
+    assert_eq!(task.status, "approved", "{task:?}");
+    // The A-pinned reviewer accepted only its bound list.
+    let prompts = reviewer_prompts(dir.path());
+    assert!(
+        prompts.last().unwrap().contains("- R9001:"),
+        "{:?}",
+        prompts.last()
+    );
+    assert_eq!(
+        obligation_ids_of(&core, &task.plan_id, "t1"),
+        ["goal", "C1", "R9001", "R086"]
+    );
+    // A stale generation cannot register a review turn.
+    assert!(
+        core.store
+            .start_review_turn_marked(antislop::lean::store::ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 99
+            })
+            .is_err()
+    );
+    // Reopen retains A even though B is now active.
+    let config = (*core.config_snapshot()).clone();
+    drop(core);
+    let reopened = Core::open(&dir.path().join("state"), config).unwrap();
+    assert_eq!(
+        obligation_ids_of(&reopened, &task.plan_id, "t1"),
+        ["goal", "C1", "R9001", "R086"]
+    );
+    // A new generation under B previews B, not A.
+    let fresh = reopened
+        .store
+        .add_plan(
+            &conversation,
+            &[serde_json::json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"Verified"}],"goal":"Fresh goal","change_kind":"none","kind":"analysis"})],
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        obligation_ids_of(&reopened, &fresh.plan_id, "fresh"),
+        ["goal", "C1", "R9002"]
+    );
 }

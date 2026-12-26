@@ -155,6 +155,15 @@ impl Content {
         Ok(bytes)
     }
 
+    /// Removes an image no message links to any more.
+    pub(in crate::lean) fn remove_image(&self, id: &str) -> Result<()> {
+        require(uuid::Uuid::parse_str(id).is_ok(), "invalid image reference")?;
+        match std::fs::remove_file(self.image_directory.join(id)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn new(database: &Path) -> Self {
         Self {
             directory: database

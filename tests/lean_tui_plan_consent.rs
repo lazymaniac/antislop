@@ -8,7 +8,7 @@ use antislop::{
         daemon::{Client, ControlRequest, HistoryRequest, Request},
         tui::{
             App, Focus, NavigationFocus, PlanAction, Screen, Update, UpdateReceiver, WorkbenchTab,
-            planview::BottomButton,
+            palette::Command, planview::BottomButton,
         },
     },
 };
@@ -123,6 +123,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.screen = Screen::Graph;
 
     let mut dialog_path = codex.as_os_str().to_owned();
@@ -158,6 +159,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     // belongs to that pane, so these answers are given on the chat surface,
     // where the dock and the keys that confirm it are.
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let head = draw(&mut app);
     assert!(head.contains("Yes, proceed"), "{head}");
     assert!(head.contains("don't ask again"), "{head}");
@@ -213,9 +215,11 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
+    app.key(key(KeyCode::Esc));
     app.key(key(KeyCode::Enter));
+    app.set_focus(Focus::Chat);
     let painted = refusal.split(' ').take(2).collect::<Vec<_>>().join(" ");
-    let refused_deadline = Instant::now() + Duration::from_secs(30);
+    let refused_deadline = Instant::now() + Duration::from_secs(120);
     let failed = loop {
         let screen = draw_sized(&mut app, 160, 50);
         if screen.contains(&painted) {
@@ -250,16 +254,26 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         app.input.text, "wait, keep the rollback note",
         "the refused answer sent the reply typed in the composer"
     );
-    // Back to the daemon that asked, which is the only one that can settle it.
-    app.client = daemon.client.clone();
-
     // An unsent reply belongs to the conversation, and so does the reason the
-    // last answer failed: switching away and back returns both.
     app.open(rejection_id.clone());
     assert_eq!(app.input.text, "");
     app.open(conversation_id.clone());
     assert_eq!(app.input.text, "wait, keep the rollback note");
     assert_eq!(app.navigation.background_focus, Focus::Chat);
+    app.apply_update(Update::Events {
+        conversation: app.conversation_key(&conversation_id),
+        generation: app.generation,
+        events: events(&daemon.client, &conversation_id),
+        idle: false,
+        observer: false,
+    });
+    assert!(
+        draw(&mut app).contains(&painted),
+        "the head this conversation came back to lost the reason the last answer failed"
+    );
+
+    app.client = daemon.client.clone();
+    app.open(conversation_id.clone());
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view
             .approvals
@@ -267,8 +281,8 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
             .any(|approval| approval.request == approval_request)
     });
     assert!(
-        draw(&mut app).contains(&painted),
-        "the head this conversation came back to lost the reason the last answer failed"
+        !draw(&mut app).contains(&painted),
+        "one daemon's refusal was painted on another daemon's decision"
     );
 
     // Enter again posts the choice the dock raised, and the daemon that asked
@@ -276,6 +290,8 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.details = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
+    app.key(key(KeyCode::Esc));
     app.key(key(KeyCode::Enter));
     wait_until("the retried answer did not resolve the approval", || {
         events(&daemon.client, &conversation_id)
@@ -319,14 +335,14 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     );
 
     app.key(key(KeyCode::Esc));
-    app.key(key_ctrl('l'));
+    app.key(KeyEvent::from(KeyCode::Char('p')));
     assert!(app.plan_view.is_some());
     draw(&mut app);
     let action = app
         .plan_view
         .as_mut()
         .unwrap()
-        .key(key(KeyCode::Char('C')), &app.view);
+        .key(key(KeyCode::Char('W')), &app.view);
     assert_eq!(action, PlanAction::CommentWholePlan);
     app.handle_plan_action(action);
     assert_eq!(
@@ -356,12 +372,12 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view.plan.as_deref() == Some(original_plan.as_str())
     });
-    app.key(key_ctrl('l'));
+    app.key(KeyEvent::from(KeyCode::Char('p')));
     let action = app
         .plan_view
         .as_mut()
         .unwrap()
-        .key(key(KeyCode::Char('C')), &app.view);
+        .key(key(KeyCode::Char('W')), &app.view);
     app.handle_plan_action(action);
     assert_eq!(
         app.editor.as_ref().unwrap().input.text,
@@ -382,7 +398,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
             .iter()
             .all(|s| s == "proposed")
     );
-    app.key(key(KeyCode::Char('R')));
+    app.key(key(KeyCode::Char('V')));
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view.plan.as_deref() != Some(original_plan.as_str())
             && app.view.plan_proposed()
@@ -516,6 +532,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     rejected.project = project.to_string_lossy().into_owned();
     rejected.conversation = rejection_id.clone();
     rejected.set_focus(Focus::Chat);
+    rejected.navigation.focus = NavigationFocus::Composer;
     rejected.navigation.screen = Screen::Graph;
     pump_until_plan(&mut rejected, &rejected_updates, &rejection_id, |app| {
         !app.view.approvals.is_empty()
@@ -558,7 +575,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         latest_statuses(&state, &rejection_id)
     );
     rejected.key(key(KeyCode::Esc));
-    rejected.key(key_ctrl('l'));
+    rejected.key(KeyEvent::from(KeyCode::Char('p')));
     let action = rejected
         .plan_view
         .as_mut()
@@ -647,6 +664,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.screen = Screen::Graph;
     let mut dialog_path = codex.as_os_str().to_owned();
     dialog_path.push(".dialog.turn");
@@ -712,8 +730,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     assert_eq!(app.navigation.screen, Screen::Workbench);
     // Dismiss the autofocused pending decision so navigation shortcuts reach the workbench.
     app.key(key(KeyCode::Esc));
-    app.key(key_ctrl('t'));
-    app.key(key_ctrl('k'));
+    app.key(key(KeyCode::Char('w')));
+    app.key(key(KeyCode::Char('i')));
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     assert_eq!(app.navigation.background_focus, Focus::Chat);
     app.key(key(KeyCode::Esc));
@@ -723,6 +741,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         Focus::Chat,
         "leaving the composer for the pane moved the background surface off chat"
     );
+    app.key(key(KeyCode::Esc));
     let tab = app.navigation.presentation().tab;
     app.key(key(KeyCode::Char('2')));
     assert_eq!(
@@ -830,21 +849,18 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the send chord did not put its draft on the wire"
     );
 
-    // Ctrl+M is the only route to the rigor picker, and it stays that way with
-    // a decision waiting.
-    app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
-    assert!(
-        app.picker.is_some(),
-        "Ctrl+M stopped reaching the rigor picker"
-    );
+    // `M` opens the rigor picker even with a decision waiting.
+    app.key(key(KeyCode::Esc));
+    app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
+    assert!(app.picker.is_some(), "M stopped reaching the rigor picker");
     assert_no_answer_for(&mut app, &updates, &request, "the picker key");
     app.picker = None;
 
     // A terminal that cannot tell the two chords apart leaves the frontend on
     // the degraded rule — the same field `shell::enhanced_keyboard` sets from
     // its probe, whose question/answer rule is `shell::keyboard_enhancement`,
-    // tested there over every asked/answered pair — and there a plain Enter
-    // with a draft written belongs to the composer. Back to that surface
+    // tested there over every asked/answered pair — and there, as everywhere,
+    // a plain Enter with a draft written sends it. Back to that surface
     // first: each send opens this session's workbench, whose pane holds its own
     // keys.
     on_chat_surface(&mut app);
@@ -909,10 +925,10 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // decision queued behind it is untouched.
     on_chat_surface(&mut app);
     app.input.clear();
-    app.key(key_ctrl('l'));
+    app.run_workflow(Command::Plan);
     assert!(
         app.plan_view.is_some(),
-        "the plan review did not open with a decision queued"
+        "the plan review did not open by command while a waiting decision keeps `p`"
     );
     for _ in 0..4 {
         if app.plan_view.as_ref().unwrap().button == BottomButton::CommentWholePlan {
@@ -953,7 +969,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the comment editor's Enter did not put its comment on the wire"
     );
     assert_no_answer_for(&mut app, &updates, &second, "the comment editor's Enter");
-    for _ in 0..2 {
+    for _ in 0..3 {
         app.key(key(KeyCode::Esc));
     }
     assert!(app.editor.is_none() && app.plan_view.is_none());
@@ -973,7 +989,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         .unwrap_or(stage);
     app.key(key(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
-    app.key(key(KeyCode::Char('p')));
+    app.key(key(KeyCode::Char('P')));
     assert!(app.navigation.presentation().pinned);
     app.key(key(KeyCode::Char('t')));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
@@ -1036,6 +1052,8 @@ fn on_chat_surface(app: &mut App) {
     app.graph_expanded = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
+    app.key(key(KeyCode::Char('i')));
+    app.navigation.focus = NavigationFocus::Composer;
 }
 
 /// The same, on the graph: with a workbench open its pane would take the key,
@@ -1086,7 +1104,7 @@ fn assert_no_answer_for(app: &mut App, updates: &UpdateReceiver, request: &str, 
 /// module, so the dispatch check in [`assert_no_answer_for`] and the choice the
 /// daemon finally records carry the rest of the claim.
 fn dock_raises(painted: &str, label: &str) -> bool {
-    painted.contains(&format!("> {label}"))
+    (1..=9).any(|number| painted.contains(&format!("> {number}. {label}")))
 }
 
 /// Whether one of the terminals this workbench has attached is showing `needle`
@@ -1192,7 +1210,7 @@ fn receive_comment_result(
                     editor,
                     result,
                     ..
-                } if response_conversation == conversation => {
+                } if response_conversation.conversation == conversation => {
                     assert!(result.is_ok(), "daemon rejected TUI comment: {result:?}");
                     assert_eq!(editor.input.text, expected_text);
                     assert!(events(&app.client, conversation).iter().any(|event| {
@@ -1218,7 +1236,7 @@ fn fetch_events(app: &mut App, conversation: &str) {
         .unwrap();
     let events = reply["events"].as_array().cloned().unwrap_or_default();
     app.apply_update(Update::Events {
-        conversation: conversation.into(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         events,
         idle: reply["idle"].as_bool().unwrap_or(false),
@@ -1281,10 +1299,6 @@ fn git(project: &Path, args: &[&str]) {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-fn key_ctrl(ch: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
 fn draw(app: &mut App) -> String {

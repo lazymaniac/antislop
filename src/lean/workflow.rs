@@ -5,6 +5,10 @@ use crate::{Result, require};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
+#[path = "workflow/reframing.rs"]
+mod reframing;
+pub use reframing::InterviewReframingRecord;
+use reframing::retire_claimed_reframing;
 #[cfg(test)]
 #[path = "workflow/tests.rs"]
 mod tests;
@@ -68,6 +72,15 @@ impl Store {
                 },
             )
             .optional()?)
+    }
+
+    /// Whether some goal of this conversation was finalized on its branch.
+    pub(in crate::lean) fn has_finished_goal(&self, conversation: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+            [conversation],
+            |row| row.get(0),
+        )?)
     }
 
     /// Execution decisions are independent of worker questions and workflow approval.
@@ -208,6 +221,7 @@ impl Store {
         )?;
         require(changed == 1, "session is not in interview")?;
         tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'interview_question',?2,?3)", params![conversation,serde_json::to_string(question)?,now_ms()])?;
+        retire_claimed_reframing(&tx, conversation)?;
         tx.commit()?;
         Ok(())
     }
@@ -245,6 +259,7 @@ impl Store {
         require(changed == 1, "session is not in interview")?;
         tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'workflow',?2,?3)",
             params![conversation,serde_json::json!({"phase":"interview","summary":summary,"upto_message":upto}).to_string(),now_ms()])?;
+        retire_claimed_reframing(&tx, conversation)?;
         tx.commit()?;
         Ok(())
     }
@@ -641,7 +656,7 @@ pub(super) fn begin_interview(tx: &rusqlite::Transaction<'_>, conversation: &str
         tx,
         conversation,
         "workflow",
-        serde_json::json!({"phase":"interview","summary":""}),
+        serde_json::json!({"phase":"interview","summary":"","interview_entry":true}),
     )
 }
 

@@ -112,7 +112,7 @@ impl Core {
         self.save_plan_base_record(plan_id, &record)
     }
 
-    fn plan_base_path(&self, plan_id: &str) -> Result<PathBuf> {
+    pub(in crate::lean::core) fn plan_base_path(&self, plan_id: &str) -> Result<PathBuf> {
         let directory = self.state.join("plan-bases");
         let legacy = hash(plan_id.as_bytes());
         let name = runtime_names::register(

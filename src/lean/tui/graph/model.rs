@@ -41,7 +41,7 @@ impl Node {
         }
     }
 
-    pub(super) fn mid_y(&self) -> u16 {
+    pub(in crate::lean::tui) fn mid_y(&self) -> u16 {
         self.y.saturating_add(self.height / 2)
     }
 
@@ -70,6 +70,9 @@ pub(super) struct Size {
     step: u8,
     /// The narrowest and the widest ordinary card.
     range: (u16, u16),
+    /// How many rooms a floor of the office has at most; `None` for cards,
+    /// which stand wherever they fit.
+    pub(super) across: Option<usize>,
 }
 
 impl Size {
@@ -79,7 +82,7 @@ impl Size {
         office: bool,
     ) -> Self {
         let range = if office {
-            (office::MIN_DESK_WIDTH, office::MAX_DESK_WIDTH)
+            (office::MIN_ROOM, office::MAX_ROOM)
         } else {
             (MIN_WIDTH, 40)
         };
@@ -96,6 +99,7 @@ impl Size {
                 full_h: 20,
                 step: FULL_STEP,
                 range,
+                across: office.then_some(usize::MAX),
             };
         };
         // Three cards of a unit side by side, in their frame.
@@ -103,12 +107,9 @@ impl Size {
         // Leave one cell for the outer edge; unit fitting subtracts its frame.
         let full_w = vp_w.saturating_sub(2).max(MIN_WIDTH);
         let full_h = vp_h.saturating_sub(2).max(MIN_HEIGHT);
-        let (w, admin_w) = if office {
-            // As many desks across as fit, sharing the room between them.
-            let room = vp_w.saturating_sub(MARGIN);
-            let across = (room / (range.0 + GAP_X)).max(1);
-            let w = (room / across).saturating_sub(GAP_X);
-            (w.clamp(range.0, range.1), w.clamp(range.0, range.1))
+        let rooms = office.then(|| office::rooms_across(vp_w, 0));
+        let (w, admin_w) = if let Some((_, w)) = rooms {
+            (w, w)
         } else {
             (
                 vp_w.saturating_sub(unit).clamp(range.0, range.1),
@@ -126,6 +127,7 @@ impl Size {
             full_h,
             step: FULL_STEP,
             range,
+            across: rooms.map(|(across, _)| usize::from(across)),
         }
     }
 
@@ -138,6 +140,13 @@ impl Size {
 
     /// Reserve adjacent layout columns while retaining one card per work unit.
     pub(super) fn reserve_columns(&mut self, viewport: u16, columns: u16) {
+        if self.across.is_some() {
+            let (across, w) = office::rooms_across(viewport, columns / 2);
+            (self.w, self.admin_w) = (w, w);
+            self.across = Some(usize::from(across));
+            self.grow();
+            return;
+        }
         let unit = 2 * FRAME_X + columns;
         let fit = viewport
             .saturating_sub(unit)

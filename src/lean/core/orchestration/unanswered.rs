@@ -37,7 +37,13 @@ impl Core {
             Some(index) => pending.get(index),
             None => pending.last(),
         };
-        Ok(boundary.map(|message| message.seq))
+        let boundary = boundary.map(|message| message.seq);
+        // A recorded reframing continues in a fresh session even when the turn
+        // that recorded it covered every message.
+        Ok(match self.reframing_handoff_due(conversation)? {
+            Some(handoff) => Some(boundary.map_or(handoff, |seq| seq.max(handoff))),
+            None => boundary,
+        })
     }
 
     /// The messages a turn up to `upto` is asked, after what was answered.

@@ -1,4 +1,4 @@
-use super::super::tui::view::clean;
+use super::super::tui::view::{REFRAMING_HEADING, clean, park_reset_label, reframing_text};
 use serde_json::Value;
 use std::io::Write;
 
@@ -52,11 +52,24 @@ pub fn describe(event: &Value) -> Option<String> {
             "{} is waiting for execution",
             value(payload, "role")
         )),
+        "turn_parked" => Some(format!(
+            "⏸ {} parked — {}",
+            role_without_task_id(payload),
+            park_reset_label(payload["reset_at_ms"].as_i64())
+        )),
+        "turn_waking" => Some(format!(
+            "▶ {} waking after provider limit ({})",
+            role_without_task_id(payload),
+            park_reset_label(payload["reset_at_ms"].as_i64())
+        )),
         "turn_started" => Some(format!(
             "· {} ({}) is working…",
-            value(payload, "role").split(':').next().unwrap_or_default(),
+            role_without_task_id(payload),
             value(payload, "provider")
         )),
+        "interview_reframing" => {
+            reframing_text(payload).map(|text| format!("\n{REFRAMING_HEADING}\n{text}\n"))
+        }
         "plan_proposed" => Some(describe_plan(payload)),
         "audit" => Some(review_lines("audit", payload).join("\n")),
         "task" => Some(describe_task(payload)),
@@ -67,6 +80,11 @@ pub fn describe(event: &Value) -> Option<String> {
         )),
         _ => describe_status(kind, payload),
     }
+}
+
+fn role_without_task_id(payload: &Value) -> &str {
+    let role = payload["role"].as_str().unwrap_or_default();
+    role.split(':').next().unwrap_or_default()
 }
 
 fn describe_status(kind: &str, payload: &Value) -> Option<String> {
@@ -253,8 +271,13 @@ pub fn review_lines(who: &str, review: &Value) -> Vec<String> {
     if review.is_null() {
         return vec![];
     }
+    let unretained = review["selected_risks_error"]
+        .as_str()
+        .map(|error| format!("⚠ {who}: {error}"));
     if let Some(error) = review["error"].as_str() {
-        return vec![format!("⚠ {who} failed: {error}")];
+        return std::iter::once(format!("⚠ {who} failed: {error}"))
+            .chain(unretained)
+            .collect();
     }
     let findings = review_findings(review);
     let mut lines = vec![if review["approved"] == true {
@@ -274,6 +297,7 @@ pub fn review_lines(who: &str, review: &Value) -> Vec<String> {
     }
     lines.extend(findings);
     lines.extend(coverage_lines(review));
+    lines.extend(unretained);
     lines
 }
 
@@ -358,6 +382,53 @@ mod tests {
             let ended = json!({"kind":kind,"payload":{}});
             assert_eq!(pending_cleanup(&[ended], pending.clone()), None, "{kind}");
         }
+    }
+
+    #[test]
+    fn interview_reframing_prints_the_heading_and_every_field_in_order() {
+        let long = format!("Rewrite 👩‍💻 e\u{301} {}end", "work ".repeat(20_000));
+        let event = json!({"kind":"interview_reframing","payload":{
+            "expert_contrast":"contrast","rawest_material":"material",
+            "methods_and_tools":"methods","independent_evidence":"evidence",
+            "reframed_request":long,"source_text":"original"
+        }});
+        assert_eq!(
+            describe(&event).unwrap(),
+            format!(
+                "\nInterview reframing\nExpert contrast\ncontrast\n\nPrimary material\nmaterial\n\nMethods and tools\nmethods\n\nIndependent evidence\nevidence\n\nReframed request\n{long}\n"
+            )
+        );
+        assert_eq!(
+            describe(&json!({"kind":"interview_reframing","payload":{}})),
+            None
+        );
+    }
+
+    #[test]
+    fn park_and_wake_lines_name_the_role_and_reset_state() {
+        let line = |kind: &str, reset: Option<i64>| {
+            describe(&json!({"kind":kind,"payload":{"role":"worker:abc","reset_at_ms":reset}}))
+                .unwrap()
+        };
+        let reset = Some(1_800_000_000_000);
+        let at = park_reset_label(reset);
+        assert!(at.starts_with("resets at 2027-01-"), "{at}");
+        assert_eq!(
+            line("turn_parked", reset),
+            format!("⏸ worker parked — {at}")
+        );
+        assert_eq!(
+            line("turn_parked", None),
+            "⏸ worker parked — reset time unknown — polling"
+        );
+        assert_eq!(
+            line("turn_waking", reset),
+            format!("▶ worker waking after provider limit ({at})")
+        );
+        assert_eq!(
+            line("turn_waking", None),
+            "▶ worker waking after provider limit (reset time unknown — polling)"
+        );
     }
 
     #[test]

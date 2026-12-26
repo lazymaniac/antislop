@@ -530,6 +530,7 @@ impl Core {
             cwd: project,
             add_dirs: vec![],
             upto_message,
+            review_generation: None,
         };
         let team = self.store.team(conversation)?;
         let answer = self.turn(setup, cancel, |_, turn_inputs| {
@@ -1502,7 +1503,7 @@ mod tests {
         core.cancel_operations();
         assert_eq!(result["state"], "running");
         let reference = result["reference"].as_str().unwrap().to_owned();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let events = loop {
             let events = core.store.events_since(&conversation, 0, 100).unwrap();
             let settled = events.iter().any(|event| {

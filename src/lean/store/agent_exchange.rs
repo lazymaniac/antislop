@@ -138,6 +138,14 @@ impl Store {
         if let Some(previous) = previous {
             crate::require(previous == encoded, "turn already has a different result")?;
         } else {
+            // Its history event and handoff must commit with the result.
+            crate::require(
+                !matches!(
+                    result,
+                    super::super::turn_result::TurnResult::Reframing { .. }
+                ),
+                "a reframing is saved only through record_interview_reframing",
+            )?;
             tx.execute(
                 "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
                 params![turn, encoded],
@@ -308,7 +316,7 @@ pub(super) fn settle_agent_question(
     request: &str,
     answer: &str,
 ) -> Result<()> {
-    tx.execute("UPDATE tasks SET status='queued',feedback=json_set(coalesce(feedback,'{}'),'$.current_reason',NULL) WHERE id IN (SELECT task_id FROM turn_scopes WHERE turn_id=(SELECT turn_id FROM agent_questions WHERE id=?1)) AND status='waiting' AND json_extract(feedback,'$.waiting_request')=?1 AND NOT EXISTS(SELECT 1 FROM agent_answer_waits WHERE request=?1 AND released=0)", [request])?;
+    tx.execute("UPDATE tasks SET status='queued',feedback=json_set(coalesce(feedback,'{}'),'$.current_reason',NULL) WHERE id IN (SELECT task_id FROM turn_scopes WHERE turn_id=(SELECT turn_id FROM agent_questions WHERE id=?1)) AND status='waiting' AND json_extract(feedback,'$.waiting_request')=?1 AND NOT EXISTS(SELECT 1 FROM agent_answer_waits WHERE request=?1 AND released=0) AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled')", [request])?;
     tx.execute(
         "UPDATE agent_questions SET state='answered',answer=?3 WHERE conversation_id=?1 AND id=?2",
         params![conversation, request, answer],
@@ -394,11 +402,25 @@ impl Store {
         explanation: &str,
     ) -> Result<Value> {
         crate::require(!explanation.trim().is_empty(), "explanation is required")?;
-        let changed = self.db().execute("UPDATE agent_questions SET state='awaiting_user',answer=?3 WHERE conversation_id=?1 AND id=?2 AND state IN ('pending','awaiting_user')",params![conversation,request,explanation])?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT state FROM agent_questions WHERE conversation_id=?1 AND id=?2",
+                params![conversation, request],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let changed = tx.execute("UPDATE agent_questions SET state='awaiting_user',answer=?3 WHERE conversation_id=?1 AND id=?2 AND state IN ('pending','awaiting_user')",params![conversation,request,explanation])?;
         crate::require(
             changed == 1,
             "question is not awaiting a decision; answered or invalidated worker questions cannot be reopened. Ask the user with ask_user instead",
         )?;
+        // The event marks when the question first became the user's.
+        if previous.as_deref() == Some("pending") {
+            tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'agent_question_deferred',?2,?3)", params![conversation,serde_json::json!({"request":request}).to_string(),now_ms()])?;
+        }
+        tx.commit()?;
         Ok(serde_json::json!({"request":request,"state":"awaiting_user","answer":explanation}))
     }
 

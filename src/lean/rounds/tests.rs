@@ -250,7 +250,7 @@ fn handoff_recovers_latest_report_after_interruption_without_older_reports() {
     assert!(handoff.files.is_empty());
 }
 #[test]
-fn cli_rounds_rotate_and_same_round_followups_resume_after_restart() {
+fn the_next_round_and_same_round_followups_resume_the_roles_session() {
     let (dir, core, conversation, mut task) = fixture();
     let script = dir.path().join("fake-codex");
     std::fs::write(
@@ -298,6 +298,7 @@ echo '{"type":"turn.completed"}'
                     add_dirs: vec![],
 
                     upto_message: 0,
+                    review_generation: None,
                 };
                 assert_eq!(
                     core.turn(setup, &AtomicBool::new(false), |_, _| "Do the task".into())
@@ -310,6 +311,7 @@ echo '{"type":"turn.completed"}'
                     Some("complete report")
                 );
             }
+            set_reviews_approved(&core, false);
             let sessions = core.store.sessions(&conversation).unwrap();
             let turns: Vec<_> = sessions.iter().filter(|s| s.role == role).collect();
             assert_eq!(
@@ -318,7 +320,7 @@ echo '{"type":"turn.completed"}'
             );
             let session = turns.last().unwrap().session_id.clone();
             if let Some(old) = previous.insert(role, session.clone()) {
-                assert_ne!(old, session);
+                assert_eq!(old, session, "a normal next round keeps its session");
             }
         }
     }
@@ -352,7 +354,7 @@ echo '{"type":"turn.completed"}'
         .unwrap()
     };
     assert!(resumed(2, dir.path()).is_some());
-    assert!(resumed(3, dir.path()).is_none());
+    assert!(resumed(3, dir.path()).is_some());
     let moved = dir.path().join("moved");
     {
         let mut db = core.store.db();
@@ -605,6 +607,7 @@ fn execute(
 
             profile: Ok(profile),
             upto_message: 0,
+            review_generation: None,
         },
         &AtomicBool::new(false),
         // Production identity markers live in the Assignment opening; the
@@ -830,6 +833,203 @@ fn restart_before_report_or_verdict_keeps_handoff_and_next_round_sessions_fresh(
         }
     }
 }
+/// The fixture reviewer approves; most next rounds follow a rejection.
+fn set_reviews_approved(core: &Core, approved: bool) {
+    core.store
+        .db()
+        .execute(
+            "UPDATE agent_results SET result=json_set(result,'$.verdict.approved',json(?1))
+             WHERE json_extract(result,'$.verdict') IS NOT NULL",
+            [approved.to_string()],
+        )
+        .unwrap();
+}
+
+#[test]
+fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
+    let (dir, core, conversation, mut task) = fixture();
+    let profile = fake_profile(&core, &fake_cli(dir.path()));
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    execute(&core, &conversation, &task, profile.clone(), false).unwrap();
+    execute(&core, &conversation, &task, profile.clone(), true).unwrap();
+    task.round = 2;
+    core.store.update_task(&task).unwrap();
+    let lookup = |reviewer: bool| {
+        core.session_for_turn(
+            &conversation,
+            &format!(
+                "{}:{}",
+                if reviewer { "reviewer" } else { "worker" },
+                task.id
+            ),
+            "codex",
+            &SessionPolicy::TaskRound {
+                task: task.id.clone(),
+                round: 2,
+            },
+            Some(&profile),
+            dir.path(),
+            &[],
+        )
+        .unwrap()
+    };
+    assert_eq!((lookup(false), lookup(true)), (None, None), "approved");
+    set_reviews_approved(&core, false);
+    let (worker, reviewer) = (lookup(false), lookup(true));
+    assert!(worker.is_some() && reviewer.is_some());
+    assert_ne!(worker, reviewer, "roles never share a conversation");
+
+    let generation = |change: i64| {
+        core.store
+            .db()
+            .execute(
+                "INSERT INTO task_inputs(task_id,generation) VALUES(?1,?2)
+                 ON CONFLICT(task_id) DO UPDATE SET generation=generation+?2",
+                params![task.id, change],
+            )
+            .unwrap();
+    };
+    generation(1);
+    assert_eq!(
+        (lookup(false), lookup(true)),
+        (None, None),
+        "inputs changed"
+    );
+    generation(-1);
+    assert_eq!(lookup(false), worker);
+
+    let retry = core
+        .store
+        .append_event(
+            &conversation,
+            None,
+            Some(&task.plan_id),
+            "task_recovery",
+            &json!({"task":task.id,"action":"retry_with_guidance"}),
+        )
+        .unwrap();
+    assert_eq!((lookup(false), lookup(true)), (None, None), "asked retry");
+    core.store
+        .db()
+        .execute("DELETE FROM events WHERE seq=?1", [retry as i64])
+        .unwrap();
+    assert_eq!(lookup(false), worker);
+
+    // A reviewer that fails leaves both roles to a fresh start.
+    let failed = core
+        .store
+        .start_turn(
+            &conversation,
+            &format!("reviewer:{}", task.id),
+            "codex",
+            0,
+            Some(&task.plan_id),
+        )
+        .unwrap();
+    core.store
+        .finish_turn(&failed.id, TurnStatus::Failed, Some("CLI failure"))
+        .unwrap();
+    task.round = 3;
+    core.store.update_task(&task).unwrap();
+    for role in ["worker", "reviewer"] {
+        let next = core
+            .session_for_turn(
+                &conversation,
+                &format!("{role}:{}", task.id),
+                "codex",
+                &SessionPolicy::TaskRound {
+                    task: task.id.clone(),
+                    round: 3,
+                },
+                Some(&profile),
+                dir.path(),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(next, None, "{role}");
+    }
+}
+
+/// A CLI may have dropped a session since the last round. The task must go on
+/// in a new one instead of failing.
+#[test]
+fn a_refused_session_gives_way_to_a_fresh_one_in_the_same_turn() {
+    let (dir, core, conversation, mut task) = fixture();
+    let binary = fake_cli(dir.path());
+    let profile = fake_profile(&core, &binary);
+    let role = format!("worker:{}", task.id);
+    let last = || core.store.last_turn(&conversation, &role).unwrap().unwrap();
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    execute(&core, &conversation, &task, profile.clone(), false).unwrap();
+    let old = last().session_id.unwrap();
+
+    std::fs::write(format!("{}.require_used_resume", binary.display()), "").unwrap();
+    task.round = 2;
+    core.store.update_task(&task).unwrap();
+    let report = execute(&core, &conversation, &task, profile, false);
+    assert_eq!(report.as_deref(), Some("complete report"));
+    let turn = last();
+    assert_eq!(turn.status, TurnStatus::Done);
+    assert_ne!(turn.session_id.as_deref(), Some(old.as_str()));
+    let prompt = turn_prompt(dir.path(), &turn.id);
+    assert!(prompt.contains("Working directory:"), "{prompt}");
+    let events = core.store.events_since(&conversation, 0, 1000).unwrap();
+    let of = |kind: &str| {
+        events
+            .iter()
+            .filter(|event| event.kind == kind && event.turn_id.as_ref() == Some(&turn.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("provider_session_lost").len(), 1);
+    assert!(of("notice").iter().any(|event| {
+        event.payload["text"]
+            .as_str()
+            .unwrap()
+            .contains("No conversation found")
+    }));
+}
+
+/// Two CLIs on one provider session would write the same history.
+#[test]
+fn an_earlier_round_opened_for_reading_gives_way_to_the_round_that_continues_it() {
+    let (dir, core, conversation, mut task) = fixture();
+    let profile = fake_profile(&core, &fake_cli(dir.path()));
+    let mut config = (*core.config_snapshot()).clone();
+    let provider = config.providers.get_mut(&profile.provider).unwrap();
+    provider.binary = profile.binary.clone();
+    provider.args = profile.args.clone();
+    config.profiles.get_mut(&profile.profile).unwrap().provider = profile.provider;
+    core.replace_config(config);
+    let profile = core
+        .config_snapshot()
+        .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
+        .unwrap();
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    execute(&core, &conversation, &task, profile.clone(), false).unwrap();
+    let history = format!("worker:{}#r1", task.id);
+    let session = core
+        .native
+        .restore(&core, &conversation, &history)
+        .unwrap()
+        .identity();
+    assert!(session.is_some());
+    assert!(core.native.get(&conversation, &history).unwrap().is_some());
+
+    task.round = 2;
+    core.store.update_task(&task).unwrap();
+    execute(&core, &conversation, &task, profile, false).unwrap();
+    let latest = core
+        .store
+        .last_turn(&conversation, &format!("worker:{}", task.id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.session_id, session);
+    assert!(core.native.get(&conversation, &history).unwrap().is_none());
+}
+
 #[test]
 fn protection_data_is_formatted_for_the_actual_workspace_mode() {
     let (dir, core, _conversation, mut task) = fixture();

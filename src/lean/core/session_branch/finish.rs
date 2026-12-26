@@ -1,9 +1,9 @@
 use super::*;
 use crate::lean::core::worktree::paths::prune_worktrees;
 
-struct FinishLease<'a> {
-    core: &'a Core,
-    conversation: &'a str,
+pub(super) struct FinishLease<'a> {
+    pub(super) core: &'a Core,
+    pub(super) conversation: &'a str,
 }
 
 impl Drop for FinishLease<'_> {
@@ -135,7 +135,19 @@ impl Core {
         )
     }
 
+    /// Leave finished sessions as they are from now on, so that whoever reads a
+    /// result in its checkout does not race the cleanup that runs every second.
+    pub fn keep_finished_sessions(&self) {
+        self.activity
+            .keep_finished
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub(in crate::lean) fn finish_idle_sessions(self: &Arc<Self>) {
+        let keep = &self.activity.keep_finished;
+        if keep.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let conversations = match self.store.conversations() {
             Ok(rows) => rows,
             Err(error) => {
@@ -292,21 +304,7 @@ impl Core {
         if !self.native.retire_conversation(&conversation.id)? {
             return Ok(());
         }
-        let all_tasks = {
-            let ids = self
-                .store
-                .db()
-                .prepare("SELECT id FROM tasks WHERE conversation_id=?1")?
-                .query_map([&conversation.id], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids.iter()
-                .map(|id| {
-                    self.store
-                        .task_by_id(id)?
-                        .ok_or_else(|| Error::Invalid("session task disappeared".into()))
-                })
-                .collect::<Result<Vec<_>>>()?
-        };
+        let all_tasks = self.store.tasks_of_conversation(Some(&conversation.id))?;
         let project = PathBuf::from(&conversation.project);
         let completed_tasks = self.store.plan(&plan)?;
         let summary = self.session_completion_summary(&completed_tasks)?;

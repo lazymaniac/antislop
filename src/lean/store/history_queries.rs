@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::turn_result::REFRAMING_FIELDS;
 
 #[path = "history_queries/plan_pages.rs"]
 mod plan_pages;
@@ -39,6 +40,21 @@ impl Store {
                 payload[field] = self.content.decode(text)?.into();
             }
         }
+        if kind == "interview_reframing" {
+            for field in REFRAMING_FIELDS.into_iter().chain(["source_text"]) {
+                if let Some(text) = payload[field].as_str() {
+                    payload[field] = self.content.decode(text)?.into();
+                }
+            }
+            if let Some(messages) = payload["source_messages"].as_array_mut() {
+                for message in messages {
+                    if let Some(text) = message["text"].as_str() {
+                        let decoded = self.content.decode(text)?;
+                        message["text"] = decoded.into();
+                    }
+                }
+            }
+        }
         if kind == "agent" || kind == "agent_final" {
             for field in ["text", "delta"] {
                 if let Some(reference) = payload[field].get("session_content") {
@@ -50,6 +66,48 @@ impl Store {
         Ok(payload)
     }
 
+    /// Reads one bounded piece of the ordered `[{id, text}]` risk selection a
+    /// code review completed with. Events that predate references carry the
+    /// list inline and are served from it unchanged.
+    fn review_selection_content(
+        &self,
+        conversation: &str,
+        event: u64,
+        offset: u64,
+    ) -> Result<crate::lean::content::Chunk> {
+        let encoded: String = self.db().query_row(
+            "SELECT payload FROM events WHERE conversation_id=?1 AND seq=?2 AND kind='code_review'",
+            params![conversation, event as i64],
+            |row| row.get(0),
+        )?;
+        let payload: Value = serde_json::from_str(&encoded)?;
+        let selection = &payload["selected_risks"];
+        if let Some(reference) = selection.get("session_content") {
+            return self
+                .content
+                .chunk(&serde_json::from_value(reference.clone())?, offset);
+        }
+        if !selection.is_array() {
+            return Err(Error::Invalid(
+                payload["selected_risks_error"]
+                    .as_str()
+                    .unwrap_or("code review event has no risk selection")
+                    .to_owned(),
+            ));
+        }
+        let text = selection.to_string();
+        let start = usize::try_from(offset)
+            .ok()
+            .filter(|start| text.is_char_boundary(*start))
+            .ok_or_else(|| Error::Invalid("content offset is out of range".into()))?;
+        let end = text.floor_char_boundary(start.saturating_add(crate::lean::content::CHUNK_BYTES));
+        Ok(crate::lean::content::Chunk {
+            text: text[start..end].to_owned(),
+            next_offset: end as u64,
+            done: end == text.len(),
+        })
+    }
+
     /// Reads only one bounded piece of an event's text after checking ownership.
     pub fn session_content(
         &self,
@@ -58,6 +116,9 @@ impl Store {
         field: &str,
         offset: u64,
     ) -> Result<crate::lean::content::Chunk> {
+        if field == "selected_risks" {
+            return self.review_selection_content(conversation, event, offset);
+        }
         crate::require(
             matches!(field, "text" | "delta"),
             "invalid session content field",
@@ -92,6 +153,45 @@ impl Store {
     }
 
     /// Finds a task by its globally unique UUID across all plans.
+    /// Every task of a conversation, or of all of them.
+    pub(in crate::lean) fn tasks_of_conversation(
+        &self,
+        conversation: Option<&str>,
+    ) -> Result<Vec<Task>> {
+        self.identifiers(
+            "SELECT id FROM tasks WHERE ?1 IS NULL OR conversation_id=?1",
+            conversation,
+        )?
+        .iter()
+        .map(|id| {
+            self.task_by_id(id)?
+                .ok_or_else(|| crate::Error::Invalid("session task disappeared".into()))
+        })
+        .collect()
+    }
+
+    pub(in crate::lean) fn plans_of_conversation(&self, conversation: &str) -> Result<Vec<String>> {
+        self.identifiers(
+            "SELECT id FROM plans WHERE conversation_id=?1",
+            Some(conversation),
+        )
+    }
+
+    /// The CLI sessions a conversation's turns ran in.
+    pub(in crate::lean) fn provider_sessions(&self, conversation: &str) -> Result<Vec<String>> {
+        self.identifiers(
+            "SELECT DISTINCT session_id FROM turns WHERE conversation_id=?1 AND session_id IS NOT NULL",
+            Some(conversation),
+        )
+    }
+
+    fn identifiers(&self, query: &str, conversation: Option<&str>) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(query)?;
+        let rows = statement.query_map([conversation], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
         let db = self.db();
         let query = format!(
@@ -151,6 +251,7 @@ impl Store {
                 .transpose()?,
             freshness_token: None,
             checks: None,
+            obligations: None,
         })
     }
 

@@ -17,7 +17,8 @@ pub(super) fn record_turn_interruptions(tx: &rusqlite::Transaction<'_>) -> Resul
         record_turn_interruption(tx, &turn, &conversation, plan.as_deref(), &role)?;
     }
     tx.execute(
-        "UPDATE turns SET status='interrupted',finished_ms=?1 WHERE status='running'",
+        "UPDATE turns SET status='interrupted',finished_ms=?1 WHERE status='running'
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.turn_id=turns.id AND p.stage<>'settled')",
         [now_ms()],
     )?;
     Ok(())
@@ -25,7 +26,10 @@ pub(super) fn record_turn_interruptions(tx: &rusqlite::Transaction<'_>) -> Resul
 
 fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<RunningTurn>> {
     let mut statement =
-        tx.prepare("SELECT id,conversation_id,plan_id,role FROM turns WHERE status='running'")?;
+        tx.prepare(
+            "SELECT id,conversation_id,plan_id,role FROM turns WHERE status='running'
+               AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.turn_id=turns.id AND p.stage<>'settled')",
+        )?;
     Ok(statement
         .query_map([], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -50,7 +54,9 @@ fn record_turn_interruption(
 pub(super) fn unfinished_plans(tx: &rusqlite::Transaction<'_>) -> Result<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT conversation_id, plan_id FROM tasks
-         WHERE status IN ('queued','working','reviewing')",
+         WHERE status IN ('queued','working','reviewing')
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
     )?;
     Ok(statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -58,6 +64,25 @@ pub(super) fn unfinished_plans(tx: &rusqlite::Transaction<'_>) -> Result<Vec<(St
 }
 
 impl Store {
+    /// Queues the task whose recovered parked turn finished: the scheduler
+    /// that would have taken its result ended with the previous daemon.
+    pub(in crate::lean) fn requeue_recovered_task(&self, task: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let report: Option<Option<String>> = tx
+            .query_row(
+                "SELECT report FROM tasks WHERE id=?1 AND status IN ('working','reviewing')",
+                [task],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(report) = report {
+            self.mark_task_interrupted(&tx, task, report.as_deref(), false)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn mark_tasks_interrupted(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         for (id, report, task_status) in unfinished_task_rows(tx)? {
             self.mark_task_interrupted(tx, &id, report.as_deref(), task_status != "queued")?;
@@ -103,7 +128,9 @@ fn unfinished_task_rows(
     tx: &rusqlite::Transaction<'_>,
 ) -> Result<Vec<(String, Option<String>, String)>> {
     let mut statement = tx.prepare(
-        "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')",
+        "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
+           AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
     )?;
     Ok(statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -192,6 +219,7 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
         feedback: None,
         freshness_token: None,
         checks: None,
+        obligations: None,
     }
 }
 

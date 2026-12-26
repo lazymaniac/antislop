@@ -585,8 +585,8 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
         storage_reviewer.contains("Assess storage") && !storage_reviewer.contains("Assess TUI")
     );
     assert!(
-        !reviewers[1].1.contains("--conversation reviewer"),
-        "a reviewer starts fresh in the next round"
+        reviewers[1].1.contains("--conversation reviewer"),
+        "after a rejection the reviewer continues its session"
     );
     assert!(reviewers[1].1.contains("Task: Storage"));
     assert!(reviewers[1].1.contains("fixed report"));

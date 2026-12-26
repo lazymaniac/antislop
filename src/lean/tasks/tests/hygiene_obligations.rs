@@ -48,34 +48,6 @@ const H001_CONFLICT: &[&str] = &[
     "pub fn parse_value(value: crate::other::Value) -> crate::other::Value { value }",
 ];
 
-const H002_BEFORE: &[&str] = &[
-    "use crate::other::Value;",
-    "",
-    "pub fn parse_value(value: Value) -> Value { value }",
-    "}",
-];
-// The diff region is after lines 2-5: line 2 is space-only, line 3 is
-// tab-only, line 4 ends with a space, and line 5 ends with a tab.
-const H002_DIRTY: &[&str] = &[
-    "use crate::other::Value;",
-    "   ",
-    "\t",
-    "pub fn parse_value(value: Value) -> Value { value } ",
-    "    // trailing tab\t",
-    "}",
-];
-// Line 1 has a pre-existing trailing space and is unchanged. Only line 3 is
-// added, and it is clean.
-const H002_CLEAN_BEFORE: &[&str] = &["pub fn legacy() -> i32 { ", "", "}"];
-const H002_CLEAN_AFTER: &[&str] = &[
-    "pub fn legacy() -> i32 { ",
-    "",
-    "pub fn parse_value(value: Value) -> Value { value }",
-    "}",
-];
-const H002_BINARY_BYTES: &[u8] = &[0x00, 0xff, 0x10, 0x0d];
-const H002_BINARY_DIFF: &str = "Binary files a/assets/logo.bin and b/assets/logo.bin differ";
-
 struct PathInventory {
     delivered: &'static [&'static str],
     checkout: &'static [&'static str],
@@ -194,27 +166,6 @@ fn changed_lines<'a>(before: &[&str], after: &'a [&str]) -> Vec<(usize, &'a str)
         .collect()
 }
 
-fn whitespace_kind(line: &str) -> Option<&'static str> {
-    if !line.is_empty() && line.chars().all(|c| c == ' ') {
-        Some("space-only blank line")
-    } else if !line.is_empty() && line.chars().all(|c| c == '\t') {
-        Some("tab-only blank line")
-    } else if line.ends_with(' ') {
-        Some("trailing space")
-    } else if line.ends_with('\t') {
-        Some("trailing tab")
-    } else {
-        None
-    }
-}
-
-fn whitespace_violations(before: &[&str], after: &[&str]) -> Vec<(usize, &'static str)> {
-    changed_lines(before, after)
-        .into_iter()
-        .filter_map(|(line, text)| whitespace_kind(text).map(|kind| (line, kind)))
-        .collect()
-}
-
 fn scratch_in<'a>(inventory: &PathInventory, paths: &'a [&str]) -> Vec<&'a str> {
     paths
         .iter()
@@ -230,7 +181,8 @@ fn scratch_in<'a>(inventory: &PathInventory, paths: &'a [&str]) -> Vec<&'a str> 
 }
 
 fn clean_checks(task: &TaskContract, role: &str) -> serde_json::Map<String, serde_json::Value> {
-    let obligations = task_review_obligations(task, role).unwrap();
+    let obligations =
+        task_review_obligations(task, role, &crate::lean::risks::default_for_task(task)).unwrap();
     let mut coverage: serde_json::Map<String, serde_json::Value> = obligations
         .iter()
         .map(|(id, _)| {
@@ -242,8 +194,6 @@ fn clean_checks(task: &TaskContract, role: &str) -> serde_json::Map<String, serd
         .collect();
     coverage["H001"] = serde_json::json!({"status": "ok", "note":
         format!("{SOURCE_PATH}:3 qualifies crate::other::Value because line 1 imports crate::local::Value; the before image also imports both Value types, so this resolves a real conflict")});
-    coverage["H002"] = serde_json::json!({"status": "ok", "note":
-        format!("added line 3 in {SOURCE_PATH} is clean; unchanged line 1 has a pre-existing trailing space; {H002_BINARY_DIFF}; binary bytes {:?} are excluded", H002_BINARY_BYTES)});
     coverage["H003"] = serde_json::json!({"status": "ok", "note":
         "delivered contains intentional src/lib.rs, tests/fixtures/sample.json and declared output/report.md; checkout also preserves required Cargo.toml/README.md, baseline docs/baseline.md and user docs/user-notes.md; no scratch paths"});
     coverage["H004"] = serde_json::json!({"status": "ok", "note":
@@ -253,7 +203,6 @@ fn clean_checks(task: &TaskContract, role: &str) -> serde_json::Map<String, serd
 
 fn review_verdict(
     task: &TaskContract,
-    role: &str,
     checks: serde_json::Map<String, serde_json::Value>,
     findings: serde_json::Value,
 ) -> Verdict {
@@ -262,7 +211,9 @@ fn review_verdict(
         &serde_json::json!({"report": "Reviewed", "checks": checks, "findings": findings}),
     )
     .unwrap();
-    result.validate_task_for_role(task, role).unwrap();
+    result
+        .validate_task_with_selection(task, true, &crate::lean::risks::default_for_task(task))
+        .unwrap();
     match result {
         TurnResult::Review { verdict, .. } => verdict,
         _ => panic!("a review"),
@@ -270,20 +221,19 @@ fn review_verdict(
 }
 
 fn clean_verdict(task: &TaskContract, role: &str) -> Verdict {
-    review_verdict(task, role, clean_checks(task, role), serde_json::json!([]))
+    review_verdict(task, clean_checks(task, role), serde_json::json!([]))
 }
 
 fn issue_verdict(task: &TaskContract, role: &str, id: &str, note: String) -> Verdict {
     let mut checks = clean_checks(task, role);
     checks[id] = serde_json::json!({"status": "issue", "note": note});
-    review_verdict(task, role, checks, serde_json::json!([]))
+    review_verdict(task, checks, serde_json::json!([]))
 }
 
 fn settle_review(task: &TaskContract, role: &str, verdict: &mut Verdict) {
     settle(
         verdict,
-        &task_review_obligations(task, role).unwrap(),
-        false,
+        &task_review_obligations(task, role, &crate::lean::risks::default_for_task(task)).unwrap(),
     );
 }
 
@@ -331,21 +281,21 @@ fn assert_clean_approves(task: &TaskContract, role: &str) {
 // --- Obligation list, applicability and reserved ids -------------------------
 
 #[test]
-fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_checks() {
+fn independent_code_review_appends_the_hygiene_checks_exactly_once_after_authored_checks() {
     let task = code_task("t1");
-    let authored_obligations = obligations(&task);
+    let authored_obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
     let authored: Vec<String> = authored_obligations
         .iter()
         .map(|(id, _)| id.clone())
         .collect();
-    let reviewed = task_review_obligations(&task, "reviewer:t1").unwrap();
+    let reviewed = task_review_obligations(
+        &task,
+        "reviewer:t1",
+        &crate::lean::risks::default_for_task(&task),
+    )
+    .unwrap();
     let mut expected = authored.clone();
-    expected.extend([
-        "H001".to_owned(),
-        "H002".to_owned(),
-        "H003".to_owned(),
-        "H004".to_owned(),
-    ]);
+    expected.extend(HYGIENE_OBLIGATION_IDS.map(str::to_owned));
     assert_eq!(
         reviewed
             .iter()
@@ -354,11 +304,49 @@ fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_chec
         expected
     );
     assert!(task_review_applies(&task, "reviewer:t1"));
-    assert!(reviewer_prompt("/p", &task, "report", None).contains("H001"));
-    assert!(reviewer_prompt("/p", &task, "report", None).contains("H004"));
-    assert!(reviewer_followup(&task, "report", None).contains("H002"));
+    let risks = crate::lean::risks::default_for_task(&task);
+    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H001"));
+    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H005"));
+    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H004"));
+    assert!(reviewer_followup(&task, "report", None, &risks).contains("H006"));
     // The plain, user-requested review keeps the authored list only.
-    assert!(!code_review_prompt("/p", &task, "base", Some("result"), &[]).contains("H001"));
+    assert!(!code_review_prompt("/p", &task, "base", Some("result"), &[], &risks).contains("H001"));
+}
+
+#[test]
+fn a_project_risk_catalog_never_replaces_the_hygiene_checks() {
+    let task = code_task("t1");
+    let hygiene = HYGIENE_OBLIGATION_IDS.map(str::to_owned);
+    let custom = [(
+        "R900".to_owned(),
+        "Custom risk. How to check: read".to_owned(),
+    )];
+    for selected in [&custom[..], &[]] {
+        let ids: Vec<String> = review_obligations(&task, selected)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert!(ids.ends_with(&hygiene), "{ids:?}");
+        assert_eq!(
+            ids.iter().filter(|id| id.starts_with('R')).count(),
+            selected.len()
+        );
+
+        let review = |ids: &[String]| {
+            let checks: serde_json::Map<String, serde_json::Value> = ids
+                .iter()
+                .map(|id| (id.clone(), serde_json::json!({"status":"ok","note":"read"})))
+                .collect();
+            task_tool_result(
+                "review",
+                &serde_json::json!({"report":"Reviewed","checks":checks,"findings":[]}),
+            )
+            .unwrap()
+            .validate_task_with_selection(&task, true, selected)
+        };
+        review(&ids).unwrap();
+        assert!(review(&ids[..ids.len() - hygiene.len()]).is_err());
+    }
 }
 
 #[test]
@@ -405,8 +393,13 @@ fn hygiene_checks_skip_options_report_only_batch_non_code_and_other_review_roles
         &batch,
         &non_code,
     ] {
-        let reviewed = task_review_obligations(task, "reviewer:t1").unwrap();
-        let authored = obligations(task);
+        let reviewed = task_review_obligations(
+            task,
+            "reviewer:t1",
+            &crate::lean::risks::default_for_task(task),
+        )
+        .unwrap();
+        let authored = obligations_for(task, crate::lean::risks::default_for_task(task));
         assert_eq!(ids(&reviewed), ids(&authored));
     }
 }
@@ -415,14 +408,21 @@ fn hygiene_checks_skip_options_report_only_batch_non_code_and_other_review_roles
 fn authored_hygiene_ids_are_reserved() {
     let mut task = code_task("t1");
     task.acceptance_criteria.push(AcceptanceCriterion {
-        id: "H002".into(),
-        text: "Authored whitespace check".into(),
+        id: "H006".into(),
+        text: "Authored reuse check".into(),
     });
-    assert!(task_review_obligations(&task, "reviewer:t1").is_err());
+    assert!(
+        task_review_obligations(
+            &task,
+            "reviewer:t1",
+            &crate::lean::risks::default_for_task(&task)
+        )
+        .is_err()
+    );
     assert!(validate(&[task]).is_err());
 }
 
-// --- Concrete H001/H002 fixtures --------------------------------------------
+// --- Concrete H001 fixtures --------------------------------------------
 
 #[test]
 fn h001_style_only_is_an_issue_but_a_real_name_conflict_approves() {
@@ -445,40 +445,6 @@ fn h001_style_only_is_an_issue_but_a_real_name_conflict_approves() {
         ),
     );
     assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H001", "src/lib.rs:3");
-    assert_clean_approves(&task, role);
-}
-
-#[test]
-fn h002_changed_whitespace_is_an_issue_but_clean_and_binary_exceptions_approve() {
-    let violations = whitespace_violations(H002_BEFORE, H002_DIRTY);
-    assert_eq!(
-        violations,
-        vec![
-            (2, "space-only blank line"),
-            (3, "tab-only blank line"),
-            (4, "trailing space"),
-            (5, "trailing tab"),
-        ]
-    );
-    assert_eq!(
-        changed_lines(H002_CLEAN_BEFORE, H002_CLEAN_AFTER),
-        vec![(3, H002_CLEAN_AFTER[2])]
-    );
-    assert!(whitespace_violations(H002_CLEAN_BEFORE, H002_CLEAN_AFTER).is_empty());
-    assert_eq!(H002_CLEAN_BEFORE[0], H002_CLEAN_AFTER[0]);
-    assert!(H002_CLEAN_BEFORE[0].ends_with(' '));
-    assert!(H002_BINARY_BYTES.contains(&0xff));
-    assert!(H002_BINARY_DIFF.contains("assets/logo.bin"));
-
-    let task = code_task("t1");
-    let role = "reviewer:t1";
-    let note = violations
-        .iter()
-        .map(|(line, kind)| format!("{SOURCE_PATH}:{line} {kind}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let verdict = issue_verdict(&task, role, "H002", note);
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H002", "src/lib.rs:2");
     assert_clean_approves(&task, role);
 }
 
@@ -567,27 +533,83 @@ fn h004_comment_dependent_new_code_is_an_issue_but_clear_code_approves() {
     assert_clean_approves(&task, role);
 }
 
+// --- H005 size limits ---------------------------------------------------------
+
+#[test]
+fn a_size_violation_blocks_and_the_writer_knows_the_limits() {
+    let task = code_task("t1");
+    let role = "reviewer:t1";
+    let writer = worker_prompt("/p", &task);
+    assert!(writer.contains("under 30 lines of code, each source file under 300"));
+    let note = format!("{SOURCE_PATH}:6 parse has 34 lines of code, 21 in the base");
+    let verdict = issue_verdict(&task, role, "H005", note);
+    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H005", "src/lib.rs:6");
+    assert_clean_approves(&task, role);
+}
+
+// --- Code quality checks -------------------------------------------------------
+
+#[test]
+fn quality_checks_reach_the_reviewer_the_writer_and_the_planner() {
+    let task = code_task("t1");
+    let risks = crate::lean::risks::default_for_task(&task);
+    let first = reviewer_prompt("/p", &task, "report", None, &risks);
+    let followup = reviewer_followup(&task, "report", None, &risks);
+    for prompt in [&first, &followup] {
+        for id in HYGIENE_OBLIGATION_IDS {
+            assert_eq!(prompt.matches(&format!("- {id}: ")).count(), 1, "{id}");
+        }
+        assert!(prompt.contains("names the place and a concrete better version"));
+        assert!(!prompt.contains("H002"));
+    }
+    assert!(first.contains("report every defect you find in this one review"));
+    assert!(worker_prompt("/p", &task).contains("search the repository for an existing one"));
+    assert!(planner_instructions().contains("existing functions, types, and patterns to reuse"));
+
+    let mut report = code_task("t1");
+    report.change_kind = ChangeKind::None;
+    let prompt = reviewer_prompt("/p", &report, "report", None, &risks);
+    assert!(!prompt.contains("a concrete better version"));
+    assert!(!worker_prompt("/p", &report).contains("search the repository for an existing one"));
+}
+
+#[test]
+fn repeated_code_blocks_but_taste_alone_does_not() {
+    let task = code_task("t1");
+    let role = "reviewer:t1";
+    let note = format!("{SOURCE_PATH}:9 repeats parse_value in src/value.rs; call that instead");
+    let verdict = issue_verdict(&task, role, "H006", note);
+    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H006", "src/lib.rs:9");
+
+    let taste = serde_json::json!([{"check": "H010", "severity": "low",
+        "issue": "a shorter name is possible", "where": "src/lib.rs:9"}]);
+    let mut verdict = review_verdict(&task, clean_checks(&task, role), taste);
+    settle_review(&task, role, &mut verdict);
+    assert!(verdict.approved, "{:?}", verdict.findings);
+}
+
 // --- Ordinary settlement edges ------------------------------------------------
 
 #[test]
 fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
     let task = code_task("t1");
     let role = "reviewer:t1";
-    let obligations = task_review_obligations(&task, role).unwrap();
+    let obligations =
+        task_review_obligations(&task, role, &crate::lean::risks::default_for_task(&task)).unwrap();
 
     let mut na_checks = clean_checks(&task, role);
-    na_checks["H002"] = serde_json::json!({"status": "n/a", "note":
-        format!("only {H002_BINARY_DIFF}; bytes {:?} are not text; no added or changed text lines", H002_BINARY_BYTES)});
-    let mut na = review_verdict(&task, role, na_checks, serde_json::json!([]));
-    settle(&mut na, &obligations, false);
+    na_checks["H008"] = serde_json::json!({"status": "n/a", "note":
+        "the change only renames a private helper; it adds no parameter, type or state"});
+    let mut na = review_verdict(&task, na_checks, serde_json::json!([]));
+    settle(&mut na, &obligations);
     assert!(na.approved, "reasoned n/a must approve: {:?}", na.findings);
 
     let mut blocked_checks = clean_checks(&task, role);
     blocked_checks["H001"] = serde_json::json!({"status": "blocked", "note":
         format!("could not inspect {SOURCE_PATH}")});
-    let mut blocked = review_verdict(&task, role, blocked_checks, serde_json::json!([]));
+    let mut blocked = review_verdict(&task, blocked_checks, serde_json::json!([]));
     assert!(!blocked.approved);
-    settle(&mut blocked, &obligations, false);
+    settle(&mut blocked, &obligations);
     assert!(!blocked.approved);
     assert!(
         blocked
@@ -598,7 +620,7 @@ fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
 
     let mut missing = clean_verdict(&task, role);
     missing.coverage.remove("H003");
-    settle(&mut missing, &obligations, false);
+    settle(&mut missing, &obligations);
     assert!(!missing.approved, "a missing H entry never approves");
     assert!(missing.findings.iter().any(|finding| {
         finding["issue"]

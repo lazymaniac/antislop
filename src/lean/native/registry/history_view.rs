@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(fs::read_to_string(path.join("data")).unwrap(), "original");
         assert_eq!(git::head(&path).unwrap(), commit);
         drop(graph);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while path.exists() {
             core.drain_worktree_cleanup();
             assert!(

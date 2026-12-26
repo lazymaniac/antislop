@@ -16,11 +16,7 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
-            bool,
-            &str,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        prompt: impl FnMut(bool, &str, &mut crate::lean::agent_tools::turn_inputs::TurnInputs) -> String,
     ) -> Result<std::result::Result<Verdict, String>> {
         self.review_with_report(conversation, role, plan_id, project, cancel, prompt)
             .map(|result| result.map(|outcome| outcome.verdict))
@@ -33,7 +29,7 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        mut prompt: impl FnMut(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
@@ -62,7 +58,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl FnMut(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> String,
@@ -70,7 +66,7 @@ impl Core {
         self.turn_inner(setup, cancel, prompt)
     }
 
-    fn review_outcome(
+    pub(super) fn review_outcome(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,
@@ -120,5 +116,6 @@ fn review_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        review_generation: None,
     }
 }

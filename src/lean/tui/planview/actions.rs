@@ -1,4 +1,7 @@
 use super::*;
+use std::mem;
+
+mod pointer;
 
 #[derive(Clone, Copy)]
 struct KeyState {
@@ -12,7 +15,29 @@ impl PlanView {
     /// Handle keyboard navigation and actions in the full-screen plan view.
     pub fn key(&mut self, key: KeyEvent, view: &View) -> PlanAction {
         let lines = self.description_lines(view);
-        if !view.tasks.is_empty() && key.code == KeyCode::Char('v') && key.modifiers.is_empty() {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return PlanAction::None;
+        }
+        let second_g = mem::replace(&mut self.pending_g, false);
+        if key.code == KeyCode::Char('g') {
+            if second_g {
+                if self.graph_focused {
+                    self.graph_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), view);
+                } else {
+                    self.cursor = 0;
+                }
+            } else {
+                self.pending_g = true;
+            }
+            return PlanAction::None;
+        }
+        if key.code == KeyCode::Char('b') && key.modifiers.is_empty() {
+            if view.tasks.is_empty() {
+                return PlanAction::Unavailable("there is no task graph to show");
+            }
             self.graph_focused = !self.graph_focused;
             self.graph_reveal = true;
             return PlanAction::None;
@@ -21,9 +46,6 @@ impl PlanView {
             return PlanAction::None;
         }
         let state = self.prepare_key(view, lines.len());
-        if let Some(action) = self.control_action(key, state) {
-            return action;
-        }
         self.regular_action(key.code, view, &lines, state)
     }
 
@@ -44,24 +66,6 @@ impl PlanView {
         }
     }
 
-    fn control_action(&mut self, key: KeyEvent, state: KeyState) -> Option<PlanAction> {
-        if !key.modifiers.contains(KeyModifiers::CONTROL) {
-            return None;
-        }
-        match key.code {
-            KeyCode::Char('d') => {
-                self.cursor = (self.cursor + 5).min(state.max_cursor);
-                Some(PlanAction::None)
-            }
-            KeyCode::Char('u') => {
-                self.cursor = self.cursor.saturating_sub(5);
-                Some(PlanAction::None)
-            }
-            KeyCode::Char('x' | 'r') if state.decidable => Some(PlanAction::Reject),
-            _ => None,
-        }
-    }
-
     fn regular_action(
         &mut self,
         code: KeyCode,
@@ -77,16 +81,25 @@ impl PlanView {
             }
             KeyCode::PageUp => self.move_cursor(self.cursor.saturating_sub(10)),
             KeyCode::PageDown => self.move_cursor((self.cursor + 10).min(state.max_cursor)),
-            KeyCode::Home | KeyCode::Char('g') => self.move_cursor(0),
+            KeyCode::Home => self.move_cursor(0),
             KeyCode::End | KeyCode::Char('G') => self.move_cursor(state.max_cursor),
-            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => self.move_button(true),
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => self.move_button(false),
+            KeyCode::Tab | KeyCode::Right => self.move_button(true),
+            KeyCode::BackTab | KeyCode::Left => self.move_button(false),
             KeyCode::Char('a' | '1') if state.acceptable => PlanAction::Accept,
             KeyCode::Char('x' | '2') if state.decidable => PlanAction::Reject,
-            KeyCode::Char('C' | '3') => PlanAction::CommentWholePlan,
-            KeyCode::Char('R' | '4') => self.activate(BottomButton::Review, state),
-            KeyCode::Char('t' | '5') => PlanAction::OpenRegimePicker,
-            KeyCode::Char('d') | KeyCode::Backspace => self.remove_selected_task(view, lines),
+            KeyCode::Char('W' | '3') => PlanAction::CommentWholePlan,
+            KeyCode::Char('a') => PlanAction::Unavailable(if state.decidable {
+                "send the draft comments (Review) and resolve the rest first"
+            } else {
+                "there is no plan to accept"
+            }),
+            KeyCode::Char('x') => PlanAction::Unavailable("there is no plan to reject"),
+            KeyCode::Char('V') if state.drafts == 0 => {
+                PlanAction::Unavailable("there are no draft comments to send")
+            }
+            KeyCode::Char('V' | '4') => self.activate(BottomButton::Review, state),
+            KeyCode::Char('M' | '5') => PlanAction::OpenRegimePicker,
+            KeyCode::Char('D') | KeyCode::Backspace => self.remove_selected_task(view, lines),
             KeyCode::Char('c') if self.graph_focused => self
                 .selected_line_number(view)
                 .and_then(|number| {
@@ -101,8 +114,8 @@ impl PlanView {
                     }
                 }),
             KeyCode::Char('c') => line_comment(self.cursor, lines),
-            KeyCode::Delete | KeyCode::Char('D') => self.delete_comment(view),
-            KeyCode::Char(ch @ ('r' | 'o')) => self.toggle_comment(view, ch),
+            KeyCode::Delete | KeyCode::Char('d') => self.delete_comment(view).or_say(code),
+            KeyCode::Char('r') => self.toggle_comment(view).or_say(code),
             KeyCode::Enter => self.activate(self.button, state),
             _ => PlanAction::None,
         }
@@ -131,7 +144,10 @@ impl PlanView {
                 .and_then(|line| line.task_id.clone())
                 .or_else(|| view.tasks.get(self.graph_selected).map(|t| t.id.clone()))
         };
-        task_id.map_or(PlanAction::None, PlanAction::RemoveTask)
+        task_id.map_or(
+            PlanAction::Unavailable("there is no task to retire"),
+            PlanAction::RemoveTask,
+        )
     }
 
     fn selected_comments<'a>(&self, view: &'a View) -> Vec<&'a Comment> {
@@ -173,7 +189,7 @@ impl PlanView {
             .unwrap_or(PlanAction::None)
     }
 
-    fn toggle_comment(&self, view: &View, key: char) -> PlanAction {
+    fn toggle_comment(&self, view: &View) -> PlanAction {
         let comment = self
             .selected_comments(view)
             .into_iter()
@@ -185,9 +201,7 @@ impl PlanView {
                     .flatten()
             });
         comment.map_or(PlanAction::None, |comment| {
-            let next_status = if key == 'o' {
-                "open".to_owned()
-            } else if comment.status == "open" {
+            let next_status = if comment.status == "open" {
                 "resolved".to_owned()
             } else {
                 "open".to_owned()
@@ -212,80 +226,13 @@ impl PlanView {
             BottomButton::Regime => PlanAction::OpenRegimePicker,
         }
     }
+}
 
-    /// Handle mouse wheel scroll at `(col, row)`, targeting only the hovered pane.
-    pub fn mouse_scroll(&mut self, col: u16, row: u16, down: bool, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
-        let code = if down { KeyCode::Down } else { KeyCode::Up };
-        if self.task_area.contains(pos) && !view.tasks.is_empty() {
-            self.graph_focused = true;
-            let _ = self.graph_key(KeyEvent::new(code, KeyModifiers::NONE), view);
-            return;
-        }
-        if self.doc_area.contains(pos) {
-            self.graph_focused = false;
-            let max_cursor = self.description_lines(view).len().saturating_sub(1);
-            self.cursor = if down {
-                (self.cursor + 1).min(max_cursor)
-            } else {
-                self.cursor.saturating_sub(1)
-            };
-            return;
-        }
-        self.key(KeyEvent::new(code, KeyModifiers::NONE), view);
-    }
-
-    /// Handle mouse click at `(col, row)`.
-    pub fn mouse_click(&mut self, col: u16, row: u16, view: &View) -> PlanAction {
-        let state = self.action_state(view);
-        if let Some(action) = self.click_button(col, row, state) {
-            return action;
-        }
-        let pos = ratatui::layout::Position::new(col, row);
-        if self.regime_rect.contains(pos) {
-            self.button = BottomButton::Regime;
-            return PlanAction::OpenRegimePicker;
-        }
-        if self.task_area.contains(pos) {
-            self.graph_focused = true;
-            if let Some((_, index)) = self.task_rects.iter().find(|(rect, _)| rect.contains(pos)) {
-                self.graph_selected = *index;
-                self.task_scroll = 0;
-                self.graph_reveal = true;
-            }
-            return PlanAction::None;
-        }
-        self.click_document(col, row, view);
-        PlanAction::None
-    }
-
-    fn click_button(&mut self, col: u16, row: u16, state: KeyState) -> Option<PlanAction> {
-        let pos = ratatui::layout::Position::new(col, row);
-        let buttons = [
-            BottomButton::Accept,
-            BottomButton::Reject,
-            BottomButton::CommentWholePlan,
-            BottomButton::Review,
-            BottomButton::Regime,
-        ];
-        for (rect, button) in self.button_rects.into_iter().zip(buttons) {
-            if rect.contains(pos) {
-                self.button = button;
-                return Some(self.activate(button, state));
-            }
-        }
-        None
-    }
-
-    fn click_document(&mut self, col: u16, row: u16, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
-        if !self.doc_area.contains(pos) {
-            return;
-        }
-        self.graph_focused = false;
-        let rel_y = usize::from(row.saturating_sub(self.doc_area.y));
-        if let Some(Some(idx)) = self.row_docs.get(self.scroll + rel_y) {
-            self.cursor = (*idx).min(self.description_lines(view).len().saturating_sub(1));
+impl PlanAction {
+    fn or_say(self, code: KeyCode) -> Self {
+        match (self, code) {
+            (Self::None, KeyCode::Char(_)) => Self::Unavailable("there is no comment on this line"),
+            (action, _) => action,
         }
     }
 }

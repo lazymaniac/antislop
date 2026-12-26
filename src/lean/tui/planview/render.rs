@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 mod buttons;
 mod rows;
 
@@ -93,7 +94,12 @@ impl PlanView {
                 let height = lines.clamp(3, (chunks[1].height * 2 / 5).max(3));
                 Layout::vertical([Constraint::Length(height), Constraint::Min(1)]).areas(chunks[1])
             };
-            let block = graph::panel(" Description (v) ", !self.graph_focused, theme);
+            let title = if self.held {
+                " Description "
+            } else {
+                " Description (b) "
+            };
+            let block = graph::panel(title, !self.graph_focused, theme);
             let inner = block.inner(description).inner(ratatui::layout::Margin::new(
                 u16::from(description.width >= 24),
                 0,
@@ -130,7 +136,8 @@ impl PlanView {
             );
         } else {
             let separator = "  /  ";
-            let regime = format!("regime: {} [t]", view.rigor_label());
+            let key = if self.held { "" } else { " [M]" };
+            let regime = format!("regime: {}{key}", view.rigor_label());
             let prefix_w = unicode_width::UnicodeWidthStr::width(heading)
                 + unicode_width::UnicodeWidthStr::width(separator);
             let regime_w = unicode_width::UnicodeWidthStr::width(regime.as_str());
@@ -149,7 +156,17 @@ impl PlanView {
                 header_row,
             );
         }
-        if inner.height < 6 || inner.width < 14 {
+        let no_control_row_fits = inner.height < 6 || inner.width < 14;
+        if no_control_row_fits {
+            if self.held {
+                frame.render_widget(Clear, header_row);
+                frame.render_widget(
+                    Paragraph::new(move_hint(theme, usize::from(header_row.width), true))
+                        .style(theme.accent()),
+                    header_row,
+                );
+                self.regime_rect = Rect::default();
+            }
             return None;
         }
         let has_banner = !view.open_plan_comments().is_empty() || view.comment_activity().is_some();
@@ -211,28 +228,23 @@ impl PlanView {
         let drafts = view.draft_plan_comments().len();
         let sent = open_comments.len() - drafts;
         let notes = self.comment_notes(theme, drafts, sent);
+        let room = usize::from(width.saturating_sub(1));
+        let hint = if self.held {
+            move_hint(theme, room, true)
+        } else {
+            theme.chrome(&fit_hint(
+                &["V review drafts", "d delete draft", "r resolve/reopen"],
+                room,
+                true,
+            ))
+        };
         vec![
             Line::styled(
                 theme.fit(&theme.clean(&status), usize::from(width)),
                 theme.accent().add_modifier(Modifier::BOLD),
             ),
             Line::from(notes),
-            Line::styled(
-                format!(
-                    " {}",
-                    theme.chrome(&fit_hint(
-                        &[
-                            "R review drafts",
-                            "D delete draft",
-                            "r resolve",
-                            "o retry/reopen",
-                        ],
-                        usize::from(width.saturating_sub(1)),
-                        true,
-                    ))
-                ),
-                theme.dim(),
-            ),
+            Line::styled(format!(" {hint}"), theme.dim()),
         ]
     }
 
@@ -326,6 +338,13 @@ impl PlanView {
         navigation: &str,
         theme: &Theme,
     ) {
+        let rows = Rect::new(
+            area.x,
+            area.bottom().saturating_sub(2).max(area.y),
+            area.width,
+            area.height.min(2),
+        );
+        let hint_width = clear_of_mode_badge(rows, frame.area()).width;
         frame.render_widget(
             Paragraph::new(vec![
                 Line::styled(
@@ -337,22 +356,19 @@ impl PlanView {
                         &[
                             "[ older",
                             "] newer",
-                            "v pane",
+                            "b pane",
                             "arrows navigate",
+                            "? help",
+                            ": actions",
                             "Esc close",
                         ],
-                        usize::from(area.width),
+                        usize::from(hint_width),
                         true,
                     )),
                     theme.dim(),
                 ),
             ]),
-            Rect::new(
-                area.x,
-                area.bottom().saturating_sub(2).max(area.y),
-                area.width,
-                area.height.min(2),
-            ),
+            rows,
         );
     }
 }

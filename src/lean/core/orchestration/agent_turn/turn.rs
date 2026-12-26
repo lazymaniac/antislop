@@ -1,4 +1,7 @@
 use super::*;
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::prompt_context::SessionContext;
+use std::cell::{Cell, RefCell};
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -17,9 +20,14 @@ pub(super) struct TurnState<'a> {
 
     pub(super) provider: String,
     pub(super) resume: Option<String>,
+    /// This turn continues a recorded reframing in a new or its own session.
+    pub(super) handoff: bool,
+    /// The live CLI must not take this turn: its session is not resumed.
+    pub(super) replace_session: bool,
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,
+    pub(super) upto_message: u64,
     pub(super) turn: store::Turn,
 }
 
@@ -28,10 +36,12 @@ pub(super) struct TurnEvents<'a> {
     conversation: String,
     turn: store::Turn,
     inbox: Vec<store::Mail>,
-    pub(super) persistence_error: std::cell::RefCell<Option<Error>>,
+    pub(super) persistence_error: RefCell<Option<Error>>,
     /// Size of the prompt sent, once it was built: frontends estimate cost
     /// from it when the CLI reports none.
-    pub(super) prompt_bytes: std::cell::Cell<Option<usize>>,
+    pub(super) prompt_bytes: Cell<Option<usize>>,
+    /// Set once the turn parked: its park settles it, under this claim.
+    pub(super) park_claim: RefCell<Option<Option<String>>>,
 }
 
 impl<'a> TurnEvents<'a> {
@@ -41,8 +51,9 @@ impl<'a> TurnEvents<'a> {
             conversation: state.conversation.into(),
             turn: state.turn.clone(),
             inbox: state.inbox.clone(),
-            persistence_error: std::cell::RefCell::new(None),
-            prompt_bytes: std::cell::Cell::new(None),
+            persistence_error: RefCell::new(None),
+            prompt_bytes: Cell::new(None),
+            park_claim: RefCell::new(None),
         }
     }
 
@@ -64,15 +75,31 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
-            crate::lean::prompt_context::SessionContext,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
     ) -> Result<Option<String>> {
+        self.turn_as(TurnCaller::Role, setup, cancel, prompt)
+    }
+
+    pub(in crate::lean) fn turn_as(
+        &self,
+        caller: TurnCaller,
+        setup: TurnSetup<'_>,
+        cancel: &AtomicBool,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
+    ) -> Result<Option<String>> {
+        if let Some(answer) = self.take_recovered_result(&setup)? {
+            return Ok(answer);
+        }
         let lock = self.turn_lock(setup.conversation, &setup.role);
         let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
             return Ok(None);
         };
+        require(
+            self.store
+                .park_owner(setup.conversation, &setup.role)?
+                .is_none(),
+            "this agent has a turn parked on a provider limit; cancel it before starting another",
+        )?;
         let Some(state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
@@ -81,8 +108,13 @@ impl Core {
             "turn_queued",
             json!({"role":state.role,"provider":state.provider}),
         );
-        let outcome = execute::execute(self, state, cancel, prompt, &events);
-        finish::finish(self, outcome, events, cancel)
+        let (turn, role) = (state.turn.id.clone(), state.role.clone());
+        let outcome = execute::execute(self, state, cancel, prompt, &events, caller);
+        let answer = finish::finish(self, outcome, events, cancel)?;
+        if answer.is_none() || !reply_owed_until_stored(&role) {
+            self.store.finish_continuation(&turn)?;
+        }
+        Ok(answer)
     }
 }
 
@@ -95,6 +127,12 @@ impl TurnState<'_> {
         setup::wait_until_resumed(core, setup.conversation, &setup.role, cancel)?;
         setup::begin(core, setup).map(Some)
     }
+}
+
+/// Orchestration callers store the reply themselves; every other caller runs
+/// its turn again when the daemon stops first.
+fn reply_owed_until_stored(role: &str) -> bool {
+    matches!(role, ORCHESTRATOR | PLANNER)
 }
 
 fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) -> Result<()> {

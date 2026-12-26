@@ -64,12 +64,13 @@ impl Client {
 
     /// Stops the daemon and waits for it to release its state lock.
     /// With force, running agents are cancelled before the daemon exits.
+    /// A daemon that is still starting is stopped once it answers.
     /// Returns false if none is running; never creates state or starts a daemon.
     pub fn stop(state: &Path, force: bool) -> Result<bool> {
         let Some((state, client)) = stop_client(state)? else {
             return Ok(false);
         };
-        send_stop(&client, &state, force)
+        send_stop(&client, &state, force, DAEMON_START)
     }
 
     /// Connects to the project's daemon, starting it (or replacing an idle one
@@ -84,7 +85,7 @@ impl Client {
         if state_locked(state)? {
             // A live daemon whose endpoint vanished restores it within seconds;
             // a new daemon could only fail on the lock it holds.
-            wait_for_endpoint(&client, state)?;
+            wait_for_endpoint(&client, state, ENDPOINT_RESTORE)?;
             if reuse_existing(&mut client, project, &config, state, &executable)? {
                 return Ok(client);
             }
@@ -204,7 +205,9 @@ impl Client {
             // Accepting/resuming can prepare and revalidate retained Git inputs.
             // A local read timeout cannot cancel that operation: it only loses
             // its result and invites another acceptance while it is still running.
-            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. }) => None,
+            // Deleting a session removes its checkouts, which can be large.
+            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
+            | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. }) => None,
             Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
             | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged {
                 wait_ms, ..
@@ -296,20 +299,29 @@ fn stop_client(state: &Path) -> Result<Option<(PathBuf, Client)>> {
     Ok(Some((state, client)))
 }
 
-fn send_stop(client: &Client, state: &Path, force: bool) -> Result<bool> {
+fn send_stop(client: &Client, state: &Path, force: bool, patience: Duration) -> Result<bool> {
     let request = if force {
         Request::Control(crate::lean::daemon::ControlRequest::ForceShutdown)
     } else {
         Request::Control(crate::lean::daemon::ControlRequest::Shutdown)
     };
-    match client.call(&request) {
-        Ok(_) => {
-            wait_unlocked(state)?;
-            Ok(true)
-        }
-        Err(Error::Io(error)) if daemon_missing(&error) => Ok(false),
-        Err(error) => Err(error),
+    let mut reply = client.call(&request);
+    // A daemon locks its state before it opens its endpoint, so a missing
+    // endpoint alone does not mean that none is running.
+    if endpoint_missing(&reply) && state_locked(state)? {
+        wait_for_endpoint(client, state, patience)?;
+        reply = client.call(&request);
     }
+    if endpoint_missing(&reply) {
+        return Ok(false);
+    }
+    reply?;
+    wait_unlocked(state)?;
+    Ok(true)
+}
+
+fn endpoint_missing(reply: &Result<Value>) -> bool {
+    matches!(reply, Err(Error::Io(error)) if daemon_missing(error))
 }
 
 fn daemon_missing(error: &std::io::Error) -> bool {
@@ -366,6 +378,7 @@ fn reuse_existing(
     if same_daemon_context(&identity, project, config, same_build)
         && identity["launch_error"].is_null()
     {
+        client.notice = identity["leftovers"].as_str().map(str::to_owned);
         return Ok(true);
     }
     if reuse_busy_daemon(client, &identity, project, config, same_build) {
@@ -474,8 +487,8 @@ fn state_locked(state: &Path) -> Result<bool> {
 }
 
 /// Waits for the lock holder to answer again, or for it to exit.
-fn wait_for_endpoint(client: &Client, state: &Path) -> Result<()> {
-    let deadline = Instant::now() + ENDPOINT_RESTORE;
+fn wait_for_endpoint(client: &Client, state: &Path, patience: Duration) -> Result<()> {
+    let deadline = Instant::now() + patience;
     loop {
         if client
             .call_once(&Request::Control(ControlRequest::Identity))
@@ -503,6 +516,9 @@ fn wait_for_endpoint(client: &Client, state: &Path) -> Result<()> {
 
 /// A daemon checks its endpoint every two seconds.
 const ENDPOINT_RESTORE: Duration = Duration::from_secs(5);
+
+/// A starting daemon that is still alive may only be slow on a busy machine.
+const DAEMON_START: Duration = Duration::from_secs(60);
 
 /// Waits until the daemon that held `state` has exited.
 fn wait_unlocked(state: &Path) -> Result<()> {
@@ -598,6 +614,52 @@ mod tests {
                 server.join().unwrap();
             });
         }
+    }
+
+    fn lock_state(state: &Path) -> std::fs::File {
+        use std::os::fd::AsRawFd;
+        let lock = std::fs::File::create(state.join("core.lock")).unwrap();
+        // SAFETY: flock on a descriptor owned by this fixture.
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+        lock
+    }
+
+    #[test]
+    fn stop_waits_for_a_daemon_that_has_not_opened_its_endpoint_yet() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let lock = lock_state(state);
+        let client = Client::at(state);
+        let endpoint = client.socket.clone();
+        let daemon = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let listener = UnixListener::bind(&endpoint).unwrap();
+            let mut requests = Vec::new();
+            while requests.last().is_none_or(|last| last != "force_shutdown") {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request: Value = crate::transport::read(&mut BufReader::new(&stream))
+                    .unwrap()
+                    .unwrap();
+                requests.push(request["request"]["op"].as_str().unwrap().to_owned());
+                crate::transport::write(&mut stream, &json!({"data": {}})).unwrap();
+            }
+            drop(lock);
+        });
+        assert!(send_stop(&client, state, true, DAEMON_START).unwrap());
+        daemon.join().unwrap();
+        assert!(!state_locked(state).unwrap());
+    }
+
+    #[test]
+    fn stop_names_a_lock_holder_that_never_answers() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let _lock = lock_state(state);
+        std::fs::write(state.join("core.lock"), "4242\n").unwrap();
+        let error = send_stop(&Client::at(state), state, true, Duration::from_millis(100))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("kill 4242"), "{error}");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use super::super::input_owner::Mode;
 use super::super::*;
 use super::transcript_cache::{TranscriptLayoutEntry, fingerprint};
 
@@ -157,6 +158,11 @@ impl App {
         if history_height != 0 || !cards.is_empty() {
             return;
         }
+        let body = if self.mode() == Mode::Text {
+            "Type a message below, or use /direct <task> for zero-ceremony execution. Press Esc before : to open the palette or M to pick rigor."
+        } else {
+            "Press i to write a message, use /direct <task> for zero-ceremony execution, M to pick rigor, or : to open the palette and its commands."
+        };
         cards.extend(card(
             theme,
             CardProps {
@@ -167,7 +173,7 @@ impl App {
                     theme.title(),
                 )],
                 right: String::new(),
-                body: "Type a message in the composer below, use /direct <task> for zero-ceremony execution, / for rigor & commands (Ctrl+M), or Ctrl+P to open the palette.",
+                body,
                 max_body: usize::MAX,
                 width,
             },
@@ -246,11 +252,11 @@ fn transcript_comment(app: &App, entry: &TranscriptCard) -> Option<(String, Opti
 fn workflow_card_text(view: &View) -> Option<(&'static str, String)> {
     view.workflow_phase.as_ref()?;
     Some(match view.stage() {
-        view::Stage::Interview if view.interview_question.is_some() => ("Phase 1/3: Answer the interview question", "The orchestrator is waiting for your decision. F3 opens the question, suggested options and your own answer field.".to_owned()),
+        view::Stage::Interview if view.interview_question.is_some() => ("Phase 1/3: Answer the interview question", "The orchestrator is waiting for your decision. I opens the question, suggested options and your own answer field.".to_owned()),
         view::Stage::Interview if view.requirements_summary.is_empty() => ("Phase 1/3: Interview and requirements", "Describe your goal and answer the orchestrator's questions. Agree on scope, constraints and acceptance criteria. A requirements summary will appear here for approval.".to_owned()),
         view::Stage::Interview => ("Phase 1/3: Review requirements", format!("{}\n\nReview the summary. Confirm scope in the decision card to begin planning, or request changes to continue the interview.", view.requirements_summary)),
         view::Stage::Planning => ("Phase 2/3: Planning", "The orchestrator is preparing the plan from approved requirements. The next step is your review and comments.".to_owned()),
-        view::Stage::Review => ("Phase 2/3: Review and comment on the plan", "Ctrl+L opens the plan. Add comments, submit Review and resolve outstanding feedback. Accept the reviewed plan to start execution.".to_owned()),
+        view::Stage::Review => ("Phase 2/3: Review and comment on the plan", "p opens the plan. Add comments, submit Review and resolve outstanding feedback. Accept the reviewed plan to start execution.".to_owned()),
         _ => ("Phase 3/3: Implementation", "Follow task progress and review in the graph. Open task details to inspect results, diffs or add comments.".to_owned()),
     })
 }

@@ -1,4 +1,5 @@
 use super::super::*;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 struct ButtonState {
@@ -32,21 +33,28 @@ impl PlanView {
         };
         self.draw_button_group(frame, btn_cols, view, theme, state);
         if bar_area.height > 1 {
-            let hints = fit_hint(
-                &[
-                    "v pane",
-                    "↑/↓ select",
-                    "c comment line",
-                    "d remove task",
-                    "t regime",
-                    "Tab action",
-                    "Esc back",
-                ],
-                usize::from(bar_area.width),
-                true,
-            );
+            let width = usize::from(bar_area.width);
+            let hints = if self.held {
+                move_hint(theme, width, true)
+            } else {
+                theme.chrome(&fit_hint(
+                    &[
+                        "b pane",
+                        "↑/↓ select",
+                        "c comment line",
+                        "D remove task",
+                        "M regime",
+                        "? help",
+                        ": actions",
+                        "Tab action",
+                        "Esc back",
+                    ],
+                    width,
+                    true,
+                ))
+            };
             frame.render_widget(
-                Paragraph::new(theme.chrome(&hints)).style(theme.dim()),
+                Paragraph::new(hints).style(theme.dim()),
                 Rect::new(bar_area.x, bar_area.bottom() - 1, bar_area.width, 1),
             );
         }
@@ -92,22 +100,27 @@ impl PlanView {
         theme: &Theme,
         state: ButtonState,
     ) {
-        let (label, short, tone) = self.button_label_tone(button, view, state);
+        let (mut label, mut short, tone) = self.button_label_tone(button, view, state);
+        if self.held {
+            let key_prefix = "1 ".len();
+            label = label.split_off(key_prefix);
+            short = &short[key_prefix..];
+        }
         let active = self.button == button;
         let style = self.button_style(theme, tone, active);
         frame.render_widget(Block::default().style(style), rect);
         let room = usize::from(rect.width.saturating_sub(2));
-        let label = if unicode_width::UnicodeWidthStr::width(label.as_str()) <= room {
+        let label = if label.width() <= room {
             label.as_str()
-        } else if unicode_width::UnicodeWidthStr::width(short) <= room {
+        } else if self.held || short.width() <= room {
             short
         } else {
             match button {
                 BottomButton::Accept => "a",
                 BottomButton::Reject => "x",
-                BottomButton::CommentWholePlan => "C",
-                BottomButton::Review => "R",
-                BottomButton::Regime => "t",
+                BottomButton::CommentWholePlan => "W",
+                BottomButton::Review => "V",
+                BottomButton::Regime => "M",
             }
         };
         frame.render_widget(
@@ -132,14 +145,14 @@ impl PlanView {
                 ("x reject".into(), "x reject", Tone::Failed)
             }
             BottomButton::Reject => ("x reject".into(), "x reject", Tone::Queued),
-            BottomButton::CommentWholePlan => ("C comment plan".into(), "C comment", Tone::Active),
+            BottomButton::CommentWholePlan => ("W comment plan".into(), "W comment", Tone::Active),
             BottomButton::Review if state.drafts > 0 => {
-                ("R send review".into(), "R review", Tone::Done)
+                ("V send review".into(), "V review", Tone::Done)
             }
-            BottomButton::Review => ("R no drafts".into(), "R review", Tone::Queued),
+            BottomButton::Review => ("V no drafts".into(), "V review", Tone::Queued),
             BottomButton::Regime => (
-                format!("t regime: {}", view.rigor_label()),
-                "t regime",
+                format!("M regime: {}", view.rigor_label()),
+                "M regime",
                 Tone::Active,
             ),
         }

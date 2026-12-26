@@ -153,6 +153,7 @@ mod tests {
             feedback: None,
             freshness_token: None,
             checks: None,
+            obligations: None,
         };
 
         append_report_entry(&mut task, "runtime", "CLI exited with status 7");
@@ -180,6 +181,7 @@ mod tests {
             feedback: None,
             freshness_token: None,
             checks: None,
+            obligations: None,
         };
 
         append_integration_report_entry(&mut task, "integration", "committed as abc123");

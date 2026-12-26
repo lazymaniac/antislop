@@ -50,7 +50,7 @@ When modifying or adding UI components in `src/lean/tui/`:
 
 2. **Draft & State Preservation**:
    - Network or daemon errors must never discard user text. Unsent drafts must be recovered or restored.
-   - Retain drafts independently per conversation during conversation switching (`Ctrl+O`).
+   - Retain drafts independently per conversation during conversation switching (`o`).
    - Modal dialogs (Help, Comments, Confirmation Cards) must cleanly isolate key events and preserve background drafts and search queries.
 
 3. **Terminal Dimensions & Canvas Bounds**:

@@ -9,16 +9,20 @@ use crate::lean::prompts;
 use crate::{Error, Result, invalid, require};
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
+mod discovery;
 mod doing;
 mod readiness;
 mod registry;
+pub(crate) mod reset_time;
+mod startup;
 mod stops;
+pub(in crate::lean) mod transport;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
 mod session;
@@ -48,6 +52,57 @@ pub struct Registry {
     sessions: Mutex<HashMap<(String, String), Arc<Session>>>,
     generation: AtomicU64,
     serial_launch: Mutex<()>,
+    pub(crate) park: ParkOverrides,
+}
+
+/// What a test replaces in the park loop; production leaves all unset, so
+/// overrides never reach another registry.
+#[derive(Default)]
+pub(crate) struct ParkOverrides {
+    pub(crate) timing: Mutex<Option<reset_time::ParkTiming>>,
+    /// Added to the wall clock the park loop compares reset times with.
+    pub(crate) skew_ms: AtomicI64,
+    pub(crate) codex_home: Mutex<Option<PathBuf>>,
+}
+
+impl Registry {
+    pub(in crate::lean) fn park_timing(&self) -> reset_time::ParkTiming {
+        self.park
+            .timing
+            .lock()
+            .ok()
+            .and_then(|timing| *timing)
+            .unwrap_or_else(reset_time::ParkTiming::from_env)
+    }
+
+    pub(in crate::lean) fn park_now_ms(&self) -> i64 {
+        store::now_ms() + self.park.skew_ms.load(Ordering::SeqCst)
+    }
+
+    /// The Codex session whose rollout holds `turn`'s prompt, when exactly one.
+    pub(in crate::lean) fn codex_rollout(
+        &self,
+        cwd: &Path,
+        turn: &str,
+        since_ms: i64,
+    ) -> Option<String> {
+        discovery::codex_session(&self.codex_home()?, cwd, turn, since_ms, &self.claimed())
+    }
+
+    /// Where Codex keeps the sessions its CLI writes.
+    fn codex_home(&self) -> Option<PathBuf> {
+        let set = self.park.codex_home.lock().ok()?.clone();
+        set.or_else(|| std::env::var_os("CODEX_HOME").map(Into::into))
+            .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".codex")))
+    }
+}
+
+/// The typed result of a liveness/startup observation.  `Parked` is not an
+/// error and must not cause registry replacement or a generic startup retry.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Alive {
+    Ready,
+    Parked(agent::ParkedBlock),
 }
 
 pub struct Session {
@@ -55,12 +110,17 @@ pub struct Session {
     core: Weak<Core>,
     pub(crate) spec: agent::Spec,
     signature: String,
+    /// Whether the CLI was launched with `submit_reframing` listed.
+    reframing: bool,
     gateway: mcp::Gateway,
     pi: Option<launch::providers::pi::PiLaunchState>,
     pub(crate) terminal: Mutex<terminal::Session>,
     screen: Arc<Mutex<State>>,
     /// The CLI's own session identifier, once known.
     identity: Mutex<Option<String>>,
+    /// The identity allocated at launch. Until a prompt was typed it names no
+    /// conversation the provider could resume.
+    launch_identity: Option<String>,
     started_ms: i64,
     stop: AtomicBool,
     executing: AtomicBool,
@@ -70,9 +130,30 @@ pub struct Session {
     /// The CLI died or never connected before any prompt was typed into it,
     /// so the turn did nothing and can be started again without loss.
     startup_failed: AtomicBool,
+    /// The last turn parked on a fresh provider limit; the CLI is still
+    /// live, but steering is withheld until a turn completes again.
+    parked: AtomicBool,
+    /// Its turn is suspended on a provider limit.
+    dormant: AtomicBool,
+    /// Recheck conversation pause right before typing a waking turn's prompt.
+    hold_on_pause: AtomicBool,
+    /// Names this process in the launch records of the turns it serves.
+    invocation: String,
+    /// Origin and attempt of the next prompt, when the caller's durable
+    /// record decides them.
+    next_submission: Mutex<Option<(agent::PromptOrigin, u32)>>,
     /// Stop lines the terminal held when the current prompt was typed; `None`
     /// until one was. Only output beyond them stops the turn.
     stop_baseline: Mutex<Option<stops::StopLines>>,
+    /// Startup history/refusal classification, used until the first prompt.
+    startup: Mutex<startup::StartupTracker>,
+    /// The limit that parked the current turn.
+    limit_block: Mutex<Option<agent::ParkedBlock>>,
+    /// Whether a run already returned that limit to its caller.
+    limit_reported: AtomicBool,
+    /// Current prompt transport record and its durable caller hook.
+    submission: Arc<Mutex<transport::SubmissionTracker>>,
+    durable_submit_hook: Mutex<Option<Arc<transport::DurableSubmitHook>>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }
@@ -83,23 +164,20 @@ pub struct Session {
 /// exactly the tools their phase accepts.
 pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &str) -> String {
     if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        let completed = core.store.has_finished_goal(conversation).unwrap_or(false);
         if core
             .store
             .find_workflow(conversation)
             .is_ok_and(|workflow| workflow.is_some_and(|workflow| workflow.interviewing()))
         {
-            return "phase:interview".into();
+            // The interview of a finished session also merges its branch.
+            return if completed {
+                "phase:interview-finished".into()
+            } else {
+                "phase:interview".into()
+            };
         }
-        let session_actions = core
-            .store
-            .db()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-                rusqlite::params![conversation],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false);
-        if session_actions {
+        if completed {
             return "phase:session-actions".into();
         }
     }

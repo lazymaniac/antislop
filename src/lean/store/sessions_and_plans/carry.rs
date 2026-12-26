@@ -41,6 +41,9 @@ pub(super) struct Capture {
     revisions: BTreeMap<String, Option<String>>,
     workflow: Records,
     retained: BTreeSet<String>,
+    /// (pin payload, binding format) per demanded source, at its current
+    /// generation, so a concurrent risk-binding change revalidates carry.
+    review_risks: BTreeMap<String, (Option<String>, Option<String>)>,
 }
 
 /// Capture only demanded producers and the plan-local dependencies they read.
@@ -72,6 +75,7 @@ pub(super) fn capture(
         scopes: BTreeMap::new(),
         revisions: BTreeMap::new(),
         retained: BTreeSet::new(),
+        review_risks: BTreeMap::new(),
         workflow: query_values(
             tx,
             "SELECT w.*,h.revision,a.plan_id FROM session_workflow w JOIN plan_heads h ON h.plan_id=?2 LEFT JOIN plan_activations a ON a.plan_id=h.plan_id WHERE w.conversation_id=?1",
@@ -190,6 +194,7 @@ pub(super) fn capture(
                     .is_some_and(|(a, b)| a.1 == b.1),
         );
         captured.revisions.insert(source.0.clone(), one(tx, "SELECT revision FROM task_source_revisions WHERE task_id=?1 AND generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)", [&source.0], |r| r.get(0)).optional()?);
+        captured.review_risks.insert(source.0.clone(), one(tx, "SELECT (SELECT risks FROM task_review_risks WHERE task_id=?1 AND generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)), (SELECT format FROM task_review_risk_bindings WHERE task_id=?1 AND generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0))", [&source.0], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).optional()?.unwrap_or((None, None)));
     }
     // Older results without a pinned turn still resolve through producer rows.
     // Follow only that actual lineage, never the conversation's task history.
@@ -555,7 +560,14 @@ fn carry_plan_tasks(
                 .unwrap_or(revision)
                 .as_str()
         });
-        carry(tx, id, old, compatible, revision)?;
+        carry(
+            tx,
+            id,
+            old,
+            compatible,
+            revision,
+            captured.review_risks.get(&old.0),
+        )?;
         if compatible {
             kept.push(name);
         } else {
@@ -707,6 +719,7 @@ fn carry(
     (source, _, feedback): &Row,
     compatible: bool,
     revision: Option<&str>,
+    expected_review_risks: Option<&(Option<String>, Option<String>)>,
 ) -> Result<()> {
     let integrated: bool = one(
         tx,
@@ -743,6 +756,20 @@ fn carry(
             "INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0),?2)",
             params![id, revision],
         )?;
+    }
+    // Compatible approved carry also carries the exact originating risk
+    // selection (or legacy defaults) and its marker; incompatible reuse
+    // selects afresh on its next review. A marked source with a missing
+    // pin fails the whole carry transaction.
+    if let Some(source_generation) = super::super::review_risks::carry_review_risk_tx(
+        tx,
+        id,
+        source,
+        compatible,
+        expected_review_risks,
+    )? {
+        feedback["review_risk_source"] =
+            serde_json::json!({"task": source, "generation": source_generation});
     }
     execute(tx,
         "UPDATE tasks SET status=?4,

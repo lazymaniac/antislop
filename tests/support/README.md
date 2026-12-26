@@ -23,6 +23,10 @@ this root. The runner sets TMPDIR to its short private `tmp` child so ordinary
 ANTISLOP_CONFIG_DIR and ANTISLOP_STATE_ROOT before test startup. Fixture-only Agy
 and Gemini bridge checks are disabled in this child environment, without editing
 provider configuration. No turn timeout override is installed.
+The runner also shadows the installed agent CLIs with stubs that fail and append
+their use to `agents.log` in the run's diagnostics, so a test without a fixture
+CLI cannot start a real agent. `--ignored` and `--include-ignored` keep the real
+ones for the tests that are run by hand.
 
 Rust `common::tempdir` and the library's cfg(test) `test_resources::tempdir`
 allocate unique TempDirs under ANTISLOP_TEST_ROOT. This variable is required,

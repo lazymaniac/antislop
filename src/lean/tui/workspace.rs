@@ -29,6 +29,10 @@ impl ProjectConn {
         }
     }
 
+    pub fn daemon_key(&self) -> PathBuf {
+        super::attention::daemon_key(self.client.state_dir())
+    }
+
     /// How many conversations work, and how many wait for the user or have
     /// gone wrong.
     pub fn badges(&self) -> (usize, usize) {

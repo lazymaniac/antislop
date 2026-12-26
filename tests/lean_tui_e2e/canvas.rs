@@ -6,18 +6,18 @@
 //! [`Display`] and asserting durable effects through [`Fixture::db`].
 
 use crate::support::helpers::{
-    DOWN, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP, escape, gone, open_writable, quit,
-    settle,
+    DOWN, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP, escape, gone,
+    leave_autofocused_composer, open_writable, quit, select_orchestrator, settle,
 };
-use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases};
+use crate::support::{Display, Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use antislop::lean::store::Store;
 use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode, Relations, Scope};
-use antislop::lean::tui::view::{TaskRow, View, transcript_empty_state};
+use antislop::lean::tui::view::{TaskRow, View};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
-use wezterm_term::Intensity;
+use wezterm_term::{CellAttributes, Intensity};
 
 cases! {
     ui_cv_001_grouped_work_units_and_options_folding => (
@@ -72,11 +72,6 @@ cases! {
     );
 }
 
-const CTRL_B: &[u8] = b"\x02";
-const CTRL_D: &[u8] = b"\x04";
-const CTRL_O: &[u8] = b"\x0f";
-const CTRL_T: &[u8] = b"\x14";
-const CTRL_U: &[u8] = b"\x15";
 const SHIFT_PAGE_DOWN: &[u8] = b"\x1b[6;2~";
 const SHIFT_HOME: &[u8] = b"\x1b[1;2H";
 const SHIFT_END: &[u8] = b"\x1b[1;2F";
@@ -414,7 +409,9 @@ fn grouped_work_units_and_options_folding() {
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
     tui.wait_text("Build Auth Service");
     tui.wait_text("Shared Storage Options");
-    settle(&mut tui);
+    // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
+    escape(&mut tui);
+    select_orchestrator(&mut tui);
 
     let top_screen = tui.display.text();
     // Dedicated options_for card is NOT rendered as a separate floating card title.
@@ -445,8 +442,6 @@ fn grouped_work_units_and_options_folding() {
         "expected folded stage progress chips on Task A card:\n{top_screen}"
     );
 
-    // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
-    escape(&mut tui);
     // Click Task A card to verify in Inspector that both Options and Worker stages are folded in.
     click_text(&mut tui, "Build Auth Service");
     tui.wait_text("Options");
@@ -491,6 +486,20 @@ fn grouped_work_units_and_options_folding() {
         "ANTISLOP_ASCII=1 must not emit Unicode box-drawing connectors:\n{ascii_text}"
     );
     quit(tui_ascii, &mut fixture);
+}
+
+fn active_stage_marking_styles(display: &Display) -> Vec<CellAttributes> {
+    let cells = display.cells();
+    ["Options ·", "Worker ·", "Reviewer ·"]
+        .into_iter()
+        .map(|label| {
+            let (x, y) = display.find(label).unwrap();
+            let cell = cells
+                .iter()
+                .find(|cell| (cell.x, cell.y) == (usize::from(x), usize::from(y)));
+            cell.unwrap().style.clone()
+        })
+        .collect()
 }
 
 /// UI-CV-002: Spatial navigation (arrows), Tab stage cycling, z fold/unfold,
@@ -573,7 +582,7 @@ fn spatial_navigation_panning_folding_and_markers() {
     tui.wait_text("Reviewer");
 
     // Cycle stages with Tab within t-0-0 without losing focus on the card.
-    let before_tab = tui.display.text();
+    let before_tab = active_stage_marking_styles(&tui.display);
     tui.key(TAB);
     settle(&mut tui);
     tui.key(TAB);
@@ -584,7 +593,8 @@ fn spatial_navigation_panning_folding_and_markers() {
         "Tab stage cycling must stay on Node C0R0:\n{after_tab}"
     );
     assert_ne!(
-        before_tab, after_tab,
+        before_tab,
+        active_stage_marking_styles(&tui.display),
         "Tab must advance the active stage highlight in the Inspector"
     );
 
@@ -611,10 +621,10 @@ fn spatial_navigation_panning_folding_and_markers() {
     tui.key(UP);
     tui.wait_text("Goal for column 0 row 0");
 
-    // Pan vertically with PgDn / Ctrl+D until the selected card moves off-screen above.
+    // Pan vertically with PgDn until the selected card moves off-screen above.
     tui.key(PAGE_DOWN);
     settle(&mut tui);
-    tui.key(CTRL_D);
+    tui.key(PAGE_DOWN);
     settle(&mut tui);
     tui.key(PAGE_DOWN);
     settle(&mut tui);
@@ -631,10 +641,10 @@ fn spatial_navigation_panning_folding_and_markers() {
         tui.display.text()
     );
 
-    // Horizontal pan via Shift+wheel and vertical pan back with Ctrl+U / PgUp.
+    // Horizontal pan via Shift+wheel and vertical pan back with PgUp.
     wheel(&mut tui, true, true, 15, 10);
     settle(&mut tui);
-    tui.key(CTRL_U);
+    tui.key(PAGE_UP);
     tui.key(PAGE_UP);
     settle(&mut tui);
 
@@ -1064,10 +1074,11 @@ fn inspector_sync_stage_details_and_actions() {
 
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
     tui.wait_text("Code Delivery Task");
-    tui.wait_text("Recent messages");
-    tui.wait_text("Orchestrator preview witness.");
     // Dismiss initial Decision Queue focus so clicks and keys target Canvas.
     escape(&mut tui);
+    select_orchestrator(&mut tui);
+    tui.wait_text("Recent messages");
+    tui.wait_text("Orchestrator preview witness.");
 
     // Select Planner -> verify plan preview.
     click_text(&mut tui, "Planning");
@@ -1087,10 +1098,10 @@ fn inspector_sync_stage_details_and_actions() {
     tui.wait_text("PTY · t");
     tui.wait_text("Changes · v");
 
-    // Toggle Inspector off and back on with Ctrl+B at 160x50.
-    tui.key(CTRL_B);
+    // Toggle Inspector off and back on with `b` at 160x50.
+    tui.key(b"b");
     gone(&mut tui, "committed as deadbeef");
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("committed as deadbeef");
 
     // Click `Changes · v` action link -> opens Diff View; Esc returns to Workbench/Canvas.
@@ -1120,7 +1131,7 @@ fn inspector_sync_stage_details_and_actions() {
     escape(&mut tui);
     gone(&mut tui, "Task actions");
 
-    // Resize to 80x24 -> Inspector auto-collapses (< 120 cols); Ctrl+B opens compact full-width Inspector; Esc closes it.
+    // Resize to 80x24 -> Inspector auto-collapses (< 120 cols); `b` opens compact full-width Inspector; Esc closes it.
     tui.resize(80, 24);
     settle(&mut tui);
     assert!(
@@ -1128,7 +1139,7 @@ fn inspector_sync_stage_details_and_actions() {
         "inspector should auto-collapse below 120 cols:\n{}",
         tui.display.text()
     );
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("Recovery actions · u");
     escape(&mut tui);
     gone(&mut tui, "Recovery actions · u");
@@ -1137,7 +1148,7 @@ fn inspector_sync_stage_details_and_actions() {
 }
 
 /// UI-CV-006: Embedded Message Inspector scroll stability while new messages arrive
-/// and across a `Ctrl+O` conversation switch round-trip.
+/// and across an `o` conversation switch round-trip.
 fn message_inspector_scroll_stability_and_session_memory() {
     let mut second_conversation = String::new();
     let mut fixture = Fixture::new(|store, conversation| {
@@ -1239,8 +1250,8 @@ fn message_inspector_scroll_stability_and_session_memory() {
         "arriving message at top must not yank scrolled viewport back to top:\n{after_arrival}"
     );
 
-    // Switch to conv2 via Ctrl+O conversation picker (type conv2 prefix so order is deterministic).
-    tui.key(CTRL_O);
+    // Switch to conv2 via `o` conversation picker (type conv2 prefix so order is deterministic).
+    tui.key(b"o");
     tui.wait_text("switch conversation");
     let conv2_prefix = &second_conversation[..8.min(second_conversation.len())];
     tui.key(conv2_prefix.as_bytes());
@@ -1249,8 +1260,8 @@ fn message_inspector_scroll_stability_and_session_memory() {
     tui.wait_text("Second conversation marker.");
     settle(&mut tui);
 
-    // Switch back to conv1 via Ctrl+O (type conv1 prefix so order is deterministic).
-    tui.key(CTRL_O);
+    // Switch back to conv1 via `o` (type conv1 prefix so order is deterministic).
+    tui.key(b"o");
     tui.wait_text("switch conversation");
     let conv1_prefix = &fixture.conversation[..8.min(fixture.conversation.len())];
     tui.key(conv1_prefix.as_bytes());
@@ -1262,7 +1273,7 @@ fn message_inspector_scroll_stability_and_session_memory() {
     let after_roundtrip = tui.display.text();
     assert!(
         after_roundtrip.contains(&anchor_marker),
-        "scroll position must be preserved across Ctrl+O round-trip (expected {anchor_marker:?}):\n{after_roundtrip}"
+        "scroll position must be preserved across `o` round-trip (expected {anchor_marker:?}):\n{after_roundtrip}"
     );
 
     quit(tui, &mut fixture);
@@ -1392,7 +1403,10 @@ fn expanded_task_card_details_and_historical_diff_guardrail() {
     // Return to Canvas, open report-only task card, and verify Diff tab is NOT exposed.
     escape(&mut tui);
     tui.wait_text("Report Only Task");
+    settle(&mut tui);
     click_text(&mut tui, "Report Only Task");
+    tui.wait_text("Analyze architecture");
+    settle(&mut tui);
     tui.key(ENTER);
     tui.wait_text("1 Summary");
     tui.wait_text("2 PTY");
@@ -1512,6 +1526,14 @@ fn dependency_linking_cancel_vs_toggle() {
     tui.key(b"l");
     tui.wait_text("LINKING FROM task-a");
     click_text(&mut tui, "Beta Target");
+    tui.wait_text("y confirm");
+    assert!(
+        read_depends_on(&fixture, "task-b")
+            .iter()
+            .any(|dep| dep == "task-a"),
+        "the edge must survive until the unlink is confirmed"
+    );
+    tui.key(b"y");
     gone(&mut tui, "LINKING FROM task-a");
     tui.wait_for("task-b unlinked from task-a in SQLite", |_| {
         !read_depends_on(&fixture, "task-b")
@@ -1649,15 +1671,6 @@ fn large_dag_bounded_viewport_and_wide_glyph_clipping() {
 /// UI-CV-010 (gap): Fresh conversation with zero messages and zero plans
 /// verifying empty initial Canvas and Session Workbench Conversation empty-state rendering.
 fn empty_conversation_initial_canvas_and_workbench_empty_state() {
-    // Verify the helper in `src/lean/tui/view/header/footer.rs` directly as well.
-    let footer_lines = transcript_empty_state(80);
-    assert!(
-        footer_lines.iter().any(|line| line
-            .to_string()
-            .contains("No messages in this conversation.")),
-        "transcript_empty_state must include empty-conversation headline"
-    );
-
     let mut fixture = Fixture::with_options(
         FixtureOptions {
             git: false,
@@ -1680,13 +1693,14 @@ fn empty_conversation_initial_canvas_and_workbench_empty_state() {
     }
 
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
     tui.wait_text("Orchestration");
     tui.wait_text("ready");
     tui.wait_text("No messages yet.");
     settle(&mut tui);
 
-    // Open Session Workbench (`Ctrl+T`) and switch to `3 Conversation` tab.
-    tui.key(CTRL_T);
+    // Open Session Workbench (`w`) and switch to `3 Conversation` tab.
+    tui.key(b"w");
     tui.wait_text("SESSION TASKS");
     tui.key(b"3");
     tui.wait_text("No messages in this conversation.");

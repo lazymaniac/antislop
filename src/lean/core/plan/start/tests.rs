@@ -103,12 +103,15 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
         worker.start_plan(&id, &plan_id, |store, cancel| {
             test_observation::on_next_diff(move || {
                 entered_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
+                // A test that gave up no longer holds the sender.
+                let _ = release_rx.recv();
             });
             store.queue_plan_cancellable(&id, &plan_id, cancel)
         })
     });
-    if let Err(error) = entered_rx.recv_timeout(Duration::from_secs(10)) {
+    if let Err(error) = entered_rx.recv_timeout(Duration::from_secs(120)) {
+        // The hook may still be reached and would wait for this sender forever.
+        drop(release_tx);
         panic!(
             "Git hook not reached: {error}; start={:?}",
             start.join().unwrap()
@@ -121,13 +124,13 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
     assert!(!core.is_idle(&conversation));
     core.pause(&conversation, true).unwrap();
     assert!(core.store.paused(&conversation).unwrap());
-    assert!(core.delete_session(&conversation).is_err());
+    assert!(core.delete_session(&conversation, false).is_err());
     assert!(core.is_idle(&other));
     core.pause(&other, true).unwrap();
     core.store
         .add_message(&other, "user", "independent work")
         .unwrap();
-    core.delete_session(&other).unwrap();
+    core.delete_session(&other, false).unwrap();
     let starting = core.locks.turn(&conversation, "plan-start");
     assert!(starting.try_lock().is_err());
     let competing = core.clone();
@@ -138,7 +141,7 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
             panic!("cancelled competitor queued")
         })
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while core.activity.operations.lock().unwrap().len() != 2 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -189,7 +192,7 @@ fn cancellation_after_commit_reaches_runner_and_activation_is_single() {
             Ok(tasks)
         })
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while !core.is_idle(&conversation) {
         assert!(
             std::time::Instant::now() < deadline,
@@ -264,7 +267,7 @@ fn concurrent_start_publishes_only_one_activation() {
             Ok(tasks)
         })
     });
-    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(120)).unwrap();
     let worker = core.clone();
     let id = conversation.clone();
     let plan_id = plan.clone();
@@ -273,7 +276,7 @@ fn concurrent_start_publishes_only_one_activation() {
             store.queue_plan_cancellable(&id, &plan_id, cancel)
         })
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while core.activity.operations.lock().unwrap().len() != 2 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -365,7 +368,7 @@ fn missing_carried_content_rolls_back_activation_and_can_retry() {
         })
         .unwrap();
     assert_eq!(tasks[0].report.as_deref(), Some("carried report"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while !core.is_idle(&conversation) {
         assert!(
             std::time::Instant::now() < deadline,

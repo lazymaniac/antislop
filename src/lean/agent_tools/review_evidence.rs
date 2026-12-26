@@ -71,6 +71,37 @@ impl Core {
         Ok(())
     }
 
+    /// Only an earlier reproduced finding needs evidence of its fix; evidence
+    /// attached to any other resolved item is dropped instead of refused.
+    pub(super) fn keep_required_resolution_evidence(
+        &self,
+        conversation: &str,
+        role: &str,
+        turn: &str,
+        verdict: &mut tasks::Verdict,
+    ) -> Result<()> {
+        if verdict.resolution_evidence.is_empty() {
+            return Ok(());
+        }
+        let Some((task_id, true)) = task_role(role) else {
+            return Ok(());
+        };
+        let Some(task) = self.store.task_by_id(task_id)? else {
+            return Ok(());
+        };
+        let previous = self.store.previous_task_review(conversation, &task, turn)?;
+        let previous = reproduced_findings(
+            previous
+                .as_ref()
+                .map_or(&[], |(_, verdict)| verdict.findings.as_slice()),
+        )?;
+        let disposed = self.store.disposed_findings(&task)?;
+        verdict
+            .resolution_evidence
+            .retain(|id, _| previous.contains_key(id.as_str()) && !disposed.contains(id));
+        Ok(())
+    }
+
     pub(super) fn check_review_evidence(
         &self,
         conversation: &str,
@@ -151,8 +182,11 @@ impl Core {
                 reproduction.scenario
             )))?;
             require(
-                fixed.scenario == reproduction.scenario,
-                &format!("finding {id}: rerun the same reproduction scenario"),
+                same_scenario(&fixed.scenario, &reproduction.scenario),
+                &format!(
+                    "finding {id}: resolution_evidence.scenario must repeat the reproduced scenario; rerun it and submit {}",
+                    json!({id:{"scenario":reproduction.scenario,"evidence":fixed.evidence}})
+                ),
             )?;
             require(
                 fixed.evidence != reproduction.evidence,
@@ -172,6 +206,16 @@ struct CarryFinding {
     id: String,
     #[serde(rename = "where")]
     location: Option<String>,
+}
+
+/// Whitespace and letter case do not change what was reproduced.
+fn same_scenario(left: &str, right: &str) -> bool {
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    words(left) == words(right)
 }
 
 fn reproduced_findings(findings: &[Value]) -> Result<BTreeMap<&str, ScenarioEvidence>> {

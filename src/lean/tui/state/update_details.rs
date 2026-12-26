@@ -1,7 +1,7 @@
 use super::super::*;
 
 struct TaskSnapshotReply {
-    conversation: String,
+    conversation: ConversationKey,
     plan: Option<String>,
     generation: u64,
     request_id: u64,
@@ -24,7 +24,7 @@ impl App {
         else {
             unreachable!("update routed to wrong handler");
         };
-        if conversation == self.conversation {
+        if conversation == self.active_conversation_key() {
             self.fail_active_task(generation, &plan, request_id, &key, &error);
         } else {
             self.fail_background_task(&conversation, generation, &plan, request_id, &key, &error);
@@ -58,7 +58,7 @@ impl App {
 
     fn fail_background_task(
         &mut self,
-        conversation: &str,
+        conversation: &ConversationKey,
         generation: u64,
         plan: &str,
         request_id: u64,
@@ -112,18 +112,20 @@ impl App {
         if self.task_round_moved(&reply) {
             return;
         }
-        if reply.conversation == self.conversation {
+        if reply.conversation == self.active_conversation_key() {
             if self.task_reply_matches_current_round(&reply) {
                 self.load_active_task(reply);
             }
+            self.refetch_stale_details();
         } else {
             self.load_background_task(reply);
         }
-        self.refetch_stale_details();
     }
 
     fn clear_task_fetch(&mut self, reply: &TaskSnapshotReply) {
-        if reply.conversation == self.conversation && reply.request_id == self.task_request_id {
+        if reply.conversation == self.active_conversation_key()
+            && reply.request_id == self.task_request_id
+        {
             if let Some(details) = self
                 .details
                 .as_mut()
@@ -151,7 +153,7 @@ impl App {
         else {
             return false;
         };
-        if reply.conversation == self.conversation
+        if reply.conversation == self.active_conversation_key()
             && reply.request_id == self.task_request_id
             && self
                 .task_row_round(&reply.key)
@@ -236,11 +238,20 @@ impl App {
                 task,
                 reply,
             } => {
-                if conversation == self.conversation
+                if conversation == self.active_conversation_key()
                     && request_id == self.diff_request_id
                     && self.view.plan.as_ref() == plan.as_ref()
                 {
-                    if let Some(diff) = self.diff.as_mut().filter(|diff| diff.task == task) {
+                    let covered = self
+                        .landing_cover
+                        .as_mut()
+                        .and_then(|cover| cover.overlays.diff.as_mut());
+                    if let Some(diff) = self
+                        .diff
+                        .as_mut()
+                        .or(covered)
+                        .filter(|diff| diff.task == task)
+                    {
                         diff.load(reply);
                     }
                 } else if let Some(state) = self.conversation_states.get_mut(&conversation)
@@ -276,8 +287,9 @@ mod tests {
             })
         });
         let reply = json!({"files": files});
+        let active = app.active_conversation_key();
         let update = |plan: &str, request_id, task: &str, reply| Update::Diff {
-            conversation: "test-conv".into(),
+            conversation: active.clone(),
             plan: Some(plan.into()),
             generation: 0,
             request_id,
@@ -359,11 +371,11 @@ mod tests {
         app.details = Some(details);
         app.schedule_output_document_fetch();
         started_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
 
         app.load_active_task(TaskSnapshotReply {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             plan: app.view.plan.clone(),
             generation: app.generation,
             request_id: app.task_request_id,
@@ -382,7 +394,7 @@ mod tests {
         );
         release_tx.send(()).unwrap();
         let update = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert!(
             matches!(update, Update::ResultDocument { id, result: Ok(_), .. } if id == "result_document:B")

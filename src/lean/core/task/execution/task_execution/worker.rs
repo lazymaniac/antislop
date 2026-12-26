@@ -1,5 +1,6 @@
 use super::RoundState;
 use crate::lean::core::plan::helpers::resume_scratch;
+use crate::lean::core::task::verification;
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::*;
 mod completion;
@@ -34,7 +35,7 @@ pub(in crate::lean) fn writer_worktree(
         } else {
             git::add_worktree(project, &path, &branch, &start)?;
         }
-        task.base = Some(base);
+        task.base.get_or_insert(base);
         return Ok(Some(path));
     }
     let artifacts = if spec.delivery == Some(tasks::DeliveryMode::Untracked) {
@@ -443,6 +444,8 @@ pub(super) struct WorkerRound<'a> {
     pub round: u32,
     pub state: &'a RoundState,
     pub recheck: bool,
+    /// Failed project checks the worker must fix in this same round.
+    pub failure: Option<&'a str>,
 }
 
 pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
@@ -466,7 +469,10 @@ fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
         setup,
         input.project_text,
         input.spec,
-        continuation(input.round, input.state, input.spec),
+        input
+            .failure
+            .map(str::to_owned)
+            .or_else(|| continuation(input.round, input.state, input.spec)),
         input.upstream,
     )
 }
@@ -480,10 +486,25 @@ fn run_worker_turn(
     continuation: Option<String>,
     upstream: &str,
 ) -> Result<Option<String>> {
+    let notice = announced_checks(core, spec);
     core.turn(setup, cancel, |_, inputs| {
         let spec = inputs.task_contract(spec, crate::lean::agent_tools::turn_inputs::ReadFor::Work);
-        tasks::worker_turn_prompt(project_text, &spec, continuation.as_deref(), upstream)
+        let mut prompt =
+            tasks::worker_turn_prompt(project_text, &spec, continuation.as_deref(), upstream);
+        if !notice.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(&notice);
+        }
+        prompt
     })
+}
+
+/// Only committed code results are verified.
+fn announced_checks(core: &Core, spec: &TaskContract) -> String {
+    if !spec.changes_code() {
+        return String::new();
+    }
+    verification::announced_checks(&core.config_snapshot().verification.commands)
 }
 
 fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
@@ -502,6 +523,7 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
+        review_generation: None,
     }
 }
 

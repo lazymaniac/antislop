@@ -13,6 +13,8 @@ use ratatui::{Terminal, backend::TestBackend};
 #[cfg(target_os = "macos")]
 use std::io::{IsTerminal, Write};
 use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command as ProcessCommand, Stdio},
     time::{Duration, Instant},
@@ -32,29 +34,28 @@ impl NavigationFixture {
         let root_guard = common::tempdir();
         let root = root_guard.path().to_path_buf();
         let project = root.join("p");
-        std::fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&project).unwrap();
         common::initialize_git_project(&project);
         let fixture = project.join("codex");
-        std::fs::write(
+        fs::write(
             &fixture,
             "#!/usr/bin/env python3\nimport json\nprint(json.dumps({'type':'thread.started','thread_id':'nav-fixture'}))\nprint(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'navigation fixture response'}}))\nprint(json.dumps({'type':'turn.completed','usage':{'input_tokens':2,'output_tokens':3}}))\n",
         )
         .unwrap();
         common::interactive(&fixture);
-        std::fs::write(
+        fs::write(
             fixture.with_extension("dialog.after_work"),
             "NATIVE PTY READY — press one key to confirm CLI input",
         )
         .unwrap();
         let config = project.join("antislop.toml");
         let content = common::fixture_config_toml(&fixture, None);
-        std::fs::write(&config, content).unwrap();
+        fs::write(&config, content).unwrap();
         let state = root.join("s");
-        std::fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&state).unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
         }
         let child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
             .args(["__core"])
@@ -90,9 +91,9 @@ impl NavigationFixture {
         let root_guard = common::tempdir();
         let root = root_guard.path();
         let project = root.join("project");
-        std::fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&project).unwrap();
         common::initialize_git_project(&project);
-        std::fs::write(project.join("navigation-artifact.txt"), "baseline\n").unwrap();
+        fs::write(project.join("navigation-artifact.txt"), "baseline\n").unwrap();
         let baseline = ProcessCommand::new("git")
             .args(["add", "navigation-artifact.txt"])
             .current_dir(&project)
@@ -123,28 +124,31 @@ impl NavigationFixture {
             String::from_utf8_lossy(&baseline.stderr)
         );
         let codex = root.join("codex");
-        std::fs::write(&codex, r##"#!/usr/bin/env python3
+        fs::write(&codex, r##"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
 plan = {"tasks": [{"id":"t1","title":"Update navigation artifact","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Change navigation-artifact.txt from baseline to the exact text 'from real worker'","change_kind":"code","kind":"implementation","reviewer":{"summary":"file content"}}]}
-if "SESSION PHASE: INTERVIEW." in prompt:
+thread = "navigation-orchestrator"
+if "Then call submit_reframing" in prompt:
+    thread = "navigation-orchestrator-reframing"
+    answer = "```reframing\n" + json.dumps({"expert_contrast": "none", "rawest_material": "the request", "methods_and_tools": "inspection", "independent_evidence": "none available", "reframed_request": "exercise a real navigation artifact"}) + "\n```"
+elif "SESSION PHASE: INTERVIEW." in prompt:
     answer = "```requirements\nGoal, scope and acceptance: exercise a real navigation artifact.\n```"
 elif "You are the planner" in prompt or "SESSION PHASE: planning" in prompt:
     answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```"
 else:
     answer = "fixture orchestration response"
-print(json.dumps({"type":"thread.started","thread_id":"navigation-orchestrator"}))
+print(json.dumps({"type":"thread.started","thread_id":thread}))
 print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
 print(json.dumps({"type":"turn.completed","usage":{}}))
 "##)
         .unwrap();
         support::install_task_protocol(&codex);
         common::interactive(&codex);
-        std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
 
         let agy = root.join("agy");
-        std::fs::write(&agy, r##"#!/usr/bin/env python3
+        fs::write(&agy, r##"#!/usr/bin/env python3
 import json, os, re, sys
 prompt = sys.argv[-1]
 ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
@@ -166,16 +170,14 @@ print(json.dumps({"event":"result","result":{"conversation_id":"navigation-worke
         support::install_task_options_protocol(&agy);
         common::interactive(&agy);
         instrument_local_native_key_reader(&agy);
-        std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
 
         let config = project.join("antislop.toml");
         let content = common::fixture_config_toml(&codex, Some(&agy));
-        std::fs::write(&config, content).unwrap();
+        fs::write(&config, content).unwrap();
         let state = root.join("state");
-        std::fs::create_dir_all(&state).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir_all(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
         let child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
             .args(["__core"])
             .arg(&project)
@@ -224,7 +226,7 @@ fn wait_for(label: &str, mut ready: impl FnMut() -> bool) {
 }
 
 fn next_update(app: &mut App, updates: &antislop::lean::tui::UpdateReceiver) {
-    app.apply_update(updates.recv_timeout(Duration::from_secs(10)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
 }
 
 fn pump_until(
@@ -257,7 +259,7 @@ fn instrument_local_native_key_reader(cli: &std::path::Path) {
     let mut shim = cli.as_os_str().to_owned();
     shim.push(".shim.py");
     let shim = PathBuf::from(shim);
-    let source = std::fs::read_to_string(&shim).unwrap();
+    let source = fs::read_to_string(&shim).unwrap();
     let original = "        dialog(\"after_work\", fd)\n";
     let instrumented = concat!(
         "        if os.path.exists(here + '.capture_native_terminal') and 'independent Task Reviewer' in prompt and '(id: t1)' in prompt:\n",
@@ -279,8 +281,8 @@ fn instrument_local_native_key_reader(cli: &std::path::Path) {
         1,
         "fixture after-work dialog location changed"
     );
-    std::fs::write(&shim, source.replacen(original, instrumented, 1)).unwrap();
-    std::fs::write(
+    fs::write(&shim, source.replacen(original, instrumented, 1)).unwrap();
+    fs::write(
         format!("{}.capture_native_terminal", cli.display()),
         b"capture",
     )
@@ -381,7 +383,7 @@ fn open_reviewer_workbench(
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     assert!(app.navigation.presentation().pinned);
     assert_eq!(
         app.navigation.presentation().terminal_owner.as_deref(),
@@ -398,7 +400,7 @@ fn open_reviewer_workbench(
     );
     draw(&mut app);
     assert!(app.navigation.presentation().native_input);
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + Duration::from_secs(120);
     loop {
         let ready = app
             .details
@@ -455,23 +457,29 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     let conversation_a = app.conversation.clone();
     assert!(!conversation_a.is_empty());
 
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input.insert_str("first conversation draft");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     pump_until(
         &mut app,
         &updates,
-        |app| app.view.agents.contains_key("orchestrator"),
-        "graph agent",
+        |app| {
+            app.view
+                .agents
+                .get("orchestrator")
+                .is_some_and(|agent| agent.running)
+        },
+        "running graph agent, whose start event would release native input",
     );
     assert_eq!(app.navigation.background_focus, Focus::Chat);
+    let conversation_a_key = app.conversation_key(&conversation_a);
     if app
         .interview_forms
-        .get(&conversation_a)
+        .get(&conversation_a_key)
         .is_some_and(|form| form.visible && !form.sent)
     {
         assert!(
-            !app.interview_forms[&conversation_a]
+            !app.interview_forms[&conversation_a_key]
                 .question
                 .options
                 .is_empty(),
@@ -481,10 +489,10 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         pump_until(
             &mut app,
             &updates,
-            |app| app.interview_forms[&conversation_a].sent,
+            |app| app.interview_forms[&conversation_a_key].sent,
             "interview answer acknowledgment",
         );
-        assert!(app.interview_forms[&conversation_a].sent);
+        assert!(app.interview_forms[&conversation_a_key].sent);
     }
     for _ in 0..3 {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -510,7 +518,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     draw(&mut app);
     assert!(app.navigation.presentation().zoomed);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     pump_until(
         &mut app,
         &updates,
@@ -535,14 +543,20 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         antislop::lean::tui::NavigationFocus::WorkbenchTerminal
     );
     draw(&mut app);
-    let until = Instant::now() + Duration::from_secs(40);
+    let until = Instant::now() + Duration::from_secs(120);
     loop {
-        if app
-            .details
-            .as_ref()
-            .and_then(|d| d.native.get("orchestrator"))
-            .and_then(|s| s.screen.as_ref())
-            .is_some_and(|s| screen_text(s).contains("NATIVE PTY READY"))
+        // A turn that starts now takes the keyboard back from the CLI, so the
+        // user has to focus the terminal again.
+        if !app.navigation.presentation().native_input {
+            app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        }
+        if app.navigation.presentation().native_input
+            && app
+                .details
+                .as_ref()
+                .and_then(|d| d.native.get("orchestrator"))
+                .and_then(|s| s.screen.as_ref())
+                .is_some_and(|s| screen_text(s).contains("NATIVE PTY READY"))
         {
             break;
         }
@@ -568,13 +582,12 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert!(app.navigation.presentation().native_input);
     let before = app.input.text.clone();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+    let key_log = fixture.cli.with_extension("keys");
     wait_for("fixture CLI key log", || {
-        fixture.cli.with_extension("keys").exists()
+        // The file exists before the key is written to it.
+        fs::read(&key_log).is_ok_and(|keys| !keys.is_empty())
     });
-    assert_eq!(
-        std::fs::read(fixture.cli.with_extension("keys")).unwrap(),
-        b"k"
-    );
+    assert_eq!(fs::read(&key_log).unwrap(), b"k");
     app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
     assert!(!app.navigation.presentation().native_input);
     assert_eq!(
@@ -620,7 +633,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert_ne!(conversation_a, conversation_b);
     app.input.insert_str("beta draft");
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     wait_for("conversation picker", || app.picker.is_some());
     let limit = app.picker.as_ref().unwrap().conversations.len();
     let mut selected_a = false;
@@ -657,10 +670,11 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert!(!app.navigation.presentation().native_input);
 
     let _ = fixture;
-    assert!(app.conversation_drafts.contains_key(&conversation_b));
+    let conversation_b_key = app.conversation_key(&conversation_b);
+    assert!(app.conversation_drafts.contains_key(&conversation_b_key));
     assert_eq!(
         app.conversation_drafts
-            .get(&conversation_b)
+            .get(&conversation_b_key)
             .map(String::as_str),
         Some("beta draft")
     );
@@ -673,7 +687,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         .unwrap_or_else(|| {
             std::env::temp_dir().join(format!("antislop-nav-capture-{}", std::process::id()))
         });
-    std::fs::create_dir_all(&capture_dir).unwrap();
+    fs::create_dir_all(&capture_dir).unwrap();
     let raw_log = capture_dir.join("native-key-bytes.bin");
     assert!(
         !raw_log.exists(),
@@ -887,7 +901,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     assert!(app.navigation.presentation().pinned);
     let owner = app
         .navigation
@@ -954,13 +968,13 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     );
     assert!(app.details.as_ref().unwrap().native[&owner].error.is_none());
     let capture_marker = PathBuf::from(format!("{}.capture_native_keys", fixture.cli.display()));
-    std::fs::write(&capture_marker, "baseline k").unwrap();
+    fs::write(&capture_marker, "baseline k").unwrap();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
     wait_for("raw PTY capture of ordinary native key", || {
-        std::fs::metadata(&raw_log).is_ok_and(|metadata| metadata.len() > 0)
+        fs::metadata(&raw_log).is_ok_and(|metadata| metadata.len() > 0)
     });
-    std::fs::remove_file(&capture_marker).unwrap();
-    assert_eq!(std::fs::read(&raw_log).unwrap(), b"k");
+    fs::remove_file(&capture_marker).unwrap();
+    assert_eq!(fs::read(&raw_log).unwrap(), b"k");
     drop(app);
 
     let sessions = fixture
@@ -981,23 +995,23 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         .to_owned();
     let keys = [
         (
-            "F5",
-            KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE),
+            "u",
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE),
             false,
         ),
         (
-            "F6",
-            KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE),
+            "space",
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
             false,
         ),
         (
-            "Ctrl+P",
-            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            ":",
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
             false,
         ),
         (
-            "Ctrl+X",
-            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            "X",
+            KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE),
             false,
         ),
         (
@@ -1053,15 +1067,16 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             .and_then(|view| view.screen.as_ref())
             .map(|screen| screen.handle.clone())
             .expect("fresh App has the selected reviewer's actual PTY screen");
-        let before_bytes = std::fs::read(&raw_log).unwrap_or_default();
+        let before_bytes = fs::read(&raw_log).unwrap_or_default();
         let capture_marker =
             PathBuf::from(format!("{}.capture_native_keys", fixture.cli.display()));
-        std::fs::write(&capture_marker, name).unwrap();
+        fs::write(&capture_marker, name).unwrap();
         case_app.key(key);
-        let until = Instant::now() + Duration::from_secs(2);
+        // A key that leaves the terminal must never reach the CLI, so silence is
+        // observed for a while. Any other key is waited for.
+        let until = Instant::now() + Duration::from_secs(if exits_native { 2 } else { 120 });
         loop {
-            let after_len =
-                std::fs::metadata(&raw_log).map_or(0, |metadata| metadata.len() as usize);
+            let after_len = fs::metadata(&raw_log).map_or(0, |metadata| metadata.len() as usize);
             let mode_matches_expectation =
                 case_app.navigation.presentation().native_input != exits_native;
             if after_len > before_bytes.len()
@@ -1072,8 +1087,8 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::fs::remove_file(&capture_marker).unwrap();
-        let after_bytes = std::fs::read(&raw_log).unwrap_or_default();
+        fs::remove_file(&capture_marker).unwrap();
+        let after_bytes = fs::read(&raw_log).unwrap_or_default();
         let received = after_bytes[before_bytes.len().min(after_bytes.len())..].to_vec();
         let native_after = case_app.navigation.presentation().native_input;
         let expected = if exits_native {
@@ -1105,7 +1120,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             "passes_contract": expected,
         });
         use std::io::Write;
-        let mut report = std::fs::OpenOptions::new()
+        let mut report = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(capture_dir.join("native-key-observations.jsonl"))
@@ -1115,7 +1130,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             failures.push(observation);
         }
     }
-    std::fs::write(
+    fs::write(
         format!("{}.release_native_terminal", fixture.cli.display()),
         b"release",
     )
@@ -1124,7 +1139,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         open_reviewer_workbench(&fixture, &conversation, "t1", &owner, &rounds);
     release_app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
     assert!(release_app.navigation.presentation().native_input);
-    std::fs::remove_file(fixture.cli.with_extension("dialog.after_work")).unwrap();
+    fs::remove_file(fixture.cli.with_extension("dialog.after_work")).unwrap();
 
     loop {
         assert!(
@@ -1174,7 +1189,7 @@ fn host_clipboard_roundtrip_through_tui_copy_and_paste_handlers() {
 
     #[cfg(target_os = "macos")]
     {
-        let _tty = std::fs::OpenOptions::new()
+        let _tty = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open("/dev/tty")

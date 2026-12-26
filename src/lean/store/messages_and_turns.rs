@@ -136,7 +136,24 @@ impl Store {
         Ok(turn)
     }
 
-    fn resolve_turn_plan(
+    /// The position of the newest turn of `conversation`; later turns follow it.
+    pub(in crate::lean) fn newest_turn_position(&self, conversation: &str) -> Result<i64> {
+        Ok(self.db().query_row(
+            "SELECT coalesce(max(rowid),0) FROM turns WHERE conversation_id=?1",
+            [conversation],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(in crate::lean) fn turn_started_after(&self, turn: &str, position: i64) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT rowid>?2 FROM turns WHERE id=?1",
+            params![turn, position],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn resolve_turn_plan(
         tx: &rusqlite::Transaction<'_>,
         role: &str,
         plan_id: Option<&str>,
@@ -160,7 +177,7 @@ impl Store {
         Ok(resolved)
     }
 
-    fn insert_turn(
+    pub(super) fn insert_turn(
         tx: &rusqlite::Transaction<'_>,
         conversation: &str,
         role: &str,
@@ -196,7 +213,7 @@ impl Store {
         let db = self.db();
         let mut statement = db.prepare(
             "SELECT pid, started_ms, provider FROM turns
-             WHERE status='running' AND pid IS NOT NULL",
+             WHERE status IN ('running','parked') AND pid IS NOT NULL",
         )?;
         let rows = statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -207,6 +224,9 @@ impl Store {
     pub fn finish_turn(&self, turn: &str, status: TurnStatus, error: Option<&str>) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        if parked_turns::settled_or_unowned(&tx, turn)? {
+            return Ok(());
+        }
         tx.execute(
             "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
             params![turn, status.as_str(), error, now_ms()],

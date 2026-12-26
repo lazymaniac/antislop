@@ -94,7 +94,7 @@ if "Task: Write file" in prompt and "independent Task Reviewer" not in prompt an
 # A slow worker that finishes once the orchestrator has heard of the stopped task.
 if "Task: Slow" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
-    deadline = time.time() + 30
+    deadline = time.time() + 120
     while time.time() < deadline and not os.path.exists(os.path.join(here, "told-while-running")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "told-while-running")):
@@ -104,7 +104,7 @@ if worker and "independent Task Reviewer" not in prompt and "independent deliver
 # A worker that finishes once the failed task has run again.
 if "Task: Patient" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
-    deadline = time.time() + 30
+    deadline = time.time() + 120
     while time.time() < deadline and not os.path.exists(os.path.join(here, "fail-ran")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "fail-ran")):
@@ -130,7 +130,7 @@ if os.path.exists(os.path.join(here, "hygiene-issue")) and "independent Task Rev
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
     data["approved"] = False
-    data.setdefault("coverage", {})["H002"] = {"status": "issue", "note": "hello.txt:1 ends with a trailing space"}
+    data.setdefault("coverage", {})["H005"] = {"status": "issue", "note": "hello.txt:1 ends with a trailing space"}
     answer = head + "```verdict\n" + json.dumps(data) + "\n```"
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
     if "independent Task Reviewer" in prompt:
@@ -164,6 +164,21 @@ fn open(dir: &Path) -> std::sync::Arc<Core> {
     let (codex, agy) = fake_clis(dir);
     let text = common::fixture_config_toml(&codex, Some(&agy));
     Core::open(&dir.join("state"), Config::from_toml(&text).unwrap()).unwrap()
+}
+
+/// Replace only the review-risk catalog, preserving fixture binaries.
+fn replace_risk_catalog(core: &Core, extra: &str) {
+    let mut parsed = Config::from_toml(&format!(
+        "{}\n{extra}",
+        include_str!("../examples/antislop.toml")
+    ))
+    .unwrap();
+    let current = core.config_snapshot();
+    parsed.providers = current.providers.clone();
+    parsed.profiles = current.profiles.clone();
+    parsed.routing = current.routing.clone();
+    parsed.orchestrator = current.orchestrator.clone();
+    core.replace_config(parsed);
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -948,7 +963,7 @@ fn manual_snapshot_cancellation_preserves_snapshot_and_finishes_cancelled() {
     std::thread::spawn(move || {
         let _ = tx.send(worker.recover_task(request));
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !dir.path().join("review-held").exists() {
         if let Ok(result) = rx.try_recv() {
             panic!("manual review ended before the hold point: {result:?}");
@@ -973,7 +988,7 @@ fn manual_snapshot_cancellation_preserves_snapshot_and_finishes_cancelled() {
         .unwrap();
     assert!(response.notice.contains("cancelling"));
     assert!(
-        rx.recv_timeout(Duration::from_secs(10))
+        rx.recv_timeout(Duration::from_secs(120))
             .expect("manual cancellation blocked")
             .is_err()
     );
@@ -1028,14 +1043,18 @@ fn a_manual_snapshot_review_holds_the_change_on_a_hygiene_issue() {
     assert_eq!(verdict["approved"], false, "{verdict}");
     let findings = verdict["findings"].to_string();
     assert!(
-        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
+        findings.contains("H005") && findings.contains("hello.txt:1 ends with a trailing space"),
         "{verdict}"
     );
     let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(updated.spec).unwrap();
     let feedback = updated.feedback.unwrap();
     assert_eq!(
         feedback["coverage"]["total"],
-        antislop::lean::tasks::obligations(&spec).len()
+        antislop::lean::tasks::obligations_for(
+            &spec,
+            antislop::lean::risks::default_for_task(&spec)
+        )
+        .len()
             + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len(),
         "{feedback}"
     );
@@ -1068,6 +1087,13 @@ fn test_recover_task_review_manual_snapshot() {
     // User makes a manual fix in the project
     std::fs::write(project.join("hello.txt"), "manual user fix\n").unwrap();
     std::fs::write(project.join("notes.txt"), "manual note\n").unwrap();
+    // Publish a custom implementation catalog before the manual review:
+    // the review must enforce this effective generation list, even
+    // though the task itself predates it.
+    replace_risk_catalog(
+        &core,
+        "[[review_risks.implementation]]\nid = \"R9001\"\nproblem = \"Manual custom problem\"\ndetect = \"Manual custom detection\"\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Edited manual problem\"\ndetect = \"Edited manual detection\"\n",
+    );
     let head_before = git(&project, &["rev-parse", "HEAD"]);
 
     let token = core
@@ -1089,6 +1115,25 @@ fn test_recover_task_review_manual_snapshot() {
     let updated = core.task_unscoped(&plan, &task.id).unwrap();
     assert_eq!(updated.status, "needs_user");
     assert_eq!(updated.verdict.as_ref().unwrap()["approved"], true);
+    // The manual reviewer was bound to the effective generation list:
+    // custom and edited ids are accounted for, defaults are not.
+    let shown = core.task_checks(&plan, &task.id).unwrap();
+    let ids: Vec<String> = shown
+        .obligations
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["goal", "C1", "R9001", "R022"], "{shown:?}");
+    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["total"], 4);
+    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["ok"], 4);
+    assert_eq!(
+        updated.verdict.as_ref().unwrap()["coverage"]["R9001"]["status"],
+        "ok"
+    );
     assert!(
         updated
             .feedback

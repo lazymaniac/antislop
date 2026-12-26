@@ -3,6 +3,8 @@ use super::*;
 #[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
 
+pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
+
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
     pub fn pending_mail_plans(&self) -> Result<Vec<(String, String)>> {
@@ -184,7 +186,7 @@ impl Store {
         let db = self.db();
         let resolved_plan = self.resolve_event_plan(&db, turn, plan_id, &payload)?;
         db.execute(
-            "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))",
+            INSERT_EVENT,
             params![conversation, turn, resolved_plan, kind, payload.to_string()],
         )?;
         Ok(db.last_insert_rowid() as u64)
