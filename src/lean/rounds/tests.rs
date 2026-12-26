@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tests/session_loss.rs"]
+mod session_loss;
+
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
     let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
@@ -584,6 +587,23 @@ fn execute(
     profile: ResolvedProfile,
     reviewer: bool,
 ) -> Option<String> {
+    run_turn(core, conversation, task, profile, reviewer)
+        .unwrap()
+        .map(|s| {
+            serde_json::from_str::<turn_result::TurnResult>(&s)
+                .unwrap()
+                .text()
+                .to_owned()
+        })
+}
+
+fn run_turn(
+    core: &Arc<Core>,
+    conversation: &str,
+    task: &Task,
+    profile: ResolvedProfile,
+    reviewer: bool,
+) -> Result<Option<String>> {
     core.turn(
         TurnSetup {
             session_policy: SessionPolicy::TaskRound {
@@ -617,13 +637,6 @@ fn execute(
             .into())
         },
     )
-    .unwrap()
-    .map(|s| {
-        serde_json::from_str::<turn_result::TurnResult>(&s)
-            .unwrap()
-            .text()
-            .to_owned()
-    })
 }
 
 /// The prompt typed into the fixture CLI for `turn` (the fixture records what

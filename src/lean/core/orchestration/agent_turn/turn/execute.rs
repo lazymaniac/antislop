@@ -1,7 +1,9 @@
 use super::*;
 use crate::config::ProviderKind;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::mcp::Handler;
 use crate::lean::prompt_context::SessionContext;
+use std::{thread, time::Duration};
 
 struct PreparedAgent {
     spec: agent::Spec,
@@ -77,8 +79,12 @@ fn discard_unprompted_fresh_session(core: &Core, state: &TurnState<'_>, error: E
     }
 }
 
-/// The diagnostic of a resume the provider refused before the agent used any
-/// tool, so the turn can run again without the session.
+/// The diagnostic of a resume the provider refused, so the session is retired
+/// and the turn runs again without it. A tool call shows that the resumed
+/// session was running, so later text is not a refusal. Known limit:
+/// `used_tools` counts only calls to antislop's gateway tools, not the CLI's
+/// own shell or file tools, so text shown before the first gateway call can
+/// still match.
 fn rejected_resume(
     resumed: Option<&str>,
     used_tools: bool,
@@ -449,23 +455,11 @@ fn run_cli(
     state: &TurnState<'_>,
     prepared: &mut PreparedAgent,
     text: &str,
-    handler: &Arc<crate::lean::mcp::Handler>,
+    handler: &Arc<Handler>,
     cancel: &AtomicBool,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared
-        .native
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
-            core,
-            state.conversation,
-            &state.role,
-            &state.turn.id,
-            &prepared.spec,
-        ))?;
+    configure_native(core, state, prepared, handler)?;
     let mut attempts: u32 = 0;
     loop {
         if let Some(pid) = prepared.native.process_id() {
@@ -474,23 +468,8 @@ fn run_cli(
         let result = prepared
             .native
             .run(&core.native, &state.turn.id, text, cancel);
-        if let Err(error) = &result {
-            if is_rejected_session(error, state.resume.as_deref()) {
-                core.store
-                    .retire_session(&state.turn.id, &agent::persisted_error(&error.to_string()))?;
-                return result;
-            } else if (prepared.spec.provider != crate::config::ProviderKind::Pi
-                || !prepared.native.failed_before_start())
-                && let Some(identity) = prepared.native.identity()
-                && state
-                    .resume
-                    .as_deref()
-                    .is_none_or(|resume| resume == identity)
-            {
-                core.store.set_session(&state.turn.id, &identity)?;
-            }
-        }
-        if !should_retry(&prepared.native, &result, cancel) {
+        let retired = record_session(core, state, prepared, &result, cancel)?;
+        if retired || !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
             // a closing message. Workers and reviewers start each round on a
             // fresh conversation, so end the process now; the provider
@@ -502,15 +481,47 @@ fn run_cli(
         }
         attempts = attempts.saturating_add(1);
         announce_startup_retry(events, attempts);
-        for _ in 0..(30 * u64::from(attempts).min(10)) {
-            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                return result;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        if !wait_before_retry(attempts, cancel) {
+            return result;
         }
         restart_native(core, state, prepared, handler)?;
         rebind_identity(core, state, prepared)?;
     }
+}
+
+/// Returns whether it retired a refused session.
+fn record_session(
+    core: &Core,
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    result: &Result<agent::Outcome>,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    let resumed = state.resume.as_deref();
+    let used_tools = prepared.native.used_tools();
+    if let Some(reason) = rejected_resume(resumed, used_tools, result, cancel) {
+        core.store.retire_session(&state.turn.id, &reason)?;
+        return Ok(true);
+    }
+    if result.is_err()
+        && (prepared.spec.provider != ProviderKind::Pi || !prepared.native.failed_before_start())
+        && let Some(identity) = prepared.native.identity()
+        && resumed.is_none_or(|resume| resume == identity)
+    {
+        core.store.set_session(&state.turn.id, &identity)?;
+    }
+    Ok(false)
+}
+
+/// Returns `false` when the turn was cancelled while waiting.
+fn wait_before_retry(attempts: u32, cancel: &AtomicBool) -> bool {
+    for _ in 0..(30 * u64::from(attempts).min(10)) {
+        if cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
@@ -576,7 +587,7 @@ fn restart_native(
     core: &Core,
     state: &TurnState<'_>,
     prepared: &mut PreparedAgent,
-    handler: &Arc<crate::lean::mcp::Handler>,
+    handler: &Arc<Handler>,
 ) -> Result<()> {
     prepared.native = core.native.prepare_scoped(
         core,
@@ -585,6 +596,15 @@ fn restart_native(
         &prepared.spec,
         &prepared.scope,
     )?;
+    configure_native(core, state, prepared, handler)
+}
+
+fn configure_native(
+    core: &Core,
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    handler: &Arc<Handler>,
+) -> Result<()> {
     prepared.native.set_tool_handler(handler.clone())?;
     prepared
         .native
