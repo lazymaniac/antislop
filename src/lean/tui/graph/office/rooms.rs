@@ -167,6 +167,8 @@ pub(super) struct Scene {
     pub(super) seed: i32,
     /// Pixels from the ceiling to the front edge of the floor.
     pub(super) height: i32,
+    /// Nothing happens here, so the room steps back behind the others.
+    pub(super) quiet: bool,
 }
 
 /// A finished room.
@@ -175,6 +177,8 @@ pub(super) struct Picture {
     pub(super) art: Art,
     /// The left edge of the agent's head.
     pub(super) agent: i32,
+    /// What the floor is made of.
+    pub(super) floor: Rgb,
 }
 
 impl Scene {
@@ -206,6 +210,7 @@ impl Scene {
             agent: self.agent,
             spot: 40,
             hot: (70, self.height - 19),
+            front: INK,
         };
         self.suite.furnish()(&mut room);
         let agent = (room.spot - 2).clamp(20, WIDTH - 40);
@@ -220,7 +225,11 @@ impl Scene {
         } else {
             room.art.lit_by(&room.lights, &self.state.ambience())
         };
-        Picture { art, agent }
+        Picture {
+            art: if self.quiet { art.faded() } else { art },
+            agent,
+            floor: room.front,
+        }
     }
 }
 

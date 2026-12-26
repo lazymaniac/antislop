@@ -603,6 +603,8 @@ fn clicking_now_focuses_and_scrolls_to_active_agent() {
             ..Default::default()
         })
         .collect();
+    // Whoever looks at a card is not taken elsewhere before the click.
+    app.select_node(ORCHESTRATOR.into());
     let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let now = app.now_area.expect("activity status rendered");
@@ -3544,6 +3546,7 @@ fn ac_resp_app_draw_progress_overlay_collision_free() {
     app_compact.view.activity = Some("very long activity line".into());
     app_compact.view.tasks = app.view.tasks.clone();
     app_compact.set_focus(Focus::Graph);
+    app_compact.select_node(ORCHESTRATOR.into());
 
     // Create a fake test terminal where inner area forces collision
     let backend_tiny = TestBackend::new(60, 12);
@@ -3556,7 +3559,7 @@ fn ac_resp_app_draw_progress_overlay_collision_free() {
 
     let tiny_buf = term_tiny.backend().buffer();
     let tiny_text: String = tiny_buf.content.iter().map(|c| c.symbol()).collect();
-    // Even at 60x12 in graph focus, orchestrator node remains visible
+    // Even at 60x12 in graph focus, the selected node remains visible
     assert!(tiny_text.contains("Orchestration"));
 }
 

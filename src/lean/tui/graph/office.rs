@@ -32,6 +32,7 @@ mod talk;
 mod tubes;
 
 use art::Paint;
+pub(in crate::lean::tui) use brief::Attention;
 use brief::{Brief, score};
 pub(super) use building::{
     Building, DONE_HEIGHT, MAX_ROOM, MIN_ROOM, ROOM_HEIGHT, SHAFT, WALL, assign_slots, roof_rows,
@@ -60,6 +61,25 @@ fn seed(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     }) >> 8
+}
+
+/// What `unit` asks of the user right now.
+pub(in crate::lean::tui) fn attention(view: &View, unit: &WorkUnit) -> Attention {
+    Brief::new(view, unit).attention()
+}
+
+/// Words about something of this attention outside of the rooms: a lit sign
+/// where the user is needed, as on the rooms themselves.
+pub(in crate::lean::tui) fn sign_style(attention: Attention) -> Style {
+    let signal = color(colors::signal(attention));
+    if attention.calls() {
+        Style::new()
+            .fg(color(colors::NIGHT))
+            .bg(signal)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(signal)
+    }
 }
 
 /// The task row behind a worker's or reviewer's stage.
@@ -188,20 +208,28 @@ impl<'a> Room<'a> {
         let score = score(self.view);
         site::Site::new(building, size, self.tick(), (seed & 0xffff) as i32, score)
             .paint(&mut stage.art);
-        self.shared_rooms(&mut stage, seed as usize);
+        let briefs: Vec<_> = self
+            .occupied()
+            .map(|(node, unit)| (node, Brief::new(self.view, unit)))
+            .collect();
+        // Rooms step back only behind others where something goes on.
+        let busy = briefs
+            .iter()
+            .any(|(_, brief)| !brief.attention().is_quiet());
+        self.shared_rooms(&mut stage, seed as usize, busy);
 
         let tenants = jobs::tenants(self.view, &self.graph.work.units, seed as usize % 10);
         let mut states = HashMap::new();
         let mut speakers = Vec::new();
-        for (node, unit) in self.occupied() {
-            let brief = Brief::new(self.view, unit);
+        for (node, brief) in &briefs {
             states.insert(node.key.as_str(), brief.state);
             if !stage.shows(node.y, node.height) {
                 continue;
             }
-            let Some(&(suite, look)) = tenants.get(unit.card.as_str()) else {
+            let Some(&(suite, look)) = tenants.get(brief.unit.card.as_str()) else {
                 continue;
             };
+            let quiet = busy && brief.attention().is_quiet() && node.key != self.selected;
             let scene = Scene {
                 suite,
                 state: brief.state,
@@ -210,11 +238,15 @@ impl<'a> Room<'a> {
                 board: brief.board(),
                 seed: (crate::lean::tui::graph::office::seed(&node.key) & 0xffff) as i32,
                 height: i32::from(node.height - STRIP) * 4,
+                quiet,
             };
             let picture = picture(node.key.clone(), scene, self.tick());
             let head = self.hang(&mut stage, &picture, suite, (node.x, node.y, node.width));
-            self.caption(&mut stage, node, &brief);
-            speakers.push((node, brief, head));
+            let front = colors::front(brief.attention(), quiet, picture.floor);
+            self.floor(&mut stage, node, front, quiet);
+            self.title(&mut stage, node, brief, front);
+            self.crew(&mut stage, node, brief, front);
+            speakers.push((*node, brief, head));
         }
         self.tubes(&mut stage, relations, &states);
         for (node, brief, head) in &speakers {
@@ -247,7 +279,7 @@ impl<'a> Room<'a> {
     }
 
     /// The rooms that belong to nobody: where people eat, meet and play.
-    fn shared_rooms(&self, stage: &mut Stage, seed: usize) {
+    fn shared_rooms(&self, stage: &mut Stage, seed: usize, quiet: bool) {
         const SUITES: [Suite; 4] = [Suite::Canteen, Suite::PingPong, Suite::Standup, Suite::Copy];
         let building = &self.graph.building;
         let mut next = seed % SUITES.len();
@@ -261,13 +293,19 @@ impl<'a> Room<'a> {
                     SUITES[next % SUITES.len()]
                 };
                 if stage.shows(floor.y, floor.height) {
-                    self.shared_room(stage, floor, slot, suite);
+                    self.shared_room(stage, (floor, slot), suite, quiet);
                 }
             }
         }
     }
 
-    fn shared_room(&self, stage: &mut Stage, floor: &Floor, slot: u16, suite: Suite) {
+    fn shared_room(
+        &self,
+        stage: &mut Stage,
+        (floor, slot): (&Floor, u16),
+        suite: Suite,
+        quiet: bool,
+    ) {
         let building = &self.graph.building;
         let scene = Scene {
             suite,
@@ -280,6 +318,7 @@ impl<'a> Room<'a> {
             },
             seed: i32::from(floor.y) * 7 + i32::from(slot) * 31,
             height: i32::from(floor.height) * 4,
+            quiet,
         };
         let name = format!("floor:{}:{slot}", floor.y);
         let picture = picture(name, scene, self.tick());
@@ -287,75 +326,92 @@ impl<'a> Room<'a> {
         self.hang(stage, &picture, suite, at);
     }
 
-    /// The two rows below a room: who works there, how it stands, on what,
-    /// and what the user can do about it.
-    fn caption(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>) {
+    /// The front of the floor a room stands on, between the same walls and of
+    /// the same material. Its edge catches the light of the room.
+    fn floor(&self, stage: &mut Stage, node: &Node, front: colors::Front, quiet: bool) {
+        const JOINT: i32 = 24;
+        let (left, width) = (i32::from(node.x) * 2, i32::from(node.width) * 2);
+        let top = i32::from(node.y + node.height - STRIP) * 4;
+        let height = i32::from(STRIP) * 4;
+        let art = &mut stage.art;
+        art.rect(left - 1, top, width + 2, height, 0x0e1224);
+        art.rect(left, top, width, height, front.paper);
+        let edge = colors::edge(front, quiet);
+        art.rect(left, top - 1, width, 1, edge);
+        let joint = art::shaded(front.paper, front.joints);
+        for x in (left + JOINT..left + width).step_by(JOINT as usize) {
+            art.rect(x, top, 1, height, joint);
+        }
+    }
+
+    /// The upper row on the front of the floor: how the task stands, its title
+    /// and what came of it, or what the user can do about it.
+    fn title(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
         let selected = node.key == self.selected;
-        let colors = colors::strip(brief.state, selected);
-        let live = brief.state.is_live() || brief.state == State::Failed;
-        let row = node.y + node.height - STRIP;
-        let (left, width) = (node.x + 1, usize::from(node.width) - 2);
-        stage.art.rect(
-            i32::from(node.x) * 2,
-            i32::from(row) * 4,
-            i32::from(node.width) * 2,
-            i32::from(STRIP) * 4,
-            colors.paper,
-        );
-        let right = |text: &str| left + width.saturating_sub(text.width()) as u16;
-        let bold = |style: Style, bold: bool| {
-            if bold {
-                style.add_modifier(Modifier::BOLD)
+        let (left, row) = (node.x + 1, node.y + node.height - STRIP);
+        let width = usize::from(node.width) - 2;
+        let ink = |color: Rgb, bold: bool| {
+            let bold = if bold {
+                Modifier::BOLD
             } else {
-                style
-            }
+                Modifier::empty()
+            };
+            style(color, front.paper).add_modifier(bold)
         };
-        let ink = |color: Rgb| style(color, colors.paper);
-        // A mark beside the plate, for whoever cannot see it change color.
+        // A mark beside the title, for whoever cannot see the frame.
         if selected {
             let pointer = self.theme.glyphs().pointer;
-            stage.write((node.x, row), pointer, bold(ink(colors::FOCUS), true));
+            stage.write((node.x, row), pointer, ink(front.title, true));
         }
-        let plate = format!(" {} ", brief.job.title());
-        let (on, paper) = colors.plate;
-        stage.write((left, row), plate.as_str(), bold(style(on, paper), true));
-        let clock = super::super::flow_editor::format_clock_mm_ss(brief.unit.elapsed_ms(self.view));
-        let room = width.saturating_sub(plate.width() + 1);
-        let state = brief.state_text(self.theme);
-        let beside = room.saturating_sub(clock.width() + 1);
-        // The clock gives way where that shows the state whole. It counts the
-        // agent's work: it stands still while the checks of a project run.
-        let checked = brief.task.is_some_and(|task| task.check.is_some());
-        let whole = checked || state.width() > beside && state.width() <= room;
-        let state = self.theme.fit(&state, if whole { room } else { beside });
-        let at = left + 1 + plate.width() as u16;
-        stage.write((at, row), state, bold(ink(colors.state), live));
-        if !whole {
-            stage.write((right(&clock), row), clock.as_str(), ink(colors.dim));
-        }
-
         let action = brief.action();
         let actionable = action.is_some();
         // What to do stays whole, at the title's expense.
-        let share = if actionable { width * 2 / 3 } else { width / 2 };
-        let aside = self
-            .theme
-            .fit(&action.unwrap_or_else(|| brief.progress()), share);
-        let title = clean(&brief.unit.title);
-        let title = self
-            .theme
-            .fit(&title, width.saturating_sub(aside.width() + 2));
-        stage.write(
-            (left, row + 1),
-            title,
-            bold(ink(colors.title), live || selected),
-        );
-        let aside_ink = if actionable { colors.state } else { colors.dim };
-        stage.write(
-            (right(&aside), row + 1),
-            aside.as_str(),
-            bold(ink(aside_ink), actionable),
-        );
+        let share = if actionable { width * 2 / 3 } else { width / 3 };
+        let aside = action.unwrap_or_else(|| brief.result());
+        let aside = self.theme.fit(&aside, share);
+        let (sign, _) = brief.standing(self.theme);
+        let indent = sign.width() + 1;
+        let room = width.saturating_sub(indent + aside.width() + 2);
+        let title = self.theme.fit(&clean(&brief.unit.title), room);
+        let loud = selected || !brief.attention().is_quiet();
+        stage.write((left, row), sign, ink(front.state, true));
+        stage.write((left + indent as u16, row), title, ink(front.title, loud));
+        let at = left + width.saturating_sub(aside.width()) as u16;
+        let color = if actionable { front.state } else { front.dim };
+        stage.write((at, row), aside, ink(color, actionable));
+    }
+
+    /// The lower row: who is on it, what they do, and in which round and for
+    /// how long.
+    fn crew(&self, stage: &mut Stage, node: &Node, brief: &Brief<'_>, front: colors::Front) {
+        const INDENT: u16 = 2;
+        let (left, row) = (node.x + 1 + INDENT, node.y + node.height - STRIP + 1);
+        let width = usize::from(node.width - 2 - INDENT);
+        let ink = |color: Rgb| style(color, front.paper);
+        let (_, state) = brief.standing(self.theme);
+        let role = brief.job.title();
+        // The state stays whole, at the expense of what was before.
+        let room = width.saturating_sub(role.width() + 3 + state.width() + 2);
+        let mut history = brief.history();
+        // The clock counts the agent's work: it stands still while the checks
+        // of a project run.
+        let checked = brief.task.is_some_and(|task| task.check.is_some());
+        if brief.attention().at_work() && !checked {
+            let worked = brief.unit.elapsed_ms(self.view);
+            let clock = super::super::flow_editor::format_clock_mm_ss(worked);
+            let dot = if history.is_empty() { "" } else { " · " };
+            let clocked = format!("{history}{dot}{clock}");
+            if clocked.width() <= room {
+                history = clocked;
+            }
+        }
+        let history = self.theme.fit(&history, room);
+        let state = self.theme.fit(&format!(" · {state}"), width - role.width());
+        let after = left + role.width() as u16;
+        stage.write((left, row), role, ink(front.dim));
+        stage.write((after, row), state, ink(front.state));
+        let at = left + width.saturating_sub(history.width()) as u16;
+        stage.write((at, row), history, ink(front.dim));
     }
 
     fn tubes(&self, stage: &mut Stage, relations: Relations, states: &HashMap<&str, State>) {
@@ -424,8 +480,8 @@ impl<'a> Room<'a> {
         const STAYS: u64 = 160;
         let turn = (self.tick + seed(&node.key) % ROUND) % ROUND;
         let selected = node.key == self.selected;
-        let urgent = matches!(brief.state, State::Asking | State::Failed);
-        let works = matches!(brief.state, State::Working | State::Reviewing);
+        let urgent = brief.attention().calls();
+        let works = brief.attention().at_work();
         if !(selected || urgent || works && turn < STAYS) {
             return;
         }
@@ -447,7 +503,7 @@ impl<'a> Room<'a> {
                 at: (x, y),
                 mouth: head + 9,
                 rows: rows.clone(),
-                paper: colors::bubble_paper(brief.state),
+                colors: colors::bubble(brief.attention(), selected),
                 spoken,
             };
             if stage.bubble(bubble) {

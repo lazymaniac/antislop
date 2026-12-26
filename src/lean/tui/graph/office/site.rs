@@ -9,7 +9,7 @@ use super::pixmap::Rgb;
 
 /// The evening from its top down to the horizon.
 const SKY: [Rgb; 7] = [
-    0x0a0e2c, 0x131846, 0x241f58, 0x3d2a66, 0x633a6c, 0x96505e, 0xc87856,
+    0x090c22, 0x0e1232, 0x171740, 0x231d4a, 0x33254f, 0x482f4e, 0x5e3f4c,
 ];
 const SHELL: Rgb = 0x1c2138;
 const EDGE: Rgb = 0x4a5478;
@@ -103,7 +103,7 @@ impl<'a> Site<'a> {
                     art.set(
                         x,
                         y,
-                        [0x5a64a0, 0x8a94c8, 0xd8e0ff][(chance / 7 % 3) as usize],
+                        [0x3c4470, 0x59628e, 0x8d96bc][(chance / 7 % 3) as usize],
                     );
                 }
             }
@@ -121,7 +121,7 @@ impl<'a> Site<'a> {
             let y = band * BAND + chance / 11 % 20;
             let width = 18 + band % 4 * 7;
             let sky = SKY[(y * 6 / self.height.max(1)).clamp(0, 6) as usize];
-            let color = mix(sky, 0xc8b0e0, 0.22);
+            let color = mix(sky, 0xc8b0e0, 0.12);
             art.rect(x, y, width, 2, color);
             art.rect(x + 4, y - 2, width - 10, 2, color);
             art.rect(x + 3, y + 2, width - 8, 1, mix(color, SKY[0], 0.3));
@@ -141,14 +141,14 @@ impl<'a> Site<'a> {
             let height = 70 + self.chance(house + 9000) % 90;
             if x + width > art.columns().0 {
                 let top = ground - height;
-                art.rect(x, top, width, height, 0x2a2048);
-                art.rect(x, top, 1, height, 0x3f2f5e);
+                art.rect(x, top, width, height, 0x1e1a38);
+                art.rect(x, top, 1, height, 0x2b2446);
                 for y in (top + 3..ground - 4).step_by(4) {
                     for column in (1..width - 1).step_by(2) {
                         let window = noise(column * y + house);
                         if window % 5 < 2 {
                             let dark = (window + self.tick / 60) % 9 == 0;
-                            let color = if dark { 0x5a4070 } else { 0xf0a860 };
+                            let color = if dark { 0x3a2c50 } else { 0x86624e };
                             art.set(x + column, y, color);
                         }
                     }
@@ -310,6 +310,14 @@ impl<'a> Site<'a> {
             0.0
         };
         self.doors(art, (x, y), (7.0 * (1.0 - open)).round() as i32);
+        // Whoever only passes by does not outshine who works.
+        for row in 0..35 {
+            for column in 2..18 {
+                if let Some(color) = art.get(x + column, y + row) {
+                    art.set(x + column, y + row, mix(color, super::colors::NIGHT, 0.42));
+                }
+            }
+        }
     }
 
     fn doors(&self, art: &mut Art, (x, y): (i32, i32), closed: i32) {

@@ -25,6 +25,13 @@ pub(super) fn mix(from: Rgb, to: Rgb, share: f32) -> Rgb {
     })
 }
 
+/// A color that steps back behind what matters now.
+pub(super) fn faint(color: Rgb) -> Rgb {
+    let part = |shift: u32, weight: f32| ((color >> shift) & 0xff) as f32 * weight;
+    let grey = (part(16, 0.3) + part(8, 0.59) + part(0, 0.11)) as Rgb;
+    mix(mix(color, grey * 0x01_01_01, 0.5), 0x0f1430, 0.52)
+}
+
 /// The side of a thing that is turned away from the light.
 pub(super) fn shaded(color: Rgb, share: f32) -> Rgb {
     mix(color, 0x120a28, share)
@@ -249,6 +256,16 @@ impl Art {
             size: self.size,
             pixels,
         }
+    }
+
+    /// The picture as part of the background: less light and less color.
+    pub(super) fn faded(mut self) -> Self {
+        for pixel in &mut self.pixels {
+            if *pixel != CLEAR {
+                *pixel = faint(*pixel & COLOR);
+            }
+        }
+        self
     }
 
     /// The picture as the drawing of something that is only planned.

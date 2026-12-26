@@ -58,8 +58,10 @@ antislop turns that into a small supervised team:
 ## What it looks like
 
 The canvas shows the running job: orchestration, planning and each task with its
-worker and reviewer stages. `m` or a right click opens the menu of a card. In the
-palette (`:`), "Graph style" turns the cards into the rooms of an office building.
+worker and reviewer stages. It follows who works until you select a card; `a` goes
+on to the next one who needs you or works. `m` or a right click opens the menu of
+a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
+office building.
 
 ![Canvas](docs/images/tui-canvas.png)
 

@@ -19,7 +19,8 @@ pub(super) struct Bubble {
     pub(super) at: (i32, i32),
     pub(super) mouth: i32,
     pub(super) rows: Vec<String>,
-    pub(super) paper: Rgb,
+    /// Paper and ink.
+    pub(super) colors: (Rgb, Rgb),
     /// How many characters were spoken so far.
     pub(super) spoken: usize,
 }
@@ -68,20 +69,21 @@ impl Stage {
         if rows == 0 || self.view.intersection(said) != said {
             return false;
         }
+        let (paper, ink) = bubble.colors;
         let (x, y) = (bubble.at.0 * CELL_W as i32, bubble.at.1 * CELL_H as i32);
         let (width, height) = (widest * CELL_W as i32, rows * CELL_H as i32);
         let art = &mut self.art;
         art.rect(x - 2, y - 1, width + 4, height + 2, NIGHT);
         art.rect(x - 1, y - 2, width + 2, height + 4, NIGHT);
-        art.rect(x - 1, y - 1, width + 2, height + 2, bubble.paper);
+        art.rect(x - 1, y - 1, width + 2, height + 2, paper);
         // The tail points at whoever speaks.
         let tail = bubble.mouth.clamp(x + 1, x + width - 8);
         for (step, wide) in [(1, 6), (2, 4), (3, 2)] {
             art.rect(tail - 1, y + height + step, wide + 2, 1, NIGHT);
-            art.rect(tail, y + height + step - 1, wide, 1, bubble.paper);
+            art.rect(tail, y + height + step - 1, wide, 1, paper);
         }
         let mut left_to_say = bubble.spoken;
-        let ink = style(0x1c2040, bubble.paper);
+        let ink = style(ink, paper);
         for (row, line) in (top..).zip(bubble.rows) {
             let shown: String = line.graphemes(true).take(left_to_say).collect();
             left_to_say = left_to_say.saturating_sub(line.graphemes(true).count());

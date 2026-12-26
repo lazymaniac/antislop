@@ -1,6 +1,6 @@
 //! Where everything stands: rooms, tubes, the frame, bubbles and the view.
 
-use super::building::WALL;
+use super::building::{STRIP, WALL};
 use super::*;
 
 const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (240, 80)];
@@ -253,6 +253,39 @@ fn only_the_room_in_focus_has_corners_around_it() {
 }
 
 #[test]
+fn only_who_needs_the_user_has_a_lit_floor_and_who_rests_steps_back() {
+    let viewport = (170, 60);
+    let shown = |selected: &str| {
+        let mut view = team();
+        ask(&mut view);
+        let graph = graph(&view, viewport);
+        let art = stage(&graph, &view, selected, 0).art;
+        let light = |x: u16, y: u16| {
+            let color = art
+                .get(i32::from(x) * 2 + 40, i32::from(y) * 4 + 2)
+                .unwrap();
+            (color >> 16) + ((color >> 8) & 0xff) + (color & 0xff)
+        };
+        ["office", "checks", "map", "docs"].map(|id| {
+            let node = graph.node(&format!("worker:{id}")).unwrap();
+            let wall = (node.y..node.y + node.height - STRIP)
+                .flat_map(|y| (0..20).map(move |x| (node.x + x, y)))
+                .map(|(x, y)| light(x, y))
+                .sum::<u32>();
+            (light(node.x, node.y + node.height - STRIP), wall)
+        })
+    };
+    let [asks, failed, done, waits] = shown(ORCHESTRATOR);
+    // The sign of the one who asks and of the one who failed.
+    assert!(asks.0 > 400 && failed.0 > 400, "{asks:?} {failed:?}");
+    assert!(done.0 < 150 && waits.0 < 150, "{done:?} {waits:?}");
+    // In focus, who rests is seen like anybody else.
+    let [.., chosen, others] = shown("worker:map");
+    assert!(chosen.1 > done.1 * 4 / 3, "{chosen:?} {done:?}");
+    assert_eq!(others, waits);
+}
+
+#[test]
 fn the_room_in_focus_is_marked_without_color_too() {
     let view = team();
     let pointer = office().glyphs().pointer;
@@ -282,9 +315,9 @@ fn the_room_in_focus_is_marked_without_color_too() {
     let mut named = team();
     named.tasks[1].title = "Zażółć 東京 👩‍💻 office".into();
     for selected in ["worker:office", "worker:map"] {
-        let (state, shown) = front(&named, selected);
-        let marked = state.starts_with(pointer);
-        assert_eq!(marked, selected == "worker:office", "{state}");
+        let (shown, _) = front(&named, selected);
+        let marked = shown.starts_with(pointer);
+        assert_eq!(marked, selected == "worker:office", "{shown}");
         // Wide cells are followed by a blank one.
         assert!(shown.replace(' ', "").contains("東京👩‍💻office"), "{shown}");
     }
@@ -292,7 +325,8 @@ fn the_room_in_focus_is_marked_without_color_too() {
 
 #[test]
 fn a_bubble_the_scroll_cuts_is_not_said_at_all() {
-    let view = team();
+    let mut view = team();
+    ask(&mut view);
     let viewport = (118, 44);
     let graph = graph(&view, viewport);
     let node = graph.node("worker:office").unwrap();

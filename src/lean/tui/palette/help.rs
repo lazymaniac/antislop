@@ -283,6 +283,8 @@ fn help_graph() -> &'static [&'static str] {
     &[
         "arrows           select a work card",
         "right click      menu of the card under the pointer",
+        "a                focus who needs you, then who works; it follows them",
+        "                 until you select a card or scroll",
         "Enter            open selected or remembered stage in Workbench",
         "Tab/Shift+Tab    select a stage in the inspector",
         "PgUp/PgDn, wheel scroll the graph (Shift+wheel sideways)",

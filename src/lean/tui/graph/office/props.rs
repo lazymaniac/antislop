@@ -55,6 +55,8 @@ pub(super) struct Set<'a> {
     pub(super) spot: i32,
     /// The thing that burns when the work fails.
     pub(super) hot: (i32, i32),
+    /// The color of the floor, for its front below the room.
+    pub(super) front: Rgb,
 }
 
 impl Paint for Set<'_> {
@@ -225,6 +227,7 @@ impl Set<'_> {
 
     pub(super) fn ground(&mut self, color: Rgb, ground: Ground) {
         let (width, floor, height) = (self.width, self.floor, self.height);
+        self.front = color;
         self.rect(0, floor, width, height - floor, color);
         match ground {
             Ground::Checks(other) => {

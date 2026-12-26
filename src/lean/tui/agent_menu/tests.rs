@@ -209,7 +209,7 @@ fn the_card_stays_in_view_above_its_menu() {
         for selected in ["orchestrator", "worker:parser", "worker:docs"] {
             let mut app = app();
             app.office_view = office;
-            app.selected = selected.into();
+            app.select_node(selected.into());
             drawn_app(&mut app, 160, 50);
             app.key(key_press(KeyCode::Char('m')));
             drawn_app(&mut app, 160, 50);
