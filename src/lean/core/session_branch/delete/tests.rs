@@ -63,6 +63,19 @@ impl Fixture {
         self.core.session_worktree_path(&self.conversation).unwrap()
     }
 
+    fn record_pi_session(&self, conversation: &str, session: &Path) {
+        let store = &self.core.store;
+        let turn = store
+            .start_turn(conversation, "worker", "pi", 0, None)
+            .unwrap();
+        store
+            .set_session(&turn.id, session.to_str().unwrap())
+            .unwrap();
+        store
+            .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
+            .unwrap();
+    }
+
     fn commit(&self, path: &Path) {
         std::fs::write(path.join("source.txt"), "work\n").unwrap();
         git::commit_all(path, git::CommitPurpose::TestFixture).unwrap();
@@ -227,33 +240,39 @@ fn a_symlink_in_place_of_a_checkout_is_never_followed() {
     );
 }
 
+fn pi_session(runtime: &Path, name: &str) -> PathBuf {
+    runtime.join("sessions").join(format!("{name}.jsonl"))
+}
+
+fn write_launch(launch: &Path, status: &str) {
+    std::fs::create_dir_all(launch).unwrap();
+    std::fs::write(launch.join("status.json"), status).unwrap();
+}
+
 #[test]
 fn pi_sessions_of_the_deleted_conversation_go_with_it() {
     let fixture = Fixture::new();
     let runtime = fixture.core.state.join("pi");
-    let session = |name: &str| runtime.join("sessions").join(format!("{name}.jsonl"));
+    let former = fixture.core.state.with_file_name("former-state").join("pi");
     std::fs::create_dir_all(runtime.join("sessions")).unwrap();
     for name in ["own", "foreign"] {
-        std::fs::write(session(name), "{}\n").unwrap();
-        std::fs::create_dir_all(runtime.join(name)).unwrap();
-        let status = json!({"session_file": session(name)}).to_string();
-        std::fs::write(runtime.join(name).join("status.json"), status).unwrap();
+        std::fs::write(pi_session(&runtime, name), "{}\n").unwrap();
+        for (launch, root) in [(name, &runtime), (&format!("{name}-former"), &former)] {
+            let status = json!({"session_file": pi_session(root, name)});
+            write_launch(&runtime.join(launch), &status.to_string());
+        }
     }
-    let store = &fixture.core.store;
-    let turn = store
-        .start_turn(&fixture.conversation, "worker", "pi", 0, None)
-        .unwrap();
-    store
-        .set_session(&turn.id, session("own").to_str().unwrap())
-        .unwrap();
-    store
-        .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
-        .unwrap();
+    write_launch(&runtime.join("unreadable"), "{");
+    let other = fixture.core.start(&fixture.project).unwrap().id;
+    fixture.record_pi_session(&other, &pi_session(&runtime, "foreign"));
+    fixture.record_pi_session(&fixture.conversation, &pi_session(&runtime, "own"));
 
     fixture.delete(false).unwrap();
 
-    assert!(!session("own").exists() && !runtime.join("own").exists());
-    assert!(session("foreign").exists() && runtime.join("foreign").exists());
+    assert!(!pi_session(&runtime, "own").exists() && !runtime.join("own").exists());
+    assert!(pi_session(&runtime, "foreign").exists() && runtime.join("foreign").exists());
+    assert!(!runtime.join("own-former").exists());
+    assert!(runtime.join("foreign-former").exists() && runtime.join("unreadable").exists());
 }
 
 #[test]
