@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS runtime_names(
  detail TEXT,             -- last migration error
  PRIMARY KEY(namespace,identity), UNIQUE(namespace,name));
 CREATE UNIQUE INDEX IF NOT EXISTS runtime_names_target ON runtime_names(namespace,target) WHERE target IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runtime_names_legacy ON runtime_names(namespace,legacy) WHERE legacy IS NOT NULL;
 
 -- Paths that moved, so that citations of a former path still match.
 -- `done` = 1 is a completed move; writers of a completed move set it

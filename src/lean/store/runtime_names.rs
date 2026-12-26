@@ -161,6 +161,9 @@ pub(in crate::lean) fn register(
     Ok(name)
 }
 
+/// The columns that can hold a name, in the order [`owner`] prefers them.
+const NAME_COLUMNS: [&str; 3] = ["name", "target", "legacy"];
+
 /// Exact lookup by current `name`, `target`, or `legacy` name within
 /// `namespace`. Never matches by prefix.
 pub(in crate::lean) fn owner(
@@ -168,12 +171,7 @@ pub(in crate::lean) fn owner(
     namespace: Namespace,
     name: &str,
 ) -> Result<Option<Owner>> {
-    find(
-        db,
-        "namespace=?1 AND (name=?2 OR target=?2 OR legacy=?2)",
-        namespace,
-        name,
-    )
+    find(db, &NAME_COLUMNS, namespace, name)
 }
 
 fn owner_by_identity(
@@ -181,27 +179,44 @@ fn owner_by_identity(
     namespace: Namespace,
     identity: &str,
 ) -> Result<Option<Owner>> {
-    find(db, "namespace=?1 AND identity=?2", namespace, identity)
+    find(db, &["identity"], namespace, identity)
+}
+
+/// One `SELECT` per column, because SQLite reads the whole namespace for an
+/// `OR` over columns but searches an index for each part of a `UNION ALL`.
+fn lookup_query(columns: &[&str]) -> String {
+    let selects: Vec<String> = columns
+        .iter()
+        .map(|column| {
+            format!(
+                "SELECT identity,name,target,legacy FROM runtime_names \
+                 WHERE namespace=?1 AND {column}=?2"
+            )
+        })
+        .collect();
+    format!("{} LIMIT 1", selects.join(" UNION ALL "))
 }
 
 fn find(
     db: &Connection,
-    condition: &str,
+    columns: &[&str],
     namespace: Namespace,
     value: &str,
 ) -> Result<Option<Owner>> {
-    let query =
-        format!("SELECT identity,name,target,legacy FROM runtime_names WHERE {condition} LIMIT 1");
     Ok(db
-        .query_row(&query, params![namespace.as_str(), value], |row| {
-            Ok(Owner {
-                namespace,
-                identity: row.get(0)?,
-                name: row.get(1)?,
-                target: row.get(2)?,
-                legacy: row.get(3)?,
-            })
-        })
+        .query_row(
+            &lookup_query(columns),
+            params![namespace.as_str(), value],
+            |row| {
+                Ok(Owner {
+                    namespace,
+                    identity: row.get(0)?,
+                    name: row.get(1)?,
+                    target: row.get(2)?,
+                    legacy: row.get(3)?,
+                })
+            },
+        )
         .optional()?)
 }
 

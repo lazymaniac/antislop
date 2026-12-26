@@ -8,6 +8,21 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs::create_dir_all;
 
+#[path = "tests/lookup.rs"]
+mod lookup;
+
+fn registry_rows(store: &Store) -> Vec<Vec<Option<String>>> {
+    let db = store.db();
+    let mut statement = db
+        .prepare("SELECT namespace,identity,name,target,legacy,detail FROM runtime_names ORDER BY namespace,identity")
+        .unwrap();
+    statement
+        .query_map([], |row| (0..6).map(|column| row.get(column)).collect())
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap()
+}
+
 fn writer_spec(id: &str, checkout_name: &str) -> Value {
     json!({
         "id": id,
@@ -350,50 +365,13 @@ fn backfill_adopts_unregistered_tasks_is_idempotent_and_skips_invalid_rows() {
     assert!(names::is_compact(&unnamed_target));
     assert!(unnamed_target.starts_with("task-"));
 
-    let snapshot_first = {
-        let db = reopened.db();
-        let mut stmt = db
-            .prepare("SELECT namespace,identity,name,target,legacy,detail FROM runtime_names ORDER BY namespace,identity")
-            .unwrap();
-        stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<String>>(5)?,
-            ))
-        })
-        .unwrap()
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .unwrap()
-    };
+    let snapshot_first = registry_rows(&reopened);
     assert_eq!(snapshot_first.len(), 2);
     drop(reopened);
 
     // Second reopen changes nothing.
     let second = Store::open(&db_path).unwrap();
-    let snapshot_second = {
-        let db = second.db();
-        let mut stmt = db
-            .prepare("SELECT namespace,identity,name,target,legacy,detail FROM runtime_names ORDER BY namespace,identity")
-            .unwrap();
-        stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<String>>(5)?,
-            ))
-        })
-        .unwrap()
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .unwrap()
-    };
-    assert_eq!(snapshot_second, snapshot_first);
+    assert_eq!(registry_rows(&second), snapshot_first);
 }
 
 #[test]
@@ -448,7 +426,7 @@ fn delete_session_retains_runtime_names_and_reserves_them() {
 }
 
 #[test]
-fn owner_matches_only_exact_names_and_task_serialization_and_freshness_are_unchanged() {
+fn task_serialization_and_freshness_ignore_the_checkout_name() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("repo");
     create_dir_all(&project).unwrap();
@@ -466,47 +444,6 @@ fn owner_matches_only_exact_names_and_task_serialization_and_freshness_are_uncha
         .add_plan(&conversation, &[writer_spec("t1", "exact-match")])
         .unwrap();
     let task = tasks[0].clone();
-    let identity = CheckoutIdentity::task(&task.plan_id, &task.id);
-
-    // Attach a legacy name to verify exact match on both current and legacy.
-    let legacy_name = format!("exact-match-{}", "b".repeat(64));
-    core.store
-        .db()
-        .execute(
-            "UPDATE runtime_names SET legacy=?1 WHERE namespace='checkout' AND identity=?2",
-            params![legacy_name, identity],
-        )
-        .unwrap();
-
-    assert_eq!(
-        core.store
-            .runtime_name_owner(Namespace::Checkout, &task.checkout)
-            .unwrap()
-            .map(|o| o.identity),
-        Some(identity.clone())
-    );
-    assert_eq!(
-        core.store
-            .runtime_name_owner(Namespace::Checkout, &legacy_name)
-            .unwrap()
-            .map(|o| o.identity),
-        Some(identity)
-    );
-    // Shortened prefixes must never match.
-    let current_prefix = &task.checkout[..task.checkout.len() - 1];
-    let legacy_prefix = &legacy_name[..legacy_name.len() - 1];
-    assert!(
-        core.store
-            .runtime_name_owner(Namespace::Checkout, current_prefix)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        core.store
-            .runtime_name_owner(Namespace::Checkout, legacy_prefix)
-            .unwrap()
-            .is_none()
-    );
 
     // Serialized Task omits `checkout` and is unchanged when `checkout` varies.
     let mut altered = task.clone();
