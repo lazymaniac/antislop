@@ -265,7 +265,8 @@ fn settle(workflow: Workflow, ending: Ending) {
         .unwrap();
     assert_eq!(claim.is_some(), ending == Ending::ForceStop, "{kinds:?}");
     if let Some(claim) = &claim {
-        assert!(claim.payload.is_some() && claim.origin_turn_id.is_some());
+        assert_eq!(claim.payload.is_some(), workflow != Workflow::Audit);
+        assert!(claim.origin_turn_id.is_some());
     }
 
     match (workflow, ending) {

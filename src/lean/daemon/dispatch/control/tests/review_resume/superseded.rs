@@ -68,7 +68,7 @@ fn record_worker_sessions(fixture: &Fixture, running: usize) {
     }
 }
 
-fn held_tasks(team: Team, specs: &[Value], running: usize) -> (Fixture, Vec<Task>) {
+pub(super) fn held_tasks(team: Team, specs: &[Value], running: usize) -> (Fixture, Vec<Task>) {
     let mut tasks = vec![];
     let fixture = stop_in_review(fixture(team), |fixture| {
         tasks = start_planned(fixture, specs);
@@ -134,7 +134,7 @@ fn finished_any_audit_cleanup(fixture: &Fixture) -> bool {
             && !finishing.contains(&fixture.conversation)
 }
 
-fn finish(fixture: &Fixture, plan: &str) {
+pub(super) fn finish(fixture: &Fixture, plan: &str) {
     release(fixture);
     continue_session(fixture);
     wait_for("the plan did not finish", || {

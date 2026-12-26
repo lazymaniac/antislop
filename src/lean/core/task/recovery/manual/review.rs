@@ -215,7 +215,7 @@ fn turn_setup<'a>(work: &'a RecoveryWork, prepared: &Prepared) -> TurnSetup<'a> 
     );
     setup.assignment = Some(store::WorkflowAssignment {
         binding: Some(prepared.binding.clone()),
-        ..store::WorkflowAssignment::for_task("manual_review", &work.task.id, &work.task.spec)
+        ..store::WorkflowAssignment::for_task("manual_review", &work.task.id)
     });
     setup
 }

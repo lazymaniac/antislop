@@ -433,11 +433,7 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> Result<TurnSetup<
         },
         assignment: Some(store::WorkflowAssignment {
             binding: Some(work.binding.clone()),
-            ..store::WorkflowAssignment::for_task(
-                "code_review",
-                &work.task_id,
-                &serde_json::to_value(&work.spec)?,
-            )
+            ..store::WorkflowAssignment::for_task("code_review", &work.task_id)
         }),
         review_generation: None,
     })

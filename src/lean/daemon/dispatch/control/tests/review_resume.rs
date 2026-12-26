@@ -8,6 +8,7 @@ use crate::lean::{
 use rusqlite::params;
 
 mod failures;
+mod payloads;
 mod superseded;
 mod superseded_reviews;
 

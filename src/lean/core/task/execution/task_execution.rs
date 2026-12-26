@@ -900,9 +900,7 @@ mod integration_batch_tests {
                 "codex",
                 0,
                 Some(&task.plan_id),
-                Some(store::WorkflowAssignment::for_task(
-                    kind, &task.id, &task.spec,
-                )),
+                Some(store::WorkflowAssignment::for_task(kind, &task.id)),
                 None,
             )
             .unwrap();

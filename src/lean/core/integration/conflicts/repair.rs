@@ -327,11 +327,7 @@ impl<'a> Repair<'a> {
 
             upto_message: 0,
             recovery_origin,
-            assignment: Some(store::WorkflowAssignment::for_task(
-                "repair",
-                &self.task.id,
-                &serde_json::to_value(self.spec)?,
-            )),
+            assignment: Some(store::WorkflowAssignment::for_task("repair", &self.task.id)),
             review_generation: None,
         })
     }
@@ -769,9 +765,7 @@ mod tests {
                 "codex",
                 0,
                 Some(&task.plan_id),
-                Some(store::WorkflowAssignment::for_task(
-                    "repair", &task.id, &task.spec,
-                )),
+                Some(store::WorkflowAssignment::for_task("repair", &task.id)),
                 None,
             )
             .unwrap();

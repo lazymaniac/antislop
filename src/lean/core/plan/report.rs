@@ -1,9 +1,11 @@
-use super::review::{ReviewOutcome, ReviewRecovery};
+use super::review::ReviewOutcome;
 use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::feedback_helpers::review_json;
 use crate::lean::prompts;
 use crate::lean::store::Event;
 use crate::lean::*;
+
+mod audit_run;
 
 const CANCELLED_AUDIT: &str = "final audit cancelled; retry the audit to finish this session";
 
@@ -395,120 +397,6 @@ impl Core {
         Ok(event.payload["plan"] == plan
             && event.payload["approved"] == true
             && event.payload["binding"] == self.final_audit_binding(conversation, plan)?)
-    }
-
-    fn run_report_audit(
-        self: &Arc<Self>,
-        input: &PlanAuditInput<'_>,
-        binding: &str,
-        recovery: Option<ReviewRecovery>,
-    ) -> Result<AuditOutcome> {
-        let PlanAuditInput {
-            conversation,
-            plan_id,
-            cancel,
-            results,
-            ..
-        } = *input;
-        let mut payload = json!({
-            "plan": plan_id,
-            "binding": binding,
-            "results": results,
-        });
-        if !input.automatic {
-            payload["requests"] = json!(self.pending_review_requests(conversation, AUDITOR)?);
-        }
-        let assignment = store::WorkflowAssignment {
-            owner_kind: if input.automatic {
-                "audit"
-            } else {
-                "queued_audit"
-            }
-            .into(),
-            owner_id: plan_id.to_owned(),
-            payload: Some(payload.to_string()),
-            request_key: None,
-            binding: Some(binding.to_owned()),
-        };
-        let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let integrated = if git::is_repository(&project) {
-            self.session_worktree(conversation, &project)?
-        } else {
-            project.clone()
-        };
-        let project_text = integrated.to_string_lossy().into_owned();
-        let code_review = self.store.team(conversation)? == tasks::Team::CodeReview;
-        let mut sources = format!(
-            prompts::template!(INTEGRATED_AUDIT_SCOPE),
-            scope = self.plan_scope_context(conversation, plan_id)?,
-            integrated = integrated.display()
-        );
-        // The untracked-artifacts sentence applies only to delivery audits
-        // integrated elsewhere with a plan task delivering untracked outputs.
-        if !code_review && integrated != project {
-            let has_untracked = self.store.plan_specs(plan_id)?.iter().any(|spec| {
-                matches!(
-                    serde_json::from_value::<tasks::DeliveryMode>(spec["delivery"].clone()),
-                    Ok(tasks::DeliveryMode::Untracked)
-                )
-            });
-            if has_untracked {
-                sources.push_str(&format!(
-                    prompts::template!(INTEGRATED_AUDIT_UNTRACKED),
-                    project = project.display()
-                ));
-            }
-        }
-        // A re-audit of the same plan gets the one-line prior-audit handle;
-        // every auditor turn is an independent session with the full prompt.
-        let previous = self
-            .store
-            .latest_audit_event(conversation)?
-            .filter(|event| event.plan_id.as_deref() == Some(plan_id))
-            .map(|event| {
-                format!(
-                    prompts::template!(AUDIT_PREVIOUS_AUDIT),
-                    prior_ref = event.seq
-                )
-            })
-            .unwrap_or_default();
-        self.review_with_assignment(
-            conversation,
-            AUDITOR,
-            Some(plan_id),
-            &integrated,
-            cancel,
-            Some(assignment),
-            recovery,
-            |_first, request, inputs| {
-                let audit_request = if request.is_empty() {
-                    sources.clone()
-                } else {
-                    format!(
-                        prompts::template!(AUDIT_NEW_MESSAGES),
-                        sources = sources,
-                        request = request
-                    )
-                };
-                if code_review {
-                    tasks::final_scope_audit_prompt(
-                        &project_text,
-                        &audit_request,
-                        results,
-                        &previous,
-                        inputs,
-                    )
-                } else {
-                    tasks::render_result_audit(
-                        &project_text,
-                        &audit_request,
-                        results,
-                        &previous,
-                        inputs,
-                    )
-                }
-            },
-        )
     }
 }
 

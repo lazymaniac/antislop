@@ -105,11 +105,11 @@ pub struct WorkflowAssignment {
 }
 
 impl WorkflowAssignment {
-    pub(in crate::lean) fn for_task(owner_kind: &str, task: &str, contract: &Value) -> Self {
+    pub(in crate::lean) fn for_task(owner_kind: &str, task: &str) -> Self {
         Self {
             owner_kind: owner_kind.into(),
             owner_id: task.into(),
-            payload: Some(contract.to_string()),
+            payload: None,
             request_key: None,
             binding: None,
         }

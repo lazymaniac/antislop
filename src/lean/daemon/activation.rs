@@ -689,11 +689,7 @@ mod tests {
                 "codex",
                 0,
                 None,
-                Some(WorkflowAssignment::for_task(
-                    "code_review",
-                    "gone",
-                    &json!({}),
-                )),
+                Some(WorkflowAssignment::for_task("code_review", "gone")),
                 None,
             )
             .unwrap();

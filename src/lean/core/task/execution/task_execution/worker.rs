@@ -556,11 +556,7 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> Result<TurnSetup<'a>> {
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
         recovery_origin: input.recovery_origin.clone(),
-        assignment: Some(store::WorkflowAssignment::for_task(
-            "task",
-            &input.task.id,
-            &serde_json::to_value(input.spec)?,
-        )),
+        assignment: Some(store::WorkflowAssignment::for_task("task", &input.task.id)),
         review_generation: None,
     })
 }

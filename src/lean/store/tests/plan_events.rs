@@ -119,6 +119,16 @@ fn the_newest_audit_is_scoped_to_the_plan_or_the_conversation() {
 }
 
 fn complete_assignment(store: &Store, conversation: &str, task: &Task, kind: &str, owner: &str) {
+    complete_with_payload(store, conversation, task, (kind, owner), None);
+}
+
+fn complete_with_payload(
+    store: &Store,
+    conversation: &str,
+    task: &Task,
+    (kind, owner): (&str, &str),
+    payload: Option<&str>,
+) {
     let role = match kind {
         "proposal" => "planner".into(),
         "code_review" => format!("code-review:{}", task.id),
@@ -127,7 +137,7 @@ fn complete_assignment(store: &Store, conversation: &str, task: &Task, kind: &st
     let assignment = WorkflowAssignment {
         owner_kind: kind.into(),
         owner_id: owner.into(),
-        payload: None,
+        payload: payload.map(str::to_owned),
         request_key: None,
         binding: None,
     };
@@ -178,4 +188,32 @@ fn only_events_of_the_same_conversation_and_plan_apply_a_completed_assignment() 
         assert!(retains_completed_assignment(kind, false), "{kind}");
         assert!(!retains_completed_assignment(kind, true), "{kind}");
     }
+}
+
+#[test]
+fn a_payload_is_loaded_only_for_the_claim_it_goes_into() {
+    let (_dir, store, conversation, task) = fixture();
+    let owner = ("proposal", task.plan_id.as_str());
+    complete_with_payload(&store, &conversation, &task, owner, Some("draft"));
+    store.interrupt_running_turns().unwrap();
+    let claim = store
+        .pending_workflow_interruption(owner.0, owner.1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.payload.as_deref(), Some("draft"));
+
+    // Loading the payload would now fail.
+    store
+        .db()
+        .execute("UPDATE turn_assignments SET payload=X'00'", [])
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    record(
+        &store,
+        &conversation,
+        &task.plan_id,
+        "plan_proposed",
+        &json!({}),
+    );
+    store.interrupt_running_turns().unwrap();
 }

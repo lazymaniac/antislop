@@ -1663,6 +1663,15 @@ fn force_stop_resumes_reviewer_without_replaying_worker() {
         fixture.force_stop(core, &barrier);
         let core = fixture.reopen_held(&fixture.config_toml);
         assert!(core.store.paused(&fixture.conversation).unwrap());
+        let claims = core
+            .store
+            .pending_interruption_claims(&fixture.conversation)
+            .unwrap();
+        assert!(claims.iter().any(|claim| claim.owner_kind == "task"));
+        assert!(
+            claims.iter().all(|claim| claim.payload.is_none()),
+            "{claims:?}"
+        );
         core.pause(&fixture.conversation, false).unwrap();
         fixture.wait_idle(&core);
 

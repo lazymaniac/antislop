@@ -1286,7 +1286,7 @@ fn interrupted_session_fallback_preserves_context() {
     let profile = fake_profile(&core, &binary);
     let role = format!("worker:{}", task.id);
     let cwd = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
-    let assignment = store::WorkflowAssignment::for_task("task", &task.id, &task.spec);
+    let assignment = store::WorkflowAssignment::for_task("task", &task.id);
 
     let run = |profile: ResolvedProfile, session: Option<&str>, mail: &str| {
         let origin = interrupted_origin(
@@ -1411,7 +1411,7 @@ fn interrupted_independent_review_resumes_only_matching_assignment() {
     let provider = agent::name(profile.provider);
     let role = format!("code-review:{}", task.id);
     let cwd = dir.path().to_path_buf();
-    let assignment = store::WorkflowAssignment::for_task("code_review", &task.id, &task.spec);
+    let assignment = store::WorkflowAssignment::for_task("code_review", &task.id);
     let origin = interrupted_origin(
         &core,
         Origin {
@@ -1447,7 +1447,7 @@ fn interrupted_independent_review_resumes_only_matching_assignment() {
             session: "review-session".into()
         }
     );
-    let other = store::WorkflowAssignment::for_task("code_review", "other", &task.spec);
+    let other = store::WorkflowAssignment::for_task("code_review", "other");
     for (decision, reason) in [
         (decide(Some(&other), &role, &cwd), "assignment"),
         (decide(None, &role, &cwd), "assignment"),

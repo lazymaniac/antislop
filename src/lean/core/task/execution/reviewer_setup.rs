@@ -23,9 +23,7 @@ pub(in crate::lean) fn build<'a>(
 
         upto_message: 0,
         recovery_origin,
-        assignment: Some(store::WorkflowAssignment::for_task(
-            "task", &task.id, &task.spec,
-        )),
+        assignment: Some(store::WorkflowAssignment::for_task("task", &task.id)),
         review_generation: Some(task.input_generation),
     }
 }
