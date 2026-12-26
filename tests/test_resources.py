@@ -159,6 +159,30 @@ subprocess.run(['git', '-C', 'repo', '-c', 'user.name=Fixture',
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertFalse(marker.exists(), f'external Git hook ran: {marker}')
 
+    def test_runner_hides_installed_agents_except_from_tests_run_by_hand(self):
+        import subprocess
+        with resources() as (active, diagnostic, env):
+            installed = active / 'installed'
+            installed.mkdir()
+            agent = installed / 'agy'
+            agent.write_text('#!/bin/sh\necho real\n')
+            agent.chmod(0o700)
+            env.update(ANTISLOP_TEST_EXTERNAL_CWD='1',
+                       PATH=os.pathsep.join([str(installed), env['PATH']]))
+            for arguments, status, output in [((), 127, ''), (('--ignored',), 0, 'real\n')]:
+                result = subprocess.run(
+                    [sys.executable, '-B', str(SOURCE / 'tests/support/run_test.py'),
+                     '/bin/sh', '-c', 'exec agy --effort high', *arguments],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                self.assertEqual(result.returncode, status)
+                if output:
+                    self.assertEqual(result.stdout, output)
+                else:
+                    self.assertIn('use a fixture CLI', result.stdout)
+            uses = [path.read_text() for path in diagnostic.glob('run-*/agents.log')]
+            self.assertEqual(len(uses), 1)
+            self.assertIn('agy --effort high', uses[0])
+
     def test_missing_child_cleanup(self):
         with resources() as (active, _, env):
             with self.assertRaises(FileNotFoundError):
