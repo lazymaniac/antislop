@@ -62,6 +62,39 @@ chain, the last one included. While on:
 - Approval dialogs, cancellation, a stopped daemon and Pi's gateway connection
   never record a block.
 
+## An error no rule recognises
+
+With a fallback configured, a running turn also ends at an error of the CLI's
+own that no shape matches. The turn fails with that error, followed by the last
+screen lines. The error has no `[provider_…]` marker, no block is stored, there
+is no switch and the CLI is not restarted within the turn. Without it such a turn
+would keep running, as no reminder is typed under the input boxes.
+
+Only a line the CLI marks as an error counts:
+
+- Claude Code: a line that starts with `∷` at the left edge, or with `⎿` at most
+  two columns in, then optionally `Please run /login · `, then `API Error`
+  followed by `:` or ` (`.
+- Codex: a line at the left edge that starts with `■ `, except
+  `■ Conversation interrupted`, which appears when you interrupt.
+
+The rows the error wraps onto are joined as for a recognised message, with no
+limit on their number. Agent text (`⏺`, `●`, `•`), other `⎿` tool output, `∷`
+notices without `API Error`, `⚠` lines and unmarked text never count. Agy,
+Gemini and OpenCode have no such mark and Pi reports through its adapter, so for
+them such a failure ends no turn.
+
+The turn ends when all of this holds, and still holds about 2 s later:
+
+- the line was printed since the prompt;
+- the CLI is not working, shows no retry status line and has no approval dialog
+  open;
+- the error is the last output above the input box or the ready prompt;
+- no shape matches the whole of it. A recognised message keeps its block.
+
+No reminder is typed during those 2 s. A turn with a single profile is left as it
+is, reminders included: under the input boxes it keeps running.
+
 ## How to read the table
 
 - **Recognition** quotes the message shapes. `…` stands for a variable part.
@@ -194,6 +227,12 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 
 ## Known limits
 
+- A single profile's turn that shows an unrecognised error keeps running.
+- An unrecognised error of Agy, Gemini, OpenCode or Pi ends no turn by itself.
+- An unrecognised error that holds a blank line, or in Claude Code wraps to an
+  unindented row, does not end the turn: the rows after it count as more output.
+- Tool output and agent text that show a line exactly as the CLI marks its own
+  errors cannot be told from them.
 - A screen line that repeats a whole message with its mark cannot be told from
   the CLI's own: for example a tool that prints
   `Not logged in · Please run /login` behind `⎿`. A bare `Not logged in` behind

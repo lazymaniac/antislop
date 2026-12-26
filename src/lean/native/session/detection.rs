@@ -3,11 +3,13 @@
 
 use super::*;
 use crate::config::ProviderKind;
+use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
 use layout::{Judged, judge, last_messages, server_text_at_end};
 
 mod layout;
+mod unrecognised;
 
 /// How long a failed run is watched for the CLI to stop working.
 const BUSY_LIMIT: Duration = Duration::from_secs(2);
@@ -37,7 +39,10 @@ impl Session {
             for line in terminal::buffer(&self.screen).lines() {
                 *lines.entry(line.to_owned()).or_default() += 1;
             }
-            *self.prompt_lines.lock().map_err(invalid)? = Some(lines);
+            *self.prompt_lines.lock().map_err(invalid)? = Some(Prompted {
+                lines,
+                unrecognised: None,
+            });
         }
         Ok(())
     }
@@ -58,7 +63,7 @@ impl Session {
     /// terminal already held then is left blank, so that it still ends a
     /// message; `None` before a prompt.
     fn fresh_output(&self) -> Option<String> {
-        let mut earlier = self.prompt_lines.lock().ok()?.clone()?;
+        let mut earlier = self.prompt_lines.lock().ok()?.as_ref()?.lines.clone();
         let buffer = terminal::scrollback_rows_text(&self.screen);
         let fresh: Vec<&str> = buffer
             .lines()
@@ -145,17 +150,18 @@ impl Session {
         Err(error)
     }
 
-    /// Fails a running turn whose CLI printed a final provider error.
-    pub(super) fn end_if_cli_gave_up(&self, screen: &str) -> Result<()> {
+    /// Fails a running turn whose CLI printed a final error. True while an
+    /// unrecognised one is being confirmed, so that nothing is typed below it.
+    pub(super) fn end_if_cli_gave_up(&self, screen: &str) -> Result<bool> {
         if !self.detects_blocks() {
-            return Ok(());
+            return Ok(false);
         }
         match self.screen_block(true, false) {
             Some(block) => {
                 let detail = format!("{}\n{screen}", block.reason);
-                self.give_up(block, &detail)
+                self.give_up(block, &detail).map(|()| false)
             }
-            None => Ok(()),
+            None => self.end_at_unrecognised_error(screen),
         }
     }
 

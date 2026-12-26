@@ -667,6 +667,10 @@ def main():
             record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
         if show(".after_prompt"):
             # The provider refuses the prompt (a limit) and the CLI idles.
+            # `.redrawn`: what it draws over that a moment later.
+            if os.path.exists(here + ".redrawn"):
+                time.sleep(0.5)
+                show(".redrawn")
             continue
         if turn is None:
             # Typed into a running turn (steering): the CLI takes it in as

@@ -51,6 +51,13 @@ pub struct Registry {
     serial_launch: Mutex<()>,
 }
 
+struct Prompted {
+    /// The terminal's lines before the prompt, each with its count.
+    lines: HashMap<String, usize>,
+    /// The unrecognised error that ends the output, and since when.
+    unrecognised: Option<(String, Instant)>,
+}
+
 pub struct Session {
     conversation: String,
     core: Weak<Core>,
@@ -80,9 +87,9 @@ pub struct Session {
     fallback_available: AtomicBool,
     /// Why the provider blocked the last run, until it is taken.
     block: Mutex<Option<blocks::ProviderBlock>>,
-    /// The terminal's lines, counted when the current run typed its prompt;
-    /// kept only while block detection is on.
-    prompt_lines: Mutex<Option<HashMap<String, usize>>>,
+    /// What is known since the current run typed its prompt; kept only while
+    /// block detection is on.
+    prompt_lines: Mutex<Option<Prompted>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }

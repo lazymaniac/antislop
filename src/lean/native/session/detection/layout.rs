@@ -114,14 +114,21 @@ pub(super) fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String>
         .collect()
 }
 
-pub(super) fn server_text_at_end(provider: ProviderKind, rows: &str) -> Option<String> {
+/// The rows above the input box, or all of them without one, up to the last
+/// that is not an empty prompt or a border.
+pub(super) fn above_input_box(provider: ProviderKind, rows: &str) -> String {
     let mut lines: Vec<&str> = rows.lines().collect();
     if let Some(top) = input_box(provider, &lines) {
         lines.truncate(top);
     }
     drop_prompt_and_borders(provider, &mut lines);
-    blocks::rejected_request(provider, &lines.join("\n"))
-        .filter(|(_, end)| end + 1 == lines.len())
+    lines.join("\n")
+}
+
+pub(super) fn server_text_at_end(provider: ProviderKind, rows: &str) -> Option<String> {
+    let output = above_input_box(provider, rows);
+    blocks::rejected_request(provider, &output)
+        .filter(|(_, end)| end + 1 == output.lines().count())
         .map(|(block, _)| block.reason)
 }
 

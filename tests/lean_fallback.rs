@@ -78,6 +78,21 @@ const OUT_OF_CREDITS: [&str; 2] = [
     include_str!("fixtures/provider_blocks/claude/quota-real-credit-balance-screen.txt"),
 ];
 
+/// An error of the CLI's own that no rule recognises, and the prompt of the
+/// input box it is shown above.
+const UNRECOGNISED_ERRORS: [(&str, &str, &str); 2] = [
+    (
+        "claude-primary",
+        "∷ API Error: 400 The gateway refused this request",
+        "❯",
+    ),
+    (
+        "codex-primary",
+        "■ unexpected status 400 Bad Request: the gateway refused this request",
+        "› Ask Codex to do anything",
+    ),
+];
+
 /// Every fixture CLI: it answers each role well enough to finish its turn.
 const AGENT: &str = r#"#!/usr/bin/env python3
 import json, os, sys
@@ -726,6 +741,31 @@ fn never_switches(prepare: impl FnOnce(&Fixture), drive: impl FnOnce(&Fixture, &
 
     assert!(switches(&core, &conversation).is_empty());
     assert_eq!(fixture.launches("agy-backup"), 0);
+}
+
+#[test]
+fn a_worker_shown_an_unrecognised_error_fails_with_it_and_keeps_its_profile() {
+    let rule = "─".repeat(40);
+    for (primary, error, prompt) in UNRECOGNISED_ERRORS {
+        let (fixture, mut config) = Fixture::new(&[primary, "agy-backup"]);
+        route_worker(&mut config, primary);
+        let screen = format!("{error}\n\n{rule}\n{prompt}\n{rule}\n");
+        fixture.leave(primary, ".after_prompt", &screen);
+        let core = fixture.open(config);
+        let conversation = conversation(&fixture, &core);
+        execute(&core, &conversation);
+
+        settle(&core, &conversation);
+        let (status, failure) = fixture.turns("worker").remove(0);
+        assert_eq!(status, "failed", "{failure}");
+        assert!(failure.contains(error), "{failure}");
+        assert!(!failure.contains("[provider_"), "{failure}");
+        assert!(switches(&core, &conversation).is_empty(), "{primary}");
+        let blocks = fixture.count("SELECT COUNT(*) FROM provider_blocks");
+        assert_eq!(blocks, 0, "{primary}");
+        assert_eq!(fixture.launches(primary), 1);
+        assert_eq!(fixture.launches("agy-backup"), 0, "{primary}");
+    }
 }
 
 fn approved(_: &Fixture, core: &Arc<Core>, conversation: &str) {

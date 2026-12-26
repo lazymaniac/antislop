@@ -3,6 +3,7 @@ mod matcher;
 mod rejected;
 mod reset;
 mod shapes;
+mod unrecognised;
 
 use crate::config::ProviderKind;
 use crate::lean::agent::persisted_error;
@@ -12,6 +13,7 @@ use reset::reset_at_ms;
 #[cfg(test)]
 use reset::{machine_iana_zone, reset_in_zone};
 use shapes::Rule;
+pub(super) use unrecognised::unrecognised_error;
 
 /// The longest message that is matched, in characters after spacing is
 /// collapsed. The longest sample is under 400 and a documented message under

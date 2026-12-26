@@ -648,35 +648,41 @@ impl Session {
             return Ok(());
         }
         let paused = core.store.paused(&self.conversation)?;
-        let mut tracker = readiness.lock().map_err(invalid)?;
-        let ready = if let Some(pi) = &self.pi {
-            match pi.submitted_turn()? {
-                Some(report) => {
-                    self.end_if_pi_gave_up(report.final_error.as_deref())?;
-                    tracker.observe_pi(report.idle, paused)
-                }
-                None => false,
-            }
-        } else {
-            let screen = self.redacted_tail();
-            self.end_if_cli_gave_up(&screen)?;
-            tracker.observe(self.spec.provider, &screen, false, paused)
-        };
-        drop(tracker);
+        let ready = self.ready_unless_gave_up(&mut *readiness.lock().map_err(invalid)?, paused)?;
         if ready && !cancel.load(Ordering::SeqCst) {
-            let reminder = self
-                .gateway
-                .reminder(self.pi.as_ref().map(|pi| pi.alias()), turn)?;
-            self.gateway.while_pending(turn, || {
-                if cancel.load(Ordering::SeqCst) {
-                    return Ok(());
-                }
-                core.execution
-                    .while_active(turn, || terminal::Session::submit(&self.screen, &reminder))
-                    .transpose()?;
-                Ok(())
-            })?;
+            self.type_reminder(&core, turn, cancel)?;
         }
+        Ok(())
+    }
+
+    /// Fails the turn of a CLI that gave up; otherwise whether it is due a
+    /// reminder.
+    fn ready_unless_gave_up(&self, tracker: &mut readiness::Tracker, paused: bool) -> Result<bool> {
+        if let Some(pi) = &self.pi {
+            let Some(report) = pi.submitted_turn()? else {
+                return Ok(false);
+            };
+            self.end_if_pi_gave_up(report.final_error.as_deref())?;
+            return Ok(tracker.observe_pi(report.idle, paused));
+        }
+        let screen = self.redacted_tail();
+        let confirming = self.end_if_cli_gave_up(&screen)?;
+        Ok(!confirming && tracker.observe(self.spec.provider, &screen, false, paused))
+    }
+
+    fn type_reminder(&self, core: &Core, turn: &str, cancel: &AtomicBool) -> Result<()> {
+        let reminder = self
+            .gateway
+            .reminder(self.pi.as_ref().map(|pi| pi.alias()), turn)?;
+        self.gateway.while_pending(turn, || {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            core.execution
+                .while_active(turn, || terminal::Session::submit(&self.screen, &reminder))
+                .transpose()?;
+            Ok(())
+        })?;
         Ok(())
     }
 

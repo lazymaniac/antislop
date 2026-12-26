@@ -1,6 +1,6 @@
 use super::*;
 use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
-use std::{env, fs, os::unix::fs::PermissionsExt, sync::mpsc, thread};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::mpsc, thread};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -2745,13 +2745,13 @@ fn retire_double(
 /// What a Claude double of this name shows: replayed `history`, then either a
 /// refusal of the prompt, or an answer whose turn stays open below `printed`.
 #[derive(Default)]
-struct Claude {
+struct Claude<'a> {
     history: Option<&'static str>,
     refusal: Option<&'static str>,
-    printed: Option<&'static str>,
+    printed: Option<&'a str>,
 }
 
-impl Claude {
+impl Claude<'_> {
     fn run(self, core: &Arc<Core>, root: &Path, name: &str, detect: bool) -> Ended {
         let dir = root.join(name);
         fs::create_dir(&dir).unwrap();
@@ -2955,6 +2955,8 @@ struct Shown<'a> {
     history: Option<&'a str>,
     screen: &'a str,
     detect: bool,
+    /// How long the drawn screen is watched before the turn is cancelled.
+    watch: Duration,
 }
 
 impl<'a> Shown<'a> {
@@ -2964,18 +2966,23 @@ impl<'a> Shown<'a> {
             history: None,
             screen,
             detect: true,
+            watch: Duration::from_secs(1),
         }
     }
 
-    fn run(self, core: &Arc<Core>, root: &Path, name: &str) -> Ended {
+    fn session(&self, core: &Arc<Core>, root: &Path, name: &str) -> (PathBuf, Arc<Session>) {
         let dir = root.join(name);
         fs::create_dir(&dir).unwrap();
         let binary = claude_double(&dir, self.history, Some(self.screen));
-        let mut spec = claude_spec(core, &dir, binary);
+        let mut spec = claude_spec(core, &dir, binary.clone());
         spec.provider = self.provider;
-        let session = double_session(core, name, &spec, self.detect);
+        (binary, double_session(core, name, &spec, self.detect))
+    }
+
+    fn run(self, core: &Arc<Core>, root: &Path, name: &str) -> Ended {
+        let (_, session) = self.session(core, root, name);
         let cancel = Arc::new(AtomicBool::new(false));
-        let watcher = cancel_once_drawn(session.clone(), self.screen, cancel.clone());
+        let watcher = cancel_once_drawn(session.clone(), self.screen, cancel.clone(), self.watch);
         let result = session.run(&core.native, "turn-1", "Report", &cancel);
         watcher.join().unwrap();
         retire_double(core, name, &session, result, 0)
@@ -2986,6 +2993,7 @@ fn cancel_once_drawn(
     session: Arc<Session>,
     screen: &str,
     cancel: Arc<AtomicBool>,
+    watch: Duration,
 ) -> thread::JoinHandle<()> {
     let last_line = screen.trim_end().lines().last().unwrap().trim().to_owned();
     thread::spawn(move || {
@@ -2993,7 +3001,7 @@ fn cancel_once_drawn(
         while !terminal::buffer(&session.screen).contains(&last_line) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
-        thread::sleep(Duration::from_secs(1));
+        thread::sleep(watch);
         cancel.store(true, Ordering::SeqCst);
     })
 }
@@ -3142,9 +3150,10 @@ fn a_codex_lost_connection_that_is_not_the_end_of_the_turn_is_not_a_block() {
         ..Shown::new(codex, input_box)
     };
     let waiting = captured!("codex/none-real-waiting-for-network");
+    let reason = "■ stream disconnected before completion: stream closed";
+    assert_raw_errors(&[("followed", Shown::new(codex, &followed), reason)]);
     assert_no_blocks(&[
         ("waiting-for-network", Shown::new(codex, waiting)),
-        ("followed", Shown::new(codex, &followed)),
         ("worked-on", Shown::new(codex, &worked_on)),
         ("replayed", replayed),
     ]);
@@ -3238,8 +3247,9 @@ fn an_input_box_screen_without_a_final_error_or_a_fallback_is_not_a_block() {
         detect: false,
         ..Shown::new(claude, captured!("claude/unavailable-real-internal"))
     };
+    let reason = "∷ API Error: 529 Overloaded.";
+    assert_raw_errors(&[("followed", Shown::new(claude, &followed), reason)]);
     assert_no_blocks(&[
-        ("followed", Shown::new(claude, &followed)),
         ("dialog", Shown::new(claude, &dialog)),
         ("other-box", Shown::new(claude, &other_box)),
         ("off", off),
@@ -3481,7 +3491,6 @@ fn a_server_text_that_is_not_claudes_last_message_is_not_a_block() {
     let claude = ProviderKind::Claude;
     let unmarked = SERVER_429.trim_start_matches("∷ ");
     let screens = [
-        ("tool", format!("  ⎿  {unmarked}")),
         ("indented", format!("  {SERVER_429}")),
         ("unmarked", unmarked.to_owned()),
         ("bullet", format!("⏺ {unmarked}")),
@@ -3489,8 +3498,6 @@ fn a_server_text_that_is_not_claudes_last_message_is_not_a_block() {
         ("quoted", format!("∷ \"{unmarked}\"")),
         ("prose", format!("The log said {SERVER_429}")),
         ("capacity", format!("{CAPACITY_429} Ask your provider.")),
-        ("empty", "∷ API Error: Request rejected (429) · ".to_owned()),
-        ("long", format!("{SERVER_429}{}", "\n  and busy".repeat(6))),
         ("blank", format!("{SERVER_429}\n\n  Try later.")),
         ("followed", format!("{SERVER_429}\n\n⏺ Connected again.")),
         ("indented-after", format!("{SERVER_429}\n\n  Connected.")),
@@ -3549,9 +3556,10 @@ fn a_replayed_followed_or_single_profile_login_failure_is_not_a_block() {
         detect: false,
         ..Shown::new(claude, screen)
     };
+    let reason = "∷ Please run /login · API Error: 401";
+    assert_raw_errors(&[("continued", Shown::new(claude, &continued), reason)]);
     assert_no_blocks(&[
         ("replayed", replayed),
-        ("continued", Shown::new(claude, &continued)),
         ("followed", Shown::new(claude, &followed)),
         ("off-expired", off(expired)),
         (
@@ -3584,7 +3592,8 @@ fn cancel_unconnected(core: &Arc<Core>, root: &Path, name: &str, screen: &str) -
     let session = unconnected(core, root, ProviderKind::Claude, name, screen, None);
     session.set_fallback_available(true);
     let cancel = Arc::new(AtomicBool::new(false));
-    let watcher = cancel_once_drawn(session.clone(), screen, cancel.clone());
+    let watch = Duration::from_secs(1);
+    let watcher = cancel_once_drawn(session.clone(), screen, cancel.clone(), watch);
     let result = session.run(&core.native, "turn-1", "Report", &cancel);
     watcher.join().unwrap();
     retire_double(core, name, &session, result, 0)
@@ -3914,3 +3923,6 @@ fn a_pi_error_is_a_block_once_pi_has_given_up() {
 
 #[path = "tests/network.rs"]
 mod network;
+#[path = "tests/raw_error.rs"]
+mod raw_error;
+use raw_error::assert_raw_errors;
