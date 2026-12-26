@@ -183,21 +183,6 @@ pub(crate) fn remove_clean_writer(
     ok(project, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
 }
 
-/// The repository a linked worktree belongs to, read from the worktree itself.
-pub fn worktree_project(path: &Path) -> Result<PathBuf> {
-    let common = PathBuf::from(ok(
-        path,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?);
-    match (common.file_name(), common.parent()) {
-        (Some(name), Some(project)) if name == ".git" => Ok(project.to_path_buf()),
-        _ => Err(Error::Invalid(format!(
-            "worktree {} belongs to no project checkout",
-            path.display()
-        ))),
-    }
-}
-
 pub(crate) fn is_registered_worktree(project: &Path, path: &Path) -> Result<bool> {
     let resolved = match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) => parent.canonicalize().ok().map(|parent| parent.join(name)),

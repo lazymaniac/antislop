@@ -19,7 +19,7 @@ mod adopt;
 mod checkout;
 mod queue;
 mod records;
-mod relocation;
+pub(in crate::lean) mod relocation;
 mod rename;
 mod reports;
 mod repository;

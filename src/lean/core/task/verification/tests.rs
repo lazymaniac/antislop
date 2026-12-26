@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "tests/baseline.rs"]
+mod baseline;
+
 struct Fixture {
     directory: tempfile::TempDir,
     core: Arc<Core>,

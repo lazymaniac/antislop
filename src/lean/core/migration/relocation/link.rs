@@ -1,7 +1,7 @@
 use super::*;
 use std::path::Component;
 
-pub(super) enum Link {
+pub(in crate::lean) enum Link {
     Current(PathBuf),
     Former(PathBuf),
     Unreachable,
@@ -9,6 +9,13 @@ pub(super) enum Link {
 }
 
 type Examined<T> = std::result::Result<T, Link>;
+
+/// Where a checkout's `.git` file leads.
+pub(in crate::lean) struct Entry {
+    pub repository: PathBuf,
+    /// The checkout's directory below `worktrees` in the repository.
+    pub admin: PathBuf,
+}
 
 fn foreign<T>(why: impl Into<String>) -> Examined<T> {
     Err(Link::Foreign(why.into()))
@@ -19,24 +26,15 @@ pub(super) fn examine(checkout: &Path, former: &Path) -> Link {
 }
 
 fn linked(checkout: &Path, former: &Path) -> Examined<Link> {
-    require_directory(checkout)?;
-    let dot_git = checkout.join(".git");
-    let admin = resolve(checkout, &git_directory(&dot_git)?);
-    let Some(common) = admin
-        .parent()
-        .filter(|directory| directory.ends_with("worktrees"))
-        .and_then(Path::parent)
-    else {
-        return foreign("its .git file does not lead to a linked worktree");
-    };
-    if !common.join("HEAD").is_file() {
+    let Entry { repository, admin } = entry_of(checkout)?;
+    if !repository.join("HEAD").is_file() {
         return Err(Link::Unreachable);
     }
     let registered = registered_checkout(&admin)?;
-    if registered == dot_git {
-        Ok(Link::Current(common.to_path_buf()))
+    if registered == checkout.join(".git") {
+        Ok(Link::Current(repository))
     } else if registered == former.join(".git") {
-        Ok(Link::Former(common.to_path_buf()))
+        Ok(Link::Former(repository))
     } else {
         foreign(format!(
             "Git registers its worktree at {}",
@@ -45,7 +43,21 @@ fn linked(checkout: &Path, former: &Path) -> Examined<Link> {
     }
 }
 
-fn require_directory(checkout: &Path) -> Examined<()> {
+pub(in crate::lean) fn entry_of(checkout: &Path) -> Examined<Entry> {
+    require_directory(checkout)?;
+    let admin = resolve(checkout, &git_directory(&checkout.join(".git"))?);
+    let Some(repository) = admin
+        .parent()
+        .filter(|directory| directory.ends_with("worktrees"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+    else {
+        return foreign("its .git file does not lead to a linked worktree");
+    };
+    Ok(Entry { repository, admin })
+}
+
+pub(in crate::lean) fn require_directory(checkout: &Path) -> Examined<()> {
     match fs::symlink_metadata(checkout) {
         Err(error) => foreign(error.to_string()),
         Ok(metadata) if metadata.file_type().is_symlink() => foreign("it is a symlink"),
@@ -73,7 +85,8 @@ fn git_directory(dot_git: &Path) -> Examined<String> {
     }
 }
 
-fn registered_checkout(admin: &Path) -> Examined<PathBuf> {
+/// The `.git` file that an entry names.
+pub(in crate::lean) fn registered_checkout(admin: &Path) -> Examined<PathBuf> {
     match fs::read_to_string(admin.join("gitdir")) {
         Ok(registered) => Ok(resolve(admin, registered.trim_end())),
         Err(error) if error.kind() == ErrorKind::NotFound => foreign("Git no longer registers it"),

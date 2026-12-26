@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::os::unix::ffi::OsStringExt;
 
 mod histories;
-mod link;
+pub(in crate::lean) mod link;
 mod repair;
 use link::{Link, examine};
 
