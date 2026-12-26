@@ -63,13 +63,7 @@ pub fn deliver_untracked(project: &Path, base: &str, change: &str) -> Result<Int
     let mut blobs = Vec::new();
     let mut conflicts = Vec::new();
     for path in &paths {
-        let relative = Path::new(path);
-        crate::require(
-            relative
-                .components()
-                .all(|p| matches!(p, std::path::Component::Normal(_))),
-            "invalid artifact path",
-        )?;
+        crate::require(Parent::is_below(path), "invalid artifact path")?;
         let entry = ok(project, &["ls-tree", change, "--", path])?;
         let added = ok(project, &["ls-tree", base, "--", path])?.is_empty();
         let tracked = ok(project, &["ls-files", "--", path])?;

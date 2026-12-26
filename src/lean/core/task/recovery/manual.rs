@@ -260,16 +260,10 @@ fn restore_snapshot_conflicts_with_budget(
 ) -> Result<(usize, usize)> {
     // Validate every path before querying or changing the working tree. In
     // particular, a later unsafe path must not follow earlier restores.
-    for file in files {
-        let relative = Path::new(file);
-        require(
-            !file.is_empty()
-                && relative
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
-            "invalid path in manual recovery snapshot",
-        )?;
-    }
+    require(
+        files.iter().all(|file| git::Parent::is_below(file)),
+        "invalid path in manual recovery snapshot",
+    )?;
 
     let mut present = std::collections::HashSet::new();
     let mut process_count = 0;

@@ -427,12 +427,7 @@ fn place(worktree: &Path, tree: &str, paths: &[String], staged: bool) -> Result<
             &absent,
         )?;
     }
-    for path in &absent {
-        match std::fs::remove_file(worktree.join(path)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-    }
+    Parent::remove_files(worktree, &absent)?;
     if present.is_empty() {
         return Ok(());
     }
@@ -545,6 +540,8 @@ fn git_output(output: &std::process::Output) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod outside;
 
     fn repo() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
@@ -675,13 +672,18 @@ mod tests {
         std::fs::write(path.join("other.txt"), "other\n").unwrap();
         run(path, &["add", "."]);
         run(path, &["commit", "-m", "lines"]);
+        branch_off(path, session, local);
+        directory
+    }
+
+    /// Commit `session` on its own branch, then apply `local` on main.
+    fn branch_off(path: &Path, session: impl FnOnce(&Path), local: impl FnOnce(&Path)) {
         run(path, &["checkout", "-b", BRANCH]);
         session(path);
         run(path, &["add", "--all"]);
         run(path, &["commit", "-m", "session"]);
         run(path, &["checkout", "main"]);
         local(path);
-        directory
     }
 
     const BRANCH: &str = "feat/session";

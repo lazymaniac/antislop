@@ -166,10 +166,7 @@ pub(crate) fn remove_clean_writer(
     require_worktree_branch(path, branch)?;
     for output in outputs {
         crate::require(
-            !output.is_empty()
-                && Path::new(output)
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
+            Parent::is_below(output),
             "invalid artifact path; writer worktree preserved",
         )?;
         match path.join(output).symlink_metadata() {
