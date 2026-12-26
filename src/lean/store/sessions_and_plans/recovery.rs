@@ -3,6 +3,10 @@ use crate::lean::store::mail_and_events::deliver_mail_tx;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, Row, ToSql, Transaction};
 
+#[path = "recovery/completed_assignments.rs"]
+mod completed_assignments;
+use completed_assignments::record_completed_workflow_assignments;
+
 struct TurnDetails {
     conversation: String,
     plan: Option<String>,
@@ -289,83 +293,6 @@ fn deliver_assignment_requests(tx: &Transaction<'_>, turn: &str) -> Result<()> {
     if let Some((conversation, _)) = requested.first() {
         let ids: Vec<u64> = requested.iter().map(|(_, id)| *id).collect();
         deliver_mail_tx(tx, conversation, &ids, turn)?;
-    }
-    Ok(())
-}
-
-fn record_completed_workflow_assignments(tx: &Transaction<'_>) -> Result<()> {
-    let assignments: Vec<(WorkflowAssignment, String, i64)> = {
-        let mut statement = tx.prepare(
-            "SELECT a.owner_kind,a.owner_id,a.payload,a.request_key,a.binding,a.turn_id,a.event_floor
-             FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
-             WHERE t.status='done'
-               AND a.owner_kind IN ('proposal','audit','queued_review','queued_audit','code_review','manual_review','repair')",
-        )?;
-        statement
-            .query_map([], |row| {
-                Ok((decode_assignment(row)?, row.get(5)?, row.get(6)?))
-            })?
-            .collect::<std::result::Result<_, _>>()?
-    };
-    for (assignment, turn, floor) in assignments {
-        let (owner_kind, owner_id) = (&assignment.owner_kind, &assignment.owner_id);
-        if Store::cancellation_exists_tx(tx, owner_kind, owner_id)?
-            || Store::cancellation_exists_tx(tx, "turn", &turn)?
-        {
-            continue;
-        }
-        let terminal = match owner_kind.as_str() {
-            "proposal" => {
-                let proposed: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND status='proposed')
-                     AND NOT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='plan_proposed')",
-                    [owner_id],
-                    |row| row.get(0),
-                )?;
-                !proposed
-            }
-            "audit" => tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='audit' AND seq>?2)",
-                params![owner_id, floor],
-                |row| row.get(0),
-            )?,
-            "queued_audit" => tx.query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM plans WHERE id=?1)
-                 OR EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='audit' AND seq>?2)",
-                params![owner_id, floor],
-                |row| row.get(0),
-            )?,
-            "code_review" => tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM events
-                 WHERE plan_id=(SELECT plan_id FROM turns WHERE id=?2)
-                   AND seq>?3 AND kind='code_review' AND json_extract(payload,'$.status')='done'
-                   AND json_extract(payload,'$.id')=(SELECT json_extract(spec,'$.id') FROM tasks WHERE id=?1))",
-                params![owner_id, turn, floor],
-                |row| row.get(0),
-            )?,
-            "manual_review" => !manual_review_unapplied(tx, owner_id, &turn, floor)?,
-            "queued_review" => true,
-            _ => repair_persisted(tx, owner_id, &turn)?,
-        };
-        if terminal {
-            deliver_assignment_requests(tx, &turn)?;
-            if [
-                "queued_review",
-                "queued_audit",
-                "code_review",
-                "manual_review",
-            ]
-            .contains(&owner_kind.as_str())
-            {
-                settle_claims(tx, "origin_turn_id=?2 AND disposition='pending'", &[&turn])?;
-            }
-            continue;
-        }
-        let details = turn_details(tx, &turn)?;
-        insert_interruption_claim(
-            tx,
-            details.claim(&turn, owner_kind, owner_id, Some(&assignment)),
-        )?;
     }
     Ok(())
 }

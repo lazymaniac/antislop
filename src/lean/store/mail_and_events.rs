@@ -1,10 +1,12 @@
 use super::*;
 use crate::lean::tasks::status;
-use rusqlite::{Row, Transaction};
+use rusqlite::{MappedRows, Row, Transaction};
 use serde_json::json;
 
 #[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
+#[path = "mail_and_events/plan_events.rs"]
+pub(super) mod plan_events;
 
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
@@ -182,15 +184,6 @@ impl Store {
         Ok(db.last_insert_rowid() as u64)
     }
 
-    pub(in crate::lean) fn landing_reported(&self, task: &Task, id: &str) -> Result<bool> {
-        Ok(self.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='integration'
-             AND json_extract(payload,'$.id')=?2 AND json_extract(payload,'$.status')=?3 AND json_extract(payload,'$.result')=?4)",
-            params![task.plan_id, id, status::APPROVED, task.result],
-            |row| row.get(0),
-        )?)
-    }
-
     pub fn events_since(&self, conversation: &str, after: u64, limit: usize) -> Result<Vec<Event>> {
         self.events_since_budget(conversation, after, limit, usize::MAX)
     }
@@ -236,37 +229,6 @@ impl Store {
         Ok(any.then_some(seen))
     }
 
-    pub(in crate::lean) fn latest_audit_event(&self, conversation: &str) -> Result<Option<Event>> {
-        self.newest_audit_event(conversation, None)
-    }
-
-    pub(super) fn newest_audit_event(
-        &self,
-        conversation: &str,
-        plan: Option<&str>,
-    ) -> Result<Option<Event>> {
-        let db = self.db();
-        let row = db
-            .query_row(
-                "SELECT seq,turn_id,plan_id,kind,payload,created_ms FROM events
-                 WHERE conversation_id=?1 AND (?2 IS NULL OR plan_id=?2) AND kind='audit'
-                 ORDER BY seq DESC LIMIT 1",
-                params![conversation, plan],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(|row| self.decode_event_row(row)).transpose()
-    }
-
     /// The first event is always returned whole, even when it is larger than
     /// the page budget. No later event is discarded from the durable stream.
     pub fn events_since_budget(
@@ -281,29 +243,16 @@ impl Store {
             "SELECT seq,turn_id,plan_id,kind,payload,created_ms FROM events
              WHERE (conversation_id=?1 OR conversation_id IS NULL) AND seq>?2 ORDER BY seq LIMIT ?3",
         )?;
-        let rows =
-            statement.query_map(params![conversation, after as i64, limit as i64], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)?,
-                ))
-            })?;
+        let rows = statement.query_map(
+            params![conversation, after as i64, limit as i64],
+            encoded_event,
+        )?;
         self.collect_events(rows, budget)
     }
 
     fn collect_events(
         &self,
-        rows: rusqlite::MappedRows<
-            '_,
-            impl FnMut(
-                &Row<'_>,
-            )
-                -> rusqlite::Result<(i64, Option<String>, Option<String>, String, String, i64)>,
-        >,
+        rows: MappedRows<'_, impl FnMut(&Row<'_>) -> rusqlite::Result<EncodedEvent>>,
         budget: usize,
     ) -> Result<Vec<Event>> {
         let mut events = Vec::new();
@@ -325,14 +274,7 @@ impl Store {
 
     fn decode_event_row(
         &self,
-        (seq, turn_id, plan_id, kind, encoded, created_ms): (
-            i64,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-            i64,
-        ),
+        (seq, turn_id, plan_id, kind, encoded, created_ms): EncodedEvent,
     ) -> Result<Event> {
         Ok(Event {
             seq: seq as u64,
@@ -343,6 +285,19 @@ impl Store {
             created_ms,
         })
     }
+}
+
+type EncodedEvent = (i64, Option<String>, Option<String>, String, String, i64);
+
+fn encoded_event(row: &Row<'_>) -> rusqlite::Result<EncodedEvent> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
 }
 
 pub(in crate::lean::store) fn deliver_mail_tx(

@@ -67,7 +67,7 @@ impl Core {
         let tasks = self.store.plan(plan)?;
         if latest.first().is_none_or(|task| task.plan_id != plan)
             || tasks.iter().any(|task| task.status != status::PROPOSED)
-            || self.store.plan_published(plan)?
+            || self.store.plan_published(conversation, plan)?
         {
             return Ok(None);
         }
