@@ -5,6 +5,8 @@ mod combined;
 mod common;
 #[path = "lean_names/legacy_layout.rs"]
 mod legacy_layout;
+#[path = "lean_names/slow_start.rs"]
+mod slow_start;
 mod support;
 
 use antislop::config::Config;

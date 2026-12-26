@@ -25,6 +25,7 @@ pub(in crate::lean) const UNSAVED_WORK: &str = "work of this session is saved no
 mod dispatch;
 mod lease;
 mod lifecycle;
+pub(in crate::lean) mod lock_record;
 mod protocol;
 #[cfg(test)]
 mod state_subdirectory_tests;
@@ -83,6 +84,8 @@ pub(in crate::lean) fn state_subdirectory(state: &Path, relative: &Path) -> Resu
 pub fn state_lock_owner(state: &Path) -> Option<u32> {
     std::fs::read_to_string(state.join("core.lock"))
         .ok()?
+        .lines()
+        .next()?
         .trim()
         .parse()
         .ok()

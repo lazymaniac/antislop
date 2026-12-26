@@ -15,6 +15,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
     has stopped and antislop is reopened.
   - A start takes on no further resources after a few seconds, so a large
     backlog may take several starts.
+  - The first start after the upgrade can take longer when there are many
+    checkouts; antislop waits for it, or says that it is still running and asks
+    you to reopen shortly.
   - A resource that cannot be renamed safely, such as a locked worktree, keeps
     its name and stays usable; it is reported and retried at the next start.
   - A worktree whose repository is gone is reported at each start until you

@@ -1,4 +1,5 @@
 use super::*;
+use daemon::lock_record::{self, StartPhase};
 #[cfg(test)]
 use std::cell::Cell;
 use std::fs::{self, File};
@@ -36,7 +37,7 @@ impl Core {
 
     pub fn open_with(state: &Path, config: Config, startup: Startup) -> Result<Arc<Self>> {
         daemon::private_directory(state)?;
-        Self::open_in(state, config, startup)
+        Self::open_in(state, config, startup, false)
     }
 
     pub(in crate::lean) fn open_served(
@@ -48,14 +49,27 @@ impl Core {
             return Err(paths::moved(state));
         }
         daemon::check_private_directory(state)?;
-        Self::open_in(state, config, startup)
+        Self::open_in(state, config, startup, true)
     }
 
-    fn open_in(state: &Path, config: Config, startup: Startup) -> Result<Arc<Self>> {
+    /// The socket is bound: a frontend now asks this daemon, not its lock file.
+    pub(in crate::lean) fn mark_serving(&self) -> Result<()> {
+        lock_record::record_phase(&self.state_lock, None)
+    }
+
+    /// `served`: frontends wait for this start, so it records its phase.
+    fn open_in(state: &Path, config: Config, startup: Startup, served: bool) -> Result<Arc<Self>> {
         let lock = state_lock(state)?;
+        let record = |phase| match served {
+            true => lock_record::record_phase(&lock, Some(phase)),
+            false => Ok(()),
+        };
+        record(StartPhase::Starting)?;
         let store = Store::open(&state.join("core.db"))?;
         let interrupted = recover_agents_and_turns(&store, state)?;
+        record(StartPhase::Migrating)?;
         let reports = core::migration::run(&store, state, Default::default())?;
+        record(StartPhase::Starting)?;
         let core = make_core(state, config, store, lock)?;
         core::migration::announce(&core, reports);
         restore_startup(&core, interrupted, startup)?;
@@ -95,16 +109,8 @@ fn state_lock(state: &Path) -> Result<std::fs::File> {
     let lock = paths::open_lock(&state.join("core.lock"))?;
     acquire_lock(&lock, state)?;
     confirm_location(&lock, state)?;
-    record_lock_owner(&lock)?;
+    lock_record::record_owner(&lock)?;
     Ok(lock)
-}
-
-/// The holder's pid lets a frontend name a daemon it cannot reach.
-fn record_lock_owner(lock: &std::fs::File) -> Result<()> {
-    use std::os::unix::fs::FileExt;
-    lock.set_len(0)?;
-    lock.write_all_at(format!("{}\n", std::process::id()).as_bytes(), 0)?;
-    Ok(())
 }
 
 fn write_state_gitignore(state: &Path) -> Result<()> {
@@ -169,7 +175,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         store,
         native: native::Registry::default(),
         weak: std::sync::OnceLock::new(),
-        _lock: lock,
+        state_lock: lock,
         execution: core::execution::Execution::new(config.policy.single_agent),
         config: core::state::ConfigState::new(config),
         state: state.canonicalize()?,

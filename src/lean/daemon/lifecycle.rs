@@ -37,6 +37,7 @@ fn start(project: &Path, config_path: &Path, state: &Path) -> Result<(Runtime, U
     )?;
     let config = config_path.canonicalize()?;
     let (socket, listener) = bind_socket(state)?;
+    core.mark_serving()?;
     eprintln!("antislop core ready at {}", socket.display());
     Ok((
         Runtime {

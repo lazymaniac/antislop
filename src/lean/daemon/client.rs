@@ -1,7 +1,9 @@
 use super::*;
 use crate::lean::daemon::ControlRequest;
 mod launch;
+mod patience;
 use launch::{spawn_daemon, wait_for_daemon};
+use patience::{Limits, Patience};
 
 /// A frontend's handle on the project's daemon.
 #[derive(Clone)]
@@ -78,6 +80,7 @@ impl Client {
     /// and configuration path, a busy daemon keeps the build and configuration
     /// its work started with; the frontend reconnects and explains the delay.
     pub fn connect(project: &Path, config: &Path, state: &Path, executable: &Path) -> Result<Self> {
+        let limits = Limits::new(ENDPOINT_RESTORE);
         let (mut client, config, executable) = prepare_client(project, config, state, executable)?;
         if reuse_existing(&mut client, project, &config, state, &executable)? {
             return Ok(client);
@@ -85,7 +88,7 @@ impl Client {
         if state_locked(state)? {
             // A live daemon whose endpoint vanished restores it within seconds;
             // a new daemon could only fail on the lock it holds.
-            wait_for_endpoint(&client, state, ENDPOINT_RESTORE)?;
+            wait_for_endpoint(&client, state, limits)?;
             if reuse_existing(&mut client, project, &config, state, &executable)? {
                 return Ok(client);
             }
@@ -98,7 +101,11 @@ impl Client {
             executable,
             client.launch_path.as_deref(),
         )?;
-        wait_for_daemon(&client, &mut child, state)?;
+        let limits = Limits {
+            quiet: DAEMON_START,
+            ..limits
+        };
+        wait_for_daemon(&client, &mut child, state, limits)?;
         Ok(client)
     }
 
@@ -309,7 +316,7 @@ fn send_stop(client: &Client, state: &Path, force: bool, patience: Duration) -> 
     // A daemon locks its state before it opens its endpoint, so a missing
     // endpoint alone does not mean that none is running.
     if endpoint_missing(&reply) && state_locked(state)? {
-        wait_for_endpoint(client, state, patience)?;
+        wait_for_endpoint(client, state, Limits::new(patience))?;
         reply = client.call(&request);
     }
     if endpoint_missing(&reply) {
@@ -487,8 +494,8 @@ fn state_locked(state: &Path) -> Result<bool> {
 }
 
 /// Waits for the lock holder to answer again, or for it to exit.
-fn wait_for_endpoint(client: &Client, state: &Path, patience: Duration) -> Result<()> {
-    let deadline = Instant::now() + patience;
+fn wait_for_endpoint(client: &Client, state: &Path, limits: Limits) -> Result<()> {
+    let mut patience = Patience::new(state, limits);
     loop {
         if client
             .call_once(&Request::Control(ControlRequest::Identity))
@@ -497,21 +504,25 @@ fn wait_for_endpoint(client: &Client, state: &Path, patience: Duration) -> Resul
         {
             return Ok(());
         }
-        if Instant::now() >= deadline {
-            let stop = super::state_lock_owner(state).map_or_else(
-                || "stop it (find it with `pgrep -fl 'antislop __core'`)".to_owned(),
-                |pid| format!("stop it with `kill {pid}`"),
-            );
-            return Err(Error::Invalid(format!(
-                "a daemon holds {} but does not answer at {}, probably an older build that \
-                 cannot restore a removed socket; {stop} and reopen, its interrupted work \
-                 is held for you",
-                state.display(),
-                client.socket.display(),
-            )));
+        if !patience.keeps_waiting()? {
+            return Err(unanswered(client, state));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn unanswered(client: &Client, state: &Path) -> Error {
+    let stop = super::state_lock_owner(state).map_or_else(
+        || "stop it (find it with `pgrep -fl 'antislop __core'`)".to_owned(),
+        |pid| format!("stop it with `kill {pid}`"),
+    );
+    Error::Invalid(format!(
+        "a daemon holds {} but does not answer at {}, probably an older build that \
+         cannot restore a removed socket; {stop} and reopen, its interrupted work \
+         is held for you",
+        state.display(),
+        client.socket.display(),
+    ))
 }
 
 /// A daemon checks its endpoint every two seconds.
@@ -616,7 +627,7 @@ mod tests {
         }
     }
 
-    fn lock_state(state: &Path) -> std::fs::File {
+    pub(super) fn lock_state(state: &Path) -> std::fs::File {
         use std::os::fd::AsRawFd;
         let lock = std::fs::File::create(state.join("core.lock")).unwrap();
         // SAFETY: flock on a descriptor owned by this fixture.
