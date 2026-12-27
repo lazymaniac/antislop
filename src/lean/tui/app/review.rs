@@ -7,6 +7,7 @@ use super::super::review::{Act, FixReply, Held, Reply, ReviewScreen, Started, da
 use super::super::*;
 use crossterm::event::{KeyEvent, MouseEvent};
 use std::path::Path;
+use std::thread;
 use std::time::Instant;
 
 mod fix;
@@ -196,7 +197,7 @@ impl App {
 
     /// Runs a request off the draw loop and sends its reply to this session.
     fn ask_review(&self, ask: impl FnOnce(&Client, &str) -> Reply + Send + 'static) {
-        std::thread::spawn(self.review_request(ask));
+        thread::spawn(self.review_request(ask));
     }
 
     /// A request of this session, ready to run on another thread.

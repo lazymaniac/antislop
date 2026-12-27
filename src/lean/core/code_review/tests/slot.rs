@@ -2,6 +2,7 @@
 
 use super::Fixture;
 use crate::lean::*;
+use std::thread;
 use std::time::Duration;
 
 const REVIEW: &str = "review";
@@ -12,11 +13,11 @@ fn a_start_made_while_a_job_ends_waits_and_then_gets_the_slot() {
     let core = &fixture.core;
     let reserve = || core.reserve_code_review(&fixture.conversation, REVIEW);
     let job = reserve().unwrap();
-    std::thread::scope(|scope| {
+    thread::scope(|scope| {
         let mut next = None;
         let freed = job.free_unless(|| {
             let started = scope.spawn(reserve);
-            std::thread::sleep(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(200));
             assert!(!started.is_finished(), "it did not wait for the decision");
             next = Some(started);
             Ok(false)

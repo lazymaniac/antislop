@@ -1,6 +1,8 @@
 use super::*;
+use crate::lean::cli::summary_card;
 use crate::lean::tui::review::Requested;
 use serde_json::Value;
+use std::mem;
 
 pub(super) fn on_review_offered(
     view: &mut View,
@@ -124,7 +126,7 @@ pub(super) fn on_code_review(
 /// The written summary of a code review stays in the conversation.
 pub(super) fn on_written_summary(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
     use crate::lean::tui::theme::Tone;
-    let Some((title, text)) = crate::lean::cli::summary_card(payload) else {
+    let Some((title, text)) = summary_card(payload) else {
         return;
     };
     let tone = match payload["error"].is_null() {
@@ -150,7 +152,7 @@ pub(super) fn on_review_requested(
 /// A review that started since makes the prepared one stale. The session's one
 /// review is announced again as its findings are marked or fixed.
 pub(super) fn on_review_progress(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
-    if payload["review"].is_string() && !std::mem::replace(&mut view.review_announced, true) {
+    if payload["review"].is_string() && !mem::replace(&mut view.review_announced, true) {
         view.requested_review = None;
     }
 }

@@ -3,6 +3,7 @@
 use crate::lean::code_review::works_one_turn;
 use crate::lean::store::ReviewState;
 use crate::lean::*;
+use std::fmt;
 
 /// One kind of work that waits for a paused session to be continued.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +23,8 @@ pub(in crate::lean) enum HeldWork {
     Agents,
 }
 
-impl std::fmt::Display for HeldWork {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for HeldWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Review(_) => f.write_str("an interrupted code review"),
             Self::Rechecks => f.write_str("fixed findings to check again"),

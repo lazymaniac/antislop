@@ -12,6 +12,15 @@ pub enum Grouping {
     File,
 }
 
+impl Grouping {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Check => Self::File,
+            Self::File => Self::Check,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GroupKey {
     Check(String),

@@ -2,12 +2,12 @@
 
 use super::super::super::super::review::{CheckInfo, Coverage, CoverageGroup, CoverageKey};
 use super::super::super::super::review::{CoverageLine, FileCheck, FileRow, Findings, Item};
-use super::super::super::super::review::{ReviewInfo, Skipped, SkippedFile};
+use super::super::super::super::review::{ReviewInfo, Skipped, SkippedFile, title_of};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::row::NARROW;
 use super::super::rows::count;
-use super::super::text::fit_end;
+use super::super::text::{cursor_style, fit_end, marker, one_line, padded};
 use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
 use crate::lean::code_review::{CheckStatus, Source};
 use unicode_width::UnicodeWidthStr;
@@ -118,12 +118,6 @@ fn summary(file: &FileRow) -> (String, CheckStatus) {
     }
 }
 
-fn padded(text: &str, width: usize, theme: &Theme) -> String {
-    let text = theme.fit(text, width);
-    let gap = width.saturating_sub(text.width());
-    text + &" ".repeat(gap)
-}
-
 /// What the lines of one frame share.
 pub(super) struct Rows<'a> {
     coverage: &'a Coverage,
@@ -175,12 +169,7 @@ impl<'a> Rows<'a> {
                 Item::Summary => self.summary(),
             },
         };
-        let marker = if current {
-            self.theme.chrome("▸")
-        } else {
-            " ".into()
-        };
-        spans.insert(0, Span::raw(marker));
+        spans.insert(0, Span::raw(marker(current, self.theme)));
         self.finish(spans, current)
     }
 
@@ -196,12 +185,7 @@ impl<'a> Rows<'a> {
             cut.push(Span::styled(text, span.style));
         }
         cut.push(Span::raw(" ".repeat(self.width.saturating_sub(used))));
-        let style = if current {
-            self.theme.selected()
-        } else {
-            self.theme.text()
-        };
-        Line::from(cut).style(style)
+        Line::from(cut).style(cursor_style(current, self.theme))
     }
 
     fn check(&self, check: &CheckInfo) -> Vec<Span<'static>> {
@@ -218,8 +202,7 @@ impl<'a> Rows<'a> {
     }
 
     fn judged(&self, check: &str, status: CheckStatus, note: &str) -> Vec<Span<'static>> {
-        let known = self.findings.checks.get(check);
-        let title = known.map_or(check, |known| &known.title);
+        let title = title_of(&self.findings.checks, check);
         let (mark, word, short, style) = state_look(status, self.theme);
         let note = self.theme.clean(note);
         self.state_row((mark, word, short, style), title, &note)
@@ -263,8 +246,8 @@ impl<'a> Rows<'a> {
         } else {
             title_width
         };
-        let path = fit_end(&self.theme.clean(path).replace('\n', " "), room, self.theme);
-        let reason = self.theme.clean(reason).replace('\n', " ");
+        let path = fit_end(&one_line(path, self.theme), room, self.theme);
+        let reason = one_line(reason, self.theme);
         self.state_row(look, &path, &reason)
     }
 
@@ -273,7 +256,7 @@ impl<'a> Rows<'a> {
             return Vec::new();
         };
         let look = summary_look(part, self.theme);
-        let said = self.theme.clean(said_of_summary(part)).replace('\n', " ");
+        let said = one_line(said_of_summary(part), self.theme);
         self.state_row(look, SUMMARY_TITLE, &said)
     }
 
@@ -281,7 +264,7 @@ impl<'a> Rows<'a> {
     fn file(&self, fold: &str, file: &FileRow) -> Vec<Span<'static>> {
         let (said, status) = summary(file);
         let (_, _, short, style) = state_look(status, self.theme);
-        let path = self.theme.clean(&file.path).replace('\n', " ");
+        let path = one_line(&file.path, self.theme);
         let (title_width, note_width) = self.columns();
         // Too narrow for the counts: the word alone, and no fold mark, so
         // that enough of the path is left to tell the files apart.

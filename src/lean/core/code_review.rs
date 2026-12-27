@@ -30,6 +30,7 @@ pub use by_file::Wanted;
 use job::{Dispatch, Job, announce_progress, runners};
 use slot::PartsSlot;
 pub(in crate::lean::core) use slot::Slot;
+use std::thread;
 
 impl Core {
     /// Starts a review of what the user was shown and returns its id. The
@@ -69,15 +70,9 @@ impl Core {
         let review = layout::new_review(&self.config_snapshot(), scope, resolved)?;
         let slot = self.claim_code_review(conversation, &review.id)?;
         self.require_room_for_a_review(conversation)?;
-        let repository = self.snapshot_repository(conversation, &review.snapshot)?;
-        let pin = Pin {
-            repository: &repository,
-            state: &self.state,
-            review: &review.id,
-        };
-        hold_commit(&pin, &review.snapshot)?;
+        let repository = self.pin_reviewed_commit(conversation, &review.id, &review.snapshot)?;
         if let Err(error) = self.store.create_code_review(conversation, &review) {
-            pin.release()?;
+            self.review_pin(&repository, &review.id).release()?;
             return Err(error);
         }
         self.launch_code_review(slot, repository, dispatch)?;
@@ -122,7 +117,7 @@ impl Core {
         // With no part left, a review that was cut off before its end was
         // saved still has to be concluded.
         if !missing.parts.is_empty() || found.state != ReviewState::Complete {
-            let repository = self.pin_reviewed_commit(conversation, &found)?;
+            let repository = self.pin_reviewed_commit(conversation, &found.id, &found.snapshot)?;
             return Ok(Some((repository, missing.parts)));
         }
         let rechecks =
@@ -138,16 +133,30 @@ impl Core {
         Ok(())
     }
 
-    /// Returns the repository in which the reviewed commit is now held.
-    fn pin_reviewed_commit(&self, conversation: &str, review: &CodeReview) -> Result<PathBuf> {
-        let repository = self.snapshot_repository(conversation, &review.snapshot)?;
-        let pin = Pin {
-            repository: &repository,
-            state: &self.state,
-            review: &review.id,
-        };
-        hold_commit(&pin, &review.snapshot)?;
+    /// Pins the reviewed commit, which may have been collected since it was
+    /// shown, and returns the repository that holds it.
+    fn pin_reviewed_commit(
+        &self,
+        conversation: &str,
+        review: &str,
+        commit: &str,
+    ) -> Result<PathBuf> {
+        let repository = self.snapshot_repository(conversation, commit)?;
+        git::require_commit(&repository, commit).map_err(|error| {
+            Error::Invalid(format!(
+                "the reviewed commit {commit} no longer exists; resolve the scope again: {error}"
+            ))
+        })?;
+        self.review_pin(&repository, review).keep(commit)?;
         Ok(repository)
+    }
+
+    fn review_pin<'a>(&'a self, repository: &'a Path, review: &'a str) -> Pin<'a> {
+        Pin {
+            repository,
+            state: &self.state,
+            review,
+        }
     }
 
     fn require_room_for_a_review(&self, conversation: &str) -> Result<()> {
@@ -187,7 +196,7 @@ impl Core {
         let missing = missing_work(&found).parts;
         let shared = Arc::clone(&slot);
         let job = Job::new(slot, found, repository, dispatch);
-        std::thread::spawn(move || job.run(missing));
+        thread::spawn(move || job.run(missing));
         shared.track_rechecks();
         Ok(())
     }
@@ -199,8 +208,13 @@ impl Core {
         let state = ReviewState::Interrupted;
         let saved = store.set_code_review_state(&slot.review, state, Some(&reason));
         if let Err(error) = saved {
-            self.notice(&slot.conversation, &format!("code review: {error}"));
+            self.show_review_failure(&slot.conversation, &error);
         }
+    }
+
+    /// Shows a failure of the review's own bookkeeping as it is.
+    pub(in crate::lean::core) fn show_review_failure(&self, conversation: &str, error: &Error) {
+        self.notice(conversation, &format!("code review: {error}"));
     }
 
     /// Removes what the session's review holds in the project or in the state
@@ -215,11 +229,7 @@ impl Core {
 
     fn release_pin(&self, conversation: &str, review: &str) -> Result<()> {
         let project = self.code_review_project(conversation)?;
-        let pin = Pin {
-            repository: &project,
-            state: &self.state,
-            review,
-        };
+        let pin = self.review_pin(&project, review);
         if git::is_repository(&project) {
             pin.release()
         } else {
@@ -227,9 +237,13 @@ impl Core {
         }
     }
 
-    fn stored_code_review(&self, conversation: &str) -> Result<CodeReview> {
-        let missing = || Error::Invalid("this session holds no code review".into());
-        self.store.code_review(conversation)?.ok_or_else(missing)
+    pub(in crate::lean) fn stored_code_review(&self, conversation: &str) -> Result<CodeReview> {
+        self.store.code_review(conversation)?.ok_or_else(no_review)
+    }
+
+    pub(in crate::lean) fn stored_code_review_id(&self, conversation: &str) -> Result<String> {
+        let found = self.store.code_review_id(conversation)?;
+        found.ok_or_else(no_review)
     }
 
     /// Whether a review asked for in chat is prepared on the review screen
@@ -268,12 +282,6 @@ fn missing_work(review: &CodeReview) -> Missing<'_> {
     }
 }
 
-/// Pins the reviewed commit, which may have been collected since it was shown.
-fn hold_commit(pin: &Pin<'_>, commit: &str) -> Result<()> {
-    git::require_commit(pin.repository, commit).map_err(|error| {
-        Error::Invalid(format!(
-            "the reviewed commit {commit} no longer exists; resolve the scope again: {error}"
-        ))
-    })?;
-    pin.keep(commit)
+fn no_review() -> Error {
+    Error::Invalid("this session holds no code review".into())
 }

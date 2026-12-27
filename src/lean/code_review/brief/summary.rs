@@ -3,11 +3,10 @@
 
 use super::indexed_file_list;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
-use crate::lean::code_review::check_title;
 use crate::lean::code_review::{Check, CheckResult, CheckStatus, Outcome, PartFile, Skipped};
+use crate::lean::code_review::{check_title, place_text};
 use crate::lean::store::ReviewFinding;
 use crate::lean::{prompts, tasks};
-use serde_json::json;
 use std::collections::BTreeMap;
 
 /// A finished review of the change that `commit` holds.
@@ -73,10 +72,9 @@ fn finding_list(findings: &[ReviewFinding]) -> String {
 }
 
 fn finding_line(finding: &ReviewFinding) -> String {
-    let place = match (&finding.path, finding.line) {
-        (Some(path), Some(line)) => format!("{path}:{line}"),
-        (Some(path), None) => path.clone(),
-        (None, _) => prompts::SUMMARY_NO_PLACE.into(),
+    let place = match &finding.path {
+        Some(path) => place_text(path, finding.line),
+        None => prompts::SUMMARY_NO_PLACE.into(),
     };
     let fixed = match finding.outcome {
         Some(Outcome::Fixed) => ", fixed since",
@@ -86,7 +84,7 @@ fn finding_line(finding: &ReviewFinding) -> String {
         prompts::template!(SUMMARY_FINDING),
         number = finding.number,
         severity = finding.severity.name(),
-        state = json!(finding.state).as_str().unwrap_or_default(),
+        state = finding.state.name(),
         fixed = fixed,
         place = place,
         problem = one_line(&finding.problem)

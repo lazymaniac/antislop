@@ -6,6 +6,7 @@ use crate::lean::code_size::{Limits, Rule};
 use crate::lean::git;
 use std::collections::HashSet;
 use std::path::Path;
+use tempfile::TempDir;
 
 /// Small limits keep the planted violations short.
 fn limits() -> Limits {
@@ -30,7 +31,7 @@ fn large() -> String {
 }
 
 /// One violation of each rule, each in a file of its own, and clean files.
-fn planted() -> tempfile::TempDir {
+fn planted() -> TempDir {
     let dir = init();
     let root = dir.path();
     write(root, "src/long.rs", LONG);
@@ -210,7 +211,7 @@ fn switched_off_rules_measure_nothing() {
 }
 
 /// The project as it was at a commit, in a clone that leaves this one alone.
-fn checked_out(commit: &str) -> tempfile::TempDir {
+fn checked_out(commit: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let source = env!("CARGO_MANIFEST_DIR");
     let clone = ["clone", "--quiet", "--shared", "--no-checkout", source, "."];

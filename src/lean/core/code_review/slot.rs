@@ -5,7 +5,9 @@
 use crate::lean::code_review::{PLAN_RUNNING, REVIEW_RUNNING};
 use crate::lean::*;
 use std::ops::Deref;
+use std::ptr;
 use std::sync::{PoisonError, Weak};
+use std::thread;
 use std::time::Duration;
 
 /// How often a track looks again while it waits.
@@ -69,7 +71,7 @@ impl Slot {
     /// Nothing starts while the session is paused; stopping ends the wait.
     pub(super) fn wait_while_paused(&self) -> Result<()> {
         while !self.was_stopped() && self.core.store.paused(&self.conversation)? {
-            std::thread::sleep(WAIT);
+            thread::sleep(WAIT);
         }
         Ok(())
     }
@@ -91,8 +93,7 @@ impl Slot {
     /// there was none.
     pub(super) fn report(&self, outcome: Result<()>) -> bool {
         if let Err(error) = &outcome {
-            let text = format!("code review: {error}");
-            self.core.notice(&self.conversation, &text);
+            self.core.show_review_failure(&self.conversation, error);
         }
         outcome.is_ok()
     }
@@ -101,7 +102,7 @@ impl Slot {
     fn leave(&self, reviews: &mut HashMap<String, Arc<AtomicBool>>) {
         let jobs = self.core.activity.code_reviews.lock();
         let mut jobs = jobs.unwrap_or_else(PoisonError::into_inner);
-        let own = |job: &Weak<Slot>| std::ptr::eq(job.as_ptr(), self);
+        let own = |job: &Weak<Slot>| ptr::eq(job.as_ptr(), self);
         if jobs.get(&self.review).is_some_and(own) {
             jobs.remove(&self.review);
         }

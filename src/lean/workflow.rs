@@ -3,6 +3,7 @@ use super::setup_and_conversations::insert_message;
 use super::{Store, now_ms};
 use crate::lean::PLANNER_DECISION_PREFIX;
 use crate::{Result, require};
+use rusqlite::Transaction;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
@@ -501,7 +502,7 @@ fn confirm_and_promote_interview(
 /// confirmed `summary`. The planner, the plan review and the user's approval
 /// follow as after an interview.
 pub(super) fn begin_planning(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     summary: &str,
     request: &str,
@@ -515,7 +516,7 @@ pub(super) fn begin_planning(
     record_drafting(tx, conversation)
 }
 
-fn record_drafting(tx: &rusqlite::Transaction<'_>, conversation: &str) -> Result<()> {
+fn record_drafting(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
     record_event(
         tx,
         conversation,

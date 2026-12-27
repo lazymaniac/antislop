@@ -3,6 +3,7 @@
 //! parser of its own; a text is a path only if the checkout holds such a file.
 
 use std::collections::HashSet;
+use std::fmt::Display;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,14 @@ pub struct Place {
     pub line: usize,
     /// Index of the output line that names it.
     pub output_line: usize,
+}
+
+/// `path:line`, or the path alone while no line is known.
+pub fn place_text(path: &str, line: Option<impl Display>) -> String {
+    match line {
+        Some(line) => format!("{path}:{line}"),
+        None => path.to_owned(),
+    }
 }
 
 /// `line` without what differs from run to run of a command: the numbers after

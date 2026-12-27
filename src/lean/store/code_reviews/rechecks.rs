@@ -85,17 +85,6 @@ impl Store {
         tx.commit()?;
         Ok(true)
     }
-
-    pub(super) fn pairs(
-        &self,
-        sql: &str,
-        values: impl rusqlite::Params,
-    ) -> Result<Vec<(String, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(sql)?;
-        let rows = statement.query_map(values, |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
-    }
 }
 
 /// The findings whose recheck gave no answer, that are not marked for another

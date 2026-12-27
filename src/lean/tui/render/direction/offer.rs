@@ -3,6 +3,7 @@
 
 use super::super::review::count;
 use super::*;
+use std::iter;
 
 const ACCEPT: [&str; 3] = ["Show the scope and checks first", "Show scope", "Scope"];
 const DECLINE: [&str; 2] = ["No, do not offer this again", "No"];
@@ -50,10 +51,7 @@ fn rows(app: &App, offer: &view::ReviewOffer, raised: usize) -> Vec<Row> {
     // offer takes its key.
     let keyed = !app.offer_holds_keys();
     let plan = app.view.plan_proposed().then(|| plan_prompt(keyed));
-    std::iter::once(question)
-        .chain(options)
-        .chain(plan)
-        .collect()
+    iter::once(question).chain(options).chain(plan).collect()
 }
 
 /// The longest of `labels` that fits `room`, else the last and shortest one.

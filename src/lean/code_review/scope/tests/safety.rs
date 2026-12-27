@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs::{File, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use tempfile::TempDir;
 
 fn mode(path: &Path, mode: u32) {
     fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
@@ -78,7 +79,7 @@ fn a_locked_directory_is_reported_with_the_files_in_it() {
 
 /// A project in `folder`, with unreadable entries and a draft in a locked
 /// directory.
-fn below_the_root(folder: &str) -> (tempfile::TempDir, PathBuf) {
+fn below_the_root(folder: &str) -> (TempDir, PathBuf) {
     let dir = init();
     let app = dir.path().join(folder);
     write(&app, "docs/guide.md", GUIDE);

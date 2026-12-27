@@ -1,8 +1,9 @@
 //! The filter menu in place of the list, scrolled to its cursor.
 
-use super::super::super::review::{Choice, Findings};
+use super::super::super::review::{Choice, Findings, title_of};
 use super::super::super::theme::Theme;
 use super::super::super::*;
+use super::text::{cursor_style, marker};
 
 /// A checkbox of a menu; entries with one heading stand together.
 pub(super) struct Entry {
@@ -53,10 +54,7 @@ fn entry(findings: &Findings, choice: &Choice) -> Entry {
         Choice::Severity(severity) => severity.name(),
         Choice::Origin(origin) => origin.name(),
         Choice::Source(source) => source,
-        Choice::Check(id) => {
-            let check = findings.checks.get(id);
-            check.map_or(id.as_str(), |check| &check.title)
-        }
+        Choice::Check(id) => title_of(&findings.checks, id),
         Choice::Marked => "marked only",
     };
     Entry {
@@ -68,15 +66,6 @@ fn entry(findings: &Findings, choice: &Choice) -> Entry {
 
 fn row(entry: &Entry, current: bool, theme: &Theme) -> Line<'static> {
     let mark = if entry.checked { "[x]" } else { "[ ]" };
-    let marker = if current {
-        theme.chrome("▸")
-    } else {
-        " ".into()
-    };
-    let style = if current {
-        theme.selected()
-    } else {
-        theme.text()
-    };
-    Line::styled(format!("{marker}{mark} {}", entry.label), style)
+    let text = format!("{}{mark} {}", marker(current, theme), entry.label);
+    Line::styled(text, cursor_style(current, theme))
 }

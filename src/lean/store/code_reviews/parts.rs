@@ -1,9 +1,9 @@
 use super::*;
+use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
+use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 
 #[path = "parts/judged.rs"]
 mod judged;
-use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
-use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 
 const INSERT_FINDING: &str = "INSERT INTO code_review_findings(id,review,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,content_ref,revision)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)";

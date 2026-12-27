@@ -91,7 +91,7 @@ fn unreadable(
     left: Vec<String>,
     errors: &str,
 ) -> Result<BTreeMap<String, String>> {
-    let prefix = ok(dir, &["rev-parse", "--show-prefix"])?;
+    let prefix = project_prefix(dir)?;
     // Not always `dir`: a private repository keeps its files elsewhere.
     let root = ok(dir, &["rev-parse", "--show-toplevel"])?;
     let files = Path::new(&root).join(&prefix);

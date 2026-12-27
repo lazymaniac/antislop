@@ -61,7 +61,7 @@ impl Core {
     /// says so on their review. What fails is shown in the session.
     pub(in crate::lean) fn note_fix_step(&self, session: &str, step: FixStep) {
         if let Err(error) = self.advance_fix_session(session, step) {
-            self.notice(session, &format!("code review: {error}"));
+            self.show_review_failure(session, &error);
         }
     }
 
@@ -211,11 +211,7 @@ impl<'a> Recheck<'a> {
     }
 
     fn pin(&self) -> Pin<'_> {
-        Pin {
-            repository: &self.project,
-            state: &self.slot.core.state,
-            review: &self.review.id,
-        }
+        self.slot.core.review_pin(&self.project, &self.review.id)
     }
 }
 

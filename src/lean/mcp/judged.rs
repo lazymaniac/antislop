@@ -3,7 +3,7 @@
 use super::gateway::{CONFIRM_FINDINGS, Gateway, ProtocolObserver, REPORT_FINDINGS, Shared};
 use super::gateway::{State, TOOL};
 use super::schema;
-use super::tools::ToolSpec;
+use super::tools::{self, ToolSpec};
 use crate::lean::agent::persisted_error;
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part, SUMMARY_ROLE};
 use crate::lean::prompts;
@@ -51,7 +51,7 @@ pub(super) fn contract(name: &str) -> ToolSpec {
 
 /// The role's tools, with the result tool narrowed to the bound part.
 pub(super) fn tool_list(state: &State) -> Vec<Value> {
-    let mut list = super::tools::tool_list(&state.role);
+    let mut list = tools::tool_list(&state.role);
     let Some(part) = &state.review_part else {
         return list;
     };

@@ -1,6 +1,7 @@
 //! What a key means on the findings tab.
 
 use super::Findings;
+use crate::lean::tui::review::movement::{is_chord, travel};
 use crate::lean::tui::review::{Act, ReviewScreen};
 use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -13,10 +14,7 @@ impl ReviewScreen {
         if self.findings.take_typed(key) {
             return Some(Act::None);
         }
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
+        if is_chord(key) {
             return None;
         }
         match key.code {
@@ -80,25 +78,21 @@ impl Findings {
 
     /// False for a key the list has no use for.
     fn browse(&mut self, code: KeyCode) -> bool {
-        let page = isize::try_from(self.height.max(1)).unwrap_or(isize::MAX);
-        match code {
-            KeyCode::Esc => return self.step_back(),
-            KeyCode::Tab | KeyCode::BackTab => return self.switch_pane(),
-            KeyCode::Left | KeyCode::Right => return self.walk(code == KeyCode::Right),
-            KeyCode::Up | KeyCode::Char('k') => self.vertical(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.vertical(1),
-            KeyCode::PageUp => self.vertical(-page),
-            KeyCode::PageDown => self.vertical(page),
-            KeyCode::Home => self.vertical(isize::MIN),
-            KeyCode::End => self.vertical(isize::MAX),
-            KeyCode::Enter => self.enter(),
-            _ => return self.command(code),
+        if let Some(lines) = travel(code, self.height) {
+            self.vertical(lines);
+            return true;
         }
-        true
+        match code {
+            KeyCode::Esc => self.step_back(),
+            KeyCode::Tab | KeyCode::BackTab => self.switch_pane(),
+            KeyCode::Left | KeyCode::Right => self.walk(code == KeyCode::Right),
+            _ => self.command(code),
+        }
     }
 
     fn command(&mut self, code: KeyCode) -> bool {
         match code {
+            KeyCode::Enter => self.enter(),
             KeyCode::Char('g') => self.regroup(),
             KeyCode::Char('z') => self.fold(),
             KeyCode::Char('f') => self.open_menu(),

@@ -3,7 +3,7 @@
 
 use crate::common;
 use crate::freshness::{marked, marked_of, preview};
-use crate::project::{LONG, Project};
+use crate::project::{LONG, Project, control_file};
 use antislop::config::{Config, WorkKind};
 use antislop::lean::code_review::{Outcome, Scope};
 use antislop::lean::store::ReviewFinding;
@@ -210,12 +210,6 @@ fn installed() -> (Project, PathBuf) {
         config(&cli)
     });
     (project, cli)
-}
-
-fn control_file(cli: &Path, suffix: &str) -> PathBuf {
-    let mut path = cli.to_path_buf().into_os_string();
-    path.push(suffix);
-    path.into()
 }
 
 /// The three findings and the second one of the command.

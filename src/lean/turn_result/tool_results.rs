@@ -3,8 +3,9 @@ use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
 use super::validation::REFRAMING_FIELDS;
 use crate::lean::tasks::PlannedTask;
-use crate::{Result, require};
+use crate::{Result, invalid, require};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// What a reviewer is shown of a completed turn: the prose report plus the
 /// selection the runtime recorded. The selection is the work product itself;
@@ -116,9 +117,9 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
     }
 }
 
-fn code_review_tool(args: &serde_json::Value) -> Result<TurnResult> {
+fn code_review_tool(args: &Value) -> Result<TurnResult> {
     let scope = serde_json::from_value(args["scope"].clone())
-        .map_err(|error| crate::invalid(format!("scope: {error}")))?;
+        .map_err(|error| invalid(format!("scope: {error}")))?;
     Ok(TurnResult::CodeReviewRequest {
         scope,
         note: required_text(args, "note")?,

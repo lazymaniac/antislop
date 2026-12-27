@@ -11,6 +11,7 @@ use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
 use std::sync::OnceLock;
+use std::thread;
 
 const STOPPED: &str = "stopped by you";
 const GATES_CHECKOUT: &str = "gates";
@@ -72,7 +73,7 @@ impl Job {
         let summary = |part: &&ReviewPart| part.kind == PartKind::Summary;
         self.track(parts.iter().filter(size));
         let others = parts.iter().filter(|part| !size(part) && !summary(part));
-        std::thread::scope(|scope| {
+        thread::scope(|scope| {
             for track in tracks(others) {
                 scope.spawn(|| self.track(track.into_iter()));
             }
@@ -116,8 +117,7 @@ impl Job {
 
     /// The project's directory in `checkout`.
     pub fn at_project_prefix(&self, checkout: &Path) -> Result<PathBuf> {
-        let prefix = git::ok(&self.repository, &["rev-parse", "--show-prefix"])?;
-        Ok(checkout.join(prefix))
+        Ok(checkout.join(git::project_prefix(&self.repository)?))
     }
 
     /// Notes on the part which turn of `role` worked on it last and returns why
@@ -138,11 +138,7 @@ impl Job {
     }
 
     fn pin(&self) -> Pin<'_> {
-        Pin {
-            repository: &self.repository,
-            state: &self.slot.core.state,
-            review: &self.review.id,
-        }
+        self.slot.core.review_pin(&self.repository, &self.review.id)
     }
 
     fn track<'a>(&self, parts: impl Iterator<Item = &'a ReviewPart>) {

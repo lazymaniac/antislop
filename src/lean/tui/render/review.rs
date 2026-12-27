@@ -18,9 +18,9 @@ mod text;
 
 use super::super::input_owner::{InputKind, InputOwner};
 use super::super::review::{Held, ReviewScreen, Tab};
-use super::super::view::wrap;
 use super::super::*;
 use super::chrome::{LONG_BADGE_FROM, attention_badge};
+use super::clear_of_mode_badge;
 use super::direction::{Head, paint_head_line};
 use crate::lean::tui::theme::Theme;
 use coverage::draw_coverage;
@@ -30,6 +30,7 @@ use footer::draw_footer;
 use header::{draw_header, tab_row};
 use rows::Rows;
 pub(super) use rows::count;
+use text::wrapped;
 
 /// Narrower than this, the long attention badge would cut the header's scope.
 const WIDE_HEADER: u16 = 100;
@@ -38,6 +39,11 @@ const BADGE_ROW_BELOW: u16 = 24;
 /// Below this size the tab row and the list's status line give their rows to
 /// the content.
 const TAB_ROW_FROM: (u16, u16) = (40, 10);
+
+/// Whether a terminal of this size has room for those rows.
+fn tall(size: Rect) -> bool {
+    size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1
+}
 
 /// Who else needs the user, or takes the keys, while the screen shows.
 #[derive(Clone, Copy)]
@@ -103,7 +109,7 @@ fn draw_bottom(
     match around.head {
         Some(head) => paint_head_line(frame, row, head, theme),
         None => {
-            let row = super::clear_of_mode_badge(row, frame.area());
+            let row = clear_of_mode_badge(row, frame.area());
             draw_footer(frame, row, screen, theme, around);
         }
     }
@@ -164,7 +170,7 @@ fn top_rows(screen: &ReviewScreen, size: Rect, width: u16, theme: &Theme) -> Row
     let mut rows = Rows::new(width);
     match &screen.held {
         Held::Review(review) if !screen.renewing => {
-            if size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1 {
+            if tall(size) {
                 rows.push(tab_row(screen, review, theme));
             }
         }
@@ -180,11 +186,10 @@ fn draw_hint(frame: &mut Frame, area: Rect, reasons: [Option<&str>; 2], theme: &
         return area;
     }
     let text = theme.clean(&reasons.join("\n"));
-    let lines = wrap(&text, usize::from(area.width).max(1));
+    let lines = wrapped(&text, area.width);
     let height = (lines.len() as u16).min(area.height - 1);
     let [rest, bottom] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(area);
-    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(Paragraph::new(lines).style(theme.warning()), bottom);
     rest
 }

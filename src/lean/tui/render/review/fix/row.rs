@@ -4,7 +4,7 @@ use super::super::super::super::review::{Finding, FixLine, ReviewScreen};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::view::wrap;
 use super::super::row::NARROW;
-use super::super::text::fit_end;
+use super::super::text::{fit_end, severity_letter};
 use crate::lean::code_review::Outcome;
 use unicode_width::UnicodeWidthStr;
 
@@ -31,7 +31,7 @@ pub(super) fn finding_row(
 fn marked(finding: &Finding, (width, narrow): (usize, bool), theme: &Theme) -> String {
     let before = before(finding.outcome);
     if narrow {
-        let letter = finding.severity.name()[..1].to_ascii_uppercase();
+        let letter = severity_letter(finding.severity);
         let word = before.map_or(" ", |(_, short)| short);
         return placed(format!("[x]{letter}{word} "), finding, width, theme);
     }

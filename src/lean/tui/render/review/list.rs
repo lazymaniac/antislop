@@ -2,11 +2,10 @@
 
 use super::super::super::review::{Findings, ReviewInfo};
 use super::super::super::theme::Theme;
-use super::super::super::view::wrap;
 use super::super::super::*;
 use super::empty::empty_text;
 use super::row::line_text;
-use unicode_width::UnicodeWidthStr;
+use super::text::{cursor_style, marker, padded, wrapped};
 
 pub(super) fn draw(
     frame: &mut Frame,
@@ -17,10 +16,8 @@ pub(super) fn draw(
 ) {
     findings.height = usize::from(area.height);
     if findings.index.lines.is_empty() {
-        let text = empty_text(findings, review);
-        let width = usize::from(area.width).max(1);
-        let lines = wrap(&theme.chrome(&text), width);
-        let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+        let text = theme.chrome(&empty_text(findings, review));
+        let lines = wrapped(&text, area.width);
         frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
         return;
     }
@@ -46,19 +43,9 @@ fn visible(findings: &Findings, width: u16, theme: &Theme) -> Vec<Line<'static>>
         .map(|(at, &line)| {
             let current = at == findings.at;
             let text = line_text(findings, line, width, theme);
-            let marker = if current && !findings.reading() {
-                theme.chrome("▸")
-            } else {
-                " ".into()
-            };
-            let text = theme.fit(&(marker + &text), width);
-            let style = if current {
-                theme.selected()
-            } else {
-                theme.text()
-            };
-            let pad = " ".repeat(width.saturating_sub(text.width()));
-            Line::styled(text + &pad, style)
+            let text = marker(current && !findings.reading(), theme) + &text;
+            let style = cursor_style(current, theme);
+            Line::styled(padded(&text, width, theme), style)
         })
         .collect()
 }

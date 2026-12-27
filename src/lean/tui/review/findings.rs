@@ -16,9 +16,10 @@ pub use filter::Filter;
 pub(super) use index::listed_order;
 pub use index::{Group, GroupKey, Grouping, Index, Line};
 pub use marks::Marks;
+pub(super) use menu::flip;
 pub use menu::{Choice, Menu};
 pub use rows::{Finding, Listing, Page};
-pub use titles::CheckMeta;
+pub use titles::{CheckMeta, title_of};
 
 use super::reply::CheckInfo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -213,10 +214,7 @@ impl Findings {
     }
 
     pub fn regroup(&mut self) {
-        self.grouping = match self.grouping {
-            Grouping::Check => Grouping::File,
-            Grouping::File => Grouping::Check,
-        };
+        self.grouping = self.grouping.other();
         self.rebuild();
     }
 

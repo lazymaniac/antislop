@@ -3,6 +3,8 @@ use super::*;
 use crate::lean::code_review::CHECK_ROLE;
 use crate::lean::git;
 use crate::lean::mcp::Gateway;
+use crate::lean::store::ReviewRiskBinding;
+use crate::lean::task_role;
 
 /// Binds the part of the review that a check or confirm agent works on. Each
 /// of their turns starts a session of its own, so binding it once is enough.
@@ -38,18 +40,17 @@ pub(super) fn update_review_selection(core: &Core, turn: &str, gateway: &Gateway
     let Some(role) = role else {
         return gateway.clear_review_selection();
     };
-    let Some((_, reviewer)) = crate::lean::task_role(&role) else {
+    let Some((_, reviewer)) = task_role(&role) else {
         return gateway.clear_review_selection();
     };
     if !reviewer {
         return gateway.clear_review_selection();
     }
     match core.store.review_risk_binding_for_turn(turn)? {
-        crate::lean::store::ReviewRiskBinding::Pinned(risks)
-        | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
+        ReviewRiskBinding::Pinned(risks) | ReviewRiskBinding::Legacy(risks) => {
             gateway.set_review_selection(risks.into_iter().map(Into::into).collect())
         }
-        crate::lean::store::ReviewRiskBinding::Unreviewed => Err(invalid(format!(
+        ReviewRiskBinding::Unreviewed => Err(invalid(format!(
             "reviewer turn {turn} has no pinned review risk binding; register it with the risk-retention turn API before launch"
         ))),
     }

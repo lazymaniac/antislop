@@ -13,6 +13,7 @@ use crate::lean::store::{CodeReview, FindingText, PartDone, ReviewPart};
 use crate::lean::tui::sanitize;
 use crate::lean::*;
 use std::collections::HashSet;
+use std::fs;
 
 /// Lines of evidence before and after the line that names a place.
 const BEFORE: usize = 3;
@@ -105,7 +106,7 @@ fn execute(
 /// The log as text to show. Lines are cleaned one by one, so that a broken
 /// sequence hides no more than its line.
 fn read_output(log: &Path) -> Result<String> {
-    let bytes = std::fs::read(log)?;
+    let bytes = fs::read(log)?;
     let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
     let lines: Vec<String> = text.split(['\n', '\r']).map(sanitize).collect();
     Ok(lines.join("\n").trim_end().to_owned())
@@ -159,7 +160,7 @@ fn named_places(
     find: fn(&str, &Checkout<'_>) -> Vec<Place>,
 ) -> Result<Vec<Place>> {
     let files = git::tree_regular_paths(repository, commit)?;
-    let prefix = git::ok(repository, &["rev-parse", "--show-prefix"])?;
+    let prefix = git::project_prefix(repository)?;
     let checkout = core.baseline_path();
     // Tools print the path they were started in or the one it links to.
     let roots = [checkout.canonicalize()?, checkout];

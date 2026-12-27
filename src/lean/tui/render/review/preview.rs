@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 /// How many paths and skipped files a preview lists.
 const LISTED: usize = 5;
+/// What each source is called, by its [`Source::name`].
 const SOURCES: [(&str, &str); 5] = [
     ("size", "size"),
     ("command", "project commands"),
@@ -94,11 +95,11 @@ fn switched_off(checks: &[Check]) -> String {
 }
 
 fn source_name(source: Source) -> String {
+    let mut known = SOURCES.iter();
+    let known = known.find(|(name, _)| *name == source.name());
+    let label = known.map_or(source.name(), |(_, label)| label);
     match source {
-        Source::Size => "size".into(),
-        Source::Command => "project commands".into(),
-        Source::Hygiene => "hygiene".into(),
-        Source::Risk(kind) => format!("risks for {}", work_kind_name(kind)),
-        Source::Gate(kind) => format!("gates for {}", work_kind_name(kind)),
+        Source::Risk(kind) | Source::Gate(kind) => format!("{label} for {}", work_kind_name(kind)),
+        Source::Size | Source::Command | Source::Hygiene => label.into(),
     }
 }

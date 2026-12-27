@@ -2,7 +2,9 @@
 
 use super::{Coverage, Item, Line, STATES, Skipped};
 use crate::lean::code_review::CheckStatus;
+use crate::lean::tui::review::findings::flip;
 use crate::lean::tui::review::findings::keys::type_filter;
+use crate::lean::tui::review::movement::{is_chord, stepped, travel};
 use crate::lean::tui::review::{Act, Held, ReviewScreen, Tab};
 use crate::lean::tui::sanitize_single_line_paste;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,8 +14,7 @@ impl ReviewScreen {
     pub(in crate::lean::tui::review) fn coverage_key(&mut self, key: KeyEvent) -> Option<Act> {
         let filter = self.coverage.filter.clone();
         if !self.coverage.take_typed(key) {
-            let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
-            if key.modifiers.intersects(chord) {
+            if is_chord(key) {
                 return None;
             }
             match key.code {
@@ -104,10 +105,7 @@ impl Coverage {
             KeyCode::Up | KeyCode::Char('k') => self.menu_step(false),
             KeyCode::Down | KeyCode::Char('j') => self.menu_step(true),
             KeyCode::Char(' ') | KeyCode::Enter => {
-                let state = STATES[cursor];
-                if !self.filter.states.remove(&state) {
-                    self.filter.states.insert(state);
-                }
+                flip(&mut self.filter.states, STATES[cursor]);
             }
             KeyCode::Char('r') => self.filter = Default::default(),
             _ => {}
@@ -115,23 +113,18 @@ impl Coverage {
     }
 
     pub fn menu_step(&mut self, down: bool) {
-        self.menu = self.menu.map(|cursor| match down {
-            true => (cursor + 1).min(STATES.len() - 1),
-            false => cursor.saturating_sub(1),
-        });
+        let cursor = self.menu;
+        self.menu = cursor.map(|cursor| stepped(cursor, STATES.len(), down));
     }
 
     /// False for a key the list has no use for.
     fn browse(&mut self, code: KeyCode) -> bool {
-        let page = isize::try_from(self.height.max(1)).unwrap_or(isize::MAX);
+        if let Some(lines) = travel(code, self.height) {
+            self.vertical(lines);
+            return true;
+        }
         match code {
             KeyCode::Esc => return self.step_back(),
-            KeyCode::Up | KeyCode::Char('k') => self.vertical(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.vertical(1),
-            KeyCode::PageUp => self.vertical(-page),
-            KeyCode::PageDown => self.vertical(page),
-            KeyCode::Home => self.vertical(isize::MIN),
-            KeyCode::End => self.vertical(isize::MAX),
             KeyCode::Char('i') => self.show_row(),
             KeyCode::Char('f') => {
                 self.open = None;

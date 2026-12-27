@@ -1,7 +1,7 @@
 //! One row in full: the whole reason of a check or a skipped file.
 
 use super::super::super::super::review::{CheckMeta, Coverage, CoverageLine, Findings, Item};
-use super::super::super::super::review::{PartInfo, ReviewInfo, Skipped};
+use super::super::super::super::review::{PartInfo, ReviewInfo, Skipped, title_of};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::detail::draw_paragraphs;
@@ -59,9 +59,8 @@ fn judged(
     titles: &BTreeMap<String, CheckMeta>,
     theme: &Theme,
 ) -> Vec<(String, Style)> {
-    let title = titles.get(check).map_or(check, |known| &known.title);
     let (_, word, _, style) = state_look(status, theme);
-    described(title, (word, style), note, theme)
+    described(title_of(titles, check), (word, style), note, theme)
 }
 
 fn left_out(skipped: &Skipped, at: usize, theme: &Theme) -> Vec<(String, Style)> {

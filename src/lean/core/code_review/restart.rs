@@ -16,7 +16,7 @@ impl Core {
         let interrupted = self.store.mark_running_reviews_interrupted(RESTARTED)?;
         for (conversation, review) in &interrupted {
             if let Err(error) = announce_progress(self, review) {
-                self.notice(conversation, &format!("code review: {error}"));
+                self.show_review_failure(conversation, &error);
             }
         }
         Ok(interrupted)
@@ -55,13 +55,9 @@ fn repositories(core: &Core) -> Result<Vec<PathBuf>> {
 }
 
 fn remove(core: &Core, repositories: &[PathBuf], review: &str) -> Result<()> {
-    let pin = |repository| Pin {
-        repository,
-        state: &core.state,
-        review,
-    };
     for project in repositories {
-        pin(project).release()?;
+        core.review_pin(project, review).release()?;
     }
-    pin(&core.state).remove_checkout_directories()
+    core.review_pin(&core.state, review)
+        .remove_checkout_directories()
 }

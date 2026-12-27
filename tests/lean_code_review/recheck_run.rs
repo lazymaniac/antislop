@@ -9,6 +9,7 @@ use antislop::lean::code_review::Outcome;
 use antislop::lean::store::{CodeReview, PartState, ReviewState};
 use antislop::lean::tasks::Team;
 use std::fs;
+use std::thread;
 use std::time::Duration;
 
 const STOPPED: &str = "recheck stopped by you";
@@ -117,7 +118,7 @@ fn a_stopped_review_is_rechecked_and_a_fix_that_ends_late_is_not_lost() {
         .unwrap();
     fixed_until_checking(&fixture, 0);
     // One track: the later fix waits for the running recheck.
-    std::thread::sleep(Duration::from_millis(1500));
+    thread::sleep(Duration::from_millis(1500));
     assert_eq!(outcome(&fixture, 0), Some(Outcome::Checking));
     fixture.unset(".hold-recheck");
 
@@ -200,7 +201,7 @@ fn a_paused_session_checks_nothing_until_it_is_continued() {
     core.pause(&conversation, true).unwrap();
 
     fixed_until_checking(&fixture, JUDGED);
-    std::thread::sleep(Duration::from_millis(1500));
+    thread::sleep(Duration::from_millis(1500));
 
     assert!(fixture.all(Outcome::Checking), "{:?}", fixture.outcomes());
     core.pause(&conversation, false).unwrap();
@@ -235,7 +236,7 @@ fn a_restart_during_a_recheck_checks_only_the_missing_findings_on_continue() {
     let core = &fixture.project.core;
     assert!(core.store.paused(&conversation).unwrap());
     fixture.unset(".hold-recheck");
-    std::thread::sleep(Duration::from_millis(1500));
+    thread::sleep(Duration::from_millis(1500));
     assert_eq!(outcome(&fixture, JUDGED), Some(Outcome::Checking));
     assert_eq!(fixture.rechecks(), 1);
 

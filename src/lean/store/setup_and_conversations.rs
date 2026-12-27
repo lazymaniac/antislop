@@ -1,5 +1,6 @@
 use super::code_reviews::{FixStep, advance_fix_in};
 use super::*;
+use rusqlite::Transaction;
 
 #[path = "setup_and_conversations/completion_actions.rs"]
 mod completion_actions;
@@ -414,10 +415,7 @@ impl Store {
 }
 
 /// The row of a new session, which has no workflow yet.
-pub(super) fn insert_conversation(
-    tx: &rusqlite::Transaction<'_>,
-    project: &str,
-) -> Result<Conversation> {
+pub(super) fn insert_conversation(tx: &Transaction<'_>, project: &str) -> Result<Conversation> {
     let conversation = Conversation {
         id: crate::id(),
         project: project.into(),

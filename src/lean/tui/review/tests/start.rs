@@ -5,10 +5,13 @@ use super::*;
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, HOLDS_REVIEW, Scope};
 use crate::lean::daemon::socket;
 use crate::lean::tui::review::{Failure, Kind, Started, Tab, daemon};
+use crate::transport;
 use serde_json::Value;
 use std::io::BufReader;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use tempfile::TempDir;
 
 /// What the daemon does with the start in the new session.
 #[derive(Clone, Copy)]
@@ -20,14 +23,14 @@ enum Second {
 }
 
 /// Serves one request per connection and reports each operation.
-fn daemon_that(second: Second) -> (tempfile::TempDir, Client, Receiver<String>) {
+fn daemon_that(second: Second) -> (TempDir, Client, Receiver<String>) {
     let state = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
     let (seen, operations) = channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         for stream in listener.incoming() {
             let mut reader = BufReader::new(stream.unwrap());
-            let request: Value = crate::transport::read(&mut reader).unwrap().unwrap();
+            let request: Value = transport::read(&mut reader).unwrap().unwrap();
             let request = &request["request"];
             let _ = seen.send(request["op"].as_str().unwrap().to_owned());
             answer(reader.get_mut(), request, second);
@@ -51,7 +54,7 @@ fn answer(stream: &mut UnixStream, request: &Value, second: Second) {
         },
         _ => json!({"data": null}),
     };
-    crate::transport::write(stream, &reply).unwrap();
+    transport::write(stream, &reply).unwrap();
 }
 
 fn start(client: &Client) -> Result<Started, Failure> {

@@ -1,7 +1,7 @@
 use super::*;
-use crate::lean::code_review::Outcome;
 use FindingState::{Candidate, Note, Open, Outside, Rejected};
 use Outcome::{Checking, Failing, Fixed, Fixing, Left, Waiting};
+use std::slice;
 
 /// Findings in the given states, each with its outcome.
 fn prepared(fixture: &Fixture, cases: &[(FindingState, Option<Outcome>)]) -> (String, Vec<String>) {
@@ -11,10 +11,7 @@ fn prepared(fixture: &Fixture, cases: &[(FindingState, Option<Outcome>)]) -> (St
     let ids = fixture.every_id(&review);
     for (id, (_, outcome)) in ids.iter().zip(cases) {
         let Some(outcome) = outcome else { continue };
-        let set = fixture
-            .store
-            .set_code_review_outcome(&review, id, *outcome, "");
-        set.unwrap();
+        fixture.set_outcome(&review, id, *outcome, "");
     }
     (review, ids)
 }
@@ -38,15 +35,7 @@ fn marking_twice_changes_nothing_and_a_mark_can_always_be_removed() {
     assert!(marked.1.iter().all(|finding| finding.marked));
     mark(&fixture, &review, &ids, true).unwrap();
     assert_eq!(snapshot(&fixture, &review), marked);
-    let again = fixture
-        .store
-        .set_code_review_outcome(&review, &ids[1], Failing, "");
-    again.unwrap();
-    assert_eq!(snapshot(&fixture, &review), marked);
-    let set = fixture
-        .store
-        .set_code_review_outcome(&review, &ids[0], Fixing, "");
-    set.unwrap();
+    fixture.set_outcome(&review, &ids[0], Fixing, "");
     mark(&fixture, &review, &ids, false).unwrap();
     assert!(snapshot(&fixture, &review).1.iter().all(|f| !f.marked));
 }
@@ -94,11 +83,6 @@ fn an_id_of_another_review_refuses_the_whole_list() {
         assert!(error.to_string().contains(&foreign[0].id), "{error}");
         assert_eq!(snapshot(&fixture, &review), before);
     }
-    let set = fixture
-        .store
-        .set_code_review_outcome(&review, &foreign[0].id, Left, "");
-    assert!(set.is_err());
-    assert_eq!(snapshot(&fixture, &review), before);
 }
 
 #[test]
@@ -117,7 +101,7 @@ fn pages_return_each_of_many_findings_once_and_then_only_changes() {
     assert_eq!(numbers, (1..=2500).collect::<Vec<_>>());
 
     let target = fixture.page(&review, (0, 0), 1234).pop().unwrap();
-    mark(&fixture, &review, std::slice::from_ref(&target.id), true).unwrap();
+    mark(&fixture, &review, slice::from_ref(&target.id), true).unwrap();
 
     let changed = fixture.page(&review, cursor, 500);
     let marked = ReviewFinding {

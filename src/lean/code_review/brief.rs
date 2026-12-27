@@ -6,7 +6,6 @@ use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_size::{self, Place, Report, Unmeasured};
 use crate::lean::{prompt_context, prompts, tasks};
 use serde::Serialize;
-use serde_json::json;
 
 mod summary;
 #[cfg(test)]
@@ -115,7 +114,7 @@ fn command_line(ran: &CommandResult) -> String {
     format!(
         prompts::template!(GATE_COMMAND_RESULT),
         command = ran.command,
-        status = json!(ran.result.status).as_str().unwrap_or_default(),
+        status = ran.result.status.name(),
         note = ran.result.note
     )
 }

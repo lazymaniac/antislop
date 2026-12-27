@@ -1,12 +1,13 @@
 //! A session of a project in no Git repository is given no branch name.
 
 use super::*;
+use std::fs;
 
 #[test]
 fn requirements_name_no_branch_without_git() {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");
-    std::fs::create_dir(&project).unwrap();
+    fs::create_dir(&project).unwrap();
     let config = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/examples/antislop.toml"

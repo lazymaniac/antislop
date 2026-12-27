@@ -1,13 +1,14 @@
 //! A project with two judged lanes, and the fixture CLI that plays the agents.
 
 use crate::common;
-use crate::project::Project;
+use crate::project::{Project, control_file};
 use antislop::config::{Config, WorkKind};
 use antislop::lean::code_review::{CheckResult, CheckStatus, Origin, Scope, resolve};
 use antislop::lean::store::{
     CodeReview, FindingDetail, PartKind, PartState, ReviewPart, ReviewState,
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -91,9 +92,7 @@ impl Agents {
     }
 
     fn file(&self, suffix: &str) -> PathBuf {
-        let mut path = self.cli.clone().into_os_string();
-        path.push(suffix);
-        path.into()
+        control_file(&self.cli, suffix)
     }
 
     /// Steers the fixture; see its source.
@@ -210,7 +209,7 @@ fn config(cli: &Path) -> Config {
     let mut config = Config::from_toml(&format!("{base}\n{second}\n")).unwrap();
     let none = WorkKind::ALL.map(|kind| (kind, Vec::new()));
     config.review_risks = none.into();
-    let risk = serde_json::json!(
+    let risk = json!(
         [{"id": "R900", "problem": "A planted problem.", "detect": "Read the file."}]
     );
     let risk = serde_json::from_value(risk).unwrap();

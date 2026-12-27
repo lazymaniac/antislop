@@ -2,13 +2,14 @@
 
 use super::{Screen, resolve, start_of};
 use serde_json::{Value, json};
+use std::fs;
 use std::fs::{File, Permissions};
 use std::os::unix::fs::PermissionsExt;
 
 /// Takes the file from the daemon; false for root, whom that does not stop.
 fn lock(screen: &Screen) -> bool {
     let path = screen.project.join("src/locked.rs");
-    std::fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
     File::open(path).is_err()
 }
 

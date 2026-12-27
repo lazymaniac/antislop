@@ -6,6 +6,7 @@ use antislop::config::Config;
 use antislop::lean::code_review::{Resolved, Scope};
 use antislop::lean::store::{CodeReview, ReviewFinding};
 use antislop::lean::{Core, Startup};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -125,7 +126,7 @@ impl Project {
 /// them.
 fn sources(directory: &Path, files: &[(&str, &str)], git: bool) -> PathBuf {
     let root = directory.join("project");
-    std::fs::create_dir(&root).unwrap();
+    fs::create_dir(&root).unwrap();
     if git {
         common::initialize_git_project(&root);
     }
@@ -152,10 +153,17 @@ pub fn config(commands: &[String]) -> Config {
     config
 }
 
+/// The file `suffix` names beside a fixture CLI, which steers it.
+pub fn control_file(cli: &Path, suffix: &str) -> PathBuf {
+    let mut path = cli.to_path_buf().into_os_string();
+    path.push(suffix);
+    path.into()
+}
+
 pub fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
 }
 
 /// Git's output; the test fails with its error.

@@ -5,6 +5,8 @@ use crate::common;
 use crate::support::helpers::{DOWN, ENTER, escape, git, gone, quit};
 use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard};
 use antislop::lean::store::ReviewState;
+use serde_json::json;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const AGENTS: &str = include_str!("../../lean_code_review/recheck/agents.py");
@@ -15,9 +17,9 @@ const SESSION: &str = "reviewed-session goal";
 /// `src/a.rs` alone, and the agent of a gate waits.
 fn prepare(root: &Path, project: &Path) {
     common::install_probe_cli(&root.join("provider"), AGENTS);
-    std::fs::create_dir_all(project.join("src")).unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
     for path in ["src/a.rs", "src/b.rs", "src/c.rs"] {
-        std::fs::write(project.join(path), LONG).unwrap();
+        fs::write(project.join(path), LONG).unwrap();
     }
     git(project, &["add", "-A"]);
     let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
@@ -25,12 +27,12 @@ fn prepare(root: &Path, project: &Path) {
         project,
         &[&identity[..], &["commit", "-qm", "sources"]].concat(),
     );
-    let writes = serde_json::json!({
+    let writes = json!({
         "src/a.rs": "fn long() {\n    one();\n}\n",
         "src/b.rs": format!("// moved\n{LONG}"),
     });
-    std::fs::write(root.join("provider.fix"), writes.to_string()).unwrap();
-    std::fs::write(root.join("provider.hold-gate"), "").unwrap();
+    fs::write(root.join("provider.fix"), writes.to_string()).unwrap();
+    fs::write(root.join("provider.hold-gate"), "").unwrap();
 }
 
 fn long_functions() -> Fixture {

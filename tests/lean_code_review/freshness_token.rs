@@ -1,5 +1,7 @@
 //! What the token of a preview covers, and what a preview leaves alone.
 
+use crate::common;
+use crate::fix_start::fix;
 use crate::freshness::{marked, naming, preview};
 use crate::project::{Project, commit_index, run, write};
 use antislop::lean::code_review::{FindingState, NewFinding, Origin, Outcome, Severity};
@@ -19,6 +21,25 @@ fn two_findings() -> (Project, String, [ReviewFinding; 2]) {
     commands.sort_by_key(|finding| finding.number);
     let commands = commands.try_into().unwrap();
     (project, review, commands)
+}
+
+fn set_mark(project: &Project, review: &str, finding: &ReviewFinding, marked: bool) {
+    let ids = [finding.id.clone()];
+    let marking = project.core.mark_review_findings(review, &ids, marked);
+    marking.unwrap();
+}
+
+fn outcome(project: &Project, review: &str, finding: &ReviewFinding) -> Option<Outcome> {
+    let store = &project.core.store;
+    let found = store.code_review_finding(review, &finding.id).unwrap();
+    found.finding.outcome
+}
+
+/// Deletes a fix session, which leaves its findings unfixed.
+fn delete(project: &Project, session: &str) {
+    let core = &project.core;
+    common::wait_until("the fix session is idle", || core.is_idle(session));
+    core.delete_session(session, false).unwrap();
 }
 
 /// Another part of the review finishes with a finding of its own.
@@ -53,30 +74,42 @@ fn finish_another_part(project: &Project, review: &str) {
 #[test]
 fn the_token_covers_the_marked_findings_and_main_alone() {
     let (project, review, [first, second]) = two_findings();
-    let (core, store) = (&project.core, &project.core.store);
     let token = || preview(&project).token.clone();
+    let mark = |finding: &ReviewFinding, marked| set_mark(&project, &review, finding, marked);
+    mark(&first, false);
+    mark(&second, true);
+    let session = fix(&project, &token()).unwrap();
+    mark(&first, true);
     let shown = token();
 
     finish_another_part(&project, &review);
     assert_eq!(token(), shown);
-    let left = |id: &str| store.set_code_review_outcome(&review, id, Outcome::Left, "");
-    left(&second.id).unwrap();
+    delete(&project, &session);
+    assert_eq!(outcome(&project, &review, &second), Some(Outcome::Left));
     assert_eq!(token(), shown);
 
-    let second = [second.id];
-    core.mark_review_findings(&review, &second, true).unwrap();
+    mark(&second, true);
     let with_both = token();
     assert_ne!(with_both, shown);
-    core.mark_review_findings(&review, &second, false).unwrap();
-    assert_ne!(token(), with_both);
-
-    let before_change = token();
-    left(&first.id).unwrap();
-    let changed = token();
-    assert_ne!(changed, before_change);
+    mark(&second, false);
+    let with_first = token();
+    assert_ne!(with_first, with_both);
 
     commit_index(&project.root, &["--allow-empty", "-m", "move"]);
-    assert_ne!(token(), changed);
+    assert_ne!(token(), with_first);
+}
+
+#[test]
+fn a_finding_marked_again_after_a_fix_needs_a_new_preview() {
+    let (project, review, [first, _]) = two_findings();
+    let before = preview(&project).token.clone();
+    let session = fix(&project, &before).unwrap();
+    delete(&project, &session);
+    set_mark(&project, &review, &first, true);
+
+    let refused = fix(&project, &before).unwrap_err().to_string();
+    assert!(refused.contains("preview the fix again"), "{refused}");
+    assert_ne!(preview(&project).token, before);
 }
 
 /// Git's view of the project and every mark of the review.

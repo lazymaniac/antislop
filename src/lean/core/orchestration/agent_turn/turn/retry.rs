@@ -1,5 +1,6 @@
 //! Whether a CLI run that failed is started again, or its session given up.
 use super::*;
+use crate::lean::launch::providers::pi;
 
 pub(super) fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
     if resumed.is_none() {
@@ -30,7 +31,7 @@ pub(super) fn should_retry(
         !tasks::needs_user_action(&error.to_string())
             && ![
                 "[unexpected_dialog]",
-                crate::lean::launch::providers::pi::CONFIGURATION_ERROR,
+                pi::CONFIGURATION_ERROR,
                 "unknown option",
                 "unknown flag",
                 "unrecognized option",

@@ -51,7 +51,7 @@ pub(super) fn scope(request: &Request) -> Option<(&str, Access)> {
 }
 
 /// The conversation a request changes, other than through its code review.
-fn changed_work(request: &super::ConversationRequest) -> Option<&String> {
+fn changed_work(request: &ConversationRequest) -> Option<&String> {
     use super::ConversationRequest as C;
     match request {
         C::Recover(request) => Some(&request.conversation),
@@ -76,7 +76,7 @@ fn changed_work(request: &super::ConversationRequest) -> Option<&String> {
 }
 
 /// The conversation whose code review a request changes.
-fn changed_review(request: &super::ConversationRequest) -> Option<&String> {
+fn changed_review(request: &ConversationRequest) -> Option<&String> {
     use super::ConversationRequest as C;
     match request {
         C::StartCodeReview { conversation, .. }

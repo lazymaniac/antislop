@@ -2,6 +2,7 @@
 
 use super::Confirm;
 use crate::lean::tui::review::{Act, Failure, FindingText, FixReply, ReviewScreen};
+use std::mem;
 
 impl ReviewScreen {
     /// The texts of a finding go to whichever tab asked for them.
@@ -40,7 +41,7 @@ impl ReviewScreen {
     /// A refused fix loads the preview again and says why. A lost reply may
     /// have started it, so the review is read too.
     fn fix_started(&mut self, result: Result<String, Failure>) -> Act {
-        let Confirm::Sending(sent) = std::mem::take(&mut self.fix.confirm) else {
+        let Confirm::Sending(sent) = mem::take(&mut self.fix.confirm) else {
             return Act::None;
         };
         match result {

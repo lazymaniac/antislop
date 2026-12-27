@@ -1,8 +1,10 @@
-//! Words and cuts the findings views share.
+//! Words, cuts and styles the tabs share.
 
 use super::super::super::review::Finding;
 use super::super::super::theme::Theme;
-use crate::lean::code_review::Outcome;
+use super::super::super::view::wrap;
+use super::super::super::*;
+use crate::lean::code_review::{Outcome, Severity};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -28,6 +30,44 @@ pub(super) fn fit_end(text: &str, width: usize, theme: &Theme) -> String {
         ""
     };
     format!("{ellipsis}{}", &text[start..])
+}
+
+/// The first column of a line, which shows where the cursor is.
+pub(super) fn marker(current: bool, theme: &Theme) -> String {
+    match current {
+        true => theme.chrome("▸"),
+        false => " ".into(),
+    }
+}
+
+/// The style of a line or field, by whether the cursor is on it.
+pub(super) fn cursor_style(current: bool, theme: &Theme) -> Style {
+    match current {
+        true => theme.selected(),
+        false => theme.text(),
+    }
+}
+
+/// `text` cut to `width` columns and filled up to them.
+pub(super) fn padded(text: &str, width: usize, theme: &Theme) -> String {
+    let text = theme.fit(text, width);
+    let gap = width.saturating_sub(text.width());
+    text + &" ".repeat(gap)
+}
+
+/// Text from outside as one line.
+pub(super) fn one_line(text: &str, theme: &Theme) -> String {
+    theme.clean(text).replace('\n', " ")
+}
+
+pub(super) fn wrapped(text: &str, width: u16) -> Vec<Line<'static>> {
+    let lines = wrap(text, usize::from(width).max(1)).into_iter();
+    lines.map(Line::from).collect()
+}
+
+/// The severity where a line has room for one letter.
+pub(super) fn severity_letter(severity: Severity) -> String {
+    severity.name()[..1].to_ascii_uppercase()
 }
 
 /// How far a fix of the finding came; nothing when it was never sent to one.

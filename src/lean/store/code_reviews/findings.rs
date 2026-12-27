@@ -74,28 +74,8 @@ impl Store {
     }
 
     /// Records what a fix made of a finding. A long note is cut in the row and
-    /// kept whole in the content store.
-    pub fn set_code_review_outcome(
-        &self,
-        review: &str,
-        id: &str,
-        outcome: Outcome,
-        note: &str,
-    ) -> Result<()> {
-        // Keeps cleanup away from new content until its reference commits.
-        let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        if self.recorded_outcome(&tx, review, id)? == (Some(outcome), note.to_owned()) {
-            return Ok(());
-        }
-        self.write_outcome(&tx, review, id, (outcome, note))?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Writes an outcome that differs from the recorded one. The caller holds
-    /// `content_write` until the transaction commits.
+    /// kept whole in the content store. The caller holds `content_write` until
+    /// the transaction commits.
     pub(super) fn write_outcome(
         &self,
         tx: &Transaction<'_>,
@@ -112,19 +92,6 @@ impl Store {
             params![review, id, word(outcome)?, short, long.transpose()?, revision],
         )?;
         Ok(())
-    }
-
-    /// The outcome of a finding and its whole note.
-    fn recorded_outcome(
-        &self,
-        tx: &Transaction<'_>,
-        review: &str,
-        id: &str,
-    ) -> Result<(Option<Outcome>, String)> {
-        let stored = stored_finding(tx, review, id)?
-            .ok_or_else(|| Error::Invalid(format!("cannot set outcome: {}", unknown(id))))?;
-        let note = self.outcome_note(&stored)?;
-        Ok((stored.finding.outcome, note))
     }
 
     /// Sets or removes the mark of each finding. One id that is not of this
@@ -210,7 +177,7 @@ fn refusal(tx: &Transaction<'_>, review: &str, id: &str, marking: bool) -> Resul
     if !marking || markable(finding.state, finding.outcome) {
         return Ok(None);
     }
-    let state = word(finding.state)?.unwrap_or_default();
+    let state = finding.state.name();
     let outcome = word(finding.outcome)?.map(|outcome| format!(", {outcome}"));
     let outcome = outcome.unwrap_or_default();
     Ok(Some(format!(

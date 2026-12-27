@@ -8,11 +8,11 @@ mod written;
 use super::super::super::review::{Coverage, Findings, Grouping, Held, ReviewInfo};
 use super::super::super::review::{ReviewScreen, STATES, Skipped};
 use super::super::super::theme::Theme;
-use super::super::super::view::wrap;
 use super::super::super::*;
 use super::findings::{areas, draw_notice, draw_search, notice};
 use super::list::in_view;
 use super::menu;
+use super::text::wrapped;
 use crate::lean::code_review::CheckStatus;
 
 pub(super) fn draw_coverage(
@@ -128,9 +128,8 @@ fn draw_list(
     let lines = &coverage.index.lines;
     if lines.is_empty() {
         let text = theme.chrome("No check matches the filter.");
-        let wrapped = wrap(&text, usize::from(area.width).max(1));
-        let wrapped: Vec<Line> = wrapped.into_iter().map(Line::from).collect();
-        frame.render_widget(Paragraph::new(wrapped).style(theme.text()), area);
+        let lines = wrapped(&text, area.width);
+        frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
         return;
     }
     coverage.top = in_view(coverage.top, coverage.at, coverage.height, lines.len());

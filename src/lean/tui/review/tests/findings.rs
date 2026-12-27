@@ -3,7 +3,7 @@
 use super::*;
 use crate::lean::code_review::{Origin, Severity};
 use crate::lean::tui::review::{Choice, Finding, FindingText, GroupKey, Line, Page};
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, KeyModifiers};
 use std::time::Instant;
 
 pub(super) fn finding(number: u32, check: &str, severity: &str, path: &str, line: u64) -> Finding {
@@ -283,7 +283,7 @@ fn from_90_columns_tab_changes_between_list_and_detail() {
 #[test]
 fn control_keys_are_left_to_the_screen() {
     let mut screen = listing(mixed());
-    let key = KeyEvent::new(KeyCode::Char('a'), crossterm::event::KeyModifiers::CONTROL);
+    let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     assert_eq!(screen.key(key, Instant::now(), false), Act::None);
     assert_eq!(screen.marked(), Some(0));
 }

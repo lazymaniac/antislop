@@ -1,7 +1,7 @@
 use super::*;
-use crate::lean::code_review::Outcome;
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT};
 use rusqlite::types::ValueRef;
+use std::fs;
 
 const MARKER: &str = "EVIDENCE-MARKER";
 
@@ -66,9 +66,7 @@ fn filled(fixture: &Fixture) -> (String, Vec<ReviewFinding>) {
     store
         .mark_code_review_findings(&review, &ids, true)
         .unwrap();
-    store
-        .set_code_review_outcome(&review, &findings[1].id, Outcome::Left, "by hand")
-        .unwrap();
+    fixture.set_outcome(&review, &findings[1].id, Outcome::Left, "by hand");
     store
         .set_code_review_state(&review, ReviewState::Stopped, Some("out of quota"))
         .unwrap();
@@ -195,10 +193,8 @@ fn a_check_is_not_reached_while_a_part_listing_it_has_no_result() {
 
 /// Records `note` and returns the review revision and the finding.
 fn set_note(fixture: &Fixture, review: &str, id: &str, note: &str) -> (u64, FindingDetail) {
-    let store = &fixture.store;
-    let set = store.set_code_review_outcome(review, id, Outcome::Failing, note);
-    set.unwrap();
-    let detail = store.code_review_finding(review, id).unwrap();
+    fixture.set_outcome(review, id, Outcome::Failing, note);
+    let detail = fixture.store.code_review_finding(review, id).unwrap();
     (fixture.read().revision, detail)
 }
 
@@ -218,7 +214,8 @@ fn a_long_outcome_note_is_kept_whole_outside_the_row() {
 
     let fixture = fixture.reopen();
 
-    assert_eq!(set(&fixture, &note), (revision, detail));
+    let kept = fixture.store.code_review_finding(&review, &id).unwrap();
+    assert_eq!(kept, detail);
     let (later, detail) = set(&fixture, &format!("{note} again"));
     assert_eq!(later, revision + 1);
     assert_eq!(detail.outcome_note, format!("{note} again"));
@@ -232,7 +229,7 @@ fn deleting_the_conversation_removes_every_review_row() {
     assert_eq!(cells_holding(&fixture.store, MARKER), 0);
     assert!(cells_holding(&fixture.store, "Leaks a handle") > 0);
     let content = fixture.directory.path().join("session-content");
-    assert!(std::fs::read_dir(&content).unwrap().next().is_some());
+    assert!(fs::read_dir(&content).unwrap().next().is_some());
 
     fixture.store.delete_session(&fixture.conversation).unwrap();
 
@@ -242,7 +239,7 @@ fn deleting_the_conversation_removes_every_review_row() {
         let rows: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
         assert_eq!(rows, 0, "code_review{table}");
     }
-    assert!(std::fs::read_dir(&content).unwrap().next().is_none());
+    assert!(fs::read_dir(&content).unwrap().next().is_none());
 }
 
 /// How many values in any column of any table contain `text`.

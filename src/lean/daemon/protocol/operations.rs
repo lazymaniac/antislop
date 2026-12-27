@@ -3,6 +3,7 @@
 //! Start, Events and Recover alone need explicit application adapters.
 
 use super::request::SessionActionKind;
+use crate::lean::code_review::{CheckStatus, Scope};
 
 // This local grammar handles unit/record operations, field serde attributes,
 // and the three adapters below. It generates whole enums and exhaustive matches:
@@ -481,7 +482,7 @@ operations! {
     // this frontend got last.
     regular Conversation(ConversationRequest) ResolveReviewScope {
         conversation: String,
-        scope: crate::lean::code_review::Scope,
+        scope: Scope,
     },
     // The session's review without its findings, or null.
     regular Conversation(ConversationRequest) CodeReview {
@@ -505,7 +506,7 @@ operations! {
         #[serde(default)]
         path: Option<String>,
         #[serde(default)]
-        states: Vec<crate::lean::code_review::CheckStatus>,
+        states: Vec<CheckStatus>,
         #[serde(default)]
         text: String,
     },
@@ -527,7 +528,7 @@ operations! {
         conversation: String,
         #[serde(default)]
         operation_id: Option<String>,
-        scope: crate::lean::code_review::Scope,
+        scope: Scope,
         commit: String,
     },
     regular Conversation(ConversationRequest) StopCodeReview {

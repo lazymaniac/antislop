@@ -4,7 +4,7 @@ use super::super::command::{self, Ran, Reported, line_still_reported};
 use super::super::freshness::sizes;
 use super::{Fix, Recheck, kept};
 use crate::lean::code_review::{Origin, Outcome, SizeReview};
-use crate::lean::code_review::{closest_size_line, plan_names_finding};
+use crate::lean::code_review::{closest_size_line, place_text, plan_names_finding};
 use crate::lean::store::{FindingDetail, ReviewFinding};
 use crate::lean::tasks::TaskContract;
 use crate::lean::*;
@@ -154,7 +154,7 @@ impl Recheck<'_> {
 
 fn at(path: &str, line: Option<usize>) -> Found {
     line.map_or(Found::Nothing, |line| {
-        Found::ProblemAt(format!("{path}:{line}"))
+        Found::ProblemAt(place_text(path, Some(line)))
     })
 }
 

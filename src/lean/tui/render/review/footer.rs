@@ -38,6 +38,7 @@ const SCOPE: &[&str] = &[
     "? help",
     "Esc back",
 ];
+/// A row or a finding shown in full.
 const READING: &[&str] = &["↑/↓ scroll", "? help", "esc back"];
 const TABS: &[&str] = &[
     "1-3 tabs",
@@ -46,7 +47,6 @@ const TABS: &[&str] = &[
     "? help",
     "Esc hide",
 ];
-const FIX_DETAIL: &[&str] = &["↑/↓ scroll", "? help", "esc back"];
 const MENU: &[&str] = &["space toggle", "r reset", "esc close"];
 const SEARCH: &[&str] = &["Enter keep", "Esc clear"];
 const DETAIL: &[&str] = &[
@@ -59,21 +59,24 @@ const DETAIL: &[&str] = &[
 
 fn keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     if screen.on_findings() {
-        return findings_keys(screen, paused);
+        findings_keys(screen, paused)
+    } else if screen.on_coverage() {
+        coverage_keys(screen, paused)
+    } else if screen.on_fix() {
+        fix_keys(screen, paused)
+    } else if screen.typing() {
+        TYPING.to_vec()
+    } else {
+        SCOPE.to_vec()
     }
-    if screen.on_coverage() {
-        return coverage_keys(screen, paused);
+}
+
+/// What `g` does to a list grouped like this.
+fn group_key(grouping: Grouping) -> &'static str {
+    match grouping {
+        Grouping::Check => "g by file",
+        Grouping::File => "g by check",
     }
-    if screen.on_fix() {
-        return fix_keys(screen, paused);
-    }
-    if screen.on_scope_step() {
-        let keys = if screen.typing() { TYPING } else { SCOPE };
-        return keys.to_vec();
-    }
-    let mut keys = run_keys(screen, paused);
-    keys.extend(TABS);
-    keys
 }
 
 /// Continue is offered only when the review says that something is missing.
@@ -98,12 +101,8 @@ fn coverage_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     if coverage.open.is_some() {
         return READING.to_vec();
     }
-    let group = match coverage.grouping {
-        Grouping::Check => "g by file",
-        Grouping::File => "g by check",
-    };
     let list = [
-        group,
+        group_key(coverage.grouping),
         "z fold",
         "f filter",
         "/ text",
@@ -121,10 +120,7 @@ fn fix_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     if screen.fix.detail.open {
         let shown = screen.finding_at_cursor();
         let space = shown.and_then(|finding| space_key(screen, finding));
-        return space
-            .into_iter()
-            .chain(FIX_DETAIL.iter().copied())
-            .collect();
+        return space.into_iter().chain(READING.iter().copied()).collect();
     }
     let mut keys = recheck_keys(screen, paused);
     keys.extend(cursor_keys(screen));
@@ -200,15 +196,11 @@ fn findings_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
 }
 
 fn list_keys(findings: &Findings) -> Vec<&'static str> {
-    let group = match findings.grouping {
-        Grouping::Check => "g by file",
-        Grouping::File => "g by check",
-    };
     let retry = findings.listing.failed.is_some().then_some("r read again");
     let list = [
         "space mark",
         "a all shown",
-        group,
+        group_key(findings.grouping),
         "f filter",
         "/ text",
         "enter detail",

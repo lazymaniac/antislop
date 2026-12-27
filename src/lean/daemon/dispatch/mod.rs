@@ -98,7 +98,7 @@ fn is_supervision(request: &Request) -> bool {
                 | Q::AnswerApproval { .. }
                 | Q::SetApprovalMode { .. }
                 | Q::TakeControl { .. }
-        ) | Request::Terminal(super::TerminalRequest::TerminalInput { .. })
+        ) | Request::Terminal(TerminalRequest::TerminalInput { .. })
     )
 }
 

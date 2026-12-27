@@ -55,7 +55,9 @@ pub fn prune_worktrees(project: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{add_detached, ok, prune_worktrees};
+    use std::fs;
     use std::path::Path;
+    use std::thread;
     use std::time::Duration;
 
     fn repository(directory: &Path) {
@@ -77,7 +79,7 @@ mod tests {
                 add_detached(project, &path, "HEAD").unwrap();
             }
         };
-        std::thread::scope(|scope| {
+        thread::scope(|scope| {
             scope.spawn(|| add("one"));
             scope.spawn(|| add("other"));
             scope.spawn(|| (0..80).for_each(|_| prune_worktrees(project).unwrap()));
@@ -91,7 +93,7 @@ mod tests {
         repository(project);
         let checkout = directory.path().join("checkout");
         add_detached(project, &checkout, "HEAD").unwrap();
-        std::fs::remove_dir_all(&checkout).unwrap();
+        fs::remove_dir_all(&checkout).unwrap();
 
         add_detached(project, &checkout, "HEAD").unwrap();
 
@@ -101,10 +103,10 @@ mod tests {
     fn hook(project: &Path, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let hooks = project.join(".git/hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
+        fs::create_dir_all(&hooks).unwrap();
         let hook = hooks.join("post-checkout");
-        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
         // The user's own configuration may point elsewhere. Absolute, since a
         // hook of a new worktree is looked up from there.
         let hooks = hooks.to_str().unwrap();
@@ -127,17 +129,17 @@ mod tests {
                 release.display()
             ),
         );
-        std::thread::scope(|scope| {
+        thread::scope(|scope| {
             let held = scope.spawn(|| add_detached(project, &project.join("held"), "HEAD"));
-            let started = || std::fs::read_to_string(&ran).is_ok_and(|told| told.ends_with('\n'));
+            let started = || fs::read_to_string(&ran).is_ok_and(|told| told.ends_with('\n'));
             while !started() && !held.is_finished() {
-                std::thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(10));
             }
             prune_worktrees(other.path()).unwrap();
-            std::fs::write(&release, "").unwrap();
+            fs::write(&release, "").unwrap();
             held.join().unwrap().unwrap();
         });
-        let told = std::fs::read_to_string(ran).unwrap();
+        let told = fs::read_to_string(ran).unwrap();
         assert_eq!(told, format!("{} 1 unset unset\n", "0".repeat(40)));
     }
 }

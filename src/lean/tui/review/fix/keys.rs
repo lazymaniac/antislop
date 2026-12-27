@@ -3,7 +3,8 @@
 use super::{Confirm, FixButton, FixLine, ReviewScreen};
 use crate::lean::tasks::Team;
 use crate::lean::tui::review::Act;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crate::lean::tui::review::movement::{is_chord, travel};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 
 /// The rigors `t` goes through.
 const RIGORS: [Team; 5] = [
@@ -20,8 +21,7 @@ const SESSION_GONE: &str = "The session of this fix was deleted.";
 impl ReviewScreen {
     /// A key of the Fix tab; `None` leaves it to the screen.
     pub(in crate::lean::tui::review) fn fix_key(&mut self, key: KeyEvent) -> Option<Act> {
-        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
-        if key.modifiers.intersects(chord) {
+        if is_chord(key) {
             return None;
         }
         if self.fix.detail.open && self.fix_detail_key(key.code) {
@@ -34,7 +34,10 @@ impl ReviewScreen {
             KeyCode::Char('t') => self.turn_rigor(),
             KeyCode::Char('p') => self.open_fix_session(),
             KeyCode::Char('r') => return self.fix_retry(),
-            code => return self.fix_browse(code).then_some(Act::None),
+            code => {
+                self.fix_vertical(travel(code, self.fix.height)?);
+                Act::None
+            }
         };
         Some(act)
     }
@@ -44,20 +47,6 @@ impl ReviewScreen {
         match code {
             KeyCode::Esc => self.fix.detail.close(),
             KeyCode::Enter => self.fix.detail.failed = None,
-            _ => return false,
-        }
-        true
-    }
-
-    fn fix_browse(&mut self, code: KeyCode) -> bool {
-        let page = isize::try_from(self.fix.height.max(1)).unwrap_or(isize::MAX);
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => self.fix_vertical(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.fix_vertical(1),
-            KeyCode::PageUp => self.fix_vertical(-page),
-            KeyCode::PageDown => self.fix_vertical(page),
-            KeyCode::Home => self.fix_vertical(isize::MIN),
-            KeyCode::End => self.fix_vertical(isize::MAX),
             _ => return false,
         }
         true

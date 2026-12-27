@@ -5,6 +5,7 @@ use super::{Check, NewFinding, Origin, Recommendation, recommend};
 use crate::hash;
 use crate::lean::store::ReviewFinding;
 use serde::Serialize;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -128,7 +129,7 @@ fn recommendation(marked: &[ReviewFinding], inventory: &[Check]) -> Option<Recom
 pub(in crate::lean) fn fix_token(marked: &[ReviewFinding], commit: &str) -> String {
     let rows = marked.iter();
     let rows: Vec<(&str, u64)> = rows.map(|row| (row.id.as_str(), row.revision)).collect();
-    hash(serde_json::json!([commit, rows]).to_string())
+    hash(json!([commit, rows]).to_string())
 }
 
 impl Versions {

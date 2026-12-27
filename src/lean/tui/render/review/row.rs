@@ -1,9 +1,9 @@
 //! One line of the list, without the cursor's column.
 
-use super::super::super::review::{Finding, Findings, Group, GroupKey, Grouping, Line};
+use super::super::super::review::{Finding, Findings, Group, GroupKey, Grouping, Line, title_of};
 use super::super::super::theme::Theme;
 use super::rows::grouped;
-use super::text::{fit_end, outcome_word};
+use super::text::{fit_end, outcome_word, severity_letter};
 use crate::lean::code_review::FindingState;
 use unicode_width::UnicodeWidthStr;
 
@@ -69,16 +69,13 @@ fn shared_origin(findings: &Findings, group: &Group) -> Option<&'static str> {
 
 fn group_title(findings: &Findings, key: &GroupKey, room: usize, theme: &Theme) -> String {
     let title = match key {
-        GroupKey::Check(id) => {
-            let check = findings.checks.get(id);
-            check.map_or_else(|| id.clone(), |check| check.title.clone())
-        }
+        GroupKey::Check(id) => title_of(&findings.checks, id),
         GroupKey::File(Some(path)) => return fit_end(path, room, theme),
-        GroupKey::File(None) => "no file".into(),
-        GroupKey::Notes => "Notes: oversized tests and older code".into(),
-        GroupKey::Outside => "Outside the scope".into(),
+        GroupKey::File(None) => "no file",
+        GroupKey::Notes => "Notes: oversized tests and older code",
+        GroupKey::Outside => "Outside the scope",
     };
-    theme.fit(&title, room)
+    theme.fit(title, room)
 }
 
 /// A checkbox, or why there is none.
@@ -95,15 +92,15 @@ fn mark_cell(findings: &Findings, finding: &Finding, narrow: bool) -> &'static s
 fn finding_text(findings: &Findings, finding: &Finding, width: usize, theme: &Theme) -> String {
     let narrow = width + 1 < NARROW;
     let mark = mark_cell(findings, finding, narrow);
-    let severity = finding.severity.name();
     let failed = outcome_word(finding).filter(|_| !finding.in_fix());
     let (head, tail) = if narrow {
-        let letter = severity[..1].to_ascii_uppercase();
+        let letter = severity_letter(finding.severity);
         // Twelve columns leave the path its end only with the word this short.
         let word = failed.map_or(" ", |word| &word[..4]);
         (format!("{mark}{letter}{word}"), String::new())
     } else {
         let tail = failed.map_or_else(String::new, |word| format!("  {word}"));
+        let severity = finding.severity.name();
         // As wide as "in fix" and "critical", so that the paths line up.
         (format!("{mark:>6} {severity:<8} "), tail)
     };
@@ -123,7 +120,6 @@ fn place(findings: &Findings, finding: &Finding, room: usize, theme: &Theme) -> 
     let line = finding
         .line
         .map_or_else(|| "-".into(), |line| line.to_string());
-    let check = findings.checks.get(&finding.check);
-    let title = check.map_or(finding.check.as_str(), |check| &check.title);
+    let title = title_of(&findings.checks, &finding.check);
     theme.fit(&format!("{line:<5} {title}"), room)
 }

@@ -1,9 +1,11 @@
 //! What a key or a click on the review screen means.
 
+use super::movement::is_chord;
 use super::{Asked, Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::Scope;
 use crate::lean::tasks::Team;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use std::mem;
 use std::time::{Duration, Instant};
 
 /// A held Enter repeats sooner than this, even after the longest delay macOS
@@ -111,7 +113,7 @@ impl ReviewScreen {
         };
         if self.observer {
             self.hint = Some(OBSERVER.into());
-        } else if !std::mem::replace(&mut self.controlling, true) {
+        } else if !mem::replace(&mut self.controlling, true) {
             return Some(act);
         }
         Some(Act::None)
@@ -256,7 +258,7 @@ impl ReviewScreen {
     }
 
     fn start(&mut self) -> Act {
-        let ScopeCheck::Checked(preview) = std::mem::take(&mut self.check) else {
+        let ScopeCheck::Checked(preview) = mem::take(&mut self.check) else {
             return Act::None;
         };
         let commit = preview.commit.clone();
@@ -268,8 +270,7 @@ impl ReviewScreen {
     }
 
     fn tabs_key(&mut self, key: KeyEvent, paused: bool) {
-        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
-        if key.modifiers.intersects(chord) {
+        if is_chord(key) {
             return;
         }
         match key.code {
@@ -281,8 +282,6 @@ impl ReviewScreen {
                 self.show_tab(Tab::ALL[(self.tab as usize + 2) % 3]);
             }
             KeyCode::Char('n') => self.renew(paused),
-            KeyCode::Up | KeyCode::PageUp => self.scroll_by(false),
-            KeyCode::Down | KeyCode::PageDown => self.scroll_by(true),
             _ => {}
         }
     }
@@ -311,31 +310,23 @@ impl ReviewScreen {
 
     /// The wheel.
     pub fn scroll_by(&mut self, down: bool) {
+        let lines = if down { 1 } else { -1 };
         if self.on_findings() {
-            let lines = if down { 1 } else { -1 };
             match self.findings.menu.as_mut() {
                 Some(menu) => menu.step(down),
                 None => self.findings.vertical(lines),
             }
-            return;
-        }
-        if self.on_coverage() {
+        } else if self.on_coverage() {
             match self.coverage.menu {
                 Some(_) => self.coverage.menu_step(down),
-                None => self.coverage.vertical(if down { 1 } else { -1 }),
+                None => self.coverage.vertical(lines),
             }
-            return;
-        }
-        if self.on_fix() {
-            self.fix_vertical(if down { 1 } else { -1 });
-            return;
-        }
-        self.follow_focus = false;
-        self.scroll = if down {
-            self.scroll.saturating_add(1)
+        } else if self.on_fix() {
+            self.fix_vertical(lines);
         } else {
-            self.scroll.saturating_sub(1)
-        };
+            self.follow_focus = false;
+            self.scroll = self.scroll.saturating_add_signed(lines);
+        }
     }
 
     pub fn click(&mut self, hit: Hit) -> Act {

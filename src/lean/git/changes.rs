@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 pub fn diff_stat(dir: &Path, base: &str, result: &str) -> Result<String> {
     ok(dir, &["diff", "--stat", base, result])
 }
@@ -141,7 +142,7 @@ pub fn matching_paths(
         return Ok(vec![]);
     }
     let changed = changed_paths(dir, left, right, false, Some(paths))?;
-    let changed: std::collections::HashSet<String> = changed.into_iter().collect();
+    let changed: HashSet<String> = changed.into_iter().collect();
     Ok(paths
         .iter()
         .filter(|path| !changed.contains(*path))
@@ -185,7 +186,7 @@ fn parse_changed_paths(output: std::process::Output) -> Result<Vec<String>> {
 
 /// The entries of a NUL list; one that is not UTF-8 is an error, not a guess.
 pub(super) fn nul_paths(listing: &[u8]) -> Result<Vec<String>> {
-    Ok(std::str::from_utf8(listing)
+    Ok(str::from_utf8(listing)
         .map_err(|error| Error::Invalid(format!("git paths: {error}")))?
         .split('\0')
         .filter(|path| !path.is_empty())

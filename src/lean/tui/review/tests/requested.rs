@@ -7,6 +7,7 @@ use crate::lean::tui::InputBuffer;
 use crate::lean::tui::planhistory::Browser;
 use crate::lean::tui::review::Requested;
 use serde_json::Value;
+use std::thread;
 
 fn asked(seq: u64, created_ms: i64, scope: Value) -> Value {
     json!({"seq": seq, "kind": "code_review_requested", "created_ms": created_ms,
@@ -49,7 +50,7 @@ fn leave_and_return(app: &mut App) {
 /// A request recorded before the session is opened the next time.
 fn earlier(app: &mut App) -> Value {
     let request = commit(1, now_ms() - 1);
-    std::thread::sleep(Duration::from_millis(2));
+    thread::sleep(Duration::from_millis(2));
     leave_and_return(app);
     request
 }
@@ -132,7 +133,7 @@ fn a_request_the_screen_took_is_not_announced_again() {
     receive(&mut app, vec![request.clone()]);
     app.open_code_review();
     app.key(key_press(KeyCode::Esc));
-    std::thread::sleep(Duration::from_millis(2));
+    thread::sleep(Duration::from_millis(2));
     leave_and_return(&mut app);
     app.notice = None;
     receive(&mut app, vec![request]);

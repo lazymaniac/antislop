@@ -54,7 +54,7 @@ fn finding(project: &Project, review: &str, file: &str) -> ReviewFinding {
     found.next().unwrap_or_else(missing)
 }
 
-fn fix(project: &Project, token: &str) -> antislop::Result<String> {
+pub fn fix(project: &Project, token: &str) -> antislop::Result<String> {
     let core = &project.core;
     core.fix_findings(&project.conversation, token, Team::SmallChange)
 }

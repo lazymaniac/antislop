@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::lean::code_review::Pin;
+use std::fs;
 
 /// A ref and a checkout as a review that no longer exists left them.
 fn leftovers(fixture: &Fixture, head: &str) {
@@ -14,7 +15,7 @@ fn leftovers(fixture: &Fixture, head: &str) {
     both.keep(head).unwrap();
     both.checkout("head", head).unwrap();
     pin("gone-ref").keep(head).unwrap();
-    std::fs::create_dir_all(checkouts(fixture, "gone-directory")).unwrap();
+    fs::create_dir_all(checkouts(fixture, "gone-directory")).unwrap();
 }
 
 fn checkouts(fixture: &Fixture, name: &str) -> PathBuf {
@@ -34,9 +35,9 @@ fn bystanders(fixture: &Fixture, head: &str) -> Vec<PathBuf> {
     let file = checkouts(fixture, "note");
     let foreign = checkouts(fixture, "Not_A_Review");
     let beside = fixture.core.state.join("beside");
-    std::fs::write(&file, "kept").unwrap();
-    std::fs::create_dir_all(&foreign).unwrap();
-    std::fs::create_dir_all(&beside).unwrap();
+    fs::write(&file, "kept").unwrap();
+    fs::create_dir_all(&foreign).unwrap();
+    fs::create_dir_all(&beside).unwrap();
     vec![file, foreign, beside]
 }
 

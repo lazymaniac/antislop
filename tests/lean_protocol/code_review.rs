@@ -13,7 +13,9 @@ mod preview;
 
 use super::{DaemonGuard, common, fake_agy, fake_codex, write_config};
 use serde_json::{Value, json};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// One line with trailing spaces is one finding, all of one revision.
 const SPACED_LINES: usize = 600;
@@ -45,15 +47,15 @@ impl Screen {
         let directory = common::tempdir();
         let root = directory.path().canonicalize().unwrap();
         let (project, barrier) = (root.join("project"), root.join("barrier"));
-        std::fs::create_dir(&barrier).unwrap();
+        fs::create_dir(&barrier).unwrap();
         create_project(&project);
         if !git {
-            std::fs::remove_dir_all(project.join(".git")).unwrap();
+            fs::remove_dir_all(project.join(".git")).unwrap();
         }
         let config = write_config(&root, &fake_codex(&root), &fake_agy(&root));
-        let text = std::fs::read_to_string(&config).unwrap();
+        let text = fs::read_to_string(&config).unwrap();
         let commands = format!("[verification]\ncommands = [{:?}]", command(&barrier));
-        std::fs::write(&config, format!("{text}\n{commands}\n")).unwrap();
+        fs::write(&config, format!("{text}\n{commands}\n")).unwrap();
         let state = root.join("state");
         Self {
             daemon: Some(DaemonGuard::start(&project, &config, &state)),
@@ -67,7 +69,7 @@ impl Screen {
 
     fn restart(&mut self) {
         drop(self.daemon.take());
-        std::fs::remove_file(self.state.join("stopped")).unwrap();
+        fs::remove_file(self.state.join("stopped")).unwrap();
         let daemon = DaemonGuard::start(&self.project, &self.config, &self.state);
         self.daemon = Some(daemon);
     }
@@ -109,7 +111,7 @@ impl Screen {
     }
 
     fn release_the_command(&self) {
-        std::fs::write(self.barrier.join("release"), "").unwrap();
+        fs::write(self.barrier.join("release"), "").unwrap();
     }
 
     /// Every finding, read in pages of `limit`.
@@ -133,20 +135,20 @@ impl Screen {
 impl Drop for Screen {
     /// Lets a command of a failed test end before the daemon stops.
     fn drop(&mut self) {
-        let _ = std::fs::write(self.barrier.join("release"), "");
+        let _ = fs::write(self.barrier.join("release"), "");
     }
 }
 
 fn create_project(project: &Path) {
-    std::fs::create_dir_all(project.join("src")).unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
     common::initialize_git_project(project);
-    std::fs::write(
+    fs::write(
         project.join("src/spaces.rs"),
         "// spaced \n".repeat(SPACED_LINES),
     )
     .unwrap();
-    std::fs::write(project.join("src/locked.rs"), "fn locked() {}\n").unwrap();
-    std::fs::write(project.join("src/image.bin"), [0u8, 1, 2, 0]).unwrap();
+    fs::write(project.join("src/locked.rs"), "fn locked() {}\n").unwrap();
+    fs::write(project.join("src/image.bin"), [0u8, 1, 2, 0]).unwrap();
     commit(project);
 }
 
@@ -160,7 +162,7 @@ fn commit(project: &Path) {
 }
 
 fn git(project: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = Command::new("git")
         .args(args)
         .current_dir(project)
         .status()

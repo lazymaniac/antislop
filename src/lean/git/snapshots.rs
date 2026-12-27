@@ -1,5 +1,6 @@
 use super::stage::stage_source;
 use super::*;
+use std::fs;
 pub fn snapshot(dir: &Path, purpose: CommitPurpose) -> Result<String> {
     snapshot_with_artifacts(dir, &[], purpose)
 }
@@ -31,7 +32,7 @@ pub(super) fn with_scratch_index<T>(
 
 fn copy_index(index: &Path, scratch: &Path) -> Result<()> {
     if index.exists() {
-        std::fs::copy(index, scratch)?;
+        fs::copy(index, scratch)?;
     }
     Ok(())
 }

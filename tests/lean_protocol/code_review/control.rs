@@ -1,6 +1,6 @@
 //! Who may change a review, and which review a finding belongs to.
 
-use super::{Screen, resolve, start_of};
+use super::{Screen, resolve, start, start_of};
 use serde_json::{Value, json};
 
 const HOLDER: Option<&str> = Some("first");
@@ -75,7 +75,7 @@ fn stop_and_continue(screen: &Screen, conversation: &str) {
 /// A finding is read and marked only in the session that holds its review.
 fn assert_foreign_finding_is_refused(screen: &Screen, finding: &Value) {
     let other = screen.session();
-    super::start(screen, &other);
+    start(screen, &other);
     screen.ended(&other);
     let refused = screen.refused(json!({"op":"review_finding","conversation":other,
         "finding":finding}));

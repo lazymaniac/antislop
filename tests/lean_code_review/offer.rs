@@ -8,7 +8,9 @@ use crate::freshness::{marked, naming, preview};
 use crate::project::{commit, config, run, write};
 use antislop::lean::Core;
 use antislop::lean::tasks::Team;
+use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -75,7 +77,7 @@ impl Repository {
         self.events(conversation, "review_offered")
     }
 
-    fn database(&self) -> rusqlite::Connection {
+    fn database(&self) -> Connection {
         database(self.directory.path())
     }
 
@@ -87,7 +89,7 @@ impl Repository {
 
 fn repository(directory: &Path, name: &str) -> PathBuf {
     let root = directory.join(name);
-    std::fs::create_dir(&root).unwrap();
+    fs::create_dir(&root).unwrap();
     common::initialize_git_project(&root);
     root
 }
@@ -105,11 +107,11 @@ fn open(directory: &Path) -> Arc<Core> {
     Core::open(&directory.join("state"), config(&[])).unwrap()
 }
 
-fn database(directory: &Path) -> rusqlite::Connection {
-    rusqlite::Connection::open(directory.join("state/core.db")).unwrap()
+fn database(directory: &Path) -> Connection {
+    Connection::open(directory.join("state/core.db")).unwrap()
 }
 
-fn states(database: &rusqlite::Connection) -> Vec<String> {
+fn states(database: &Connection) -> Vec<String> {
     let mut statement = database.prepare("SELECT state FROM review_offers").unwrap();
     let rows = statement.query_map([], |row| row.get(0)).unwrap();
     rows.map(Result::unwrap).collect()
@@ -256,7 +258,7 @@ fn a_project_without_source_code_stays_undecided() {
 fn a_project_without_a_commit_stays_undecided() {
     let repository = Repository::holding(&[]);
     let unborn = repository.directory.path().join("unborn");
-    std::fs::create_dir(&unborn).unwrap();
+    fs::create_dir(&unborn).unwrap();
     run(&unborn, &["init", "--quiet", "--initial-branch=main"]);
     write(&unborn, "a.rs", "fn a() {}\n");
 
@@ -270,7 +272,7 @@ fn a_project_without_a_commit_stays_undecided() {
 #[test]
 fn a_project_that_cannot_be_counted_starts_without_an_offer() {
     let repository = Repository::holding(&SOURCES);
-    std::fs::write(repository.root.join(".git/index"), "broken").unwrap();
+    fs::write(repository.root.join(".git/index"), "broken").unwrap();
 
     let first = repository.start();
 

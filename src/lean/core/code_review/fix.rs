@@ -34,7 +34,7 @@ impl Core {
         })?;
         // The fix has started, so a failure to say so must not refuse it.
         if let Err(error) = announce_progress(self, &review.id) {
-            self.notice(conversation, &format!("code review: {error}"));
+            self.show_review_failure(conversation, &error);
         }
         self.wake(&session);
         Ok(session)

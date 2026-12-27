@@ -1,6 +1,6 @@
 //! The plan of a fix session, drafted by a fixture CLI.
 
-use super::{fix, in_files};
+use super::{five, fix, in_files};
 use crate::common;
 use crate::freshness::{marked, preview};
 use crate::project::{Project, run};
@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// The five-file project after its review, reopened with agents that answer.
 fn with_planner(cli: &Path) -> Project {
-    let project = super::five();
+    let project = five();
     marked(&project, in_files(&["src/a.rs", "src/b.rs"]));
     let core = &project.core;
     common::wait_until("the core is let go", || Arc::strong_count(core) == 1);

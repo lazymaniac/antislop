@@ -1,6 +1,6 @@
 //! Everything about the finding under the cursor, wrapped and scrolled.
 
-use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen};
+use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen, title_of};
 use super::super::super::theme::{Paragraphs, Theme, wrapped_rows};
 use super::super::super::*;
 use super::text::outcome_word;
@@ -55,8 +55,7 @@ fn paragraphs(
     finding: &Finding,
     theme: &Theme,
 ) -> Vec<(String, Style)> {
-    let check = findings.checks.get(&finding.check);
-    let check = check.map_or(finding.check.as_str(), |check| &check.title);
+    let check = title_of(&findings.checks, &finding.check);
     let marker = if detail.focus {
         theme.chrome("▸ ")
     } else {

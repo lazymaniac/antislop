@@ -6,7 +6,7 @@ use super::{Coverage, Key, Skipped};
 use crate::lean::code_review::{CheckStatus, FindingState, Source};
 use crate::lean::store::PartState;
 use crate::lean::tasks::work_kind_name;
-use crate::lean::tui::review::findings::{CheckMeta, Finding, Grouping};
+use crate::lean::tui::review::findings::{CheckMeta, Finding, Grouping, title_of};
 use crate::lean::tui::review::reply::{CheckInfo, FileCheck, FileRow, ReviewInfo};
 use std::collections::BTreeMap;
 
@@ -219,13 +219,9 @@ fn summary_row(groups: &mut Groups, review: &ReviewInfo, tab: &Coverage) {
     }
 }
 
-fn title<'a>(view: View<'a>, check: &'a CheckInfo) -> &'a str {
-    let known = view.titles.get(&check.check);
-    known.map_or(&check.check, |known| &known.title)
-}
-
 fn matches(view: View<'_>, tab: &Coverage, check: &CheckInfo) -> bool {
-    let fields = [&check.check, title(view, check), &check.note];
+    let title = title_of(view.titles, &check.check);
+    let fields = [&check.check, title, &check.note];
     tab.filter.matches(&fields)
 }
 

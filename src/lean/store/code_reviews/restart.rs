@@ -22,25 +22,22 @@ impl Store {
     }
 
     pub fn stored_review_ids(&self) -> Result<BTreeSet<String>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT id FROM code_reviews")?;
-        let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.texts("SELECT id FROM code_reviews")
     }
 
     pub fn sessions_with_reviews(&self) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT conversation_id FROM code_reviews")?;
-        let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.texts("SELECT conversation_id FROM code_reviews")
     }
 
     /// Every project directory a session of this state has worked in.
     pub fn known_project_paths(&self) -> Result<Vec<String>> {
+        self.texts("SELECT project FROM project_identities UNION SELECT project FROM conversations")
+    }
+
+    /// The rows of a query for one text.
+    fn texts<T: FromIterator<String>>(&self, sql: &str) -> Result<T> {
         let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT project FROM project_identities UNION SELECT project FROM conversations",
-        )?;
+        let mut statement = db.prepare(sql)?;
         let rows = statement.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }

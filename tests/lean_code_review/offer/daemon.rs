@@ -5,8 +5,11 @@ use crate::common::{self, ChildGuard, TestDir};
 use crate::project::NO_AGENT;
 use antislop::lean::daemon::{Client, Request};
 use serde_json::{Value, json};
+use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::fs::Permissions;
+use std::iter;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,7 +22,7 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Self {
-        Self::searching(|_| std::env::var_os("PATH").unwrap())
+        Self::searching(|_| env::var_os("PATH").unwrap())
     }
 
     /// A daemon that finds its programs on the `PATH` that `search` gives for
@@ -67,10 +70,10 @@ fn spawn(root: &Path, project: &Path, search: &OsStr) -> ChildGuard {
     let config = root.join("antislop.toml");
     let text = include_str!("../../../examples/antislop.toml");
     let text = text.replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
-    std::fs::write(&config, text).unwrap();
+    fs::write(&config, text).unwrap();
     let state = root.join("state");
-    std::fs::create_dir(&state).unwrap();
-    std::fs::set_permissions(&state, Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(&state).unwrap();
+    fs::set_permissions(&state, Permissions::from_mode(0o700)).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
     command.arg("__core").arg(project).arg(config).arg(state);
     command.env("PATH", search);
@@ -82,14 +85,14 @@ fn spawn(root: &Path, project: &Path, search: &OsStr) -> ChildGuard {
 /// waits for a reply.
 fn slow_git(directory: &Path) -> OsString {
     let tools = directory.join("bin");
-    std::fs::create_dir(&tools).unwrap();
+    fs::create_dir(&tools).unwrap();
     let script = "#!/bin/sh\ncase \"$*\" in *ls-tree*) sleep 11;; esac\n\
         export PATH=\"${PATH#*:}\"\nexec git \"$@\"\n";
-    std::fs::write(tools.join("git"), script).unwrap();
-    std::fs::set_permissions(tools.join("git"), Permissions::from_mode(0o755)).unwrap();
-    let inherited = std::env::var_os("PATH").unwrap();
-    let paths = std::iter::once(tools).chain(std::env::split_paths(&inherited));
-    std::env::join_paths(paths).unwrap()
+    fs::write(tools.join("git"), script).unwrap();
+    fs::set_permissions(tools.join("git"), Permissions::from_mode(0o755)).unwrap();
+    let inherited = env::var_os("PATH").unwrap();
+    let paths = iter::once(tools).chain(env::split_paths(&inherited));
+    env::join_paths(paths).unwrap()
 }
 
 fn kinds(daemon: &Daemon, conversation: &str) -> Vec<String> {

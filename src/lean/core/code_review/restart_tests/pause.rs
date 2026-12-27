@@ -3,6 +3,7 @@
 use super::*;
 use crate::lean::code_review::{Scope, resolve};
 use crate::lean::store::ReviewPart;
+use std::thread;
 
 /// The parts that ran, and what lets them return.
 struct Gate {
@@ -58,7 +59,7 @@ fn paused_run(fixture: &Fixture) -> (String, Gate, Vec<u32>) {
 fn a_paused_review_starts_no_part_until_the_session_is_continued() {
     let fixture = Fixture::new();
     let (_, gate, first) = paused_run(&fixture);
-    std::thread::sleep(Duration::from_millis(600));
+    thread::sleep(Duration::from_millis(600));
 
     let waiting = fixture.read();
     assert_eq!(waiting.state, ReviewState::Running);

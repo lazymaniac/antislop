@@ -2,6 +2,7 @@
 //! handed in.
 
 use std::sync::mpsc::{Sender, channel};
+use std::thread;
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -13,7 +14,7 @@ impl InOrder {
     pub fn run(&mut self, job: impl FnOnce() + Send + 'static) {
         let jobs = self.0.get_or_insert_with(|| {
             let (jobs, waiting) = channel::<Job>();
-            std::thread::spawn(move || waiting.iter().for_each(|job| job()));
+            thread::spawn(move || waiting.iter().for_each(|job| job()));
             jobs
         });
         let _ = jobs.send(Box::new(job));

@@ -1,10 +1,11 @@
 //! The findings as the daemon listed them, and how far they are read.
 
-use crate::lean::code_review::{FindingState, Origin, Outcome, Severity, markable};
+use crate::lean::code_review::{FindingState, Origin, Outcome, Severity, markable, place_text};
 use crate::lean::store::FixRef;
 use crate::lean::tui::sanitize::{sanitize, sanitize_line};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
+use std::mem;
 
 /// A finding without its long texts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -48,10 +49,9 @@ impl Finding {
 
     /// `path:line`, as far as the finding names one.
     pub fn location(&self) -> String {
-        match (&self.path, self.line) {
-            (Some(path), Some(line)) => format!("{path}:{line}"),
-            (Some(path), None) => path.clone(),
-            (None, _) => "no file".into(),
+        match &self.path {
+            Some(path) => place_text(path, self.line),
+            None => "no file".into(),
         }
     }
 
@@ -92,7 +92,7 @@ impl Listing {
     /// followed by another.
     pub fn ask(&mut self) -> Option<(u64, u32)> {
         self.again = self.loading;
-        let free = !std::mem::replace(&mut self.loading, true);
+        let free = !mem::replace(&mut self.loading, true);
         if free {
             self.failed = None;
         }
@@ -102,7 +102,7 @@ impl Listing {
     /// Ends the request that is out; true when another has to follow.
     pub fn answered(&mut self) -> bool {
         self.loading = false;
-        std::mem::take(&mut self.again)
+        mem::take(&mut self.again)
     }
 
     /// Takes in a page, whose rows are in the order of revision and number.

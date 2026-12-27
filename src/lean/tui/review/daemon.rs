@@ -91,8 +91,7 @@ pub fn start_fix(
         token,
         team: team.name().into(),
     };
-    let reply = client.call_reporting_loss(&Request::Conversation(request));
-    let reply = reply.map_err(|(reason, uncertain)| Failure { reason, uncertain })?;
+    let reply = act(client, request)?;
     let session = reply["conversation"].as_str().map(str::to_owned);
     session.ok_or_else(|| Failure {
         reason: "the daemon did not name the fix session".into(),
@@ -102,37 +101,41 @@ pub fn start_fix(
 
 /// Every skipped and unreadable file of the session's review.
 pub fn skipped(client: &Client, conversation: &str) -> Result<Vec<SkippedFile>, String> {
-    let mut files: Vec<SkippedFile> = Vec::new();
-    loop {
-        let after = files.last().map(|file| file.path.clone());
+    every_page(|last: Option<&SkippedFile>| {
         let request = ConversationRequest::ReviewSkipped {
             conversation: conversation.into(),
-            after_path: after.unwrap_or_default(),
+            after_path: last.map(|file| file.path.clone()).unwrap_or_default(),
             limit: Some(PAGE),
         };
         let page: SkippedPage = parsed(call(client, request)?)?;
-        let more = page.more && !page.skipped.is_empty();
-        files.extend(page.skipped);
+        Ok((page.skipped, page.more))
+    })
+}
+
+/// The rows of all pages. `page` reads the one after the last row so far and
+/// says whether more follow.
+fn every_page<T>(
+    page: impl Fn(Option<&T>) -> Result<(Vec<T>, bool), String>,
+) -> Result<Vec<T>, String> {
+    let mut rows = Vec::new();
+    loop {
+        let (found, more) = page(rows.last())?;
+        let more = more && !found.is_empty();
+        rows.extend(found);
         if !more {
-            return Ok(files);
+            return Ok(rows);
         }
     }
 }
 
 /// Every reviewed file the filter wants.
 pub fn files(client: &Client, conversation: &str, asked: &Asked) -> Result<Vec<FileRow>, String> {
-    let mut files: Vec<FileRow> = Vec::new();
-    loop {
-        let after = files.last().map(|file| file.path.clone());
-        let after = after.unwrap_or_default();
+    every_page(|last: Option<&FileRow>| {
+        let after = last.map(|file| file.path.clone()).unwrap_or_default();
         let request = review_files(conversation, None, after, asked);
         let page: FilesPage = parsed(call(client, request)?)?;
-        let more = page.more && !page.files.is_empty();
-        files.extend(page.files);
-        if !more {
-            return Ok(files);
-        }
-    }
+        Ok((page.files, page.more))
+    })
 }
 
 pub fn file_checks(
@@ -269,9 +272,7 @@ fn start_in(
         scope,
         commit: commit.into(),
     };
-    let reply = client.call_reporting_loss(&Request::Conversation(request));
-    let failed = |(reason, uncertain)| Failure { reason, uncertain };
-    reply.map(drop).map_err(failed)
+    act(client, request).map(drop)
 }
 
 fn supported(client: &Client) -> Result<(), String> {
@@ -280,6 +281,12 @@ fn supported(client: &Client) -> Result<(), String> {
     let offered = identity["capabilities"].as_array();
     let offered = offered.is_some_and(|all| all.iter().any(|name| name == "code_review_v1"));
     offered.then_some(()).ok_or_else(|| UNSUPPORTED.to_owned())
+}
+
+/// A request that starts work, which a lost reply leaves uncertain.
+fn act(client: &Client, request: ConversationRequest) -> Result<Value, Failure> {
+    let reply = client.call_reporting_loss(&Request::Conversation(request));
+    reply.map_err(|(reason, uncertain)| Failure { reason, uncertain })
 }
 
 fn call(client: &Client, request: ConversationRequest) -> Result<Value, String> {

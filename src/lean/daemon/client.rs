@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::daemon::ControlRequest;
+use crate::lean::daemon::{ControlRequest, HistoryRequest, SessionRequest};
 mod launch;
 use launch::{spawn_daemon, wait_for_daemon};
 
@@ -215,10 +215,10 @@ fn reply_timeout(request: &Request) -> Option<Duration> {
         Request::Conversation(
             ConversationRequest::Resume { .. } | ConversationRequest::ResolveReviewScope { .. },
         )
-        | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. })
+        | Request::Session(SessionRequest::DeleteSession { .. })
         | Request::Control(ControlRequest::Start | ControlRequest::StartIn { .. }) => None,
-        Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
-        | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged { wait_ms, .. }) => {
+        Request::History(HistoryRequest::Events { wait_ms, .. })
+        | Request::History(HistoryRequest::EventsPaged { wait_ms, .. }) => {
             Some(Duration::from_millis(*wait_ms).min(LONGEST_WAIT) + Duration::from_secs(10))
         }
         _ => Some(Duration::from_secs(10)),

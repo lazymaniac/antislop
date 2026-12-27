@@ -2,6 +2,7 @@
 
 use super::{Screen, commit, resolve, start};
 use serde_json::{Value, json};
+use std::fs;
 
 fn mark(screen: &Screen, conversation: &str, ids: &[Value], marked: bool) {
     screen.ok(
@@ -32,9 +33,9 @@ fn a_code_review_counts_its_marked_findings_also_after_a_restart() {
 /// One changed, one new and one deleted file beside the committed ones.
 fn change_the_project(screen: &Screen) {
     let path = |name: &str| screen.project.join(name);
-    std::fs::write(path("src/locked.rs"), "fn changed() {}\n").unwrap();
-    std::fs::write(path("new.rs"), "fn new() {}\n").unwrap();
-    std::fs::remove_file(path("src/spaces.rs")).unwrap();
+    fs::write(path("src/locked.rs"), "fn changed() {}\n").unwrap();
+    fs::write(path("new.rs"), "fn new() {}\n").unwrap();
+    fs::remove_file(path("src/spaces.rs")).unwrap();
 }
 
 fn pending(preview: &Value) -> (&Value, &Value) {
@@ -69,7 +70,7 @@ fn a_preview_lists_a_limited_number_of_paths() {
     let conversation = screen.session();
     for number in 0..60 {
         let name = format!("src/file{number:02}.rs");
-        std::fs::write(screen.project.join(name), "fn f() {}\n").unwrap();
+        fs::write(screen.project.join(name), "fn f() {}\n").unwrap();
     }
     let preview = resolve(&screen, None, &conversation, json!({"paths":["src"]}));
     assert_eq!(preview["paths"].as_array().unwrap().len(), 50, "{preview}");

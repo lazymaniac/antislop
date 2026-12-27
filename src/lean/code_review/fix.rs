@@ -1,7 +1,7 @@
 //! The session that fixes marked findings: its confirmed scope and what every
 //! plan in it must hold.
 
-use super::{Freshness, finding_label};
+use super::{Freshness, finding_label, place_text};
 use crate::lean::prompt_context::{markdown, untrusted};
 use crate::lean::prompts;
 use crate::lean::store::{FindingDetail, ReviewFinding};
@@ -68,15 +68,11 @@ fn entry(detail: &FindingDetail, freshness: Freshness) -> String {
 
 /// `path:line`, with the line on `main` where the preview found it.
 fn location(finding: &ReviewFinding, freshness: Freshness) -> Option<String> {
-    let path = finding.path.as_deref()?;
     let line = match freshness {
         Freshness::Ready { line } => line,
         _ => finding.line,
     };
-    Some(match line {
-        Some(line) => format!("{path}:{line}"),
-        None => path.to_owned(),
-    })
+    Some(place_text(finding.path.as_deref()?, line))
 }
 
 /// What the planner of such a session is told about its plans.

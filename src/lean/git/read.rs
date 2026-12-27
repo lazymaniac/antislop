@@ -25,6 +25,11 @@ pub(in crate::lean) fn check_text(dir: &Path, args: &[&str]) -> Result<String> {
     text(output, "git diff --check")
 }
 
+/// The path from the repository root to `dir`, ending in `/`; empty at the root.
+pub(in crate::lean) fn project_prefix(dir: &Path) -> Result<String> {
+    ok(dir, &["rev-parse", "--show-prefix"])
+}
+
 /// Fails with what Git says when `dir` does not hold `commit`.
 pub(in crate::lean) fn require_commit(dir: &Path, commit: &str) -> Result<()> {
     let object = format!("{commit}^{{commit}}");

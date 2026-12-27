@@ -5,6 +5,7 @@ use super::{Decision, PromptFocus, QueueId, Subject, Submit};
 use crate::lean::daemon::{ConversationRequest, Request};
 use crate::lean::tui::{App, ConversationKey, Update};
 use crossterm::event::{KeyCode, KeyEvent};
+use std::thread;
 
 impl App {
     pub(super) fn queued_offer(&self) -> Option<Decision<'_>> {
@@ -103,7 +104,7 @@ impl App {
     fn post_offer_answer(&self, conversation: ConversationKey, operation_id: String, accept: bool) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             let request = Request::Conversation(ConversationRequest::AnswerReviewOffer {
                 conversation: conversation.conversation.clone(),
                 operation_id: Some(operation_id.clone()),

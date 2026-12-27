@@ -6,7 +6,8 @@ use super::super::super::buffer::around_cursor;
 use super::super::super::review::{Findings, Grouping, Held, ReviewInfo, ReviewScreen};
 use super::super::super::theme::Theme;
 use super::super::super::*;
-use super::{TAB_ROW_FROM, detail, list, menu};
+use super::text::one_line;
+use super::{detail, list, menu, tall};
 use unicode_width::UnicodeWidthStr;
 
 /// From this width the list and the detail are side by side.
@@ -81,10 +82,6 @@ fn beside(
     detail::draw(frame, right, findings, theme);
 }
 
-fn tall(size: Rect) -> bool {
-    size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1
-}
-
 /// Why the list is stale or incomplete, or why the review stopped. A small
 /// terminal has no room for the second.
 pub(super) fn notice(size: Rect, failure: Option<String>, review: &ReviewInfo) -> Option<String> {
@@ -104,7 +101,7 @@ pub(super) fn areas(size: Rect, area: Rect, searching: bool, notice: bool) -> [R
 }
 
 pub(super) fn draw_notice(frame: &mut Frame, row: Rect, notice: &str, theme: &Theme) {
-    let text = theme.chrome(&theme.clean(notice)).replace('\n', " ");
+    let text = theme.chrome(&one_line(notice, theme));
     let text = theme.fit(&text, usize::from(row.width));
     frame.render_widget(Paragraph::new(text).style(theme.warning()), row);
 }

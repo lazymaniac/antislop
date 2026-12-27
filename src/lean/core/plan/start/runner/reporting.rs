@@ -15,7 +15,7 @@ impl Core {
         match stopped {
             Ok(true) => self.note_fix_step(conversation, FixStep::Stopped),
             Ok(false) => {}
-            Err(error) => self.notice(conversation, &format!("code review: {error}")),
+            Err(error) => self.show_review_failure(conversation, &error),
         }
     }
 

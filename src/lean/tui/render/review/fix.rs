@@ -11,6 +11,8 @@ use super::super::super::*;
 use super::detail;
 use super::findings::{draw_notice, notice};
 use super::list::in_view;
+use super::text::{marker, padded};
+use std::iter;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_fix(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &Theme) {
@@ -137,7 +139,7 @@ fn finding_slots(
         first: false,
         text: Some((text, style)),
     });
-    std::iter::once(finding).chain(below)
+    iter::once(finding).chain(below)
 }
 
 /// The first row to draw: the cursor's row is in view, with the text that
@@ -175,15 +177,9 @@ fn drawn_row(
             (row::finding_row(screen, line, room, theme), theme.text())
         }
     };
-    let marker = if current {
-        theme.chrome("▸")
-    } else {
-        " ".into()
-    };
-    let text = theme.fit(&(marker + &text), width);
-    if !current {
-        return Line::styled(text, style);
+    let text = marker(current, theme) + &text;
+    match current {
+        true => Line::styled(padded(&text, width, theme), theme.selected()),
+        false => Line::styled(theme.fit(&text, width), style),
     }
-    let pad = " ".repeat(width.saturating_sub(text.width()));
-    Line::styled(text + &pad, theme.selected())
 }

@@ -8,6 +8,7 @@ use crate::lean::code_review::{CONFIRM_ROLE, Check, PartFile, finding_label};
 use crate::lean::store::ReviewFinding;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
+use std::slice;
 
 impl Recheck<'_> {
     /// Whether the problem still holds.
@@ -31,7 +32,7 @@ impl Recheck<'_> {
         let reviewer = self.reviewer(finding.part)?;
         let setup = independent_turn(conversation, role.clone(), directory.clone(), reviewer);
         let answer = core.turn(setup, &self.slot.cancel, |_, inputs| {
-            let prompt = confirm_prompt(&brief, std::slice::from_ref(&candidate), inputs);
+            let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), inputs);
             format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE)
         })?;
         match answer {
@@ -46,8 +47,7 @@ impl Recheck<'_> {
             let _one = self.slot.checkouts.lock().expect("review checkout mutex");
             self.pin().checkout(CHECKOUT, commit)?
         };
-        let prefix = git::ok(&self.project, &["rev-parse", "--show-prefix"])?;
-        Ok(checkout.join(prefix))
+        Ok(checkout.join(git::project_prefix(&self.project)?))
     }
 
     /// The whole file of the finding, if `commit` still holds it.

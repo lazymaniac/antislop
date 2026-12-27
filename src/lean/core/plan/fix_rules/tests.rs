@@ -4,7 +4,9 @@ use crate::lean::code_review::{FindingState, FixScope, NewFinding, Origin, Scope
 use crate::lean::store::{NewCodeReview, NewFix, NewReviewPart, PartDone, PartKind};
 use crate::lean::tasks::{Team, status};
 use serde_json::json;
+use std::slice;
 use std::sync::Arc;
+use tempfile::TempDir;
 
 fn new_review() -> NewCodeReview {
     let part = NewReviewPart {
@@ -41,7 +43,7 @@ fn marked_review(core: &Core, project: &str) -> (String, String) {
     store.finish_code_review_part(&review, 0, &done).unwrap();
     let found = store.code_review_findings(&review, (0, 0), 1).unwrap();
     let id = found[0].id.clone();
-    let ids = std::slice::from_ref(&id);
+    let ids = slice::from_ref(&id);
     store.mark_code_review_findings(&review, ids, true).unwrap();
     (review, id)
 }
@@ -109,7 +111,7 @@ fn confirm_new_scope(core: &Core, session: &str) {
     store.confirm_scope_for_test(session);
 }
 
-fn core(directory: &tempfile::TempDir) -> Arc<Core> {
+fn core(directory: &TempDir) -> Arc<Core> {
     let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
     Core::open(&directory.path().join("state"), config.unwrap()).unwrap()
 }
@@ -129,5 +131,5 @@ fn a_scope_confirmed_in_a_later_interview_ends_the_code_task_rule() {
 
     core.check_fix_plan(&session, &plan, false).unwrap();
     let rules = core.fix_planner_rules(&session).unwrap();
-    assert!(!rules.contains(crate::lean::prompts::FIX_CODE_TASK_RULE));
+    assert!(!rules.contains(prompts::FIX_CODE_TASK_RULE));
 }

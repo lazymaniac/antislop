@@ -1,4 +1,5 @@
 use super::super::*;
+use serde_json::json;
 use std::path::Path;
 
 impl App {
@@ -294,7 +295,7 @@ impl App {
         {
             owner
                 .conversations
-                .push(serde_json::json!({"id": id, "project": project.to_string_lossy()}));
+                .push(json!({"id": id, "project": project.to_string_lossy()}));
         }
         self.conversation_projects
             .insert(key, project.to_path_buf());

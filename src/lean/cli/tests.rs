@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
@@ -89,7 +90,7 @@ fn config_symlink_is_resolved_to_its_target() {
 
 #[test]
 fn chat_says_where_a_prepared_code_review_starts() {
-    let event = serde_json::json!({"kind":"code_review_requested",
+    let event = json!({"kind":"code_review_requested",
         "payload":{"scope":{"commit":"HEAD~1"},"note":"That commit."}});
     let line = presentation::describe(&event).unwrap();
     assert!(line.contains("commit `HEAD~1`"), "{line}");

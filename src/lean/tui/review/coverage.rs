@@ -155,10 +155,7 @@ impl Coverage {
     }
 
     fn regroup(&mut self) {
-        self.grouping = match self.grouping {
-            Grouping::Check => Grouping::File,
-            Grouping::File => Grouping::Check,
-        };
+        self.grouping = self.grouping.other();
     }
 
     /// Folds or unfolds the group of the cursor, which goes to its line.

@@ -65,7 +65,7 @@ fn measure_scope(dir: &Path, resolved: &Resolved, limits: &Limits) -> Result<Rep
     };
     let mut report = code_size::measure(dir, &base, &resolved.commit, limits)?;
     // A measurement names paths from the repository root, a scope from `dir`.
-    let prefix = git::ok(dir, &["rev-parse", "--show-prefix"])?;
+    let prefix = git::project_prefix(dir)?;
     let files = scope_paths(resolved);
     let inside = |path: &mut String| {
         if let Some(below) = path.strip_prefix(&prefix) {

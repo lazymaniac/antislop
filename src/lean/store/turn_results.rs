@@ -1,6 +1,8 @@
 //! The result a turn ended with, saved once.
 use super::*;
 use crate::lean::turn_result::TurnResult;
+use crate::require;
+use rusqlite::Transaction;
 
 impl Store {
     pub(in crate::lean) fn save_turn_result(&self, turn: &str, result: &TurnResult) -> Result<()> {
@@ -30,7 +32,7 @@ impl Store {
 /// Saves the result of `turn` and says whether it is new; a repeat must be
 /// the same result.
 pub(super) fn keep_first_result(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     turn: &str,
     result: &TurnResult,
 ) -> Result<bool> {
@@ -43,11 +45,11 @@ pub(super) fn keep_first_result(
         )
         .optional()?;
     if let Some(previous) = previous {
-        crate::require(previous == encoded, "turn already has a different result")?;
+        require(previous == encoded, "turn already has a different result")?;
         return Ok(false);
     }
     // Its history event and handoff must commit with the result.
-    crate::require(
+    require(
         !matches!(result, TurnResult::Reframing { .. }),
         "a reframing is saved only through record_interview_reframing",
     )?;

@@ -1,5 +1,6 @@
 //! What keys and replies change, without an app around them.
 
+use super::findings::press;
 use super::*;
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope};
 use crate::lean::tui::review::{Failure, Hit, Kind, Tab};
@@ -10,10 +11,6 @@ const LATER: Duration = Duration::from_secs(5);
 
 fn enter(screen: &mut ReviewScreen, at: Instant) -> Act {
     screen.key(key_press(KeyCode::Enter), at, false)
-}
-
-fn press(screen: &mut ReviewScreen, code: KeyCode) -> Act {
-    screen.key(key_press(code), Instant::now(), false)
 }
 
 fn holding(held: Held) -> ReviewScreen {

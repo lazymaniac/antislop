@@ -8,6 +8,7 @@ use super::Recheck;
 use crate::lean::store::{FixEnd, Rechecked};
 use crate::lean::*;
 use std::collections::HashSet;
+use std::thread;
 
 struct Rechecks<'a> {
     slot: &'a Slot,
@@ -36,7 +37,7 @@ impl Slot {
             return;
         }
         let slot = self.clone();
-        std::thread::spawn(move || slot.report(Rechecks::of(&slot).end_job()));
+        thread::spawn(move || slot.report(Rechecks::of(&slot).end_job()));
     }
 }
 
@@ -69,7 +70,7 @@ impl<'a> Rechecks<'a> {
             match self.next()? {
                 Next::Check(batch) => self.check(batch),
                 Next::Nothing if !self.slot.runs_parts() => return Ok(()),
-                Next::Nothing | Next::Paused => std::thread::sleep(WAIT),
+                Next::Nothing | Next::Paused => thread::sleep(WAIT),
             }
         }
     }

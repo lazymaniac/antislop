@@ -1,11 +1,12 @@
 //! The written summary is no input of the orchestrator.
 
 use super::*;
+use std::fs;
 
 #[test]
 fn a_shown_summary_is_nothing_the_orchestrator_has_to_answer() {
     let fixture = Fixture::new();
-    std::fs::write(fixture.project.join("lib.rs"), "fn b() {}\n").unwrap();
+    fs::write(fixture.project.join("lib.rs"), "fn b() {}\n").unwrap();
     let scope = Scope::WorkingDiff;
     let resolved = resolve(&fixture.project, &scope).unwrap();
     let written = |_: &Job, part: &ReviewPart| {

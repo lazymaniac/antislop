@@ -12,6 +12,7 @@ use antislop::lean::code_review::{CheckStatus, FixCheck, Scope};
 use antislop::lean::store::{CodeReview, ReviewState};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
+use std::env;
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -258,7 +259,7 @@ fn a_user_who_allows_only_explicit_bare_repositories_is_reviewed_too() {
     fs::write(&settings, "[safe]\n\tbareRepository = explicit\n").unwrap();
     let test = "no_git::a_directory_without_git_is_reviewed_and_stays_as_it_is";
 
-    let mut run = Command::new(std::env::current_exe().unwrap());
+    let mut run = Command::new(env::current_exe().unwrap());
     run.args(["--exact", test]);
     let output = run.env("GIT_CONFIG_GLOBAL", &settings).output().unwrap();
 

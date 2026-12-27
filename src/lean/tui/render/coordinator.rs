@@ -1,5 +1,7 @@
 use super::super::input_owner::InputOwner;
 use super::super::*;
+use super::overlays::draw_over_review;
+use super::review::draw_review;
 use crate::lean::tui::input_owner::Mode;
 
 const MODE_BADGE_WIDTH: u16 = 3;
@@ -128,8 +130,8 @@ impl App {
             return;
         }
         // Settings take the keys ahead of the review screen, so they come first.
-        if super::review::draw_review(self, frame, theme, head) {
-            super::overlays::draw_over_review(self, frame, theme);
+        if draw_review(self, frame, theme, head) {
+            draw_over_review(self, frame, theme);
             return;
         }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);

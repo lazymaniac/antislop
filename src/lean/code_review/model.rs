@@ -14,6 +14,16 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Passed => "passed",
+            Self::NotApplicable => "not_applicable",
+            Self::NotReached => "not_reached",
+            Self::SwitchedOff => "switched_off",
+        }
+    }
+
     /// The status with the lowest rank decides for a check with several parts
     /// and is listed first among the checks of a file.
     pub fn rank(self) -> u8 {
@@ -81,6 +91,16 @@ pub enum FindingState {
 }
 
 impl FindingState {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Candidate => "candidate",
+            Self::Open => "open",
+            Self::Note => "note",
+            Self::Outside => "outside",
+            Self::Rejected => "rejected",
+        }
+    }
+
     /// The state of a finding that holds, by whether its file is in the scope.
     pub fn open_or_outside(in_scope: bool) -> Self {
         match in_scope {
@@ -269,6 +289,18 @@ mod tests {
         assert_eq!(stored["state"], "candidate");
         let read: NewFinding = serde_json::from_value(stored).unwrap();
         assert_eq!(read, finding);
+    }
+
+    #[test]
+    fn names_are_the_stored_words() {
+        use CheckStatus::{Failed, NotApplicable, NotReached, Passed, SwitchedOff};
+        use FindingState::{Candidate, Note, Open, Outside, Rejected};
+        for status in [Failed, Passed, NotApplicable, NotReached, SwitchedOff] {
+            assert_eq!(serde_json::to_value(status).unwrap(), status.name());
+        }
+        for state in [Candidate, Open, Note, Outside, Rejected] {
+            assert_eq!(serde_json::to_value(state).unwrap(), state.name());
+        }
     }
 
     #[test]

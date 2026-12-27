@@ -5,7 +5,10 @@ use antislop::lean::daemon::{
     Client, ControlRequest, ConversationRequest, HistoryRequest, Request,
 };
 use serde_json::{Value, json};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
 use std::time::Duration;
 
 const ORCHESTRATOR: &str = r#"#!/usr/bin/env python3
@@ -42,18 +45,18 @@ impl Drop for Daemon {
 
 fn start_daemon(root: &Path, project: &Path) -> Daemon {
     let script = root.join("codex");
-    std::fs::write(&script, ORCHESTRATOR).unwrap();
+    fs::write(&script, ORCHESTRATOR).unwrap();
     support::install_task_protocol(&script);
     common::interactive(&script);
     let config = root.join("antislop.toml");
-    std::fs::write(&config, common::fixture_config_toml(&script, None)).unwrap();
+    fs::write(&config, common::fixture_config_toml(&script, None)).unwrap();
     common::runtime_environment(project);
     let state = root.join("state");
-    let child = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+    let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
         .arg("__core")
         .args([project, &config, &state])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .spawn()
         .map(common::ChildGuard::new)
         .unwrap();
@@ -65,9 +68,9 @@ fn start_daemon(root: &Path, project: &Path) -> Daemon {
 
 fn project(root: &Path) -> PathBuf {
     let project = root.join("project");
-    std::fs::create_dir(&project).unwrap();
+    fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
-    std::fs::write(project.join("lib.rs"), "fn a() {}\n").unwrap();
+    fs::write(project.join("lib.rs"), "fn a() {}\n").unwrap();
     for arguments in [
         vec!["add", "."],
         vec![
@@ -80,7 +83,7 @@ fn project(root: &Path) -> PathBuf {
             "a",
         ],
     ] {
-        let run = std::process::Command::new("git")
+        let run = Command::new("git")
             .args(arguments)
             .current_dir(&project)
             .status();
@@ -122,7 +125,7 @@ impl Daemon {
             images: vec![],
         });
         common::wait_until("no answer", || answers() > before);
-        std::thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
     }
 }
 

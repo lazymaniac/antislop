@@ -13,6 +13,9 @@ use crate::lean::code_review::Skipped;
 use crate::lean::core::Startup;
 use crate::lean::store::{CodeReview, PartKind, PartState, ReviewFinding, ReviewState};
 use crate::lean::*;
+use std::fs;
+use std::panic;
+use std::thread;
 use std::time::Duration;
 
 const RESTARTED: &str = "the daemon restarted while this review ran";
@@ -25,7 +28,7 @@ fn dying(kind: PartKind) -> Dispatch {
             return Ok(passed(part));
         }
         job.snapshot_checkout("head")?;
-        std::panic::resume_unwind(Box::new("the daemon died"))
+        panic::resume_unwind(Box::new("the daemon died"))
     })
 }
 
@@ -63,7 +66,7 @@ fn paused(fixture: &Fixture) -> bool {
 
 /// Commits a file that a review has to skip.
 fn add_binary_file(project: &Path) {
-    std::fs::write(project.join("blob.bin"), [0, 1, 2, 0]).unwrap();
+    fs::write(project.join("blob.bin"), [0, 1, 2, 0]).unwrap();
     commit_everything(project, "binary");
 }
 
@@ -114,7 +117,7 @@ fn assert_held(fixture: &Fixture) -> CodeReview {
 }
 
 fn assert_starts_nothing(fixture: &Fixture, held: &CodeReview) {
-    std::thread::sleep(Duration::from_millis(500));
+    thread::sleep(Duration::from_millis(500));
     let core = &fixture.core;
     assert!(!core.activity.review_running(&fixture.conversation));
     assert_eq!(&fixture.read(), held);

@@ -1,6 +1,7 @@
 //! Finds the file that declares a name. Functions come from the parser of the
 //! size measurement; other names from the words that declare them.
 
+use crate::lean::code_review::place_text;
 use crate::lean::code_size::outline;
 use crate::{Error, Result, require};
 
@@ -82,7 +83,7 @@ impl<'a> Search<'a> {
         if found.len() > 1 {
             let matches: String = found
                 .iter()
-                .map(|(path, line)| format!("\n  {path}:{line}"))
+                .map(|(path, line)| format!("\n  {}", place_text(path, Some(line))))
                 .collect();
             return Err(Error::Invalid(format!(
                 "several declarations match; choose a path:{matches}"

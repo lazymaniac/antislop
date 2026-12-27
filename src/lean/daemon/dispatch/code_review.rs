@@ -1,7 +1,7 @@
 //! The requests of the review screen: preview a scope or a fix, read the review
 //! and its findings, start, stop, continue, mark and fix, and answer the offer
-//! of a review. A change returns at once,
-//! because it runs under the store's one lock for retried operations.
+//! of a review. A change returns at once, because it runs under the store's one
+//! lock for retried operations.
 
 use super::*;
 use crate::lean::code_review::{FixCheck, Preview, Scope, inventory};
@@ -180,18 +180,12 @@ fn shown_in(context: &Context<'_>, conversation: &str, commit: &str) -> Result<S
 
 fn held(context: &Context<'_>, conversation: &str) -> Result<CodeReview> {
     validate_project_conversation(context.core, context.project, conversation)?;
-    let found = context.core.store.code_review(conversation)?;
-    found.ok_or_else(no_review)
+    context.core.stored_code_review(conversation)
 }
 
 fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
     validate_project_conversation(context.core, context.project, conversation)?;
-    let found = context.core.store.code_review_id(conversation)?;
-    found.ok_or_else(no_review)
-}
-
-fn no_review() -> Error {
-    Error::Invalid("this session holds no code review".into())
+    context.core.stored_code_review_id(conversation)
 }
 
 fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {

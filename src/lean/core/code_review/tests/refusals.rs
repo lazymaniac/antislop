@@ -1,6 +1,7 @@
 //! When a review is not started, and that a refusal leaves nothing behind.
 
 use super::*;
+use std::fs;
 
 pub(super) fn refused(fixture: &Fixture) -> String {
     let (dispatch, _) = recording(None);
@@ -45,9 +46,9 @@ fn a_start_is_refused_while_a_plan_or_an_agent_review_runs() {
 fn a_start_is_refused_while_the_runtime_stops_or_without_the_shown_commit() {
     let fixture = Fixture::new();
     let core = &fixture.core;
-    std::fs::write(core.state.join("stopped"), []).unwrap();
+    fs::write(core.state.join("stopped"), []).unwrap();
     assert!(refused(&fixture).contains("switching or stopping"));
-    std::fs::remove_file(core.state.join("stopped")).unwrap();
+    fs::remove_file(core.state.join("stopped")).unwrap();
     let mut resolved = resolve(&fixture.project, &Scope::Project).unwrap();
     resolved.commit = "0".repeat(40);
     let gone = core.start_code_review(&fixture.conversation, &Scope::Project, &resolved);

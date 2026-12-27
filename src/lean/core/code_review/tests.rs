@@ -10,8 +10,11 @@ use crate::lean::code_review::{CheckResult, CheckStatus, Scope, resolve};
 use crate::lean::store::{CodeReview, PartDone, PartKind, PartState, ReviewFinding};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
+use std::fs;
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 
 const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
 
@@ -19,7 +22,7 @@ const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
 pub(super) const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
 
 pub(super) struct Fixture {
-    pub(super) _directory: tempfile::TempDir,
+    pub(super) _directory: TempDir,
     pub(super) project: PathBuf,
     pub(super) core: Arc<Core>,
     pub(super) conversation: String,
@@ -30,7 +33,7 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
-        std::fs::create_dir(&project).unwrap();
+        fs::create_dir(&project).unwrap();
         commit(&project);
         let example = EXAMPLE
             .replace("provider = \"agy\"", "provider = \"codex\"")
@@ -71,7 +74,7 @@ impl Fixture {
 }
 
 fn commit(project: &Path) {
-    std::fs::write(project.join("lib.rs"), "fn a() {} \n").unwrap();
+    fs::write(project.join("lib.rs"), "fn a() {} \n").unwrap();
     git::ok(project, &["init", "--quiet", "-b", "main"]).unwrap();
     commit_everything(project, "first");
 }
@@ -87,7 +90,7 @@ pub(super) fn wait_until(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !done() {
         assert!(Instant::now() < deadline, "the review did not get there");
-        std::thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 

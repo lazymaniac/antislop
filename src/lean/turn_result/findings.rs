@@ -4,6 +4,7 @@
 use super::types::TurnResult;
 use crate::lean::code_review::{
     CheckResult, CheckStatus, FindingState, NewFinding, Origin, Part, PartFile, Severity,
+    place_text,
 };
 use crate::{Result, invalid, require};
 use serde::{Deserialize, Serialize};
@@ -168,8 +169,8 @@ impl TurnResult {
 
 fn finding_line(finding: &NewFinding) -> String {
     let path = finding.path.as_deref().unwrap_or_default();
-    let line = finding.line.unwrap_or_default();
-    format!("{} {path}:{line}: {}", finding.check, finding.problem)
+    let place = place_text(path, finding.line);
+    format!("{} {place}: {}", finding.check, finding.problem)
 }
 
 fn decision_line(decision: &Decision) -> String {

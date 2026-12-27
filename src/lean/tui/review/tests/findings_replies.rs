@@ -5,6 +5,7 @@ use super::rendering::{lines, themed};
 use super::*;
 use crate::lean::tui::review::Finding;
 use crate::lean::tui::theme::Theme;
+use std::iter;
 use std::sync::mpsc::channel;
 
 fn show(app: &mut App, rows: Vec<Finding>) {
@@ -77,7 +78,7 @@ fn failing_and_left_keep_their_word_and_the_paths_line_up() {
 }
 
 fn marked_reply(updates: &UpdateReceiver, wait: Duration) -> bool {
-    let replies = std::iter::from_fn(|| updates.recv_timeout(wait).ok());
+    let replies = iter::from_fn(|| updates.recv_timeout(wait).ok());
     let mut marked = replies.filter(|update| {
         matches!(
             update,

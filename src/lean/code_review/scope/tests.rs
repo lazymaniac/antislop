@@ -11,6 +11,7 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use tempfile::TempDir;
 
 const LIB: &str = "pub struct Config;\n\npub fn helper() {}\n";
 const GUIDE: &str = "# Guide\ntext\n";
@@ -31,7 +32,7 @@ pub(in crate::lean::code_review) fn commit(dir: &Path, message: &str) -> String 
     git::head(dir).unwrap()
 }
 
-pub(in crate::lean::code_review) fn init() -> tempfile::TempDir {
+pub(in crate::lean::code_review) fn init() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     run(dir.path(), &["init", "--quiet", "-b", "main"]);
     run(dir.path(), &["config", "user.name", "t"]);
@@ -40,7 +41,7 @@ pub(in crate::lean::code_review) fn init() -> tempfile::TempDir {
 }
 
 /// Two commits, then a staged, a changed, a new and an ignored file.
-fn project() -> tempfile::TempDir {
+fn project() -> TempDir {
     let dir = init();
     let root = dir.path();
     write(root, ".gitignore", "*.log\n");

@@ -9,6 +9,7 @@ use antislop::lean::code_review::{CheckStatus, Scope};
 use antislop::lean::code_size::Rule;
 use antislop::lean::store::CodeReview;
 use antislop::lean::{risks, tasks};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 const COMMANDS: [&str; 2] = ["true", "echo checked"];
@@ -18,7 +19,7 @@ const OFF: WorkKind = WorkKind::SecurityPerformance;
 /// The shipped risks, a custom one, a kind without any, and two commands.
 fn configure(config: &mut Config) {
     config.review_risks.clear();
-    let custom = serde_json::json!(
+    let custom = json!(
         [{"id": "R900", "problem": "A planted problem.", "detect": "Read the file."}]
     );
     let custom = serde_json::from_value(custom).unwrap();

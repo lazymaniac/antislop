@@ -8,6 +8,7 @@ use crate::project::{commit, run};
 use antislop::lean::code_review::Outcome;
 use antislop::lean::tasks::Team;
 use fixture::{FILES, Fixture, moved, solved};
+use rusqlite::Connection;
 use std::fs;
 
 const CANCELLED: &str = "the fix session was cancelled";
@@ -98,7 +99,7 @@ fn a_session_without_final_audit_is_checked_after_its_report_and_a_restart() {
     // As if the runtime ended right after the report.
     let project = fixture.project.restart_after(|state| {
         let sql = "UPDATE code_review_findings SET outcome='fixing',outcome_note='' WHERE id=?1";
-        let database = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        let database = Connection::open(state.join("core.db")).unwrap();
         database.execute(sql, [&id]).unwrap();
     });
     let fixture = Fixture { project, ..fixture };
@@ -149,7 +150,7 @@ fn a_restart_during_the_final_audit_says_how_to_release_the_findings() {
 
     // As if the runtime ended while the auditor ran.
     let project = fixture.project.restart_after(|state| {
-        let database = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        let database = Connection::open(state.join("core.db")).unwrap();
         let unreported = "DELETE FROM events WHERE kind='plan_report_published';
             UPDATE code_review_findings SET outcome_note='';";
         database.execute_batch(unreported).unwrap();

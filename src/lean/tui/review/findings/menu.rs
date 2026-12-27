@@ -3,6 +3,7 @@
 
 use super::Filter;
 use crate::lean::code_review::{Origin, Severity, Source};
+use crate::lean::tui::review::movement::stepped;
 use crossterm::event::KeyCode;
 use std::collections::BTreeSet;
 
@@ -15,7 +16,7 @@ pub enum Choice {
     Marked,
 }
 
-fn flip<T: Ord>(set: &mut BTreeSet<T>, value: T) {
+pub fn flip<T: Ord>(set: &mut BTreeSet<T>, value: T) {
     if !set.remove(&value) {
         set.insert(value);
     }
@@ -72,12 +73,7 @@ impl Menu {
     }
 
     pub fn step(&mut self, down: bool) {
-        let last = self.choices.len().saturating_sub(1);
-        self.cursor = if down {
-            (self.cursor + 1).min(last)
-        } else {
-            self.cursor.saturating_sub(1)
-        };
+        self.cursor = stepped(self.cursor, self.choices.len(), down);
     }
 
     /// False when the key closes the menu.

@@ -29,6 +29,7 @@ use crate::lean::tui::tests::{key_press, test_app};
 use crate::lean::tui::{App, Client, Update, UpdateReceiver};
 use crossterm::event::{KeyCode, KeyModifiers};
 use serde_json::json;
+use std::iter;
 use std::path::Path;
 use std::time::Duration;
 
@@ -96,7 +97,7 @@ fn connected() -> (App, UpdateReceiver) {
 
 fn notices(updates: &UpdateReceiver) -> usize {
     let wait = Duration::from_millis(400);
-    let replies = std::iter::from_fn(|| updates.recv_timeout(wait).ok());
+    let replies = iter::from_fn(|| updates.recv_timeout(wait).ok());
     replies
         .filter(|update| matches!(update, Update::Notice(_)))
         .count()

@@ -1,10 +1,11 @@
 use super::*;
 use crate::lean::code_review::{
-    Check, CheckResult, CheckStatus, FindingState, NewFinding, Origin, PartFile, Scope, Severity,
-    Skipped, Source,
+    Check, CheckResult, CheckStatus, FindingState, NewFinding, Origin, Outcome, PartFile, Scope,
+    Severity, Skipped, Source,
 };
 use crate::lean::code_size::Limits;
 use std::path::PathBuf;
+use tempfile::TempDir;
 
 #[path = "tests/marks.rs"]
 mod marks;
@@ -13,7 +14,7 @@ mod storage;
 
 /// A store with one conversation in a directory that outlives reopening.
 struct Fixture {
-    directory: tempfile::TempDir,
+    directory: TempDir,
     store: Store,
     conversation: String,
 }
@@ -73,6 +74,16 @@ impl Fixture {
         let mut statement = db.prepare(sql).unwrap();
         let ids = statement.query_map([review], |row| row.get(0)).unwrap();
         ids.collect::<std::result::Result<_, _>>().unwrap()
+    }
+
+    /// Records an outcome as a recheck does.
+    fn set_outcome(&self, review: &str, id: &str, outcome: Outcome, note: &str) {
+        let _content_write = self.store.content_write.lock().unwrap();
+        let mut db = self.store.db();
+        let tx = db.transaction().unwrap();
+        let set = self.store.write_outcome(&tx, review, id, (outcome, note));
+        set.unwrap();
+        tx.commit().unwrap();
     }
 
     fn page(&self, review: &str, after: (u64, u32), limit: usize) -> Vec<ReviewFinding> {
