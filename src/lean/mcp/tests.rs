@@ -363,7 +363,7 @@ mod role_tests {
         assert!(finish["properties"]["addressed"].is_object());
         assert!(tool_list("auditor")[0]["inputSchema"]["properties"]["addressed"].is_null());
         let task = &schema::revision()["tasks"]["items"];
-        assert_eq!(task["required"], json!(["id", "title", "goal", "kind", "change_kind", "acceptance_criteria"]));
+        assert_eq!(task["required"], json!(["id", "title", "goal", "kind", "change_kind", "acceptance_criteria", "summary"]));
         for gone in ["inputs", "reviewer", "requirement_ids"] {
             assert!(task["properties"][gone].is_null(), "{gone}");
         }

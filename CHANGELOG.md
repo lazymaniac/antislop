@@ -126,6 +126,16 @@ from the commits since the last tag with `packaging/changelog.sh`.
   and the airship over the roof carries the number of finished tasks. It needs
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
   glyphs.
+- Whoever you select in the office view tells their story from the beginning: what
+  the session is about, what was ready before and what that brought, what their
+  part is and why the plan needs it, what the review sent back, and what happens
+  now or came of it. The pages turn by themselves at reading pace, `,` and `.`
+  turn them for you, and whoever needs you says so at once.
+- The summary of a finished task begins with a paragraph for you: what is
+  possible now and what that gives the rest of the plan, in plain words. The
+  names and interfaces the next tasks need follow after it. The planner's summary
+  of a task also says why the task is needed, and both explain a new term where
+  it first appears.
 - In the office view the author of a result waits for CI while the project's own
   checks run, and says in changing words whether it is building, testing,
   linting or formatting, or in line behind another task.

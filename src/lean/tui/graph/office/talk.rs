@@ -5,6 +5,7 @@
 
 use super::brief::Brief;
 use super::jobs::Job;
+use super::story;
 use super::*;
 use crate::lean::tui::view::CheckWords;
 
@@ -20,9 +21,9 @@ pub(super) const TALL: usize = 14;
 const TICKS_PER_LINE: u64 = 400;
 
 /// Sentences, each on rows of its own. Empty ones are not said.
-type Speech = Vec<String>;
+pub(super) type Speech = Vec<String>;
 
-fn say(first: impl Into<String>, second: impl Into<String>) -> Speech {
+pub(super) fn say(first: impl Into<String>, second: impl Into<String>) -> Speech {
     vec![first.into(), second.into()]
 }
 
@@ -32,17 +33,32 @@ fn tell(sentence: impl Into<String>) -> Speech {
 
 /// Everything the person in the room has to say, each time sentence by
 /// sentence.
-pub(super) fn lines(brief: &Brief<'_>) -> Vec<Vec<String>> {
-    let said = |speech: Speech| {
-        let sentences = speech.iter().map(|sentence| clean_line(sentence));
-        sentences.filter(|sentence| !sentence.is_empty()).collect()
-    };
-    topics(brief).into_iter().map(said).collect()
+pub(super) fn lines(brief: &Brief<'_>) -> Vec<Speech> {
+    topics(brief).into_iter().map(cleaned).collect()
+}
+
+/// `speech` as it is said, without empty sentences.
+pub(super) fn cleaned(speech: Speech) -> Speech {
+    let sentences = speech.iter().map(|sentence| clean_line(sentence));
+    sentences.filter(|sentence| !sentence.is_empty()).collect()
 }
 
 /// What of it they say at `tick`.
-pub(super) fn speech(brief: &Brief<'_>, tick: u64) -> Vec<String> {
+pub(super) fn speech(brief: &Brief<'_>, tick: u64) -> Speech {
+    pick(brief, lines(brief), tick)
+}
+
+/// What of it is heard at `tick` by whoever only passes by: people at work
+/// also say what they work on, as nobody asks them for their story.
+pub(super) fn overheard(brief: &Brief<'_>, tick: u64) -> Speech {
     let mut lines = lines(brief);
+    if brief.attention().at_work() && brief.moment.is_none() && brief.quiet_minutes().is_none() {
+        lines.extend(story::part_in_short(brief));
+    }
+    pick(brief, lines, tick)
+}
+
+fn pick(brief: &Brief<'_>, mut lines: Vec<Speech>, tick: u64) -> Speech {
     let salt = seed(&brief.unit.card);
     let turn = (tick + salt % TICKS_PER_LINE) / TICKS_PER_LINE + salt % 7;
     if lines.is_empty() {
@@ -178,18 +194,21 @@ fn objecting(check: CheckWords<'_>) -> Speech {
     }
 }
 
-/// After `headline` one thing, or the first few of a list.
-fn listed<'a>(
+/// The most things somebody lists one by one.
+const MOST: usize = 3;
+
+/// After `headline` one thing, or the first `most` of a list.
+pub(super) fn listed<'a>(
     headline: impl Into<String>,
     things: impl ExactSizeIterator<Item = &'a str>,
+    most: usize,
 ) -> Speech {
-    const MOST: usize = 3;
     let all = things.len();
     let mark = if all > 1 { "- " } else { "" };
     let mut speech = tell(headline);
-    speech.extend(things.take(MOST).map(|thing| format!("{mark}{thing}")));
-    if all > MOST {
-        speech.push(format!("and {} more", all - MOST));
+    speech.extend(things.take(most).map(|thing| format!("{mark}{thing}")));
+    if all > most {
+        speech.push(format!("and {} more", all - most));
     }
     speech
 }
@@ -205,7 +224,7 @@ fn returned<'a>(
         CheckWords::Flaw(name) => name,
         CheckWords::Own(issue) => issue.unwrap_or("Something the review found."),
     });
-    listed(headline, about)
+    listed(headline, about, MOST)
 }
 
 fn working(brief: &Brief<'_>) -> Vec<Speech> {
@@ -233,10 +252,6 @@ fn working(brief: &Brief<'_>) -> Vec<Speech> {
         lines.push(returned("These came back to me:", checks));
     }
     lines.push(by_activity(brief));
-    let ready = brief.task.and_then(|task| task.depends_on.last());
-    if let Some(ready) = ready.and_then(|id| brief.view.tasks.iter().find(|task| task.id == *id)) {
-        lines.push(say("This is ready, and I build on it:", ready.name()));
-    }
     lines
 }
 
@@ -297,8 +312,8 @@ fn leading(brief: &Brief<'_>) -> Vec<Speech> {
         .collect();
     lines.push(match busy[..] {
         [] => tell("I pick what comes next."),
-        [_] => listed("All eyes on this:", busy.into_iter()),
-        _ => listed("In work now:", busy.into_iter()),
+        [_] => listed("All eyes on this:", busy.into_iter(), MOST),
+        _ => listed("In work now:", busy.into_iter(), MOST),
     });
     lines
 }
@@ -363,18 +378,21 @@ fn waiting(brief: &Brief<'_>) -> Speech {
     match awaited[..] {
         _ if brief.is_off() => tell("Nobody needs this any more."),
         [] => tell("Ready when you are."),
-        [_] => listed("I wait for this:", awaited.into_iter()),
-        _ => listed("I wait for these:", awaited.into_iter()),
+        [_] => listed("I wait for this:", awaited.into_iter(), MOST),
+        _ => listed("I wait for these:", awaited.into_iter(), MOST),
     }
 }
 
-/// What came of the work, in the words it was handed in with.
+/// What came of the work, in the words it was handed in with, and who goes
+/// on from there.
 fn done(brief: &Brief<'_>) -> Speech {
     let result = brief.task.and_then(|task| brief.view.handed_in(task));
-    match brief.moment {
+    let mut speech = match brief.moment {
         Some((Moment::Approved, _)) => say("It is approved!", result.unwrap_or_default()),
         _ => tell(result.unwrap_or("I am off to get a coffee.")),
-    }
+    };
+    speech.extend(story::what_comes_of_it(brief));
+    speech
 }
 
 /// The review just sent the work back: over what, and how often by now.

@@ -107,6 +107,19 @@ fn the_effect_summary_is_bounded_and_names_the_files() {
 }
 
 #[test]
+fn only_the_first_paragraph_of_a_summary_is_for_the_user() {
+    for (summary, told) in [
+        ("One line.", "One line."),
+        ("\n Two\nlines. \n", "Two\nlines."),
+        ("For you.\n\nFor the next task.\n\nMore.", "For you."),
+        ("For you.\r\n \t\r\nFor the next task.", "For you."),
+        (" \n ", ""),
+    ] {
+        assert_eq!(told_to_user(summary), told, "{summary:?}");
+    }
+}
+
+#[test]
 fn a_read_only_effect_is_the_reports_opening_line() {
     let report = "```json\n{}\n```\nFound 3 leaks in store.rs.\nDetails follow.";
     let (found, cut) = report_effect(report);

@@ -69,7 +69,39 @@ pub(in crate::lean::tui) fn task_goal<'a>(
     Cow::Borrowed(goal)
 }
 
-fn first_sentence(text: &str) -> String {
+/// What a scope is about: the first prose in it, without headings, lists and
+/// tables, as many whole sentences as are read at a glance.
+pub(super) fn scope_goal(scope: &str) -> String {
+    const LIMIT: usize = 320;
+    let marked = |line: &str| {
+        let number = line.trim_start_matches(|letter: char| letter.is_ascii_digit());
+        line.starts_with(['#', '|', '>', '-', '*', '+', '`', '=']) && !line.starts_with("**")
+            || number.len() < line.len() && number.starts_with(['.', ')'])
+    };
+    let lines = || scope.lines().map(str::trim);
+    let prose = |line: &&str| !line.is_empty() && !marked(line);
+    let mut goal: Vec<&str> = lines()
+        .skip_while(|line| !prose(line))
+        .take_while(prose)
+        .collect();
+    if goal.is_empty() {
+        // Nothing but lists: their first point says the most.
+        let point = lines().find(|line| !line.is_empty() && !line.starts_with(['#', '|', '`']));
+        goal.extend(point.map(|line| line.trim_start_matches(['-', '*', '+', '>', ' '])));
+    }
+    let goal = crate::lean::tui::view::clean_line(&goal.join(" ").replace("**", ""));
+    let mut told = String::new();
+    for sentence in goal.split_sentence_bounds() {
+        if !told.is_empty() && told.len() + sentence.trim_end().len() > LIMIT {
+            break;
+        }
+        told.push_str(sentence);
+    }
+    crate::lean::tui::view::truncate(told.trim_end(), 2 * LIMIT)
+}
+
+/// The first sentence of `text` without its full stop.
+pub(in crate::lean::tui) fn first_sentence(text: &str) -> String {
     let text = crate::lean::tui::view::clean_line(text)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -94,6 +126,25 @@ mod tests {
     use super::*;
     use crate::lean::tasks::{TaskContract, with_options, with_required_agents};
     use crate::lean::tui::{details::Details, theme::Theme};
+
+    #[test]
+    fn a_session_is_about_the_first_words_of_its_scope() {
+        let long = "Every sentence of it stays whole. ".repeat(20);
+        let kept = scope_goal(&long);
+        assert!(kept.ends_with("whole.") && kept.len() <= 320, "{kept}");
+        for (scope, goal) in [
+            ("Lamps glow at night.", "Lamps glow at night."),
+            (
+                "# Lamps\n\n## Goal\n\nLamps **glow**\nat night.\n\n- One",
+                "Lamps glow at night.",
+            ),
+            ("# Lamps\n\n- Lamps glow\n- They flicker", "Lamps glow"),
+            ("# Lamps", ""),
+            ("", ""),
+        ] {
+            assert_eq!(scope_goal(scope), goal, "{scope:?}");
+        }
+    }
 
     #[test]
     fn generated_agent_goals_show_their_purpose_without_runtime_instructions_or_json() {

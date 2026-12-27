@@ -25,7 +25,7 @@ mod rounds;
 mod session_time;
 mod switch;
 pub use check_words::CheckWords;
-pub(super) use goals::task_goal;
+pub(super) use goals::{first_sentence, task_goal};
 pub use header::main_footer_hint;
 pub use model::*;
 pub use news::News;
@@ -502,6 +502,8 @@ pub struct View {
     /// The words the worker handed its latest result in with, by plan-local
     /// task id. [`View::handed_in`] tells whether they still hold.
     handovers: HashMap<String, String>,
+    /// What the session is about, in the first words of its scope.
+    pub goal: String,
     /// How much each writer changed so far, by the database id of its task.
     pub changes: HashMap<String, crate::lean::git::ChangeStat>,
     pub transcript: Vec<Entry>,
@@ -800,6 +802,15 @@ impl View {
         let whole = self.handovers.get(&task.id);
         let whole = whole.filter(|whole| whole.starts_with(kept));
         Some(whole.map_or(effect, String::as_str))
+    }
+
+    /// The session has the scope `scope` from now on; an empty one says
+    /// nothing about it.
+    fn learn_goal(&mut self, scope: &str) {
+        let goal = goals::scope_goal(scope);
+        if !goal.is_empty() {
+            self.goal = goal;
+        }
     }
 
     /// What just happened to `task`, and how many milliseconds ago.

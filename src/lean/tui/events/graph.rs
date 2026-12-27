@@ -241,6 +241,7 @@ impl App {
             KeyCode::Char('f') => self.open_graph_filters(),
             KeyCode::Char('m') => self.open_agent_menu(),
             KeyCode::Char('a') => self.focus_next(None),
+            KeyCode::Char(step @ (',' | '.')) => self.turn_page(step == '.'),
             KeyCode::Char(digit @ '1'..='3') if self.graph_expanded.is_some() => {
                 self.set_graph_tab(usize::from(digit as u8 - b'1'));
             }

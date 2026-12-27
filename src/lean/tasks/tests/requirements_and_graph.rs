@@ -334,6 +334,12 @@ fn revision_review_keeps_artifact_and_toolchain_rules_consistent_on_resume() {
             .iter()
             .all(|finding| finding.rule != "writer-scope-outside-project")
     );
+    let mut told = report.clone();
+    assert!(!worker_prompt("/project", &told).contains("for the user"));
+    // The worker goes on where the plan's explanation ended.
+    told.summary = Some(" You can see what was measured. ".into());
+    let explained = "explanation of this task for the user: You can see what was measured.\n";
+    assert!(worker_prompt("/project", &told).contains(explained));
     assert!(
         !worker_prompt("/project", &report)
             .contains("Follow repository instructions and the CLI's permissions.")

@@ -46,6 +46,17 @@ fn effect_candidate(summary: &str, files: &[String], shown: usize) -> String {
     format!("{summary} — {names}{more}")
 }
 
+/// The part of a worker's summary for the user: its first paragraph. What
+/// follows is for the tasks that depend on the result.
+pub fn told_to_user(summary: &str) -> &str {
+    let summary = summary.trim();
+    let end = summary.match_indices('\n').find(|(at, _)| {
+        let next = summary[at + 1..].lines().next();
+        next.is_none_or(|line| line.trim().is_empty())
+    });
+    summary[..end.map_or(summary.len(), |(at, _)| at)].trim_end()
+}
+
 /// The bounded effect a card shows for a read-only task: the first text
 /// line of its report outside code fences, not the report. The flag says
 /// whether the stored text was cut by [`bound_cut`].

@@ -217,6 +217,25 @@ pub struct Frame {
     pub visible: bool,
 }
 
+/// The card in focus and, where it tells its story, the page that is on.
+#[derive(Debug, Clone, Copy)]
+pub struct InFocus<'a> {
+    pub card: &'a str,
+    pub page: Option<usize>,
+}
+
+impl<'a> From<&'a str> for InFocus<'a> {
+    fn from(card: &'a str) -> Self {
+        Self { card, page: None }
+    }
+}
+
+impl<'a> From<&'a String> for InFocus<'a> {
+    fn from(card: &'a String) -> Self {
+        card.as_str().into()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Graph {
     pub work: super::work_units::WorkUnits,
@@ -298,7 +317,8 @@ pub use canvas::Canvas;
 pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
 pub(super) use office::{
-    Attention, RECEPTIONIST, Resident, attention, names, receptionist, resident, sign_style,
+    Attention, RECEPTIONIST, Resident, Tale, attention, names, receptionist, resident, sign_style,
+    tale,
 };
 #[cfg(test)]
 #[path = "graph/tests.rs"]

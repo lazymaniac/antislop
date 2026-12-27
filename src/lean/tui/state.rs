@@ -235,6 +235,8 @@ pub struct App {
     pub(super) graph_landmarks: Vec<(String, u16)>,
     /// Whom the graph follows on its own.
     pub(super) graph_follow: Follow,
+    /// How far whoever is in focus told their story.
+    pub(super) telling: app::telling::Telling,
     /// The graph's views in earlier viewports, to return to.
     pub(super) graph_resize_anchors: ResizeAnchors,
     pub graph_collapsed: HashSet<String>,
@@ -451,6 +453,7 @@ macro_rules! initial_app {
             graph_centers: false,
             graph_landmarks: Vec::new(),
             graph_follow: Follow::default(),
+            telling: Default::default(),
             graph_resize_anchors: ResizeAnchors::default(),
             graph_collapsed: HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),

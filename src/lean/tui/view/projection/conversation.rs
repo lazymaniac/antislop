@@ -138,6 +138,7 @@ pub(super) fn on_workflow(
     if view.workflow_phase.as_deref() != Some("interview") && !view.user_decision {
         view.interview_question = None;
     }
+    view.learn_goal(&text("summary"));
     if payload["summary"].is_string() {
         view.requirements_summary = if payload["upto_message"]
             .as_u64()

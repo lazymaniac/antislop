@@ -36,7 +36,7 @@ fn finish_report(
             selection,
         } => Ok(Some(WorkerCompletion {
             report: turn_result::report_with_deliverables(&report, selection.as_ref()),
-            effect: tasks::bound_cut(&summary, tasks::EFFECT_LIMIT),
+            effect: tasks::bound_cut(tasks::told_to_user(&summary), tasks::EFFECT_LIMIT),
             commit_message,
         })),
         turn_result::TurnResult::Blocked {

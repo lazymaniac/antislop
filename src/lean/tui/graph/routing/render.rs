@@ -44,27 +44,32 @@ impl Graph {
         );
     }
 
-    pub fn render_with(
+    pub fn render_with<'a>(
         &self,
         view: &View,
         canvas: &mut Canvas,
         relations: Relations,
-        selected: &str,
+        focus: impl Into<InFocus<'a>>,
         theme: &Theme,
         tick: u64,
     ) {
+        let focus = focus.into();
         let nodes: HashMap<&str, &Node> = self
             .nodes
             .iter()
             .map(|node| (node.key.as_str(), node))
             .collect();
-        let selected = self.work.card_key(selected);
+        let selected = self.work.card_key(focus.card);
         let critical_path: std::collections::HashSet<String> =
             view.critical_path_chain().into_iter().collect();
         self.render_frames(view, canvas, &selected, &critical_path, theme);
         // A graph laid out for the office still needs a theme that can draw it.
+        let focus = InFocus {
+            card: &selected,
+            page: focus.page,
+        };
         let room = (self.office && theme.office_cards())
-            .then(|| super::super::office::Room::new(self, view, theme, tick, &selected));
+            .then(|| super::super::office::Room::new(self, view, theme, tick, focus));
         if room.is_none() {
             self.render_edges(canvas, relations, &selected, &nodes, theme);
         }

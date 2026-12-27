@@ -262,7 +262,7 @@ fn everybody_celebrates_once_the_plan_is_done() {
         let graph = graph(view, VIEWPORT);
         let canvas = Canvas::new(graph.width, graph.height);
         let relations = Relations::default();
-        let art = Room::new(&graph, view, &office(), 0, ORCHESTRATOR)
+        let art = Room::new(&graph, view, &office(), 0, ORCHESTRATOR.into())
             .stage(&canvas, relations)
             .art;
         let node = graph.node("worker:map").unwrap();
