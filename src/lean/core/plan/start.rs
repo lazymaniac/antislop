@@ -139,7 +139,7 @@ impl Core {
         let core = self.clone();
         let conversation = conversation.to_owned();
         let plan_id = plan_id.to_owned();
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             git::cancelled_by(&cancel, || {
                 core.plan_runner(&conversation, &plan_id, &cancel, tasks_write);
             });

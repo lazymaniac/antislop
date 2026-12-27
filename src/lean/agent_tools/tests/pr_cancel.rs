@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::git::worktree_lock::*;
 use crate::lean::git::{self, CommitPurpose};
+use std::fs;
 use std::thread;
 
 /// A finished session: its branch is kept and its checkout removed.
@@ -8,7 +9,7 @@ fn finished() -> (tempfile::TempDir, Arc<Core>, String) {
     let (directory, core, conversation) = core();
     let project = directory.path();
     git::ok(project, &["init", "-q", "-b", "main"]).unwrap();
-    std::fs::write(project.join(".gitignore"), "state/\n").unwrap();
+    fs::write(project.join(".gitignore"), "state/\n").unwrap();
     git::commit_all(project, CommitPurpose::TestFixture).unwrap();
     let session = core.session_worktree(&conversation, project).unwrap();
     git::ok(project, &["worktree", "remove", session.to_str().unwrap()]).unwrap();
@@ -69,7 +70,7 @@ fn the_session_checkout_returns_after_a_cancelled_pull_request_cleanup() {
 #[test]
 fn a_refused_pull_request_is_recorded_as_failed() {
     let (_directory, core, conversation) = core();
-    std::fs::write(core.state.join("stopped"), []).unwrap();
+    fs::write(core.state.join("stopped"), []).unwrap();
 
     let refused = core.create_session_pr_with(&conversation, "gh").unwrap();
 

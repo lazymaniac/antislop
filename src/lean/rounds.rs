@@ -36,6 +36,17 @@ pub(crate) struct RoundInterruption {
     pub reason: Option<String>,
 }
 
+/// What selects the session a turn continues.
+pub(super) struct SessionQuery<'a> {
+    pub(super) conversation: &'a str,
+    pub(super) role: &'a str,
+    pub(super) provider: &'a str,
+    pub(super) policy: &'a SessionPolicy,
+    pub(super) chain: Option<&'a ProfileChain>,
+    pub(super) cwd: &'a Path,
+    pub(super) add_dirs: &'a [PathBuf],
+}
+
 /// Hash only provider execution settings, never repository contents or secrets in logs.
 /// Keeping this in turn metadata avoids a second session archive or schema change.
 pub(super) fn execution_signature(profile: &ResolvedProfile) -> Result<String> {
@@ -85,62 +96,6 @@ fn execution_signature_fields(
 }
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn session_for_turn(
-        &self,
-        conversation: &str,
-        role: &str,
-        provider: &str,
-        policy: &SessionPolicy,
-        chain: Option<&ProfileChain>,
-        cwd: &Path,
-        add_dirs: &[PathBuf],
-    ) -> Result<Option<String>> {
-        if matches!(policy, SessionPolicy::Independent) {
-            return Ok(None);
-        }
-        let profile = chain.map(|chain| &chain.primary);
-        let SessionPolicy::TaskRound { task, round } = policy else {
-            if self.store.fallback_was_cut_off(conversation, role)? {
-                return Ok(None);
-            }
-            let Some(session) = self.store.last_session(conversation, role, provider)? else {
-                return Ok(None);
-            };
-            // A resume keeps the recorded conversation active, so a changed
-            // model or effort must not reuse a session built for the old
-            // settings: only carry the session while the signature recorded
-            // by the turn that produced it still matches the live profile.
-            let Some(profile) = profile else {
-                return Ok(Some(session));
-            };
-            let has_fallback = chain.is_some_and(|chain| chain.has_fallback);
-            if has_fallback
-                && self.store.another_profile_ran_since(
-                    conversation,
-                    role,
-                    &session,
-                    &profile.profile,
-                )?
-            {
-                return Ok(None);
-            }
-            let expected = execution_signature(profile)?;
-            let recorded = self.role_session_signature(conversation, role, &session)?;
-            return Ok((recorded.as_deref() == Some(expected.as_str())).then_some(session));
-        };
-        self.matching_round_session(
-            conversation,
-            role,
-            provider,
-            task,
-            *round,
-            profile,
-            cwd,
-            add_dirs,
-        )
-    }
-
     pub(super) fn round_handoff(&self, id: &str, round: u32, cwd: &Path) -> Result<RoundHandoff> {
         let task = self
             .store

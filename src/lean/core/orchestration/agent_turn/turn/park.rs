@@ -93,7 +93,7 @@ impl ParkedRun<'_> {
         let native = &prepared.native;
         native.set_fallback_available(self.state.has_fallback());
         native.set_tool_handler(self.handler.clone())?;
-        native.set_protocol_observer(run::protocol_observer(self.core, self.state))?;
+        native.set_protocol_observer(protocol_observer(self.core, self.state))?;
         native.set_approver(approver(
             self.core,
             self.state.conversation,

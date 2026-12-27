@@ -4,14 +4,15 @@
 use super::*;
 use crate::lean::git::{self, worktree_lock::*};
 use crate::lean::{RecoveryAction, TaskRecoveryRequest};
+use std::fs;
 
 /// A code task whose worker finished while parked, held after a restart.
 fn finished_worker() -> (Harness, PathBuf, store::Task, String) {
     let mut harness = Harness::new(ProviderKind::Claude);
     let project = harness.directory.path().join("project");
-    std::fs::create_dir(&project).unwrap();
+    fs::create_dir(&project).unwrap();
     git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
-    std::fs::write(project.join("a.txt"), "base\n").unwrap();
+    fs::write(project.join("a.txt"), "base\n").unwrap();
     git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
     let project = project.canonicalize().unwrap();
     harness.conversation = new_conversation(&harness.core, &project);

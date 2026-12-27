@@ -1,8 +1,11 @@
 use super::{lock_for_one_command, repository};
 use std::cell::RefCell;
+use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 static WAITING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -18,7 +21,7 @@ impl Drop for Waiting {
 }
 
 pub(super) fn waiting(lock: &Mutex<()>) -> Waiting {
-    let lock = std::ptr::from_ref(lock).addr();
+    let lock = ptr::from_ref(lock).addr();
     WAITING.lock().unwrap().push(lock);
     Waiting(lock)
 }
@@ -30,7 +33,7 @@ pub(crate) fn hold_worktrees(dir: &Path) -> MutexGuard<'static, ()> {
 
 /// How many threads wait for the lock of `dir`'s repository.
 pub(crate) fn worktree_waiters(dir: &Path) -> usize {
-    let lock = std::ptr::from_ref(repository(dir).unwrap()).addr();
+    let lock = ptr::from_ref(repository(dir).unwrap()).addr();
     let waiting = WAITING.lock().unwrap();
     waiting.iter().filter(|held| **held == lock).count()
 }
@@ -63,7 +66,7 @@ pub(crate) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -72,7 +75,7 @@ pub(crate) struct Release(PathBuf);
 
 impl Release {
     pub(crate) fn now(&self) {
-        std::fs::write(self.0.join("release"), "").unwrap();
+        fs::write(self.0.join("release"), "").unwrap();
     }
 }
 
@@ -89,8 +92,8 @@ pub(crate) fn waiting_script(path: &Path, signals: &Path) -> Release {
     let script = format!(
         "#!/bin/sh\necho run >> '{dir}/entered'\nwhile [ ! -f '{dir}/release' ]; do sleep 0.01; done\n"
     );
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
     Release(signals.to_path_buf())
 }
 
@@ -99,11 +102,11 @@ pub(crate) fn waiting_hook(project: &Path, name: &str, signals: &Path) -> Releas
     let hooks = project.join(".git/hooks");
     let path = hooks.to_string_lossy();
     super::ok(project, &["config", "core.hooksPath", &path]).unwrap();
-    std::fs::create_dir_all(&hooks).unwrap();
+    fs::create_dir_all(&hooks).unwrap();
     waiting_script(&hooks.join(name), signals)
 }
 
 /// How often the waiting scripts of `signals` have started.
 pub(crate) fn entered(signals: &Path) -> usize {
-    std::fs::read_to_string(signals.join("entered")).map_or(0, |runs| runs.lines().count())
+    fs::read_to_string(signals.join("entered")).map_or(0, |runs| runs.lines().count())
 }

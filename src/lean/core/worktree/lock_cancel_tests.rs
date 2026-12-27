@@ -5,6 +5,8 @@ use crate::lean::core::worktree::paths::{branch, worktree_path};
 use crate::lean::git::worktree_lock::*;
 use crate::lean::native::fixture;
 use crate::lean::*;
+use serde_json::Value;
+use std::fs;
 use std::thread;
 
 /// A worker that writes `hello.txt` and a reviewer that approves it.
@@ -25,7 +27,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 
 fn config(directory: &Path) -> Config {
     let script = directory.join("fake-codex");
-    std::fs::write(&script, AGENT).unwrap();
+    fs::write(&script, AGENT).unwrap();
     fixture::interactive(&script);
     let text = include_str!("../../../../examples/antislop.toml")
         .replace("binary = \"codex\"", &format!("binary = {script:?}"))
@@ -44,9 +46,9 @@ struct Fixture {
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");
-    std::fs::create_dir(&project).unwrap();
+    fs::create_dir(&project).unwrap();
     git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
-    std::fs::write(project.join("a.txt"), "base\n").unwrap();
+    fs::write(project.join("a.txt"), "base\n").unwrap();
     git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
     let project = project.canonicalize().unwrap();
     let config = config(directory.path());
@@ -117,7 +119,7 @@ fn resolved_merge(f: &Fixture) -> String {
         .session_worktree(&f.conversation, &f.project)
         .unwrap();
     for (tree, text) in [(&session, "session\n"), (&f.project, "main\n")] {
-        std::fs::write(tree.join("a.txt"), text).unwrap();
+        fs::write(tree.join("a.txt"), text).unwrap();
         git::commit_all(tree, git::CommitPurpose::TestFixture).unwrap();
     }
     let branch = f.core.persisted_session_branch(&f.conversation).unwrap();
@@ -134,12 +136,12 @@ fn resolved_merge(f: &Fixture) -> String {
         .id;
     assert_eq!(merge(f, &turn)["status"], "conflicts");
     let scratch = f.core.session_merge_path(&f.conversation);
-    std::fs::write(scratch.join("a.txt"), "both\n").unwrap();
+    fs::write(scratch.join("a.txt"), "both\n").unwrap();
     git::ok(&scratch, &["add", "a.txt"]).unwrap();
     turn
 }
 
-fn merge(f: &Fixture, turn: &str) -> serde_json::Value {
+fn merge(f: &Fixture, turn: &str) -> Value {
     let tool = "merge_session_with_main";
     f.core
         .agent_tool(&f.conversation, ORCHESTRATOR, turn, tool, &json!({}))
@@ -193,7 +195,7 @@ fn a_stopping_daemon_ends_the_waits_of_a_merge_and_of_the_cleanup() {
         assert!(checkout.exists());
         assert!(scratch.exists());
     });
-    let both = std::fs::read_to_string(f.project.join("a.txt")).unwrap();
+    let both = fs::read_to_string(f.project.join("a.txt")).unwrap();
     assert_eq!(both, "both\n");
     let _core = reopen(f.directory.path(), f.core);
     assert!(!checkout.exists());

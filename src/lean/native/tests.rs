@@ -4141,6 +4141,27 @@ fn only_a_missing_executable_is_a_spawn_block() {
 }
 
 #[test]
+fn a_command_that_cannot_run_is_refused_for_what_the_lookup_found() {
+    use session::fallback::{require_startable, spawn_block};
+    let dir = test_tempdir();
+    let present = dir.path().join("claude");
+    fs::write(&present, "#!/bin/sh\n").unwrap();
+    for binary in [present, dir.path().join("absent/claude")] {
+        let refusal = require_startable(ProviderKind::Claude, &binary).unwrap_err();
+        let setup = &launch::setup_ready;
+        let block = spawn_block(ProviderKind::Claude, &binary, &refusal, setup).unwrap();
+        assert_eq!(block.cause, blocks::BlockCause::CliMissing);
+        assert_eq!(
+            block.reason,
+            format!(
+                "cannot launch `{}`, which is not an executable file or on PATH",
+                binary.display()
+            )
+        );
+    }
+}
+
+#[test]
 fn dialogs_and_cancellation_are_never_blocks() {
     let dir = test_tempdir();
     let dialog = dialog_text(include_str!(

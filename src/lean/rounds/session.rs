@@ -2,18 +2,52 @@ use super::*;
 use crate::lean::store::provider_blocks::started_no_cli;
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn matching_round_session(
+    pub(in crate::lean) fn session_for_turn(
         &self,
-        conversation: &str,
-        role: &str,
-        provider: &str,
+        query: &SessionQuery<'_>,
+    ) -> Result<Option<String>> {
+        match query.policy {
+            SessionPolicy::Independent => Ok(None),
+            SessionPolicy::Role => self.role_session(query),
+            SessionPolicy::TaskRound { task, round } => self.round_session(query, task, *round),
+        }
+    }
+
+    fn role_session(&self, query: &SessionQuery<'_>) -> Result<Option<String>> {
+        let (conversation, role) = (query.conversation, query.role);
+        if self.store.fallback_was_cut_off(conversation, role)? {
+            return Ok(None);
+        }
+        let last = self
+            .store
+            .last_session(conversation, role, query.provider)?;
+        let (Some(session), Some(chain)) = (&last, query.chain) else {
+            return Ok(last);
+        };
+        let name = &chain.primary.profile;
+        if chain.has_fallback
+            && self
+                .store
+                .another_profile_ran_since(conversation, role, session, name)?
+        {
+            return Ok(None);
+        }
+        // A resume keeps the recorded conversation active, so a changed
+        // model or effort must not reuse a session built for the old
+        // settings: only carry the session while the signature recorded
+        // by the turn that produced it still matches the live profile.
+        let expected = execution_signature(&chain.primary)?;
+        let recorded = self.role_session_signature(conversation, role, session)?;
+        Ok(last.filter(|_| recorded == Some(expected)))
+    }
+
+    fn round_session(
+        &self,
+        query: &SessionQuery<'_>,
         task: &str,
         round: u32,
-        profile: Option<&ResolvedProfile>,
-        cwd: &Path,
-        add_dirs: &[PathBuf],
     ) -> Result<Option<String>> {
+        let (conversation, role) = (query.conversation, query.role);
         let recorded = match self.scoped_turn(conversation, role, task, round)? {
             Some(recorded) => Some(recorded),
             None => self.previous_round_turn(conversation, role, task, round)?,
@@ -21,15 +55,11 @@ impl Core {
         let Some((turn, Some(session))) = recorded else {
             return Ok(None);
         };
-        self.session_for_context(
-            conversation,
-            provider,
-            &turn,
-            session,
-            profile,
-            cwd,
-            add_dirs,
-        )
+        let Some(context) = self.store.run_context(conversation, &turn)? else {
+            return Ok(None);
+        };
+        let matches = self.session_matches_context(query, &turn, &context)?;
+        Ok(matches.then_some(session))
     }
 
     /// Whether `role` already took a turn in this round of the task.
@@ -42,32 +72,6 @@ impl Core {
         Ok(self
             .scoped_turn(conversation, role, &task.id, task.round)?
             .is_some())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn session_for_context(
-        &self,
-        conversation: &str,
-        provider: &str,
-        turn: &str,
-        session: String,
-        profile: Option<&ResolvedProfile>,
-        cwd: &Path,
-        add_dirs: &[PathBuf],
-    ) -> Result<Option<String>> {
-        let Some(context) = self.store.run_context(conversation, turn)? else {
-            return Ok(None);
-        };
-        self.session_matches_context(
-            conversation,
-            provider,
-            turn,
-            profile,
-            cwd,
-            add_dirs,
-            &context,
-        )
-        .map(|matches| matches.then_some(session))
     }
 
     fn scoped_turn(
@@ -133,30 +137,25 @@ impl Core {
             .optional()?)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn session_matches_context(
         &self,
-        conversation: &str,
-        provider: &str,
+        query: &SessionQuery<'_>,
         turn: &str,
-        profile: Option<&ResolvedProfile>,
-        cwd: &Path,
-        add_dirs: &[PathBuf],
-
         context: &store::RunContext,
     ) -> Result<bool> {
-        let signature = self.execution_signature(conversation, turn)?;
+        let signature = self.execution_signature(query.conversation, turn)?;
+        let profile = query.chain.map(|chain| &chain.primary);
         let expected = profile.map(execution_signature).transpose()?;
         Ok(signature.is_some()
             && signature == expected
-            && context.provider == provider
+            && context.provider == query.provider
             && profile.is_some_and(|profile| profile.profile == context.profile)
-            && context.cwd == cwd
-            && context.add_dirs == add_dirs)
+            && context.cwd == query.cwd
+            && context.add_dirs == query.add_dirs)
     }
 
     /// The execution signature recorded by the latest turn that produced `session`.
-    pub(super) fn role_session_signature(
+    fn role_session_signature(
         &self,
         conversation: &str,
         role: &str,

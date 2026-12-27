@@ -1575,16 +1575,18 @@ fn a_lone_gemini_without_its_settings_fails_its_turn_as_before() {
     assert_eq!(fixture.launches("gemini-primary"), 0);
 }
 
-/// claude-primary, which falls back to `backup`, runs the orchestrator.
-fn orchestrated_by_primary(backup: &str) -> (Fixture, Config) {
-    let (fixture, mut config) = Fixture::new(&["claude-primary", backup]);
-    config.orchestrator.profile = "claude-primary".into();
-    config
-        .routing
-        .get_mut(&WorkKind::Orchestration)
-        .unwrap()
-        .executor = "claude-primary".into();
+/// The first profile of `chain`, which falls back to the others, runs the
+/// orchestrator.
+fn orchestrated_by(chain: &[&str]) -> (Fixture, Config) {
+    let (fixture, mut config) = Fixture::new(chain);
+    config.orchestrator.profile = chain[0].into();
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.executor = chain[0].into();
     (fixture, config)
+}
+
+fn orchestrated_by_primary(backup: &str) -> (Fixture, Config) {
+    orchestrated_by(&["claude-primary", backup])
 }
 
 /// The orchestrator's answers in the conversation.
@@ -2163,18 +2165,7 @@ fn a_planner_fallback_and_the_returning_planner_are_told_drafts_and_blockers() {
 
 #[test]
 fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
-    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    config
-        .routing
-        .get_mut(&WorkKind::Orchestration)
-        .unwrap()
-        .reviewer = "claude-primary".into();
-    fixture.leave("claude-primary", ".after_prompt", QUOTA);
-    let core = fixture.open(config);
-    let conversation = support::fixture_conversation(&core, &fixture.project())
-        .unwrap()
-        .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    let (fixture, core, conversation) = reviewed_by_primary(Team::NoQualityGates);
     let proposed = |count: usize| {
         wait_until("the plan was never proposed", || {
             core.is_idle(&conversation)
@@ -2531,7 +2522,7 @@ fn a_remembered_block_keeps_the_fallback_planner_session() {
 }
 
 /// claude-primary, which falls back to agy-backup, reviews plans and audits.
-fn reviewed_by_primary() -> (Fixture, Arc<Core>, String) {
+fn reviewed_by_primary(team: Team) -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
     orchestration.reviewer = "claude-primary".into();
@@ -2540,7 +2531,7 @@ fn reviewed_by_primary() -> (Fixture, Arc<Core>, String) {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::Research);
+    support::select_fixture_team(&fixture.state(), &conversation, team);
     (fixture, core, conversation)
 }
 
@@ -2553,7 +2544,7 @@ fn proposed(core: &Arc<Core>, conversation: &str, message: &str, count: usize) {
 
 #[test]
 fn a_remembered_block_keeps_the_plan_reviewer_session_and_not_the_auditors() {
-    let (fixture, core, conversation) = reviewed_by_primary();
+    let (fixture, core, conversation) = reviewed_by_primary(Team::Research);
     proposed(&core, &conversation, "message-one", 1);
     fixture.take("claude-primary", ".after_prompt");
     proposed(&core, &conversation, "message-two", 2);
@@ -2648,10 +2639,7 @@ fn a_restart_during_a_fallback_plan_review_starts_it_afresh() {
 #[test]
 fn a_chain_with_two_passed_over_profiles_resumes_the_one_that_runs() {
     let chain = ["claude-primary", "claude-second", "agy-backup"];
-    let (fixture, mut config) = Fixture::new(&chain);
-    config.orchestrator.profile = "claude-primary".into();
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.executor = "claude-primary".into();
+    let (fixture, config) = orchestrated_by(&chain);
     for name in &chain[..2] {
         fixture.leave(name, ".after_prompt", QUOTA);
     }
@@ -2671,10 +2659,7 @@ fn a_chain_with_two_passed_over_profiles_resumes_the_one_that_runs() {
 
 #[test]
 fn a_missing_executable_leaves_the_running_profile_its_session() {
-    let (fixture, mut config) = Fixture::new(&["claude-primary", "claude-backup"]);
-    config.orchestrator.profile = "claude-primary".into();
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.executor = "claude-primary".into();
+    let (fixture, config) = orchestrated_by_primary("claude-backup");
     fs::remove_file(fixture.path("claude-primary")).unwrap();
     let core = fixture.open(config);
     let conversation = core.start(&fixture.project()).unwrap().id;
@@ -2772,10 +2757,7 @@ fn a_remembered_block_keeps_a_fallback_cli_that_names_no_session() {
 /// into the kept CLI either.
 #[test]
 fn a_missing_executable_leaves_a_cli_that_names_no_session_running() {
-    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    config.orchestrator.profile = "claude-primary".into();
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.executor = "claude-primary".into();
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
     fs::remove_file(fixture.path("claude-primary")).unwrap();
     fixture.leave("agy-backup", ".no_session", "");
     let core = fixture.open(config);
@@ -2800,10 +2782,7 @@ fn a_missing_executable_leaves_a_cli_that_names_no_session_running() {
 fn a_kept_cli_that_ends_before_its_prompt_is_replaced_by_one_told_everything() {
     for blocked in [true, false] {
         let chain = ["agy-primary", "agy-backup"];
-        let (fixture, mut config) = Fixture::new(&chain);
-        config.orchestrator.profile = "agy-primary".into();
-        let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-        orchestration.executor = "agy-primary".into();
+        let (fixture, config) = orchestrated_by(&chain);
         let running = chain[usize::from(blocked)];
         if blocked {
             let quota = include_str!("fixtures/provider_blocks/agy/quota-documented-limit.txt");
@@ -2830,10 +2809,7 @@ fn a_kept_cli_that_ends_before_its_prompt_is_replaced_by_one_told_everything() {
 /// The idle CLI of the main profile names no session either.
 #[test]
 fn an_idle_main_cli_that_names_no_session_ends_before_the_fallback_starts() {
-    let (fixture, mut config) = Fixture::new(&["agy-primary", "agy-backup"]);
-    config.orchestrator.profile = "agy-primary".into();
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.executor = "agy-primary".into();
+    let (fixture, mut config) = orchestrated_by(&["agy-primary", "agy-backup"]);
     route_worker(&mut config, "agy-primary");
     for name in ["agy-primary", "agy-backup"] {
         fixture.leave(name, ".no_session", "");

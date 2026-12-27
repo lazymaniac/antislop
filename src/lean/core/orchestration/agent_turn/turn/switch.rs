@@ -187,7 +187,7 @@ fn take_over(
 /// continue at a normal turn start. Any other CLI of the role ends before this
 /// one is prepared, not now: it may be passed over in turn.
 pub(super) fn continue_own_session(core: &Core, state: &mut TurnState<'_>) -> Result<()> {
-    let query = setup::SessionQuery {
+    let query = rounds::SessionQuery {
         conversation: state.conversation,
         role: &state.role,
         provider: &state.provider,

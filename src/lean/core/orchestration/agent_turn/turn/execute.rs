@@ -1,8 +1,9 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::invalid;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::launch;
-use crate::lean::mcp::Handler;
+use crate::lean::mcp::{Handler, ProtocolObserver};
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::native::session::fallback;
 use crate::lean::prompt_context::SessionContext;
@@ -12,6 +13,9 @@ use crate::lean::store::provider_blocks::Learned;
 mod park;
 #[path = "recover.rs"]
 mod recover;
+#[path = "run.rs"]
+mod run;
+use run::{FailedRun, run_profile};
 
 struct PreparedAgent {
     signature: String,
@@ -39,140 +43,100 @@ pub(super) enum Blocked {
     Remembered(ProviderBlock),
 }
 
-#[derive(Default)]
-struct Refusal {
-    block: Option<ProviderBlock>,
-    launched: bool,
-}
-
-impl Refusal {
-    fn is_missing_setup(&self, block: &ProviderBlock) -> bool {
-        block.cause == BlockCause::StartFailed && !self.launched
-    }
+pub(super) struct AttemptContext<'a> {
+    pub(super) core: &'a Core,
+    pub(super) cancel: &'a AtomicBool,
+    pub(super) events: &'a TurnEvents<'a>,
+    pub(super) caller: TurnCaller,
 }
 
 pub(super) fn execute(
-    core: &Core,
+    context: &AttemptContext<'_>,
     state: &mut TurnState<'_>,
-    cancel: &AtomicBool,
     prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
-    events: &TurnEvents<'_>,
-    caller: TurnCaller,
 ) -> Attempt {
-    let mut refusal = Refusal::default();
-    let mut blocked = None;
-    let mut started_ms = i64::MIN;
-    let chain = state.profile.as_ref().map_err(clone_error).cloned();
-    let outcome = chain.and_then(|chain| {
-        let _execution = enter_execution(core, state, cancel)?;
-        started_ms = core.block_clock_ms();
-        if let Some(block) = switch::block_to_pass_over(core, &chain)? {
-            let reason = block.reason.clone();
-            blocked = Some(Blocked::Remembered(block));
-            return Err(Error::Invalid(reason));
-        }
-        let profile = chain.primary.clone();
-        let outcome = execute_profile(
-            core,
-            state,
-            profile,
-            cancel,
-            prompt,
-            events,
-            &mut refusal,
-            caller,
-        );
-        match refusal.block.take() {
-            Some(block) if refusal.is_missing_setup(&block) => {
-                blocked = Some(Blocked::Unremembered(block));
-            }
-            Some(block) => {
-                let at_ms = core.block_clock_ms();
-                let signature = rounds::execution_signature(&chain.primary)?;
-                let learned = Learned {
-                    signature: &signature,
-                    at_ms,
-                };
-                if let Err(error) = core.store.save_provider_block(learned, &block) {
-                    core.native.retire_role(state.conversation, &state.role)?;
-                    return Err(Error::Invalid(format!(
-                        "remembering the provider block failed: {error}; {}",
-                        block.reason
-                    )));
-                }
-                blocked = Some(Blocked::Now { block, at_ms });
-            }
-            None => {}
-        }
-        outcome
-    });
-    Attempt {
-        outcome,
-        blocked,
-        launched: refusal.launched,
-        started_ms,
-    }
+    attempt(context, state, prompt).unwrap_or_else(|error| Attempt {
+        outcome: Err(error),
+        blocked: None,
+        launched: false,
+        started_ms: i64::MIN,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn execute_profile(
-    core: &Core,
+fn attempt(
+    context: &AttemptContext<'_>,
     state: &mut TurnState<'_>,
-    profile: ResolvedProfile,
-    cancel: &AtomicBool,
     prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
-    events: &TurnEvents<'_>,
-    refusal: &mut Refusal,
-    caller: TurnCaller,
-) -> Result<agent::Outcome> {
+) -> Result<Attempt> {
+    let core = context.core;
+    let chain = state.profile.as_ref().map_err(clone_error)?.clone();
+    let _execution = enter_execution(core, state, context.cancel)?;
+    let started_ms = core.block_clock_ms();
+    if let Some(block) = switch::block_to_pass_over(core, &chain)? {
+        return Ok(Attempt {
+            outcome: Err(invalid(&block.reason)),
+            blocked: Some(Blocked::Remembered(block)),
+            launched: false,
+            started_ms,
+        });
+    }
+    let prepared = start_profile(core, state, chain.primary.clone());
+    let launched = prepared.is_ok();
+    let mut ended = prepared.and_then(|prepared| run_profile(context, state, prepared, prompt));
+    let block = ended.as_mut().err().and_then(|failed| failed.block.take());
+    let blocked = block.map(|block| note_block(core, state, &chain.primary, block, launched));
+    Ok(Attempt {
+        outcome: ended.map_err(|failed| failed.error),
+        blocked: blocked.transpose()?,
+        launched,
+        started_ms,
+    })
+}
+
+fn note_block(
+    core: &Core,
+    state: &TurnState<'_>,
+    profile: &ResolvedProfile,
+    block: ProviderBlock,
+    launched: bool,
+) -> Result<Blocked> {
+    let missing_setup = block.cause == BlockCause::StartFailed && !launched;
+    if missing_setup {
+        return Ok(Blocked::Unremembered(block));
+    }
+    let at_ms = core.block_clock_ms();
+    let signature = rounds::execution_signature(profile)?;
+    let learned = Learned {
+        signature: &signature,
+        at_ms,
+    };
+    if let Err(error) = core.store.save_provider_block(learned, &block) {
+        core.native.retire_role(state.conversation, &state.role)?;
+        return Err(invalid(format!(
+            "remembering the provider block failed: {error}; {}",
+            block.reason
+        )));
+    }
+    Ok(Blocked::Now { block, at_ms })
+}
+
+fn start_profile(
+    core: &Core,
+    state: &TurnState<'_>,
+    profile: ResolvedProfile,
+) -> std::result::Result<PreparedAgent, FailedRun> {
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
     let (provider, binary) = (profile.provider, profile.binary.clone());
-    let mut prepared = prepare_agent(core, state, profile).inspect_err(|error| {
-        if state.has_fallback() {
-            let setup = &launch::setup_ready;
-            refusal.block = fallback::spawn_block(provider, &binary, error, setup);
+    prepare_agent(core, state, profile).map_err(|error| {
+        let block = state
+            .has_fallback()
+            .then(|| fallback::spawn_block(provider, &binary, &error, &launch::setup_ready));
+        FailedRun {
+            block: block.flatten(),
+            ..error.into()
         }
-    })?;
-    refusal.launched = true;
-    announce_execution_started(state, events)?;
-    let switched = !state.blocked.is_empty();
-    loop {
-        let mut inputs = TurnInputs::default();
-        let relies_on_live_cli = prompt::relies_on_live_cli(core, state)?;
-        let text =
-            prompt::prepare_prompt(core, state, &prepared.spec, switched, prompt, &mut inputs)?;
-        events.prompt_bytes.set(Some(text.len()));
-        check_task_inputs(core, &state.role)?;
-        events.announce("agent", json!({"type":"prompt", "text": text}));
-        let inputs = Arc::new(std::sync::Mutex::new(inputs));
-        let handler = tool_handler(core, state, inputs.clone());
-        let turn = park::ParkedRun {
-            core,
-            state,
-            inputs: &inputs,
-            handler: &handler,
-            cancel,
-            events,
-            prompt: &text,
-            relies_on_live_cli,
-            caller,
-        };
-        let outcome = run::run_cli(&turn, &mut prepared);
-        *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
-        match outcome {
-            // Its replacement is prepared; the next round writes its prompt.
-            Err(failed) if failed.prompt_outdated => {}
-            Err(failed) if refused_resume(state, &prepared, &failed.error, events, cancel) => {
-                start_fresh(core, state, &mut prepared, events, &failed.error)?;
-            }
-            Err(failed) => {
-                refusal.block = failed.block;
-                return Err(failed.error);
-            }
-            Ok(outcome) => return Ok(outcome),
-        }
-    }
+    })
 }
 
 /// The CLI refused to continue the session of a worker or reviewer before it
@@ -332,7 +296,7 @@ fn session_scope(
     spec: &agent::Spec,
 ) -> Result<String> {
     match &state.session_policy {
-        SessionPolicy::Role => Ok(crate::lean::native::role_session_scope(
+        SessionPolicy::Role => Ok(native::role_session_scope(
             core,
             state.conversation,
             &state.role,
@@ -387,8 +351,6 @@ fn run_context(
 
 #[path = "prompt.rs"]
 mod prompt;
-#[path = "run.rs"]
-mod run;
 
 fn check_task_inputs(core: &Core, role: &str) -> Result<()> {
     let Some((id, _)) = task_role(role) else {
@@ -443,10 +405,30 @@ fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
     Ok(())
 }
 
+fn protocol_observer(core: &Core, state: &TurnState<'_>) -> Arc<ProtocolObserver> {
+    let weak = core.weak.get().expect("core weak reference").clone();
+    let conversation = state.conversation.to_owned();
+    let turn = state.turn.id.clone();
+    Arc::new(move |event| {
+        let core = weak
+            .upgrade()
+            .ok_or_else(|| Error::Invalid("daemon stopped".into()))?;
+        core.store
+            .append_event(
+                &conversation,
+                Some(&turn),
+                None,
+                "agent_tool_rejected",
+                event,
+            )
+            .map(|_| ())
+    })
+}
+
 fn tool_handler(
     core: &Core,
     state: &TurnState<'_>,
-    inputs: Arc<std::sync::Mutex<TurnInputs>>,
+    inputs: Arc<Mutex<TurnInputs>>,
 ) -> Arc<Handler> {
     let weak = core.weak.get().expect("core weak reference").clone();
     let (conversation, role, turn) = (

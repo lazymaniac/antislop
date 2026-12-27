@@ -25,45 +25,47 @@ pub(crate) mod fallback {
         }
     }
 
+    /// What refuses a launch of `provider`'s CLI: an executable that cannot be
+    /// found, or a missing setup. `setup` is [`launch::setup_ready`].
+    fn launch_refusal(
+        provider: ProviderKind,
+        binary: &Path,
+        setup: &dyn Fn(ProviderKind) -> Result<()>,
+    ) -> Option<(BlockCause, Error)> {
+        match doctor::launch_obstacle(provider, binary, setup) {
+            Err(LaunchObstacle::Executable(missing)) => {
+                let refusal = invalid(format!("cannot launch {missing}"));
+                Some((BlockCause::CliMissing, refusal))
+            }
+            Err(LaunchObstacle::Setup(refusal)) => Some((BlockCause::StartFailed, refusal)),
+            Ok(_) => Some((BlockCause::StartFailed, setup(provider).err()?)),
+        }
+    }
+
     /// Why a CLI could not be spawned: an executable that cannot be found, or a
     /// missing setup when that is what refused the launch. Any other error is
-    /// not a block. `setup` is [`launch::setup_ready`].
+    /// not a block.
     pub(crate) fn spawn_block(
         provider: ProviderKind,
         binary: &Path,
         error: &Error,
         setup: &dyn Fn(ProviderKind) -> Result<()>,
     ) -> Option<ProviderBlock> {
-        let launch = error.to_string();
-        let refusal = match doctor::launch_obstacle(provider, binary, setup) {
-            Err(LaunchObstacle::Executable(missing)) => {
-                let reason = format!("cannot launch {missing}: {launch}");
-                return Some(ProviderBlock::new(BlockCause::CliMissing, &reason));
-            }
-            Err(LaunchObstacle::Setup(refusal)) => refusal,
-            Ok(_) => setup_outside_launch_check(provider, setup)?,
-        };
-        (refusal.to_string() == launch)
-            .then(|| ProviderBlock::new(BlockCause::StartFailed, &launch))
+        let (cause, refusal) = launch_refusal(provider, binary, setup)?;
+        let (refusal, launch) = (refusal.to_string(), error.to_string());
+        if refusal == launch {
+            return Some(ProviderBlock::new(cause, &launch));
+        }
+        (cause == BlockCause::CliMissing)
+            .then(|| ProviderBlock::new(cause, &format!("{refusal}: {launch}")))
     }
 
     /// Refuses, ahead of a launch, what [`spawn_block`] would name a block.
     pub(crate) fn require_startable(provider: ProviderKind, binary: &Path) -> Result<()> {
-        match doctor::launch_obstacle(provider, binary, &launch::setup_ready) {
-            // `spawn_block` asks again and says what is wrong with the command.
-            Err(LaunchObstacle::Executable(_)) => {
-                Err(std::io::Error::from(std::io::ErrorKind::NotFound).into())
-            }
-            Err(LaunchObstacle::Setup(refusal)) => Err(refusal),
-            Ok(_) => launch::setup_ready(provider),
+        match launch_refusal(provider, binary, &launch::setup_ready) {
+            Some((_, refusal)) => Err(refusal),
+            None => Ok(()),
         }
-    }
-
-    fn setup_outside_launch_check(
-        provider: ProviderKind,
-        setup: &dyn Fn(ProviderKind) -> Result<()>,
-    ) -> Option<Error> {
-        setup(provider).err()
     }
 
     /// Why a CLI that failed at startup could not be started a second time.

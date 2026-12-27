@@ -3,11 +3,15 @@
 
 use super::super::*;
 use super::park::{ParkedRun, Send};
-use super::{PreparedAgent, refused_resume};
+use super::{
+    AttemptContext, PreparedAgent, check_task_inputs, prompt, refused_resume, start_fresh,
+    tool_handler,
+};
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::launch;
-use crate::lean::mcp::ProtocolObserver;
 use crate::lean::native::blocks::ProviderBlock;
 use crate::lean::native::session::fallback;
+use crate::lean::prompt_context::SessionContext;
 use std::thread;
 use std::time::Duration;
 
@@ -27,6 +31,72 @@ impl From<Error> for FailedRun {
             prompt_outdated: false,
         }
     }
+}
+
+/// Runs the turn on a prepared agent, with a new prompt for every CLI that
+/// needs one.
+pub(super) fn run_profile(
+    context: &AttemptContext<'_>,
+    state: &mut TurnState<'_>,
+    mut prepared: PreparedAgent,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
+) -> std::result::Result<agent::Outcome, FailedRun> {
+    let (core, events) = (context.core, context.events);
+    announce_execution_started(state, events)?;
+    loop {
+        match run_prompt(context, state, &mut prepared, prompt) {
+            // Its replacement is prepared; the next round writes its prompt.
+            Err(failed) if failed.prompt_outdated => {}
+            Err(failed)
+                if refused_resume(state, &prepared, &failed.error, events, context.cancel) =>
+            {
+                start_fresh(core, state, &mut prepared, events, &failed.error)?;
+            }
+            ended => return ended,
+        }
+    }
+}
+
+fn run_prompt(
+    context: &AttemptContext<'_>,
+    state: &TurnState<'_>,
+    prepared: &mut PreparedAgent,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
+) -> std::result::Result<agent::Outcome, FailedRun> {
+    let core = context.core;
+    let relies_on_live_cli = prompt::relies_on_live_cli(core, state)?;
+    let (text, inputs) = write_prompt(context, state, &prepared.spec, prompt)?;
+    let inputs = Arc::new(Mutex::new(inputs));
+    let turn = ParkedRun {
+        core,
+        state,
+        inputs: &inputs,
+        handler: &tool_handler(core, state, inputs.clone()),
+        cancel: context.cancel,
+        events: context.events,
+        prompt: &text,
+        relies_on_live_cli,
+        caller: context.caller,
+    };
+    let ended = run_cli(&turn, prepared);
+    *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
+    ended
+}
+
+fn write_prompt(
+    context: &AttemptContext<'_>,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
+) -> Result<(String, TurnInputs)> {
+    let (core, events) = (context.core, context.events);
+    let mut inputs = TurnInputs::default();
+    let switched = !state.blocked.is_empty();
+    let text = prompt::prepare_prompt(core, state, spec, switched, prompt, &mut inputs)?;
+    events.prompt_bytes.set(Some(text.len()));
+    check_task_inputs(core, &state.role)?;
+    events.announce("agent", json!({"type":"prompt", "text": text}));
+    Ok((text, inputs))
 }
 
 pub(super) fn run_cli(
@@ -257,24 +327,4 @@ pub(super) fn restart_native(turn: &ParkedRun<'_>, prepared: &mut PreparedAgent)
         return Ok(());
     }
     turn.attach(prepared)
-}
-
-pub(super) fn protocol_observer(core: &Core, state: &TurnState<'_>) -> Arc<ProtocolObserver> {
-    let weak = core.weak.get().expect("core weak reference").clone();
-    let conversation = state.conversation.to_owned();
-    let turn = state.turn.id.clone();
-    Arc::new(move |event| {
-        let core = weak
-            .upgrade()
-            .ok_or_else(|| Error::Invalid("daemon stopped".into()))?;
-        core.store
-            .append_event(
-                &conversation,
-                Some(&turn),
-                None,
-                "agent_tool_rejected",
-                event,
-            )
-            .map(|_| ())
-    })
 }

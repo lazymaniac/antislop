@@ -132,7 +132,13 @@ impl Core {
                 break finish::finish(self, Err(error), events, cancel)?;
             }
             announce_queued(&state, &events);
-            let attempt = execute::execute(self, &mut state, cancel, &mut prompt, &events, caller);
+            let context = execute::AttemptContext {
+                core: self,
+                cancel,
+                events: &events,
+                caller,
+            };
+            let attempt = execute::execute(&context, &mut state, &mut prompt);
             let started_ms = attempt.started_ms;
             match switch::settle(self, &mut state, attempt, &events, cancel) {
                 switch::Next::Attempt { launched } => passed_over = !launched,

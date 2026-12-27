@@ -255,7 +255,7 @@ fn resume_session(
     setup: &SetupParts<'_>,
     provider: &str,
 ) -> Result<(Option<String>, bool, bool)> {
-    let query = SessionQuery {
+    let query = rounds::SessionQuery {
         conversation: setup.conversation,
         role: &setup.role,
         provider,
@@ -267,31 +267,12 @@ fn resume_session(
     resumable_session(core, &query)
 }
 
-/// What selects the session a turn continues.
-pub(super) struct SessionQuery<'a> {
-    pub(super) conversation: &'a str,
-    pub(super) role: &'a str,
-    pub(super) provider: &'a str,
-    pub(super) policy: &'a SessionPolicy,
-    pub(super) chain: Option<&'a ProfileChain>,
-    pub(super) cwd: &'a Path,
-    pub(super) add_dirs: &'a [PathBuf],
-}
-
 /// The session a turn resumes, whether it continues a pending handoff, and
 /// whether the live CLI must be replaced first.
 pub(super) fn resumable_session(
     core: &Core,
-    query: &SessionQuery<'_>,
+    query: &rounds::SessionQuery<'_>,
 ) -> Result<(Option<String>, bool, bool)> {
-    let recorded = core.session_for_turn(
-        query.conversation,
-        query.role,
-        query.provider,
-        query.policy,
-        query.chain,
-        query.cwd,
-        query.add_dirs,
-    )?;
+    let recorded = core.session_for_turn(query)?;
     core.interview_session(query.conversation, query.role, recorded)
 }

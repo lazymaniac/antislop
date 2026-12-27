@@ -1,4 +1,5 @@
 use super::*;
+use crate::Error;
 use crate::lean::tui::ConversationKey;
 
 const DISCONNECTED: &str = "native terminal disconnected; retry attachment";
@@ -113,7 +114,7 @@ impl Worker {
         match self.client.call(&request) {
             Ok(value) => match serde_json::from_value::<Screen>(value) {
                 Ok(screen) => self.accept_opened(screen),
-                Err(error) => self.open_failed(crate::Error::Json(error)),
+                Err(error) => self.open_failed(Error::Json(error)),
             },
             Err(error) => self.open_failed(error),
         }
@@ -141,7 +142,7 @@ impl Worker {
         self.clear_output_error();
     }
 
-    fn open_failed(&mut self, error: crate::Error) {
+    fn open_failed(&mut self, error: Error) {
         let message = error.to_string();
         if is_authoritative_open_error(&message)
             || (self.recovering && is_waiting_open_error(&message))
@@ -317,7 +318,7 @@ impl Worker {
                 Ok(next) if is_disconnected_screen(&next) => self.handle_dead(),
                 Ok(next) => self.screen = Some(next),
                 Err(error) => {
-                    let error = crate::Error::Json(error);
+                    let error = Error::Json(error);
                     if is_recovery_error(&error) {
                         self.handle_dead();
                     } else {
@@ -438,10 +439,10 @@ fn is_disconnected_screen(screen: &Screen) -> bool {
         .is_some_and(|error| error.contains(DISCONNECTED))
 }
 
-fn is_recovery_error(error: &crate::Error) -> bool {
+fn is_recovery_error(error: &Error) -> bool {
     match error {
-        crate::Error::Io(_) | crate::Error::Json(_) => true,
-        crate::Error::Invalid(message) => [
+        Error::Io(_) | Error::Json(_) => true,
+        Error::Invalid(message) => [
             UNKNOWN_HANDLE,
             SEQUENCE_GAP,
             SESSION_ENDED,
@@ -451,7 +452,7 @@ fn is_recovery_error(error: &crate::Error) -> bool {
         ]
         .iter()
         .any(|marker| message.contains(marker)),
-        crate::Error::Sql(_) | crate::Error::Cancelled => false,
+        Error::Sql(_) | Error::Cancelled => false,
     }
 }
 
@@ -460,10 +461,10 @@ fn is_waiting_open_error(message: &str) -> bool {
         || message.contains("has not reported this session's identifier")
 }
 
-fn is_transient_open_error(error: &crate::Error) -> bool {
+fn is_transient_open_error(error: &Error) -> bool {
     match error {
-        crate::Error::Io(_) | crate::Error::Json(_) => true,
-        crate::Error::Invalid(message) => {
+        Error::Io(_) | Error::Json(_) => true,
+        Error::Invalid(message) => {
             is_waiting_open_error(message)
                 || [
                     DAEMON_DISCONNECTED,
@@ -475,7 +476,7 @@ fn is_transient_open_error(error: &crate::Error) -> bool {
                 .iter()
                 .any(|marker| message.contains(marker))
         }
-        crate::Error::Sql(_) | crate::Error::Cancelled => false,
+        Error::Sql(_) | Error::Cancelled => false,
     }
 }
 

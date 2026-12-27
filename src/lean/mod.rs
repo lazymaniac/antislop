@@ -53,6 +53,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::thread;
 use store::{
     Comment, Conversation, Mail, Message, PlanHistory, PlansPage, Store, Task, TurnStatus,
 };
@@ -358,7 +359,7 @@ fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     }
     let core = core.clone();
     let conversation = conversation.to_owned();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         git::cancelled_by(&cancel, || core.orchestrate(&conversation, &cancel));
     });
 }

@@ -2,7 +2,7 @@
 
 use super::*;
 use std::path::Path;
-use std::process::Output;
+use std::process::{Command, Output};
 
 /// What the pull request says about the completed session.
 struct FinishedSession {
@@ -33,7 +33,7 @@ impl Core {
                     pr_from_checkout(Path::new(&project), &finished, gh)
                 })
             }
-            Err(missing) => serde_json::json!({"status":"missing_inputs","inputs":[missing]}),
+            Err(missing) => json!({"status":"missing_inputs","inputs":[missing]}),
         })
     }
 
@@ -67,7 +67,7 @@ impl Core {
 }
 
 fn failed(details: String) -> Value {
-    serde_json::json!({"status":"failed","details":details})
+    json!({"status":"failed","details":details})
 }
 
 fn streams(output: &Output) -> String {
@@ -114,7 +114,7 @@ fn gh_pr_create(checkout: &Path, finished: &FinishedSession, gh: &str) -> Value 
     let body = format!(
         "## Session summary\n\n{summary}\n\nCreated from completed session branch `{branch}`."
     );
-    let output = std::process::Command::new(gh)
+    let output = Command::new(gh)
         .args([
             "pr", "create", "--head", branch, "--title", &title, "--body", &body,
         ])
@@ -122,7 +122,7 @@ fn gh_pr_create(checkout: &Path, finished: &FinishedSession, gh: &str) -> Value 
         .output();
     match output {
         Ok(output) if output.status.success() => {
-            serde_json::json!({"status":"succeeded","summary":String::from_utf8_lossy(&output.stdout).trim()})
+            json!({"status":"succeeded","summary":String::from_utf8_lossy(&output.stdout).trim()})
         }
         Ok(output) => failed(format!(
             "gh pr create --head {branch} exited {}: {}",

@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::ProviderKind;
 use crate::invalid;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
@@ -88,18 +89,18 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
             .set_session(&turn.id, "round-one-session")
             .unwrap();
         let lookup = |round, cwd: &Path| {
-            core.session_for_turn(
-                &conversation,
-                &role,
-                agent::name(profile.provider),
-                &SessionPolicy::TaskRound {
+            core.session_for_turn(&SessionQuery {
+                conversation: &conversation,
+                role: &role,
+                provider: agent::name(profile.provider),
+                policy: &SessionPolicy::TaskRound {
                     task: task.id.clone(),
                     round,
                 },
-                Some(&ProfileChain::from(profile.clone())),
+                chain: Some(&ProfileChain::from(profile.clone())),
                 cwd,
-                &[],
-            )
+                add_dirs: &[],
+            })
             .unwrap()
         };
         assert_eq!(lookup(1, &cwd).as_deref(), Some("round-one-session"));
@@ -108,18 +109,18 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
         let mut changed_profile = profile.clone();
         changed_profile.profile.push_str("-changed");
         assert!(
-            core.session_for_turn(
-                &conversation,
-                &role,
-                agent::name(profile.provider),
-                &SessionPolicy::TaskRound {
+            core.session_for_turn(&SessionQuery {
+                conversation: &conversation,
+                role: &role,
+                provider: agent::name(profile.provider),
+                policy: &SessionPolicy::TaskRound {
                     task: task.id.clone(),
                     round: 1
                 },
-                Some(&ProfileChain::from(changed_profile.clone())),
-                &cwd,
-                &[]
-            )
+                chain: Some(&ProfileChain::from(changed_profile.clone())),
+                cwd: &cwd,
+                add_dirs: &[]
+            })
             .unwrap()
             .is_none()
         );
@@ -140,18 +141,18 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
                 _ => unreachable!(),
             }
             assert!(
-                core.session_for_turn(
-                    &conversation,
-                    &role,
-                    agent::name(profile.provider),
-                    &SessionPolicy::TaskRound {
+                core.session_for_turn(&SessionQuery {
+                    conversation: &conversation,
+                    role: &role,
+                    provider: agent::name(profile.provider),
+                    policy: &SessionPolicy::TaskRound {
                         task: task.id.clone(),
                         round: 1
                     },
-                    Some(&ProfileChain::from(changed.clone())),
-                    &cwd,
-                    &[]
-                )
+                    chain: Some(&ProfileChain::from(changed.clone())),
+                    cwd: &cwd,
+                    add_dirs: &[]
+                })
                 .unwrap()
                 .is_none(),
                 "{field}"
@@ -285,7 +286,7 @@ echo '{"type":"turn.completed"}'
                     .config_snapshot()
                     .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
                     .unwrap();
-                profile.provider = crate::config::ProviderKind::Codex;
+                profile.provider = ProviderKind::Codex;
                 profile.binary = script.clone();
                 profile.args = vec!["--fake-cli".into()];
                 let setup = TurnSetup {
@@ -340,23 +341,23 @@ echo '{"type":"turn.completed"}'
         .config_snapshot()
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();
-    profile.provider = crate::config::ProviderKind::Codex;
+    profile.provider = ProviderKind::Codex;
     profile.binary = script;
     profile.args = vec!["--fake-cli".into()];
     for (round, expected) in [(2, true), (3, true)] {
         assert_eq!(
-            core.session_for_turn(
-                &conversation,
-                &role,
-                "codex",
-                &SessionPolicy::TaskRound {
+            core.session_for_turn(&SessionQuery {
+                conversation: &conversation,
+                role: &role,
+                provider: "codex",
+                policy: &SessionPolicy::TaskRound {
                     task: task.id.clone(),
                     round
                 },
-                Some(&ProfileChain::from(profile.clone())),
-                dir.path(),
-                &[]
-            )
+                chain: Some(&ProfileChain::from(profile.clone())),
+                cwd: dir.path(),
+                add_dirs: &[]
+            })
             .unwrap()
             .is_some(),
             expected
@@ -576,7 +577,7 @@ fn fake_profile(core: &Core, binary: &Path) -> ResolvedProfile {
         .config_snapshot()
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();
-    profile.provider = crate::config::ProviderKind::Codex;
+    profile.provider = ProviderKind::Codex;
     profile.binary = binary.into();
     profile.args = vec!["--offline-cli".into()];
     profile
@@ -755,15 +756,15 @@ fn a_turn_that_started_no_cli_neither_hides_nor_ends_the_fallbacks_session() {
     for (role, policy) in [("orchestrator", SessionPolicy::Role), (&worker, scoped)] {
         let provider = agent::name(fallback.provider);
         let lookup = || {
-            core.session_for_turn(
-                &conversation,
+            core.session_for_turn(&SessionQuery {
+                conversation: &conversation,
                 role,
                 provider,
-                &policy,
-                Some(&chain),
-                &cwd,
-                &[],
-            )
+                policy: &policy,
+                chain: Some(&chain),
+                cwd: &cwd,
+                add_dirs: &[],
+            })
             .unwrap()
         };
         let ran = queued_turn(&core, &task, role, &fallback);
@@ -791,7 +792,7 @@ fn a_profile_that_ran_since_ends_the_session_of_the_last_in_its_chain() {
     let mut main = last.clone();
     main.profile = "main".into();
     // Another provider, so only the ran-since rule can end the session.
-    main.provider = crate::config::ProviderKind::Codex;
+    main.provider = ProviderKind::Codex;
     assert_ne!(main.provider, last.provider);
     for (profile, session) in [(&last, "kept"), (&main, "mains")] {
         let turn = queued_turn(&core, &task, "orchestrator", profile);
@@ -809,15 +810,15 @@ fn a_profile_that_ran_since_ends_the_session_of_the_last_in_its_chain() {
 
     let cwd = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
     let session = core
-        .session_for_turn(
-            &conversation,
-            "orchestrator",
-            agent::name(last.provider),
-            &SessionPolicy::Role,
-            Some(&chain),
-            &cwd,
-            &[],
-        )
+        .session_for_turn(&SessionQuery {
+            conversation: &conversation,
+            role: "orchestrator",
+            provider: agent::name(last.provider),
+            policy: &SessionPolicy::Role,
+            chain: Some(&chain),
+            cwd: &cwd,
+            add_dirs: &[],
+        })
         .unwrap();
     assert_eq!(session, None);
 }
@@ -840,15 +841,15 @@ fn a_cut_off_fallback_turn_is_found_behind_turns_that_started_no_cli() {
 
     let cwd = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
     let session = core
-        .session_for_turn(
-            &conversation,
-            "orchestrator",
-            agent::name(fallback.provider),
-            &SessionPolicy::Role,
-            Some(&ProfileChain::from(fallback.clone())),
-            &cwd,
-            &[],
-        )
+        .session_for_turn(&SessionQuery {
+            conversation: &conversation,
+            role: "orchestrator",
+            provider: agent::name(fallback.provider),
+            policy: &SessionPolicy::Role,
+            chain: Some(&ProfileChain::from(fallback.clone())),
+            cwd: &cwd,
+            add_dirs: &[],
+        })
         .unwrap();
     assert_eq!(session, None);
 }
@@ -1146,22 +1147,22 @@ fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
     task.round = 2;
     core.store.update_task(&task).unwrap();
     let lookup = |reviewer: bool| {
-        core.session_for_turn(
-            &conversation,
-            &format!(
+        core.session_for_turn(&SessionQuery {
+            conversation: &conversation,
+            role: &format!(
                 "{}:{}",
                 if reviewer { "reviewer" } else { "worker" },
                 task.id
             ),
-            "codex",
-            &SessionPolicy::TaskRound {
+            provider: "codex",
+            policy: &SessionPolicy::TaskRound {
                 task: task.id.clone(),
                 round: 2,
             },
-            Some(&profile.clone().into()),
-            dir.path(),
-            &[],
-        )
+            chain: Some(&profile.clone().into()),
+            cwd: dir.path(),
+            add_dirs: &[],
+        })
         .unwrap()
     };
     assert_eq!((lookup(false), lookup(true)), (None, None), "approved");
@@ -1224,18 +1225,18 @@ fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
     core.store.update_task(&task).unwrap();
     for role in ["worker", "reviewer"] {
         let next = core
-            .session_for_turn(
-                &conversation,
-                &format!("{role}:{}", task.id),
-                "codex",
-                &SessionPolicy::TaskRound {
+            .session_for_turn(&SessionQuery {
+                conversation: &conversation,
+                role: &format!("{role}:{}", task.id),
+                provider: "codex",
+                policy: &SessionPolicy::TaskRound {
                     task: task.id.clone(),
                     round: 3,
                 },
-                Some(&profile.clone().into()),
-                dir.path(),
-                &[],
-            )
+                chain: Some(&profile.clone().into()),
+                cwd: dir.path(),
+                add_dirs: &[],
+            })
             .unwrap();
         assert_eq!(next, None, "{role}");
     }

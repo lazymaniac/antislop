@@ -3,6 +3,7 @@ use super::observed::*;
 use crate::Error;
 use crate::lean::git::tests::repo;
 use crate::lean::git::*;
+use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -47,7 +48,7 @@ fn a_combination_stands_when_only_the_removal_of_its_scratch_was_cancelled() {
     let base = head(main).unwrap();
     let writer = trees.path().join("writer");
     add_worktree(main, &writer, "writer", &base).unwrap();
-    std::fs::write(writer.join("new.txt"), "new\n").unwrap();
+    fs::write(writer.join("new.txt"), "new\n").unwrap();
     let result = commit_all(&writer, CommitPurpose::TestFixture).unwrap();
     let scratch = trees.path().join("scratch");
     let changes = [(base.clone(), result)];
