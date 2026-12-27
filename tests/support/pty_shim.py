@@ -748,6 +748,14 @@ def main():
             if os.path.exists(here + ".redrawn"):
                 time.sleep(0.5)
                 show(".redrawn")
+            # `.exit_after_prompt`: it then exits.
+            if os.path.exists(here + ".exit_after_prompt"):
+                return 1
+            # `.keep_drawing`: it goes on printing and the screen stays as is.
+            while os.path.exists(here + ".keep_drawing"):
+                sys.stdout.write("\x1b7\x1b8")
+                sys.stdout.flush()
+                time.sleep(0.05)
             continue
         if turn is None:
             # Typed into a running turn (steering): the CLI takes it in as

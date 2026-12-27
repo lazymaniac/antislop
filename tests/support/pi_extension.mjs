@@ -176,6 +176,20 @@ if (lifecycle) {
                 handlers.get('agent_settled')({aborted: prompt.includes('fixture-aborted')}, ctx);
             continue;
         }
+        // `during_turn.txt` is printed while Pi is still at work.
+        if (prompt.includes('fixture-quote')) {
+            process.stdout.write(readFileSync('during_turn.txt', 'utf8'));
+            await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+        // An error no rule knows, which Pi then gives up on.
+        if (prompt.includes('fixture-unknown-error')) {
+            handlers.get('message_end')({message: {role: 'assistant', stopReason: 'error',
+                errorMessage: 'The model gave no answer'}}, ctx);
+            handlers.get('agent_end')({}, ctx);
+            idle = true;
+            handlers.get('agent_settled')({aborted: false}, ctx);
+            continue;
+        }
         if (prompt.includes('fixture-exit')) process.exit(7);
         if (prompt.includes('fixture-disconnect')) console.log(`${expected.alias}: failed: connection reset by peer`);
         if (prompt.includes('fixture-malformed')) writeFileSync(process.env.ANTISLOP_PI_STATUS_PATH.replace(/status\.json$/, 'control.json'), '{');

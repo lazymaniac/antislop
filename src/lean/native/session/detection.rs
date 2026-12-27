@@ -6,16 +6,18 @@ use crate::config::ProviderKind;
 use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
-use layout::{
-    closing_limit, judge, last_messages, limit_menu_open, server_text_at_end, without_limit_rows,
-};
+use layout::{judge, last_messages, server_text_at_end};
 use std::thread;
 
+mod heeded;
 mod layout;
 mod unrecognised;
 
 /// How long a failed run is watched for the CLI to stop working.
 const BUSY_LIMIT: Duration = Duration::from_secs(2);
+/// How long the CLI must have printed nothing before a limit that is not the
+/// end of its output ends a running turn.
+const LIMIT_SILENCE: Duration = Duration::from_secs(10);
 
 impl Session {
     pub(super) fn detects_blocks(&self) -> bool {
@@ -27,52 +29,6 @@ impl Session {
     pub(super) fn between_turns_with_fallback(&self, state: agent::SubmissionState) -> bool {
         use agent::SubmissionState::{Completed, ProvenUnsubmitted};
         self.detects_blocks() && matches!(state, ProvenUnsubmitted | Completed)
-    }
-
-    /// Before a prompt, with a fallback, a limit that `stops` reports counts
-    /// only when the output ends with its message, and is taken from that
-    /// message: any other row may be text of the last answer. A login screen or
-    /// dialog below a dropped row still counts.
-    pub(super) fn heed_only_closing_message(
-        &self,
-        state: agent::SubmissionState,
-        screen: &str,
-        (stop, limit): (Option<StopCause>, Option<stops::LimitBlock>),
-        baseline: Option<&stops::StopLines>,
-    ) -> (Option<StopCause>, Option<stops::LimitBlock>) {
-        if stop != Some(StopCause::ProviderLimit) || !self.between_turns_with_fallback(state) {
-            return (stop, limit);
-        }
-        match self.idle_at_limit() {
-            Some(limit) => (stop, Some(limit)),
-            None => {
-                let rest = without_limit_rows(self.spec.provider, screen);
-                let buffer = || terminal::buffer(&self.screen);
-                let other = stops::fresh_stop(self.spec.provider, &rest, baseline, buffer);
-                (other, None)
-            }
-        }
-    }
-
-    /// The limit message that ends the output of a CLI that is not working.
-    fn idle_at_limit(&self) -> Option<stops::LimitBlock> {
-        let visible = self.redacted_rows(usize::MAX);
-        let judged = judge(self.spec.provider, &visible);
-        if judged.state == ScreenState::Working {
-            return None;
-        }
-        let now = store::now_ms();
-        let block = closing_limit(self.spec.provider, &judged, now)?.with_reset_as_of(now);
-        Some(stops::LimitBlock {
-            raw_line: block.reason,
-            reset_at_ms: block.resets_at_ms,
-        })
-    }
-
-    /// Whether a limit menu's row on `screen` may count. With a fallback only an
-    /// open menu does.
-    pub(super) fn menu_may_count(&self, screen: &str) -> bool {
-        !self.detects_blocks() || limit_menu_open(self.spec.provider, screen)
     }
 
     fn halted(&self, cancel: &AtomicBool) -> bool {
@@ -176,10 +132,10 @@ impl Session {
                     && (block.cause != BlockCause::Unavailable
                         || is_last && !retrying && judged.state == ScreenState::Ready)
             })?;
-        let together = (last_only && block.cause == BlockCause::Quota)
-            .then(|| closing_limit(provider, &judged, store::now_ms()))
-            .flatten();
-        Some(together.unwrap_or(block))
+        Some(match block.cause {
+            BlockCause::Quota => self.quota_block(block, &judged, fresh.as_deref()),
+            _ => block,
+        })
     }
 
     /// The block of a Pi run, from the error its adapter reports as final. Pi's
@@ -192,11 +148,12 @@ impl Session {
 
     fn pi_error_block(&self, error: &str) -> Option<ProviderBlock> {
         blocks::classify_pi(&error.replace(self.gateway.token(), "[REDACTED]"))
+            .map(|block| block.with_reset_as_of(store::now_ms()))
     }
 
     pub(super) fn store_block(&self, block: ProviderBlock) {
         if let Ok(mut stored) = self.block.lock() {
-            *stored = Some(block.with_reset_as_of(store::now_ms()));
+            *stored = Some(block);
         }
     }
 

@@ -4211,7 +4211,13 @@ fn dialogs_and_cancellation_are_never_blocks() {
             .run(&core.native, "turn-2", "Report", &cancel)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("[provider_limit]"), "{name}: {error}");
+        // The cancelled CLI still works below its limit line, so that line
+        // never ends the turn.
+        if cancelled {
+            assert_eq!(error, mcp::CANCELLED, "{name}");
+        } else {
+            assert!(error.contains("[provider_limit]"), "{name}: {error}");
+        }
         assert_eq!(
             session.take_block().map(|block| block.cause),
             (!cancelled).then_some(blocks::BlockCause::Quota),
@@ -4276,3 +4282,5 @@ mod raw_error;
 use raw_error::assert_raw_errors;
 #[path = "tests/before_prompt.rs"]
 mod before_prompt;
+#[path = "tests/running_turn.rs"]
+mod running_turn;

@@ -118,18 +118,21 @@ pub(super) fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String>
 /// The limit message the CLI's output ends with. Claude prints several below each
 /// other and not each gives the reset, so of those that stand together the last
 /// one with a reset is taken, else the last. A message that ends the footer
-/// below an input box comes after them.
+/// below an input box comes after them. With `fresh`, the rows printed since the
+/// prompt, a message that is not among them ends the group.
 pub(super) fn closing_limit(
     provider: ProviderKind,
     judged: &Judged,
     now_ms: i64,
+    fresh: Option<&str>,
 ) -> Option<ProviderBlock> {
+    let printed = |row: &str| fresh.is_none_or(|rows| rows.lines().any(|new| new == row));
     let together: Vec<ProviderBlock> = [&judged.screen_end, &judged.output]
         .into_iter()
         .flat_map(|rows| {
             let mut lines: Vec<&str> = rows.lines().collect();
             drop_prompt_and_borders(provider, &mut lines);
-            blocks::closing_quotas(provider, &lines.join("\n"))
+            blocks::closing_quotas(provider, &lines.join("\n"), printed)
         })
         .collect();
     let timed = together.iter().position(|block| {

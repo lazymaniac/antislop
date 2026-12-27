@@ -276,8 +276,7 @@ impl Session {
                 })
                 .flatten();
             let found = (stop, limit);
-            let (stop, limit) =
-                self.heed_only_closing_message(record.state, &screen, found, baseline.as_ref());
+            let (stop, limit) = self.heed_limit(record.state, &screen, found, baseline.as_ref());
             drop(baseline);
             // A process that exited cannot be parked: its quota line reports
             // the exit. Login and dialog causes keep their own marker.
@@ -373,7 +372,8 @@ impl Session {
         }
         submission_evidence.extend(evidence);
         if self.detects_blocks() && record.state == agent::SubmissionState::ProvenUnsubmitted {
-            self.store_block(ProviderBlock::new(BlockCause::Quota, &limit.raw_line));
+            let block = ProviderBlock::new(BlockCause::Quota, &limit.raw_line);
+            self.store_block(block.with_reset_as_of(store::now_ms()));
         }
         let block = agent::ParkedBlock {
             reset_at_ms: limit.reset_at_ms,

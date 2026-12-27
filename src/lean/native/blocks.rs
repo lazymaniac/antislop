@@ -103,15 +103,20 @@ pub(super) fn screen_blocks(
 }
 
 /// The quota messages that stand together at the end of `rows`, the last one
-/// first. `rows` holds no blank rows, so nothing stands between them.
-pub(super) fn closing_quotas(provider: ProviderKind, rows: &str) -> Vec<ProviderBlock> {
+/// first, up to one whose first row is not `printed`. `rows` holds no blank
+/// rows, so nothing stands between them.
+pub(super) fn closing_quotas(
+    provider: ProviderKind,
+    rows: &str,
+    printed: impl Fn(&str) -> bool,
+) -> Vec<ProviderBlock> {
     let lines: Vec<&str> = rows.lines().collect();
     let mut end = lines.len();
     iter::from_fn(|| {
         let (block, rows) = matched_blocks(provider, &lines[..end].join("\n"))
             .find(|(block, rows)| block.cause == BlockCause::Quota && *rows.end() + 1 == end)?;
         end = *rows.start();
-        Some(block)
+        printed(lines[end]).then_some(block)
     })
     .collect()
 }

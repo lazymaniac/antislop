@@ -2346,6 +2346,12 @@ fn a_clock_time_in_a_servers_text_does_not_lengthen_the_block() {
 }
 
 #[test]
+fn a_quoted_time_above_other_output_does_not_lengthen_the_block() {
+    let quoted = "  ⎿  You've hit your weekly limit · resets 11:59pm\n     and more\n";
+    remembered_for_five_minutes(".after_prompt", quoted, "quota");
+}
+
+#[test]
 fn a_block_is_remembered_until_its_announced_reset() {
     let (fixture, _, core, clock) = worker_chain(&["codex-primary", "agy-backup"]);
     let limit = "■ You've hit your usage limit. Try again at 4:00 PM.\n›";
