@@ -1,8 +1,9 @@
 //! A merge never removes anything through a link the session or user put in
 //! the way.
+use super::restore::with_mode;
 use super::*;
 
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 
 /// A directory outside any repository with a `report.txt` of its own.
 fn outside() -> tempfile::TempDir {
@@ -227,9 +228,11 @@ fn removal_refuses_every_path_when_one_is_not_below_the_root() {
 
     for name in [absolute, upward, PathBuf::new()] {
         let name = name.to_str().unwrap().to_owned();
-        let result = Parent::remove_files(path, &["file".into(), name]);
+        let result = Parent::remove_files(path, &["file".into(), name.clone()]);
 
-        assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+        let error = result.unwrap_err().to_string();
+        let expected = format!("cannot remove {name:?}: it is not below {}", path.display());
+        assert_eq!(error, expected);
         assert_eq!(read(path, "file"), "file\n");
         assert_eq!(read(outside.path(), "report.txt"), "outside\n");
     }
@@ -274,23 +277,21 @@ fn a_checkout_reached_through_a_link_merges_its_staged_file() {
 }
 
 #[test]
-fn removal_reports_a_permission_error() {
+fn removal_reports_a_permission_error_with_the_file() {
     let directory = tempfile::tempdir().unwrap();
     let locked = directory.path().join("locked");
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("file"), "file\n").unwrap();
-    let mode = |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode));
     // Without write permission the file cannot be unlinked; without search
     // permission it cannot be reached.
     for denied in [0o500, 0o000] {
-        mode(denied).unwrap();
-        let result = Parent::remove_files(directory.path(), &["locked/file".into()]);
-        mode(0o700).unwrap();
+        let remove = || Parent::remove_files(directory.path(), &["locked/file".into()]);
+        let result = with_mode(&locked, denied, remove);
 
-        assert!(
-            matches!(&result, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied),
-            "{result:?}"
-        );
+        let error = result.unwrap_err().to_string();
+        let file = locked.join("file");
+        let named = format!("cannot remove {}: Permission denied", file.display());
+        assert!(error.starts_with(&named), "{error}");
         assert_eq!(read(&locked, "file"), "file\n");
     }
 }

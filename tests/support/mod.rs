@@ -1,8 +1,4 @@
 //! Deterministic task protocol for CLI fixtures. Production planning and review stay enabled.
-use std::{path::Path, process::Command};
-
-use antislop::{hash, lean::store::Task};
-
 mod fixture_paths {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -236,29 +232,4 @@ pub fn task_branch(task: &antislop::lean::store::Task) -> String {
         task.id
     );
     format!("antislop/{}", task.checkout)
-}
-
-#[allow(dead_code)]
-pub fn retained_task_commit(project: &Path, conversation: &str, task: &Task) -> String {
-    let branch = task_branch(task);
-    let history = format!(
-        "refs/antislop/session-history/{}/{}",
-        hash(conversation),
-        hash(&branch)
-    );
-    [format!("refs/heads/{branch}"), history]
-        .iter()
-        .find_map(|reference| resolve_ref(project, reference))
-        .unwrap_or_else(|| panic!("neither {branch} nor its history ref exists"))
-}
-
-fn resolve_ref(project: &Path, reference: &str) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["rev-parse", "--verify", "--quiet", reference])
-        .output()
-        .unwrap();
-    let commit = String::from_utf8(output.stdout).unwrap();
-    output.status.success().then(|| commit.trim().to_owned())
 }

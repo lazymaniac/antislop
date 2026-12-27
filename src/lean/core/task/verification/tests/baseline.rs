@@ -1,6 +1,9 @@
 use super::*;
 use crate::lean::store::runtime_moves::Relocation;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
+
+#[path = "baseline/denied.rs"]
+mod denied;
 
 fn baseline_of(state: &Path) -> PathBuf {
     state.canonicalize().unwrap().join("verification/baseline")
@@ -240,22 +243,6 @@ fn an_interrupted_removal_is_finished_by_the_next_check() {
 
         assert_checks_base(&fixture, left.unwrap_or("empty"));
     }
-}
-
-#[test]
-fn a_removal_that_fails_keeps_the_git_file_for_the_next_check() {
-    let (fixture, baseline) = with_baseline();
-    prune_without(&fixture, &baseline);
-    let locked = baseline.join("locked");
-    fs::create_dir(&locked).unwrap();
-    fs::write(locked.join("output"), "built").unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-
-    check_base(&fixture, "stopped").unwrap_err();
-
-    assert!(baseline.join(".git").is_file());
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_checks_base(&fixture, "continued");
 }
 
 /// Renames the state directory without the marker a rename by antislop leaves.

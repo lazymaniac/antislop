@@ -1,77 +1,14 @@
 //! Release of the checkouts and branches a completed session allocated.
-use super::checkout_kind;
+use super::allocations::{Allocation, Names, entry_names};
 use crate::hash;
-use crate::lean::core::plan::helpers::legacy_base_name;
-use crate::lean::core::worktree::paths::{task_path_component, worktree_directory};
-use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
+use crate::lean::core::worktree::paths::worktree_directory;
 use crate::lean::*;
-use std::collections::HashSet;
 use std::fs;
 
 struct SessionCheckouts<'a> {
     conversation: &'a str,
     project: &'a Path,
-    tasks: &'a [Task],
-    scratch: HashSet<String>,
-}
-
-struct OwnedDirectory<'a> {
-    /// Absent for a scratch checkout, which delivers no artifacts.
-    task: Option<&'a Task>,
-    branch: String,
-}
-
-impl<'a> SessionCheckouts<'a> {
-    fn owner(&self, store: &Store, name: &str) -> Result<Option<&'a Task>> {
-        let identity = store.checkout_identity(name)?;
-        Ok(identity.and_then(|identity| {
-            self.tasks
-                .iter()
-                .find(|task| checkout_kind(&identity, task).is_some())
-        }))
-    }
-
-    fn directory(&self, store: &Store, name: &str) -> Result<Option<OwnedDirectory<'a>>> {
-        if let Some(task) = self.owner(store, name)? {
-            return Ok(Some(OwnedDirectory {
-                task: Some(task),
-                branch: format!("antislop/{name}"),
-            }));
-        }
-        Ok(self.scratch.contains(name).then(|| OwnedDirectory {
-            task: None,
-            branch: format!("antislop/combine-{name}"),
-        }))
-    }
-
-    fn owns_branch(&self, store: &Store, branch: &str) -> Result<bool> {
-        let scratch = branch.strip_prefix("antislop/combine-");
-        Ok(self
-            .owner(store, branch.trim_start_matches("antislop/"))?
-            .is_some()
-            || scratch.is_some_and(|name| self.scratch.contains(name)))
-    }
-}
-
-/// Only looks names up: a cleanup is retried every second, so it must neither
-/// register a row nor start Git for a task that never had a scratch checkout.
-pub(in crate::lean::core) fn scratch_names(
-    store: &Store,
-    tasks: &[Task],
-) -> Result<HashSet<String>> {
-    let mut names = HashSet::new();
-    for task in tasks {
-        task_path_component(&task.id)?;
-        if let Some(spec) = task.spec["id"].as_str() {
-            let identity = CheckoutIdentity::base(&task.plan_id, spec);
-            let registered = store.runtime_name_of(Namespace::Checkout, &identity)?;
-            names.insert(
-                registered
-                    .map_or_else(|| legacy_base_name(&task.plan_id, spec), |owner| owner.name),
-            );
-        }
-    }
-    Ok(names)
+    names: Names<'a>,
 }
 
 fn require_owned_checkout(project: &Path, path: &Path, branch: &str) -> Result<()> {
@@ -122,8 +59,7 @@ impl Core {
         let session = SessionCheckouts {
             conversation,
             project,
-            tasks,
-            scratch: scratch_names(&self.store, tasks)?,
+            names: Names::of(&self.store, &self.state, tasks)?,
         };
         if !self.release_session_directories(&session)? {
             return Ok(false);
@@ -141,16 +77,10 @@ impl Core {
 
     /// False when a leased checkout defers the rest of the cleanup.
     fn release_session_directories(&self, session: &SessionCheckouts<'_>) -> Result<bool> {
-        let directory = worktree_directory(&self.state)?;
-        if !directory.exists() {
-            return Ok(true);
-        }
-        for entry in fs::read_dir(&directory)? {
+        for name in entry_names(&worktree_directory(&self.state)?)? {
             self.require_unpaused_cleanup(session.conversation)?;
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(owned) = session.directory(&self.store, &name)?
-                && !self.release_session_directory(session.project, &entry.path(), &owned)?
+            if let Some(owned) = session.names.allocation(&self.store, &name)?
+                && !self.release_session_directory(session, &owned)?
             {
                 return Ok(false);
             }
@@ -160,10 +90,10 @@ impl Core {
 
     fn release_session_directory(
         &self,
-        project: &Path,
-        path: &Path,
-        owned: &OwnedDirectory<'_>,
+        session: &SessionCheckouts<'_>,
+        owned: &Allocation,
     ) -> Result<bool> {
+        let (project, path) = (session.project, &owned.path);
         if self.store.repair_pending(path) {
             return Ok(true);
         }
@@ -173,7 +103,10 @@ impl Core {
         require_owned_checkout(project, path, &owned.branch)?;
         let outputs = owned
             .task
-            .map(|task| self.store.artifact_output_history(task))
+            .map(|task| {
+                self.store
+                    .artifact_output_history(&session.names.tasks[task])
+            })
             .transpose()?
             .unwrap_or_default();
         remove_keeping_history(project, path, &outputs)?;
@@ -194,7 +127,7 @@ impl Core {
                 continue;
             }
             self.require_unpaused_cleanup(session.conversation)?;
-            if session.owns_branch(&self.store, &branch)? {
+            if session.names.owns_branch(&self.store, &branch)? {
                 delete_keeping_history(session.project, session.conversation, &branch)?;
             }
         }

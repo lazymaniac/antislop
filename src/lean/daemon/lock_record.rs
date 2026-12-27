@@ -1,7 +1,7 @@
 //! What the holder of `<state>/core.lock` writes into it: its pid and, while
 //! a daemon cannot be reached yet, the phase of its start.
 
-use crate::Result;
+use crate::{Error, Result};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -27,18 +27,24 @@ fn pid_line() -> String {
 
 /// The holder's pid lets a frontend name a daemon it cannot reach.
 pub(in crate::lean) fn record_owner(lock: &File) -> Result<()> {
-    lock.set_len(0)?;
-    lock.write_all_at(pid_line().as_bytes(), 0)?;
-    Ok(())
+    replace_from(lock, 0, &pid_line())
 }
 
 /// Replaces what follows the pid line, which stays in place so that readers
 /// find the pid at every moment. Only for the process that recorded itself.
 pub(in crate::lean) fn record_phase(lock: &File, phase: Option<StartPhase>) -> Result<()> {
     let kept = pid_line().len() as u64;
-    lock.set_len(kept)?;
-    lock.write_all_at(phase.map_or("", StartPhase::line).as_bytes(), kept)?;
-    Ok(())
+    replace_from(lock, kept, phase.map_or("", StartPhase::line))
+}
+
+fn replace_from(lock: &File, kept: u64, text: &str) -> Result<()> {
+    lock.set_len(kept)
+        .and_then(|()| lock.write_all_at(text.as_bytes(), kept))
+        .map_err(|error| {
+            Error::Invalid(format!(
+                "cannot record this daemon in the core.lock of its state directory: {error}"
+            ))
+        })
 }
 
 /// The recorded pid and start phase. They mean something only while the lock
@@ -79,6 +85,18 @@ mod tests {
             assert_eq!(start_phase(state.path()), phase.map(|phase| (own, phase)));
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), pid_line());
+    }
+
+    #[test]
+    fn a_failed_write_names_the_lock_file() {
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("core.lock");
+        File::create(&path).unwrap();
+        let read_only = File::open(&path).unwrap();
+        for result in [record_owner(&read_only), record_phase(&read_only, None)] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("core.lock"), "{error}");
+        }
     }
 
     #[test]

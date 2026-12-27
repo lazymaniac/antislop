@@ -1,6 +1,8 @@
+use super::super::allocations::allocations;
 use super::super::tests::fixture;
 use super::*;
-use crate::lean::core::plan::helpers::writer_base_scratch;
+use crate::lean::core::plan::helpers::{legacy_base_name, writer_base_scratch};
+use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::git::test_observation;
 
 fn project_of(core: &Core, conversation: &str) -> PathBuf {
@@ -105,4 +107,25 @@ fn registered_and_legacy_scratch_checkouts_are_released_with_history() {
     assert_released(&conversation, &project, &registered, &commit);
     assert_released(&conversation, &project, &legacy, &commit);
     assert_eq!(registry_rows(&core), rows);
+}
+
+#[test]
+fn cleanup_and_deletion_agree_on_what_a_task_owns() {
+    let (_directory, core, conversation, tasks, commit) = fixture();
+    let project = project_of(&core, &conversation);
+    let path = worktree_path(&core.state, &tasks[0]).unwrap();
+    let branch = worktree_branch(&core.state, &tasks[0]).unwrap();
+    git::add_worktree(&project, &path, &branch, &commit).unwrap();
+    let similar = format!("antislop/{branch}");
+    git::ok(&project, &["branch", &similar, &commit]).unwrap();
+
+    let deleted = allocations(&core.store, &core.state, Some(&project), &tasks).unwrap();
+    let cleaned = core.release_session_checkouts(&conversation, &project, &tasks);
+
+    let deleted: Vec<_> = deleted.iter().map(|own| (&own.path, &own.branch)).collect();
+    assert_eq!(deleted, [(&path, &branch)]);
+    assert!(cleaned.unwrap());
+    assert!(!path.exists());
+    assert!(!git::branch_exists(&project, &branch).unwrap());
+    assert!(git::branch_exists(&project, &similar).unwrap());
 }

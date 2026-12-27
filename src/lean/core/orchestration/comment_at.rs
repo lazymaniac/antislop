@@ -1,4 +1,5 @@
 use crate::lean::core::orchestration::comment_helpers::{comment_label, is_plan_target};
+use crate::lean::names::is_sha256_hex;
 use crate::lean::prompts;
 use crate::lean::*;
 
@@ -64,11 +65,7 @@ impl Core {
         let (plan, resolved_plan_id) = self.comment_plan(conversation, plan_id)?;
         let diff_author = diff_author(&plan, target)?;
         require(
-            diff_revision.is_none_or(|revision| {
-                diff_author.is_some()
-                    && revision.len() == 64
-                    && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }),
+            diff_revision.is_none_or(|revision| diff_author.is_some() && is_sha256_hex(revision)),
             "invalid diff comment revision",
         )?;
         let round = round.or_else(|| diff_author.map(|task| task.round));

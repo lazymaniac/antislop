@@ -5,7 +5,8 @@ use std::io::Write;
 use std::process::Stdio;
 
 mod checkout;
-use checkout::{left_out, local_candidates, sparse_refusal, tracked};
+mod restore;
+use checkout::{left_out, local_candidates, overwrite_refusal, tracked};
 
 /// Refs that keep the user's uncommitted files as they were before a merge
 /// combined them with the session's changes.
@@ -289,7 +290,7 @@ fn update_checkout(
     let arguments = ["diff", "--name-only", "--no-renames", "-z", main, commit];
     let incoming = names(worktree, &arguments)?;
     let local = LocalFiles::read(worktree, main, &incoming)?;
-    if let Some(details) = sparse_refusal(worktree, main, &incoming)? {
+    if let Some(details) = overwrite_refusal(worktree, main, commit, &incoming, &local)? {
         return Ok(SessionMergeOutcome::Failed { details });
     }
     if local.paths.is_empty() {
@@ -326,13 +327,14 @@ fn update_around(
 ) -> Result<SessionMergeOutcome> {
     let backup = format!("{LOCAL_CHANGES}/{}", &commit[..12]);
     ok(worktree, &["update-ref", &backup, &local.commit])?;
-    local.place(worktree, main, true)?;
-    if let Err(details) = fast_forward(worktree, commit)? {
-        local.restore(worktree)?;
-        ok(worktree, &["update-ref", "-d", &backup])?;
-        return Ok(SessionMergeOutcome::Failed { details });
+    let updated = local
+        .set_aside(worktree, main)
+        .and_then(|()| fast_forward(worktree, commit))
+        .unwrap_or_else(|error| Err(error.to_string()));
+    if let Err(details) = updated {
+        return local.put_back(worktree, main, &backup, details);
     }
-    local.place(worktree, combined, false).map_err(|error| {
+    local.write(worktree, combined, &local.paths).map_err(|error| {
         Error::Invalid(format!(
             "main is merged at {commit}, but your uncommitted changes could not be put back: {error}. They are kept in {backup}"
         ))
@@ -407,38 +409,35 @@ impl LocalFiles {
         })
     }
 
-    /// Put the files and their staged versions back as they were read.
-    fn restore(&self, worktree: &Path) -> Result<()> {
-        self.place(worktree, &self.index, true)?;
-        self.place(worktree, &self.commit, false)
-    }
-
-    /// Make the files in the checkout match `tree`, and with `staged` also the
-    /// index. Files left out of the sparse checkout are never written.
-    fn place(&self, worktree: &Path, tree: &str, staged: bool) -> Result<()> {
-        let known = tracked(worktree, tree)?;
-        let (present, absent): (Vec<_>, Vec<_>) = self
-            .paths
-            .iter()
-            .cloned()
-            .partition(|path| known.contains(path));
-        if staged && !absent.is_empty() {
+    /// Make the index match `tree`.
+    fn stage(&self, worktree: &Path, tree: &str) -> Result<()> {
+        let (present, absent) = split(worktree, tree, &self.paths)?;
+        if !absent.is_empty() {
             let arguments = ["update-index", "--force-remove", "-z", "--stdin"];
             run_git(worktree, None, &arguments, &absent)?;
         }
-        Parent::remove_files(worktree, &absent)?;
-        let (unwritten, written): (Vec<_>, Vec<_>) = present
-            .into_iter()
-            .partition(|path| self.left_out.contains(path));
-        if !staged {
-            return restore_paths(worktree, tree, &["--worktree"], &written);
-        }
-        restore_paths(worktree, tree, &["--worktree", "--staged"], &written)?;
-        restore_paths(worktree, tree, &["--staged"], &unwritten)?;
+        restore_paths(worktree, tree, "--staged", &present)?;
         // Staging an entry drops its mark.
+        let mut unwritten = present;
+        unwritten.retain(|path| self.left_out.contains(path));
         let arguments = ["update-index", "--skip-worktree", "-z", "--stdin"];
         run_git(worktree, None, &arguments, &unwritten).map(drop)
     }
+
+    /// Make `paths` in the checkout match `tree`. Files left out of the sparse
+    /// checkout are never written.
+    fn write(&self, worktree: &Path, tree: &str, paths: &[String]) -> Result<()> {
+        let (mut present, absent) = split(worktree, tree, paths)?;
+        Parent::remove_files(worktree, &absent)?;
+        present.retain(|path| !self.left_out.contains(path));
+        restore_paths(worktree, tree, "--worktree", &present)
+    }
+}
+
+/// The `paths` that `tree` has, and those it does not have.
+fn split(worktree: &Path, tree: &str, paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let known = tracked(worktree, tree)?;
+    Ok(paths.iter().cloned().partition(|path| known.contains(path)))
 }
 
 /// The tree of `main` with the `incoming` files as they are in the checkout.
@@ -482,16 +481,19 @@ fn changed_paths(
     Ok(paths.into_iter().collect())
 }
 
-/// Restore `paths` from `tree` into the `targets`: the checkout, the index or
-/// both.
-fn restore_paths(worktree: &Path, tree: &str, targets: &[&str], paths: &[String]) -> Result<()> {
+/// Restore `paths` from `tree` into the `target`: `--worktree` or `--staged`.
+fn restore_paths(worktree: &Path, tree: &str, target: &str, paths: &[String]) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
-    let source = format!("--source={tree}");
-    let mut arguments = vec!["--literal-pathspecs", "restore", &source];
-    arguments.extend(targets);
-    arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    let arguments = [
+        "--literal-pathspecs",
+        "restore",
+        &format!("--source={tree}"),
+        target,
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ];
     run_git(worktree, None, &arguments, paths).map(drop)
 }
 
@@ -612,7 +614,10 @@ fn git_output(output: &std::process::Output) -> String {
 mod tests {
     use super::*;
 
+    mod in_the_way;
     mod outside;
+    mod replaced;
+    mod restore;
     mod sparse;
 
     fn repo() -> tempfile::TempDir {

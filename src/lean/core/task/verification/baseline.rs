@@ -35,7 +35,7 @@ impl Core {
                 return Ok(path);
             }
             Found::Stale => empty_stale(&path)?,
-            Found::Nothing => fs::create_dir_all(directory_of(&path))?,
+            Found::Nothing => create_directory(directory_of(&path))?,
         }
         // A check never prunes, which could drop a checkout waiting for repair.
         // Forcing twice takes over this path's own registration, even one
@@ -51,6 +51,10 @@ impl Core {
 
 fn directory_of(baseline: &Path) -> &Path {
     baseline.parent().expect("the baseline has a directory")
+}
+
+fn create_directory(path: &Path) -> Result<()> {
+    fs::create_dir_all(path).map_err(|error| failed("create", path, error))
 }
 
 /// Reads the baseline's place without starting Git in it.
@@ -155,16 +159,29 @@ fn moved_by_hand(home: &Path) -> Examined<bool> {
 /// Deletes the `.git` file last, so that after an interruption the directory is
 /// still recognized, or empty.
 fn empty_stale(path: &Path) -> Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        if entry.file_name() == ".git" {
-            continue;
-        }
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
-        } else {
-            fs::remove_file(entry.path())?;
+    let dot_git = path.join(".git");
+    let entries = fs::read_dir(path).map_err(|error| failed("read", path, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| failed("read", path, error))?.path();
+        if entry != dot_git {
+            remove(&entry)?;
         }
     }
-    Ok(fs::remove_file(path.join(".git"))?)
+    remove(&dot_git)
+}
+
+fn remove(path: &Path) -> Result<()> {
+    let removed = if fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()) {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    removed.map_err(|error| failed("remove", path, error))
+}
+
+fn failed(action: &str, path: &Path, error: std::io::Error) -> Error {
+    Error::Invalid(format!(
+        "cannot create the project check baseline: could not {action} {}: {error}",
+        path.display()
+    ))
 }

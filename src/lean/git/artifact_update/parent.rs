@@ -1,6 +1,7 @@
 //! Directory-fd operations keep publication away from raced symlinks.
 use super::super::*;
 use std::ffi::{CStr, OsStr};
+use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -110,18 +111,27 @@ impl Parent {
     /// Remove the files or links at `paths` below `root`, never through a
     /// linked parent. A path with nothing to remove, or a directory, is left.
     pub(crate) fn remove_files(root: &Path, paths: &[String]) -> Result<()> {
-        crate::require(
-            paths.iter().all(|path| Self::is_below(path)),
-            "a path to remove is not below its root",
-        )?;
+        if let Some(path) = paths.iter().find(|path| !Self::is_below(path)) {
+            let root = root.display();
+            return Err(Error::Invalid(format!(
+                "cannot remove {path:?}: it is not below {root}"
+            )));
+        }
         // The root alone may be a link, as left behind by a moved checkout.
-        let root = root.canonicalize()?;
+        let real = root
+            .canonicalize()
+            .map_err(|error| not_removed(root, error))?;
         for path in paths {
-            if let Some((parent, name)) = Self::existing(&root, path)? {
-                parent.remove_file(&name)?;
-            }
+            Self::remove_below(&real, path)
+                .map_err(|error| not_removed(&root.join(path), error))?;
         }
         Ok(())
+    }
+    fn remove_below(root: &Path, path: &str) -> Result<()> {
+        match Self::existing(root, path)? {
+            Some((parent, name)) => parent.remove_file(&name),
+            None => Ok(()),
+        }
     }
     fn remove_file(&self, name: &str) -> Result<()> {
         match self.unlink(name) {
@@ -245,6 +255,9 @@ impl Parent {
         };
         syscall(result)
     }
+}
+fn not_removed(path: &Path, error: impl Display) -> Error {
+    Error::Invalid(format!("cannot remove {}: {error}", path.display()))
 }
 fn cstring(name: &str) -> Result<std::ffi::CString> {
     std::ffi::CString::new(name).map_err(|_| Error::Invalid("artifact path contains NUL".into()))

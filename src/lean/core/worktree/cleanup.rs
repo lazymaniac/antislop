@@ -8,7 +8,7 @@ use crate::lean::*;
 
 pub(in crate::lean::core) mod allocations;
 mod lease;
-pub(in crate::lean::core) mod session;
+mod session;
 pub(in crate::lean) use lease::{WorktreeLease, WorktreeLeaseState};
 
 impl Core {

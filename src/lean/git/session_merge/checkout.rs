@@ -1,10 +1,21 @@
 //! What the checkout of main holds at the paths a fast-forward writes.
 use super::*;
+use std::fs;
 
 /// Every file in `tree` with a UTF-8 name, as all the incoming paths have.
 pub(super) fn tracked(worktree: &Path, tree: &str) -> Result<BTreeSet<String>> {
     let arguments = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree];
     Ok(utf8_names(worktree, &arguments)?.into_iter().collect())
+}
+
+/// The paths where `tree` has a submodule.
+fn submodules(worktree: &Path, tree: &str) -> Result<BTreeSet<String>> {
+    let arguments = ["ls-tree", "-r", "-z", "--full-tree", tree];
+    Ok(utf8_names(worktree, &arguments)?
+        .into_iter()
+        .filter(|entry| entry.starts_with("160000 "))
+        .filter_map(|entry| Some(entry.split_once('\t')?.1.to_owned()))
+        .collect())
 }
 
 /// The files that the checkout's index marks as left out of a sparse checkout
@@ -49,37 +60,123 @@ pub(super) fn local_candidates(
         .collect())
 }
 
-/// Why a sparse checkout cannot take the `incoming` paths. There Git overwrites
-/// untracked and ignored files, even with `--no-overwrite-ignore`.
-pub(super) fn sparse_refusal(
+/// Why the checkout cannot take the `incoming` paths of `commit`: Git would
+/// drop files of the user that are not set aside with the `local` ones.
+pub(super) fn overwrite_refusal(
     worktree: &Path,
     main: &str,
+    commit: &str,
     incoming: &[String],
+    local: &LocalFiles,
 ) -> Result<Option<String>> {
-    let sparse = git(worktree, &["config", "--type=bool", "core.sparseCheckout"])?;
-    if sparse.stdout.trim_ascii() != b"true" {
-        return Ok(None);
+    let on_main = tracked(worktree, main)?;
+    let staged = tracked(worktree, &local.index)?;
+    let ignore_case = is_enabled(worktree, "core.ignoreCase")?;
+    let mut found = files_replaced_by_main(worktree, main, local)?;
+    found.extend(displaced(staged, incoming, ignore_case));
+    found.retain(|path| !incoming.contains(path));
+    // In a sparse checkout Git overwrites untracked and ignored files, even
+    // with `--no-overwrite-ignore`.
+    if is_enabled(worktree, "core.sparseCheckout")? {
+        let added = incoming.iter().filter(|path| !on_main.contains(*path));
+        found.extend(files_for_directories(worktree, incoming));
+        found.extend(files_in_directories(worktree, added)?);
     }
-    let tracked = tracked(worktree, main)?;
-    let mut found = files_for_directories(worktree, &tracked, incoming);
-    found.extend(files_in_replaced_directories(worktree, &tracked, incoming)?);
+    found.retain(|path| !on_main.contains(path));
+    found.extend(replaced_submodules(worktree, main, commit)?);
     Ok((!found.is_empty()).then(|| {
         let files = found.into_iter().collect::<Vec<_>>().join(", ");
-        format!("The merge would overwrite local files in the sparse checkout of main; move or remove them first: {files}")
+        format!("The merge would overwrite local files in the checkout of main; first move or remove them, and unstage those that are staged: {files}")
     }))
 }
 
-/// Local files and links where the `incoming` paths need a directory.
-fn files_for_directories(
+fn is_enabled(worktree: &Path, setting: &str) -> Result<bool> {
+    let value = git(worktree, &["config", "--type=bool", setting])?;
+    Ok(value.stdout.trim_ascii() == b"true")
+}
+
+/// Files on disk that Git drops when it writes files of `main` back to set the
+/// `local` ones aside.
+fn files_replaced_by_main(
     worktree: &Path,
-    tracked: &BTreeSet<String>,
-    incoming: &[String],
-) -> BTreeSet<String> {
-    incoming
-        .iter()
-        .flat_map(|path| Path::new(path).ancestors().skip(1))
-        .filter_map(Path::to_str)
-        .filter(|parent| !parent.is_empty() && !tracked.contains(*parent))
+    main: &str,
+    local: &LocalFiles,
+) -> Result<BTreeSet<String>> {
+    let (mut written, _) = split(worktree, main, &local.paths)?;
+    written.retain(|path| !local.left_out.contains(path));
+    let mut found = files_for_directories(worktree, &written);
+    // Restoring a submodule does not touch its directory.
+    let submodules = submodules(worktree, main)?;
+    written.retain(|path| !submodules.contains(path));
+    found.extend(files_in_directories(worktree, &written)?);
+    Ok(found)
+}
+
+/// Those of the `staged` files that cannot be in one checkout with `paths`: a
+/// file where one of them needs a directory, or the reverse. Git drops a staged
+/// file without refusing if it is the same on disk.
+fn displaced(
+    staged: BTreeSet<String>,
+    paths: &[String],
+    ignore_case: bool,
+) -> impl Iterator<Item = String> {
+    let on_disk = move |path: &str| {
+        if ignore_case {
+            path.to_ascii_lowercase()
+        } else {
+            path.to_owned()
+        }
+    };
+    let directories: BTreeSet<_> = directories_of(paths).map(on_disk).collect();
+    let files: BTreeSet<_> = paths.iter().map(|path| on_disk(path)).collect();
+    staged.into_iter().filter(move |path| {
+        let path = on_disk(path);
+        directories.contains(&path) || is_below(&path, &files)
+    })
+}
+
+/// Whether `path` needs a directory where one of the `files` is.
+fn is_below(path: &String, files: &BTreeSet<String>) -> bool {
+    directories_of([path]).any(|directory| files.contains(directory))
+}
+
+/// Submodules of `main` that hold work of the user and are at or below a file
+/// of `commit`. Git deletes their directories without refusing.
+fn replaced_submodules(worktree: &Path, main: &str, commit: &str) -> Result<Vec<String>> {
+    let files = &tracked(worktree, commit)? - &submodules(worktree, commit)?;
+    Ok(submodules(worktree, main)?
+        .into_iter()
+        .filter(|path| files.contains(path) || is_below(path, &files))
+        .filter(|path| is_directory(worktree, path) && holds_work(&worktree.join(path)))
+        .map(|path| format!("{path}/"))
+        .collect())
+}
+
+/// Whether the directory of a submodule has more in it than a checkout Git can
+/// create again, or cannot be read.
+fn holds_work(submodule: &Path) -> bool {
+    // `.git` is a file if Git keeps the repository outside the directory.
+    if !submodule.join(".git").is_file() {
+        return fs::read_dir(submodule).map_or(true, |mut entries| entries.next().is_some());
+    }
+    let mut arguments = vec!["status", "--porcelain", "--ignored"];
+    arguments.extend(["--untracked-files=normal", "--ignore-submodules=none"]);
+    let status = git(submodule, &arguments);
+    !status.is_ok_and(|status| status.status.success() && status.stdout.is_empty())
+}
+
+/// Every directory above one of the `paths`.
+fn directories_of<'a>(
+    paths: impl IntoIterator<Item = &'a String>,
+) -> impl Iterator<Item = &'a str> {
+    let parents = |path| Path::new(path).ancestors().skip(1);
+    let directories = paths.into_iter().flat_map(parents).filter_map(Path::to_str);
+    directories.filter(|directory| !directory.is_empty())
+}
+
+/// Files and links on disk where the `paths` need a directory.
+fn files_for_directories(worktree: &Path, paths: &[String]) -> BTreeSet<String> {
+    directories_of(paths)
         .filter(|parent| {
             let found = worktree.join(parent).symlink_metadata();
             found.is_ok_and(|found| !found.is_dir())
@@ -88,25 +185,25 @@ fn files_for_directories(
         .collect()
 }
 
-/// Files that `main` does not track, ignored ones included, in directories
-/// that stand where `incoming` has a file or a link.
-fn files_in_replaced_directories(
+/// Files, ignored ones included, in directories that stand where `paths` have
+/// a file or a link. A repository of its own is named as a whole.
+fn files_in_directories<'a>(
     worktree: &Path,
-    tracked: &BTreeSet<String>,
-    incoming: &[String],
+    paths: impl IntoIterator<Item = &'a String>,
 ) -> Result<Vec<String>> {
-    let directories: Vec<_> = incoming
-        .iter()
-        .filter(|path| !tracked.contains(*path) && is_directory(worktree, path))
-        .map(String::as_str)
-        .collect();
-    if directories.is_empty() {
-        return Ok(Vec::new());
+    let mut files = Vec::new();
+    for path in paths
+        .into_iter()
+        .filter(|path| is_directory(worktree, path))
+    {
+        let directory = worktree.join(path);
+        if directory.join(".git").exists() {
+            files.push(format!("{path}/"));
+            continue;
+        }
+        // Asked from the top, Git misses a directory whose name differs in case.
+        let arguments = ["ls-files", "-z", "--cached", "--others", "--full-name"];
+        files.extend(names(&directory, &arguments)?);
     }
-    let mut arguments = vec!["--literal-pathspecs", "ls-files", "-z"];
-    arguments.extend(["--cached", "--others", "--"]);
-    arguments.extend(directories);
-    let mut files = names(worktree, &arguments)?;
-    files.retain(|file| !tracked.contains(file));
     Ok(files)
 }
