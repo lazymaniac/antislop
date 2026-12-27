@@ -1,27 +1,30 @@
+use super::provider_blocks::{self, SwitchedTurns};
 use super::*;
 
 impl Store {
     /// Detailed history of one plan: its tasks, agents, turns, reports and verdicts.
     pub fn plan_history(&self, conversation: &str, plan_id: &str) -> Result<PlanHistory> {
-        self.conversation(conversation)?;
-        let tasks = self.plan(plan_id)?;
-        crate::require(
-            !tasks.is_empty(),
-            &format!("no plan {plan_id} in conversation {conversation}"),
-        )?;
+        self.assemble_history(conversation, plan_id, None)
+    }
 
+    pub(super) fn assemble_history(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        page_switched: Option<&SwitchedTurns>,
+    ) -> Result<PlanHistory> {
+        let tasks = self.plan_history_tasks(conversation, plan_id)?;
         let db = self.db();
         let (created_ms, is_active) = plan_history_timing(&db, conversation, plan_id)?;
-        let status = plan_history_status(&tasks);
-        let (turns, agents) = plan_history_sessions(&db, conversation, plan_id, &tasks)?;
+        let (turns, agents) =
+            plan_history_sessions(&db, conversation, plan_id, &tasks, page_switched)?;
         let (reports, verdicts) = plan_history_outcomes(&tasks);
-        let scope_id = plan_history_scope(&db, plan_id)?;
         Ok(PlanHistory {
-            scope_id,
+            scope_id: plan_history_scope(&db, plan_id)?,
             id: plan_id.to_string(),
             conversation_id: conversation.to_string(),
             created_ms,
-            status,
+            status: plan_history_status(&tasks),
             is_active,
             tasks,
             agents,
@@ -29,6 +32,16 @@ impl Store {
             reports,
             verdicts,
         })
+    }
+
+    fn plan_history_tasks(&self, conversation: &str, plan_id: &str) -> Result<Vec<Task>> {
+        self.conversation(conversation)?;
+        let tasks = self.plan(plan_id)?;
+        crate::require(
+            !tasks.is_empty(),
+            &format!("no plan {plan_id} in conversation {conversation}"),
+        )?;
+        Ok(tasks)
     }
 }
 
@@ -62,8 +75,13 @@ fn plan_history_sessions(
     conversation: &str,
     plan_id: &str,
     tasks: &[Task],
+    page_switched: Option<&SwitchedTurns>,
 ) -> Result<(Vec<SessionInfo>, Vec<PlanAgentInfo>)> {
-    let turns = plan_history_turn_rows(db, conversation, plan_id, tasks)?;
+    let mut turns = plan_history_turn_rows(db, conversation, plan_id, tasks)?;
+    match page_switched {
+        Some(switched) => provider_blocks::apply_switched_turns(switched, &mut turns),
+        None => provider_blocks::name_switched_turns(db, conversation, &mut turns)?,
+    }
     let agents = plan_history_agents(&turns, tasks);
     Ok((turns, agents))
 }
@@ -81,10 +99,12 @@ fn plan_history_turn_rows(
             .collect::<Vec<_>>(),
     )?;
     let mut turn_stmt = db.prepare(
-        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid
+        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
          FROM turns WHERE conversation_id=?1 AND plan_id=?2
          UNION ALL
-         SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid
+         SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
          FROM turns WHERE conversation_id=?1 AND (plan_id IS NULL OR plan_id<>?2)
            AND role IN (
              SELECT 'worker:' || value FROM json_each(?3)
@@ -107,6 +127,8 @@ fn plan_history_turn_rows(
                 started_ms: row.get(8)?,
                 finished_ms: row.get(9)?,
                 pid: row.get(10)?,
+                profile: row.get(12)?,
+                switched_to: None,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?)
@@ -156,6 +178,7 @@ fn plan_history_agents(turns: &[SessionInfo], tasks: &[Task]) -> Vec<PlanAgentIn
         agent.turns_count += 1;
         agent.status.clone_from(&turn.status);
         agent.provider.clone_from(&turn.provider);
+        agent.profile.clone_from(&turn.profile);
     }
     agents.into_values().collect()
 }
@@ -172,6 +195,7 @@ fn plan_agent_for_turn(turn: &SessionInfo, tasks: &[Task]) -> PlanAgentInfo {
     PlanAgentInfo {
         role: turn.role.clone(),
         provider: turn.provider.clone(),
+        profile: turn.profile.clone(),
         model: None,
         task_id: task_id.map(str::to_owned),
         task_label,

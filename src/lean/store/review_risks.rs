@@ -425,7 +425,7 @@ pub struct ReviewTurnRequest<'a> {
     pub expected_generation: i64,
 }
 
-enum ReviewPin<'a> {
+pub(super) enum ReviewPin<'a> {
     Candidate(&'a [ReviewRiskSelection]),
     RequirePinned,
 }
@@ -588,7 +588,7 @@ impl Store {
     /// Shared marked-turn registration: guards the expected generation,
     /// resolves or requires the pin, then writes `turns`, `turn_inputs` /
     /// `turn_scopes` and the turn binding marker in this transaction.
-    fn register_review_turn_tx(
+    pub(super) fn register_review_turn_tx(
         tx: &rusqlite::Transaction<'_>,
         request: ReviewTurnRequest<'_>,
         pin: ReviewPin<'_>,

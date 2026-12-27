@@ -1,5 +1,6 @@
 use super::model::toml_value;
 use super::*;
+use toml_edit::{Array, RawString};
 impl ConfigEditor {
     pub fn source(&mut self) -> Option<String> {
         if self.conflict {
@@ -102,7 +103,63 @@ fn write_field(cursor: &mut toml_edit::Item, key: &str, value: Value) -> Result<
     let mut replacement = toml_value(&value)?;
     if let Some(existing) = cursor.get(key).and_then(|item| item.as_value()) {
         *replacement.decor_mut() = existing.decor().clone();
+        if key == "fallback"
+            && let Some(old) = existing.as_array()
+            && let Some(new) = replacement.as_array_mut()
+        {
+            keep_entry_comments(old, new);
+        }
     }
     cursor[key] = toml_edit::Item::Value(replacement);
     Ok(())
+}
+
+fn keep_entry_comments(old: &Array, new: &mut Array) {
+    fn text(raw: Option<&RawString>) -> &str {
+        raw.and_then(RawString::as_str).unwrap_or_default()
+    }
+    fn split_at_line_end(gap: &str) -> (&str, &str) {
+        gap.split_once('\n').unwrap_or(("", gap))
+    }
+    let suffixes = old.iter().map(|value| text(value.decor().suffix()));
+    let prefixes = old.iter().map(|value| text(value.decor().prefix()));
+    let gaps: Vec<String> = [""]
+        .into_iter()
+        .chain(suffixes)
+        .zip(prefixes.chain([text(Some(old.trailing()))]))
+        .map(|(before_comma, after_comma)| format!("{before_comma}{after_comma}"))
+        .collect();
+    if !gaps.iter().any(|gap| gap.contains('#')) {
+        return;
+    }
+    let opening = split_at_line_end(&gaps[0]).0;
+    let closing = split_at_line_end(&gaps[old.len()]).1;
+    let comments_by_name: BTreeMap<&str, (&str, &str)> = old
+        .iter()
+        .zip(gaps.windows(2))
+        .filter_map(|(value, pair)| {
+            let above = split_at_line_end(&pair[0]).1;
+            let beside = split_at_line_end(&pair[1]).0;
+            Some((value.as_str()?, (above, beside)))
+        })
+        .collect();
+    let indent = gaps
+        .iter()
+        .find_map(|gap| gap.rsplit_once('\n'))
+        .map_or("", |(_, indent)| indent);
+    let mut ending = opening;
+    for value in new.iter_mut() {
+        let (above, beside) = value
+            .as_str()
+            .and_then(|name| comments_by_name.get(name))
+            .copied()
+            .unwrap_or_default();
+        let comment_lines = &above[..above.rfind('\n').map_or(0, |at| at + 1)];
+        value
+            .decor_mut()
+            .set_prefix(format!("{ending}\n{comment_lines}{indent}"));
+        ending = beside;
+    }
+    new.set_trailing(format!("{ending}\n{closing}"));
+    new.set_trailing_comma(!new.is_empty());
 }

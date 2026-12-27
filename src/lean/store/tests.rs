@@ -19,10 +19,14 @@ mod schema_and_comments;
 mod plan_history;
 #[path = "tests/plan_revision.rs"]
 mod plan_revision;
+#[path = "tests/provider_blocks.rs"]
+mod provider_blocks;
 #[path = "tests/restart_hold.rs"]
 mod restart_hold;
 #[path = "tests/review_risks.rs"]
 mod review_risks;
+#[path = "tests/switch_reads.rs"]
+mod switch_reads;
 
 impl Store {
     pub(in crate::lean) fn test_completion(&self, task: &Task, report: &str) {

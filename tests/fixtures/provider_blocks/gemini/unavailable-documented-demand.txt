@@ -1,0 +1,3 @@
+│ We are currently experiencing high demand. │
+│ We apologize and appreciate your patience. │
+│ /model to switch models.                   │

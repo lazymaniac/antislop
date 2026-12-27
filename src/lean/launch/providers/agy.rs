@@ -29,7 +29,7 @@ fn agy_overrides(command: &mut CommandBuilder, spec: &Spec) {
 }
 
 /// Whether Agy can reach antislop's MCP bridge; the reason when it cannot.
-pub(crate) fn agy_ready() -> Result<()> {
+pub(super) fn agy_ready() -> Result<()> {
     if std::env::var_os("ANTISLOP_SKIP_AGY_BRIDGE_CHECK").is_none() && !agy_bridge_registered() {
         return Err(Error::Invalid(format!(
             "agy cannot reach antislop yet: run `antislop setup agy` once to register the \

@@ -2365,7 +2365,7 @@ fn parked_role_recovery_keeps_the_callers_continuation() {
             let (role, cancel, task) = (role.clone(), cancel.clone(), task.clone());
             let profile = harness
                 .config
-                .resolve(WorkKind::Orchestration, RoleKind::Orchestrator);
+                .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator);
             let cwd = harness.directory.path().to_path_buf();
             std::thread::spawn(move || {
                 let setup = TurnSetup {
@@ -2382,8 +2382,10 @@ fn parked_role_recovery_keeps_the_callers_continuation() {
                     upto_message: 0,
                     review_generation: None,
                 };
-                core.turn_as(caller, setup, &cancel, |_, _| "Synthetic assignment".into())
-                    .unwrap()
+                core.turn_as(caller, setup, &cancel, |_, _| {
+                    Ok("Synthetic assignment".into())
+                })
+                .unwrap()
             })
         };
         let turn = harness.wait_parked(&role);

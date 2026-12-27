@@ -1,9 +1,17 @@
 use super::*;
 impl Core {
-    /// Records a scheduled task execution failure with its raw cause.
-    pub(super) fn fail_scheduled_task(&self, conversation: &str, task: &mut Task, error: &Error) {
+    /// Records why a scheduled task execution ended, with its raw cause. Like
+    /// a cancelled turn, a cancelled execution is queued, not failed.
+    pub(super) fn fail_scheduled_task(
+        &self,
+        conversation: &str,
+        task: &mut Task,
+        error: &Error,
+        cancel: &AtomicBool,
+    ) {
+        let next = status_after(cancel, status::FAILED);
         append_report_entry(task, "runtime", &error.to_string());
-        let _ = self.stop(conversation, task, status::FAILED, Some(&error.to_string()));
+        let _ = self.stop(conversation, task, next, Some(&error.to_string()));
     }
 
     /// Ends a task whose agent turn failed or was cancelled, keeping why.
@@ -43,12 +51,20 @@ impl Core {
 }
 
 fn failed_turn_status(error: &str, cancel: &AtomicBool) -> &'static str {
-    if cancel.load(Ordering::SeqCst) {
-        status::QUEUED
-    } else if tasks::needs_user_action(error) {
+    let ended = if tasks::needs_user_action(error) {
         status::WAITING
     } else {
         status::FAILED
+    };
+    status_after(cancel, ended)
+}
+
+/// Cancelled work is queued to run again, whatever it ended with.
+fn status_after(cancel: &AtomicBool, ended: &'static str) -> &'static str {
+    if cancel.load(Ordering::SeqCst) {
+        status::QUEUED
+    } else {
+        ended
     }
 }
 

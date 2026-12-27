@@ -229,7 +229,7 @@ fn ui_cf_001() {
 
     // Section navigation with Shift+Right/Shift+Left.
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> Profiles (6)");
+    fg.wait_text("> Profiles (7)");
     fg.key(SHIFT_RIGHT);
     fg.wait_text("> Providers (3)");
     fg.key(SHIFT_LEFT);

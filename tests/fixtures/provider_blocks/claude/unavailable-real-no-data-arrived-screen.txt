@@ -1,0 +1,19 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/project
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ say hi
+
+∷ Request timed out. No data arrived for more than 5 minutes. If a proxy or gateway on your network holds
+  responses until they complete, set CLAUDE_STREAM_IDLE_TIMEOUT_MS above the limit in force (300000 by default,
+  up to 1800000), and API_TIMEOUT_MS at least as high.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

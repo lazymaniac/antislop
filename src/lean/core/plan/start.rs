@@ -22,7 +22,9 @@ impl Core {
         )?;
         // Repository and CLI validation run with a tracked reservation and no
         // global maps or graph/integration guards held.
-        self.preflight_plan_start(conversation, plan_id)?;
+        git::cancelled_by(&operation.cancel, || {
+            self.preflight_plan_start(conversation, plan_id)
+        })?;
         let graph = self.locks.graph();
         let integration = self.locks.integration();
         require(
@@ -137,6 +139,10 @@ impl Core {
         let core = self.clone();
         let conversation = conversation.to_owned();
         let plan_id = plan_id.to_owned();
-        std::thread::spawn(move || core.plan_runner(&conversation, &plan_id, &cancel, tasks_write));
+        thread::spawn(move || {
+            git::cancelled_by(&cancel, || {
+                core.plan_runner(&conversation, &plan_id, &cancel, tasks_write);
+            });
+        });
     }
 }

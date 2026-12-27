@@ -2,7 +2,7 @@ use super::model::kind_names;
 
 use super::*;
 use crate::config::ListingSource;
-use crate::lean::tui::Help;
+use crate::lean::tui::{App, Help};
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
 use unicode_segmentation::UnicodeSegmentation;
@@ -1676,6 +1676,7 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
         command: None,
         model: None,
         effort: Effort::High,
+        fallback: vec![],
     };
     let target = editor.profile_target("agent").unwrap();
     assert_eq!(
@@ -2941,7 +2942,15 @@ fn long_entry_names_keep_the_setting_name_in_a_stacked_label() {
 const SWEEP: [(u16, u16); 6] = [(12, 5), (39, 12), (39, 8), (60, 8), (40, 9), (40, 12)];
 
 fn assert_whole_hints(rows: &[String], context: &str) {
-    const HINTS: [&str; 36] = [
+    const HINTS: [&str; 44] = [
+        "Enter edit",
+        "Enter edits the list.",
+        "Enter apply",
+        "a add",
+        "x/Del remove",
+        "u/d move",
+        "↑/↓ select",
+        "^/v select",
         "Ctrl+S save/apply",
         "Ctrl+R reload: discards dirty on success",
         "Ctrl+O models",
@@ -3015,7 +3024,12 @@ fn compact_view_shows_every_action_whole_or_points_to_the_full_list() {
             assert_whole_hints(&rows, &format!("{context} {size:?}"));
             assert!(has(&rows, "F2 detail"), "{context} {size:?}: {rows:#?}");
             if matches!(size, (39, 12 | 8) | (60, 8)) {
+                let list = editor.fields[index].is_fallback_list();
                 for hint in COMPACT_HINTS {
+                    let hint = match hint {
+                        "Ctrl+O models" if list => "Enter edit",
+                        hint => hint,
+                    };
                     assert!(has(&rows, hint), "{hint} {context} {size:?}: {rows:#?}");
                 }
             }
@@ -3253,4 +3267,460 @@ fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
     for word in ["externally.", "Ctrl+R:", "discard"] {
         assert!(has(&page, word), "{word}");
     }
+}
+
+#[test]
+fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() {
+    let source = format!(
+        "{}\n# The first backup.\n[profiles.backup]\nprovider = \"agy\"\neffort = \"high\"\nfallback = [\"last\"] # then this one\n\n[profiles.last]\nprovider = \"codex\"\neffort = \"high\"\n",
+        include_str!("../../../../examples/antislop.toml")
+    );
+    let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
+    assert!(editor.draft_warnings().is_empty());
+
+    set_field(&mut editor, ["profiles", "last", "effort"], "low");
+    let saved = editor.source().unwrap();
+    assert!(saved.contains("# The first backup.\n[profiles.backup]"));
+    assert!(saved.contains("fallback = [\"last\"] # then this one\n"));
+
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "fallback"],
+        r#"["backup"]"#,
+    );
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(config.profiles["agent"].fallback, ["backup"]);
+    assert_eq!(config.profiles["backup"].fallback, ["last"]);
+    assert!(config.profiles["last"].fallback.is_empty());
+    let keys = saved.lines().filter(|line| line.starts_with("fallback = "));
+    assert_eq!(keys.count(), 2, "{saved}");
+    assert!(saved.contains("fallback = [\"last\"] # then this one\n"));
+    assert!(saved.contains("# The first backup."));
+    assert!(saved.contains("# Copy to your project"));
+    assert_eq!(editor.draft_warnings(), config.warnings());
+    assert_eq!(editor.draft_warnings().len(), 1);
+
+    editor.selected = field_index(&editor, ["profiles", "agent", "fallback"]);
+    for (width, height) in [(120, 30), (39, 12)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| editor.draw(frame)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Warning: profiles."), "{text}");
+    }
+
+    set_field(
+        &mut editor,
+        ["profiles", "last", "fallback"],
+        r#"["agent"]"#,
+    );
+    assert!(editor.source().is_none());
+    let index = field_index(&editor, ["profiles", "last", "fallback"]);
+    assert_eq!(editor.selected, index);
+    let error = editor.fields[index].error.as_deref().unwrap();
+    assert!(
+        error.contains("fallback cycle agent -> backup -> last -> agent"),
+        "{error}"
+    );
+}
+
+fn fallback_source() -> String {
+    format!(
+        "{}\n# The spare login.\n[profiles.spare]\nprovider = \"codex\"\neffort = \"high\"\n\n[profiles.last]\nprovider = \"claude\"\neffort = \"high\"\n\n[profiles.kept]\nprovider = \"codex\"\neffort = \"high\"\nfallback = [ # keep this layout\n  \"last\",   # and this note\n]\n",
+        include_str!("../../../../examples/antislop.toml")
+    )
+}
+
+const UNTOUCHED_LIST: &str = "fallback = [ # keep this layout\n  \"last\",   # and this note\n]\n";
+
+fn press_keys(editor: &mut ConfigEditor, keys: &[KeyCode]) {
+    for code in keys {
+        editor.key(KeyEvent::new(*code, KeyModifiers::NONE));
+    }
+}
+
+fn fallback_editor(source: &str, profile: &str) -> (ConfigEditor, usize) {
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let index = field_index(&editor, ["profiles", profile, "fallback"]);
+    editor.selected = index;
+    (editor, index)
+}
+
+fn choose_fallback(editor: &mut ConfigEditor, name: &str) {
+    press_keys(editor, &[KeyCode::Char('a')]);
+    let list = editor.fallback_editor.as_ref().expect("open overlay");
+    let position = editor
+        .fallback_candidates(list)
+        .iter()
+        .position(|candidate| candidate == name)
+        .unwrap_or_else(|| panic!("{name} is not offered"));
+    press_keys(editor, &vec![KeyCode::Down; position]);
+    press_keys(editor, &[KeyCode::Enter]);
+}
+
+fn listed(editor: &ConfigEditor) -> Vec<String> {
+    editor.fallback_editor.as_ref().unwrap().entries.clone()
+}
+
+#[test]
+fn fallback_editor_adds_reorders_removes_and_saves_the_applied_list() {
+    let source = fallback_source();
+    let (mut editor, index) = fallback_editor(&source, "agent");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    assert!(listed(&editor).is_empty());
+    for name in ["spare", "last", "kept"] {
+        choose_fallback(&mut editor, name);
+    }
+    assert_eq!(listed(&editor), ["spare", "last", "kept"]);
+    let list = editor.fallback_editor.as_ref().unwrap();
+    let offered = editor.fallback_candidates(list);
+    assert!(
+        ["agent", "spare", "last", "kept"]
+            .iter()
+            .all(|name| !offered.iter().any(|offer| offer == name)),
+        "self and listed profiles are not offered: {offered:?}"
+    );
+    assert_eq!(editor.fields[index].input.text, "[]", "not applied yet");
+
+    press_keys(&mut editor, &[KeyCode::Char('u')]);
+    editor.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert_eq!(listed(&editor), ["kept", "spare", "last"]);
+    press_keys(&mut editor, &[KeyCode::Char('u'), KeyCode::Char('d')]);
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert_eq!(listed(&editor), ["spare", "last", "kept"]);
+    press_keys(
+        &mut editor,
+        &[KeyCode::Char('d'), KeyCode::Up, KeyCode::Delete],
+    );
+    assert_eq!(listed(&editor), ["spare", "kept"]);
+    press_keys(&mut editor, &[KeyCode::Char('x')]);
+    assert_eq!(listed(&editor), ["spare"]);
+    choose_fallback(&mut editor, "last");
+    press_keys(&mut editor, &[KeyCode::Backspace]);
+    choose_fallback(&mut editor, "last");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+
+    assert!(editor.fallback_editor.is_none());
+    assert_eq!(editor.selected, index);
+    assert_eq!(editor.fields[index].input.text, r#"["spare","last"]"#);
+    assert_eq!(editor.status, "Unsaved changes");
+    let saved = editor.source().unwrap();
+    assert_eq!(
+        Config::from_toml(&saved).unwrap().profiles["agent"].fallback,
+        ["spare", "last"]
+    );
+    assert!(
+        saved.contains("fallback = [\"spare\", \"last\"]\n"),
+        "{saved}"
+    );
+    assert!(saved.contains(UNTOUCHED_LIST), "{saved}");
+    assert!(saved.contains("# The spare login.\n[profiles.spare]"));
+    assert!(saved.contains("# Copy to your project"));
+}
+
+#[test]
+fn fallback_editor_cancel_and_unchanged_apply_leave_the_draft_clean() {
+    let (mut editor, index) = fallback_editor(&fallback_source(), "kept");
+    let before = editor.inputs();
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    choose_fallback(&mut editor, "spare");
+    press_keys(&mut editor, &[KeyCode::Char('a'), KeyCode::Esc]);
+    assert_eq!(listed(&editor), ["last", "spare"], "Esc leaves the chooser");
+    press_keys(&mut editor, &[KeyCode::Esc]);
+    assert!(editor.fallback_editor.is_none());
+    assert!(editor.visible);
+    assert_eq!(editor.inputs(), before);
+
+    press_keys(&mut editor, &[KeyCode::Enter, KeyCode::Enter]);
+    assert!(!editor.is_dirty());
+    assert_eq!(editor.selected, index);
+    assert_eq!(editor.source().unwrap(), fallback_source());
+}
+
+#[test]
+fn fallback_edits_keep_each_entrys_comments_in_a_multiline_list() {
+    let source = fallback_source().replace(
+        UNTOUCHED_LIST,
+        "fallback = [ # cheapest first\n    \"last\", # try this\n    # then the paid one\n    \"spare\",\n]\n",
+    );
+    for (keys, expected) in [
+        (
+            &[KeyCode::Char('d')][..],
+            "fallback = [ # cheapest first\n    # then the paid one\n    \"spare\",\n    \"last\", # try this\n]\n",
+        ),
+        (
+            &[KeyCode::Delete],
+            "fallback = [ # cheapest first\n    # then the paid one\n    \"spare\",\n]\n",
+        ),
+        (
+            &[KeyCode::Delete, KeyCode::Delete],
+            "fallback = [ # cheapest first\n]\n",
+        ),
+    ] {
+        let (mut editor, _) = fallback_editor(&source, "kept");
+        press_keys(&mut editor, &[KeyCode::Enter]);
+        press_keys(&mut editor, keys);
+        press_keys(&mut editor, &[KeyCode::Enter]);
+        let saved = editor.source().unwrap();
+        assert!(saved.contains(expected), "{keys:?}: {saved}");
+    }
+}
+
+#[test]
+fn fallback_edits_keep_comments_written_before_a_leading_comma() {
+    let source = fallback_source().replace(
+        UNTOUCHED_LIST,
+        "fallback = [\n    \"last\"   # primary\n    # the paid one\n  , \"spare\"   # secondary\n]\n",
+    );
+    let (mut editor, _) = fallback_editor(&source, "kept");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    choose_fallback(&mut editor, "agent");
+    press_keys(
+        &mut editor,
+        &[KeyCode::Char('u'), KeyCode::Char('u'), KeyCode::Enter],
+    );
+    let saved = editor.source().unwrap();
+    let expected = "fallback = [\n    \"agent\",\n    \"last\",   # primary\n    # the paid one\n    \"spare\",   # secondary\n]\n";
+    assert!(saved.contains(expected), "{saved}");
+}
+
+#[test]
+fn a_fallback_field_is_changed_only_through_its_list() {
+    let (mut editor, index) = fallback_editor(&fallback_source(), "kept");
+    let before = editor.inputs();
+    press_keys(
+        &mut editor,
+        &[
+            KeyCode::Char('x'),
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Home,
+            KeyCode::Left,
+        ],
+    );
+    editor.paste("[\"spare\"]");
+    assert_eq!(editor.inputs(), before);
+    assert_eq!(editor.status, "Enter edits the fallback list.");
+    assert_eq!(editor.selected, index);
+    press_keys(&mut editor, &[KeyCode::Up]);
+    assert_ne!(editor.selected, index, "navigation still leaves the field");
+}
+
+#[test]
+fn invalid_fallbacks_are_reported_at_the_field_and_block_saving() {
+    for (text, problem) in [
+        (r#"["agent"]"#, "names its own profile"),
+        (r#"["gone"]"#, "\"gone\" is not a profile"),
+        (r#"["spare","spare"]"#, "is already listed"),
+    ] {
+        let (mut editor, index) = fallback_editor(&fallback_source(), "agent");
+        set_field(&mut editor, ["profiles", "agent", "fallback"], text);
+        assert!(editor.source().is_none(), "{text}");
+        assert_eq!(editor.selected, index);
+        let error = editor.fields[index].error.as_deref().unwrap();
+        assert!(error.contains(problem), "{error}");
+        press_keys(&mut editor, &[KeyCode::Enter]);
+        let (_, shown) = render_config(&editor, 100, 30);
+        assert!(shown.contains("ERROR: profiles."), "{shown}");
+    }
+}
+
+#[test]
+fn fallback_cycles_and_deleted_profiles_are_repaired_in_the_list() {
+    let (mut editor, index) = fallback_editor(&fallback_source(), "last");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    choose_fallback(&mut editor, "kept");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    assert!(editor.source().is_none());
+    let cycle = editor.fields[editor.selected].error.clone().unwrap();
+    assert!(cycle.contains("fallback cycle"), "{cycle}");
+    assert!(editor.fields[editor.selected].is_fallback_list());
+    editor.selected = index;
+    press_keys(
+        &mut editor,
+        &[KeyCode::Enter, KeyCode::Delete, KeyCode::Enter],
+    );
+    assert!(editor.source().is_some());
+
+    editor.selected = field_index(&editor, ["profiles", "last", "effort"]);
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(editor.source().is_none());
+    let unknown = editor.fields[editor.selected].error.clone().unwrap();
+    assert!(unknown.contains("\"last\" is not a profile"), "{unknown}");
+    press_keys(
+        &mut editor,
+        &[KeyCode::Enter, KeyCode::Delete, KeyCode::Enter],
+    );
+    let saved = editor.source().unwrap();
+    assert!(
+        Config::from_toml(&saved).unwrap().profiles["kept"]
+            .fallback
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_same_provider_fallback_warns_in_the_list_without_blocking() {
+    let (mut editor, _) = fallback_editor(&fallback_source(), "kept");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    let (_, shown) = render_config(&editor, 100, 30);
+    assert!(!shown.contains("Warning:"), "{shown}");
+    choose_fallback(&mut editor, "spare");
+    let (_, shown) = render_config(&editor, 100, 30);
+    assert!(shown.contains("Warning: profiles."), "{shown}");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    assert!(editor.source().is_some());
+    assert_eq!(editor.draft_warnings().len(), 1);
+}
+
+#[test]
+fn fallback_overlay_captures_delete_and_structural_keys() {
+    let (mut editor, index) = fallback_editor(&fallback_source(), "kept");
+    editor.status = "before".into();
+    let before = editor.inputs();
+    let control = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    for chooser in [false, true] {
+        if chooser {
+            press_keys(&mut editor, &[KeyCode::Char('a')]);
+        }
+        for code in ['d', 'o', 'u', 'x'] {
+            editor.key(control(KeyCode::Char(code)));
+        }
+        editor.key(control(KeyCode::Enter));
+        press_keys(&mut editor, &[KeyCode::F(2), KeyCode::PageDown]);
+        editor.paste("pasted");
+        assert_eq!(listed(&editor), ["last"]);
+        assert!(editor.adding.is_none() && editor.pager_detail.is_none());
+        assert_eq!(editor.inputs(), before);
+    }
+    press_keys(&mut editor, &[KeyCode::Esc]);
+    editor.key(control(KeyCode::Char('n')));
+    assert!(editor.fallback_editor.as_ref().unwrap().adding.is_some());
+    press_keys(&mut editor, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(editor.fallback_editor.is_none());
+    assert_eq!(editor.selected, index);
+    assert_eq!(editor.inputs(), before);
+
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    editor.pending = true;
+    press_keys(&mut editor, &[KeyCode::Esc]);
+    assert!(editor.fallback_editor.is_none());
+    assert!(editor.visible && editor.preserve_on_reply);
+    assert_eq!(editor.inputs(), before);
+}
+
+#[test]
+fn fallback_overlay_keeps_the_application_shortcuts_out() {
+    let mut app = App::test_app();
+    let (mut editor, _) = fallback_editor(&fallback_source(), "kept");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    app.config_editor = Some(editor);
+    for code in ['p', 'r', 's', 'd'] {
+        app.key(KeyEvent::new(KeyCode::Char(code), KeyModifiers::CONTROL));
+    }
+    let editor = app.config_editor.as_ref().unwrap();
+    assert!(!editor.pending && app.picker.is_none());
+    assert_eq!(listed(editor), ["last"]);
+    app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    assert!(app.help.is_some());
+}
+
+#[test]
+fn fallback_field_shows_ordered_names_or_an_empty_state_and_its_key() {
+    for (profile, value) in [("kept", "[ last ]"), ("agent", "[ (none) ]")] {
+        let (editor, _) = fallback_editor(&fallback_source(), profile);
+        for (width, height) in [(80, 24), (39, 12), (40, 9)] {
+            let (_, row, rows) = cursor_row(&editor, width, height);
+            assert!(row.contains(value), "{width}x{height}: {rows:#?}");
+            assert!(has(&rows, "Enter edit"), "{width}x{height}: {rows:#?}");
+            assert!(!has(&rows, "Ctrl+O"), "{width}x{height}: {rows:#?}");
+        }
+    }
+}
+
+#[test]
+fn fallback_overlay_renders_at_every_boundary_size() {
+    let long = "a-very-long-profile-name-that-does-not-fit-a-narrow-box";
+    let source = format!(
+        "{}\n[profiles.{long}]\nprovider = \"codex\"\neffort = \"high\"\n\n[profiles.unlisted]\nprovider = \"codex\"\neffort = \"high\"\n",
+        fallback_source()
+    );
+    let (mut editor, _) = fallback_editor(&source, "agent");
+    press_keys(&mut editor, &[KeyCode::Enter]);
+    for size in SWEEP {
+        let rows = shown_rows(&editor, size, "empty list");
+        assert!(has(&rows, "No fallbacks"), "{size:?}: {rows:#?}");
+    }
+    for name in ["spare", "last", "kept", long] {
+        choose_fallback(&mut editor, name);
+    }
+    for (chooser, hints) in [
+        (
+            false,
+            [
+                "a add",
+                "x/Del remove",
+                "u/d move",
+                "Enter apply",
+                "Esc cancel",
+            ]
+            .as_slice(),
+        ),
+        (true, &["choose", "Enter add", "Esc cancel"]),
+    ] {
+        if chooser {
+            press_keys(&mut editor, &[KeyCode::Char('a')]);
+        }
+        for size in SWEEP.into_iter().chain([(80, 24)]) {
+            let (mut terminal, _) = render_config(&editor, size.0, size.1);
+            assert_eq!(
+                terminal.get_cursor_position().unwrap(),
+                Default::default(),
+                "no cursor behind the overlay at {size:?}"
+            );
+            let rows = shown_rows(&editor, size, "fallback overlay");
+            assert_whole_hints(&rows, &format!("fallback {chooser} {size:?}"));
+            assert!(has(&rows, "> "), "selection hidden {size:?}: {rows:#?}");
+            assert!(has(&rows, "? help") || size.0 >= 39, "{rows:#?}");
+            if size.0 >= 39 {
+                for hint in hints {
+                    assert!(has(&rows, hint), "{hint} {size:?}: {rows:#?}");
+                }
+            }
+            let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+            let theme = Theme::new(false, true);
+            terminal
+                .draw(|frame| {
+                    editor.draw_with_theme_for_project(
+                        frame,
+                        &theme,
+                        None,
+                        Some("/project".as_ref()),
+                    )
+                })
+                .unwrap();
+            let ascii = screen_rows(&terminal, size.0);
+            assert!(ascii.iter().all(|row| row.is_ascii()), "{ascii:#?}");
+            assert_whole_hints(&ascii, &format!("ascii fallback {chooser} {size:?}"));
+        }
+    }
+    let rows = shown_rows(&editor, (80, 24), "chooser");
+    assert!(has(&rows, "Add to agent"), "{rows:#?}");
+    press_keys(&mut editor, &[KeyCode::Esc]);
+    let rows = shown_rows(&editor, (80, 24), "list");
+    assert!(has(&rows, "Fallbacks of agent"), "{rows:#?}");
+    assert!(has(&rows, "  1. spare"), "{rows:#?}");
+    assert!(has(&rows, &format!("> 4. {long}")), "{rows:#?}");
+    let rows = shown_rows(&editor, (12, 5), "tiny list");
+    assert!(has(&rows, "> 4."), "{rows:#?}");
+    press_keys(&mut editor, &[KeyCode::Down]);
+    let rows = shown_rows(&editor, (12, 5), "tiny list top");
+    assert!(has(&rows, "> 1. spare"), "{rows:#?}");
 }

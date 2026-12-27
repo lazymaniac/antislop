@@ -6542,6 +6542,40 @@ mod config_editor_acceptance {
         assert_eq!(editor.fields[index].input.text, text);
     }
 
+    fn edit_fallback(editor: &mut ConfigEditor, index: usize, wanted: &[String]) {
+        let press = |editor: &mut ConfigEditor, code| {
+            editor.key(KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        editor.selected = index;
+        let owner = editor.fields[index].path[1].clone();
+        let listed: Vec<String> = serde_json::from_str(&editor.fields[index].input.text).unwrap();
+        press(editor, KeyCode::Enter);
+        for _ in listed {
+            press(editor, KeyCode::Delete);
+        }
+        let mut offered: Vec<String> = editor
+            .fields
+            .iter()
+            .filter(|field| field.path[0] == "profiles" && field.path[2] == "provider")
+            .map(|field| field.path[1].clone())
+            .filter(|name| *name != owner)
+            .collect();
+        for name in wanted {
+            let position = offered.iter().position(|offer| offer == name).unwrap();
+            press(editor, KeyCode::Char('a'));
+            for _ in 0..position {
+                press(editor, KeyCode::Down);
+            }
+            press(editor, KeyCode::Enter);
+            offered.remove(position);
+        }
+        press(editor, KeyCode::Enter);
+        assert_eq!(
+            editor.fields[index].input.text,
+            serde_json::to_string(wanted).unwrap()
+        );
+    }
+
     /// Explicit struct literals make additions fail compilation, including fields
     /// serde would otherwise omit. Populate optional values before enumerating
     /// serialized leaves independently of the editor's field construction.
@@ -6587,6 +6621,7 @@ mod config_editor_acceptance {
                             binary: Some("schema-probe".into()),
                             args: vec!["--schema-probe".into()],
                             command: Some(CommandLine(vec!["schema-probe".into()])),
+                            fallback: vec!["schema-probe".into()],
                         },
                     )
                 })
@@ -6721,7 +6756,7 @@ mod config_editor_acceptance {
             let local = project.join("antislop.toml");
             let global = registry.join("antislop.toml");
             let source = format!(
-                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
+                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n[profiles.sink]\nprovider = \"codex\"\neffort = \"medium\"\nfallback = [\"agent\"] # spare quota\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
             );
             std::fs::write(&local, &source).unwrap();
             std::fs::write(&global, &source).unwrap();
@@ -6763,6 +6798,8 @@ mod config_editor_acceptance {
                         false,
                     ),
                     "model" => (json!("edited-model"), false),
+                    "fallback" if path[1] == "sink" => (json!([]), false),
+                    "fallback" => (json!(["sink"]), false),
                     _ => (
                         json!(if old == "agent" { "secondary" } else { "agent" }),
                         false,
@@ -6773,7 +6810,12 @@ mod config_editor_acceptance {
                     .map(str::to_owned)
                     .unwrap_or_else(|| new.to_string());
                 assert_ne!(text, old, "field must actually change: {path:?}");
-                edit(editor, index, &text, cycle);
+                if key == "fallback" {
+                    let wanted: Vec<String> = serde_json::from_value(new.clone()).unwrap();
+                    edit_fallback(editor, index, &wanted);
+                } else {
+                    edit(editor, index, &text, cycle);
+                }
                 expected_values.push((path, new));
             }
             app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -6785,7 +6827,11 @@ mod config_editor_acceptance {
             let written = serde_json::to_value(Config::load(target).unwrap()).unwrap();
             for (path, expected) in expected_values {
                 let actual = path.iter().fold(&written, |value, key| &value[key]);
-                assert_eq!(actual, &expected, "written value for {path:?}");
+                if path[2..] == ["fallback"] && expected == json!([]) {
+                    assert!(actual.is_null(), "written value for {path:?}: {actual}");
+                } else {
+                    assert_eq!(actual, &expected, "written value for {path:?}");
+                }
             }
             assert_eq!(std::fs::read_to_string(untouched).unwrap(), source);
             assert!(!state.join("antislop.toml").exists());
@@ -6794,12 +6840,19 @@ mod config_editor_acceptance {
                     .unwrap()
                     .contains("# Copy to your project")
             );
+            assert!(
+                std::fs::read_to_string(target)
+                    .unwrap()
+                    .contains("fallback = [] # spare quota")
+            );
             // Clearing optional overrides and argument lists must remove them from disk.
             let editor = app.config_editor.as_mut().unwrap();
             for index in 0..editor.fields.len() {
                 let field = &editor.fields[index];
                 let key = field.path.last().unwrap().as_str();
-                if matches!(key, "args" | "command" | "commands")
+                if key == "fallback" {
+                    edit_fallback(editor, index, &[]);
+                } else if matches!(key, "args" | "command" | "commands")
                     || field.path[0] == "profiles" && matches!(key, "binary" | "model")
                 {
                     edit(editor, index, "", false);
@@ -6822,7 +6875,8 @@ mod config_editor_acceptance {
             assert!(cleared.profiles.values().all(|p| p.args.is_empty()
                 && p.command.is_none()
                 && p.binary.is_none()
-                && p.model.is_none()));
+                && p.model.is_none()
+                && p.fallback.is_empty()));
             // Add and remove a profile through actual SetConfig writes.
             let editor = app.config_editor.as_mut().unwrap();
             editor.selected = editor
@@ -9647,6 +9701,49 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
                 symbol.is_ascii(),
                 "ANTISLOP_ASCII compact chrome cell at x={x} must be 7-bit ASCII, got {symbol:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn agent_switch_card_renders_narrow_in_ascii_with_a_long_unicode_reason() {
+    let reason = "Limit 👨‍👩‍👧‍👦 e\u{301} 漢字 \u{1b}[31m".repeat(80);
+    let mut app = App::test_app();
+    app.view.apply(
+        &json!({"seq":1,"created_ms":1_700_000_000_000_i64,"kind":"agent_switched","payload":{
+            "role":"orchestrator","from_profile":"opus","from_provider":"claude",
+            "to_profile":"sonnet","to_provider":"codex","cause":"quota","reason":reason,
+            "resets_at_ms":1_700_003_600_000_i64,"launched":true
+        }}),
+    );
+    let Some(TranscriptCard::System { text, .. }) = app.view.cards.last() else {
+        panic!("a switch adds a transcript card");
+    };
+    assert_eq!(text.matches("👨‍👩‍👧‍👦 e\u{301} 漢字").count(), 80);
+    assert!(!text.contains('\u{1b}'));
+
+    app.open_details("conversation".into());
+    app.navigation
+        .update_presentation(|p| p.tab = WorkbenchTab::Conversation);
+
+    for (width, height) in [(12, 5), (24, 16), (60, 200)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let mut buffer = terminal.backend().buffer().clone();
+        in_ascii(&mut buffer);
+        without_color(&mut buffer);
+        assert!(buffer.content.iter().all(|cell| cell.symbol().is_ascii()));
+        if height == 200 {
+            let screen: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+            for expected in [
+                "Agent switched",
+                "opus (claude) > sonnet (codex)",
+                "Cause: usage limit reached",
+                "Resets: ",
+                "Reason: Limit",
+            ] {
+                assert!(screen.contains(expected), "{expected:?} missing: {screen}");
+            }
         }
     }
 }

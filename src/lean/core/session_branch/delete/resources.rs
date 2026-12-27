@@ -151,9 +151,17 @@ impl Resources {
             )?
             .status
             .success();
-        // Git refuses a branch the user has checked out; it stays then.
-        let deleted = merged && git::delete_branch(project, &branch).is_ok();
+        let deleted = merged && remove_unless_refused(project, &branch)?;
         Ok((!deleted).then_some(branch))
+    }
+}
+
+/// Whether Git removed `branch`. It refuses one the user has checked out; a
+/// cancelled wait is no refusal.
+fn remove_unless_refused(project: &Path, branch: &str) -> Result<bool> {
+    match git::delete_branch(project, branch) {
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        removal => Ok(removal.is_ok()),
     }
 }
 

@@ -755,6 +755,8 @@ fn answered_questions_return_their_answer_on_wait_and_are_not_asked_again() {
 mod dependencies;
 
 mod blockers;
+#[cfg(unix)]
+mod pr_cancel;
 
 mod result_evidence;
 

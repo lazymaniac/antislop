@@ -16,6 +16,9 @@ pub(crate) struct SessionContext {
     /// The resumed CLI session predates the daemon start; the turn announces
     /// the restart instead of re-pasting the full rules.
     pub restarted: bool,
+    /// The turn's previous agent was cut off by its provider and this one
+    /// continues its work.
+    pub switched: bool,
 }
 
 impl SessionContext {

@@ -44,7 +44,7 @@ impl Core {
             return Ok(record.branch);
         }
         let branch_lock = self.locks.turn(conversation, "session-branch");
-        let _branches = branch_lock.lock().expect("session branch mutex");
+        let _branches = git::wait_for(&branch_lock)?;
         let branch_path = self.session_branch_path(conversation);
         let persisted = if branch_path.try_exists()? {
             Some(self.load_session_branch(conversation)?)
@@ -169,7 +169,7 @@ impl Core {
         record: &SessionBranch,
     ) -> Result<()> {
         let branch_lock = self.locks.turn(conversation, "session-branch");
-        let _branches = branch_lock.lock().expect("session branch mutex");
+        let _branches = git::wait_for(&branch_lock)?;
         self.validate_session_record(conversation, project, record)?;
         let worktree = &record.worktree;
         if worktree.exists() {
@@ -186,20 +186,7 @@ impl Core {
             return Ok(());
         }
 
-        let reference = format!("refs/heads/{}", record.branch);
-        let found = git::git(project, &["show-ref", "--verify", "--quiet", &reference])?;
-        require(
-            found.status.success(),
-            &format!(
-                "persisted session integration branch {} is missing; restore its Git ref before retrying",
-                record.branch
-            ),
-        )?;
-        let base = git::ok(
-            project,
-            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-        )?;
-        git::add_worktree(project, worktree, &record.branch, &base)
+        check_out_preserved_branch(project, record)
     }
 
     fn validate_session_record(
@@ -511,6 +498,27 @@ fn local_main(project: &Path) -> Result<String> {
         project,
         &["rev-parse", "--verify", "refs/heads/main^{commit}"],
     )
+}
+
+/// Checks the preserved branch out again where the session's checkout was.
+fn check_out_preserved_branch(project: &Path, record: &SessionBranch) -> Result<()> {
+    let reference = format!("refs/heads/{}", record.branch);
+    let found = git::git(project, &["show-ref", "--verify", "--quiet", &reference])?;
+    require(
+        found.status.success(),
+        &format!(
+            "persisted session integration branch {} is missing; restore its Git ref before retrying",
+            record.branch
+        ),
+    )?;
+    let base = git::ok(
+        project,
+        &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+    )?;
+    // A pull request checkout whose removal was cancelled is gone, but Git
+    // still records it as holding the branch.
+    git::prune_worktrees(project)?;
+    git::add_worktree(project, &record.worktree, &record.branch, &base)
 }
 
 #[cfg(test)]

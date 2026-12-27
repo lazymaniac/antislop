@@ -298,6 +298,7 @@ fn expanded_details_tab_shows_agent_and_task_metadata_in_card() {
         "worker:t1".into(),
         super::super::view::Agent {
             provider: "codex".into(),
+            profile: Some("sonnet".into()),
             model: Some("gpt-test".into()),
             last_ms: Some(1_200),
             ..Default::default()
@@ -317,7 +318,7 @@ fn expanded_details_tab_shows_agent_and_task_metadata_in_card() {
     let text = canvas.lines().join("\n");
     for expected in [
         "1 Details",
-        "CLI: codex",
+        "CLI: sonnet (codex)",
         "Model: gpt-test",
         "Elapsed:",
         "Task: Implement graph cards",

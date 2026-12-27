@@ -45,6 +45,8 @@ pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
 mod answer_waits;
 #[path = "store/plan_reviews.rs"]
 mod plan_reviews;
+#[path = "store/provider_blocks.rs"]
+pub(in crate::lean) mod provider_blocks;
 #[path = "store/review_dispositions.rs"]
 pub(super) mod review_dispositions;
 #[path = "store/revision_jobs.rs"]
@@ -148,12 +150,18 @@ pub struct SessionInfo {
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub switched_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanAgentInfo {
     pub role: String,
     pub provider: String,
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]

@@ -1,0 +1,13 @@
+  ┃
+  ┃  say hello
+  ┃
+
+     ▣  Build · Fake model
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Fake model Fake
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝Cannot connect to API: The socket connection was closed unexpectedly. For more i… (click to expand) [retrying in
+        attempt #5]

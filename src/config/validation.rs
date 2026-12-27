@@ -5,6 +5,7 @@
 
 use super::{Config, ProviderKind, WorkKind, resolve_command};
 use crate::{Error, Result};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// One actionable configuration problem, located by its canonical TOML path.
@@ -104,6 +105,9 @@ pub(crate) fn collect_with_counts(
     }
     if !collector.stopped() {
         validate_profiles(config, &mut collector);
+    }
+    if !collector.stopped() {
+        validate_fallbacks(config, &mut collector);
     }
     if !collector.stopped() {
         validate_routing(config, &mut collector);
@@ -319,6 +323,139 @@ fn validate_profile(
         ),
         Ok(_) => {}
         Err(error) => collector.push(selected_path, error.to_string()),
+    }
+}
+
+fn fallback_path(name: &str) -> Vec<String> {
+    vec!["profiles".into(), name.into(), "fallback".into()]
+}
+
+fn validate_fallbacks(config: &Config, collector: &mut Collector) {
+    for (name, profile) in &config.profiles {
+        for (index, entry) in profile.fallback.iter().enumerate() {
+            let problem = if entry == name {
+                "names its own profile; remove the entry".to_owned()
+            } else if !config.profiles.contains_key(entry) {
+                format!("{entry:?} is not a profile; set it to a name defined in [profiles.<name>]")
+            } else if profile.fallback[..index].contains(entry) {
+                format!("{entry:?} is already listed; remove the repeated entry")
+            } else {
+                continue;
+            };
+            collector.push(
+                fallback_path(name),
+                format!("profiles.{name:?}.fallback[{index}]: {problem}"),
+            );
+        }
+    }
+    if !collector.stopped() {
+        validate_fallback_cycles(config, collector);
+    }
+}
+
+enum Visit {
+    OnPath,
+    Expanded,
+}
+
+struct PathStep<'a> {
+    profile: &'a str,
+    next_entry: usize,
+}
+
+fn validate_fallback_cycles(config: &Config, collector: &mut Collector) {
+    let mut visits = BTreeMap::<&str, Visit>::new();
+    for root in config.profiles.keys() {
+        if visits.contains_key(root.as_str()) {
+            continue;
+        }
+        visits.insert(root, Visit::OnPath);
+        let mut path = vec![PathStep {
+            profile: root,
+            next_entry: 0,
+        }];
+        while let Some(PathStep {
+            profile: name,
+            next_entry: index,
+        }) = path.pop()
+        {
+            let fallback = &config.profiles[name].fallback;
+            let Some(entry) = fallback.get(index) else {
+                visits.insert(name, Visit::Expanded);
+                continue;
+            };
+            path.push(PathStep {
+                profile: name,
+                next_entry: index + 1,
+            });
+            if entry == name
+                || !config.profiles.contains_key(entry)
+                || fallback[..index].contains(entry)
+            {
+                continue;
+            }
+            match visits.get(entry.as_str()) {
+                None => {
+                    visits.insert(entry, Visit::OnPath);
+                    path.push(PathStep {
+                        profile: entry,
+                        next_entry: 0,
+                    });
+                }
+                Some(Visit::OnPath) => {
+                    let cycle = path
+                        .iter()
+                        .map(|step| step.profile)
+                        .skip_while(|step| step != entry)
+                        .chain([entry.as_str()])
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    collector.push(
+                        fallback_path(name),
+                        format!(
+                            "profiles.{name:?}.fallback[{index}]: fallback cycle {cycle}; remove one of these entries"
+                        ),
+                    );
+                }
+                Some(Visit::Expanded) => {}
+            }
+        }
+    }
+}
+
+pub(crate) fn same_provider_warnings(
+    name: &str,
+    fallback: &[String],
+    provider_of: impl Fn(&str) -> Option<ProviderKind>,
+) -> Vec<ValidationIssue> {
+    let Some(provider) = provider_of(name) else {
+        return Vec::new();
+    };
+    fallback
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| *entry != name && provider_of(entry) == Some(provider))
+        .map(|(index, entry)| {
+            ValidationIssue::new(
+                fallback_path(name),
+                format!(
+                    "profiles.{name:?}.fallback[{index}]: {entry:?} is also on provider {}; it may share the same quota or login",
+                    provider_key(&provider)
+                ),
+            )
+        })
+        .collect()
+}
+
+impl Config {
+    pub fn warnings(&self) -> Vec<ValidationIssue> {
+        let provider_of = |name: &str| self.profiles.get(name).map(|profile| profile.provider);
+        self.profiles
+            .iter()
+            .flat_map(|(name, profile)| {
+                same_provider_warnings(name, &profile.fallback, provider_of)
+            })
+            .collect()
     }
 }
 

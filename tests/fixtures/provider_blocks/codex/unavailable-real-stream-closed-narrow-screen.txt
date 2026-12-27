@@ -1,0 +1,13 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+■ stream disconnected before completion:
+stream closed before response.completed
+
+────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents     ⚠ 1 warning · f2 to view

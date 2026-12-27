@@ -142,7 +142,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
             (self.core.clone(), conversation.to_owned(), role.to_owned());
         let profile = self
             .config
-            .resolve(WorkKind::Orchestration, RoleKind::Orchestrator);
+            .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator);
         let cwd = self.directory.path().to_path_buf();
         let flag = cancel.clone();
         let thread = std::thread::spawn(move || {
@@ -157,7 +157,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
                 upto_message: 0,
                 review_generation: None,
             };
-            core.turn(setup, &flag, |_, _| "Synthetic assignment".into())
+            core.turn(setup, &flag, |_, _| Ok("Synthetic assignment".into()))
                 .unwrap()
         });
         Running { cancel, thread }

@@ -15,6 +15,7 @@ pub(super) struct LivePlanningAttempt {
     /// What a turn parked on a provider limit waits for.
     pub(super) parked: Option<String>,
     pub(super) provider: String,
+    pub(super) profile: Option<String>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) branch: Option<String>,
@@ -33,6 +34,7 @@ pub struct Agent {
     /// Actual branch in the latest turn's working directory.
     pub branch: Option<String>,
     pub provider: String,
+    pub profile: Option<String>,
     /// The model and native effort of its latest turn, when configured.
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -155,6 +157,10 @@ pub fn compact(n: u64) -> String {
 }
 
 impl Agent {
+    pub fn profiled_provider(&self) -> String {
+        super::profile_label(self.profile.as_deref(), &self.provider)
+    }
+
     pub fn latest_round(&self) -> u64 {
         let turn_open = self.running || self.parked.is_some();
         u64::from(if turn_open {

@@ -146,6 +146,10 @@ export default function antislop(pi) {
         });
         for (const event of ['session_start', 'session_switch', 'session_fork', 'model_select', 'agent_end'])
             pi.on(event, inspect);
+        pi.on('agent_settled', (event, ctx) => {
+            mark('settled', { aborted: event.aborted === true });
+            inspect(event, ctx);
+        });
     } catch (error) {
         publish({ state: 'error', error: redact(error) });
     }

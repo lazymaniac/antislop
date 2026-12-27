@@ -328,6 +328,7 @@ impl Store {
 fn is_record_failure(error: &Error) -> bool {
     match error {
         Error::Io(_) | Error::Json(_) | Error::Invalid(_) => true,
+        Error::Cancelled => false,
         Error::Sql(error) => match error {
             rusqlite::Error::FromSqlConversionFailure(..)
             | rusqlite::Error::IntegralValueOutOfRange(..)

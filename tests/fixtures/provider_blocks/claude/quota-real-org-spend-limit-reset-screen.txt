@@ -1,0 +1,21 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · Claude subscription
+ ▝▝   ▝▝   ~/project
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ say hi
+  ⎿  You've hit your org's monthly spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage
+     Your 5-hour limit resets 12:31am (Europe/Warsaw)
+
+∷ Usage limit reached · set to continue automatically at 12:31am
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 12:31am
+    Continuing automatically at 12:31am · esc to cancel
+  ⏵⏵ auto mode on (shift+tab to cycle)

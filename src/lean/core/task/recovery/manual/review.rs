@@ -105,7 +105,7 @@ fn run_reviewer(
         TurnCaller::ManualReview,
         setup,
         &work.cancel,
-        |session, turn| inputs.prompt(work, session, turn),
+        |session, turn| Ok(inputs.prompt(work, session, turn)),
     )
 }
 
@@ -164,7 +164,8 @@ fn turn_setup<'a>(work: &'a RecoveryWork, reviewdir: &Path) -> TurnSetup<'a> {
         &work.req.conversation,
         &work.task,
         format!("reviewer:{}", work.task.id),
-        work.config.resolve(work.spec.kind, RoleKind::Reviewer),
+        work.config
+            .resolve_chain(work.spec.kind, RoleKind::Reviewer),
         reviewdir,
         vec![],
     )

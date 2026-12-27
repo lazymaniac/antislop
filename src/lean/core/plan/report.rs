@@ -242,7 +242,7 @@ impl Core {
                         request = request
                     )
                 };
-                if code_review {
+                Ok(if code_review {
                     tasks::final_scope_audit_prompt(
                         &project_text,
                         &audit_request,
@@ -258,7 +258,7 @@ impl Core {
                         &previous,
                         inputs,
                     )
-                }
+                })
             },
         )
         .map(|result| result.map(|outcome| (outcome.report, outcome.verdict)))

@@ -30,7 +30,7 @@ struct TurnStart<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 
@@ -78,11 +78,7 @@ impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let (resume, handoff, replace_session) = core.interview_session(
-            parts.conversation,
-            &parts.role,
-            resume_session(core, &parts, &provider)?,
-        )?;
+        let (resume, handoff, replace_session) = resume_session(core, &parts, &provider)?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -123,10 +119,23 @@ impl<'a> TurnStart<'a> {
             inbox,
             history_mail,
             comments,
+            blocked: Vec::new(),
             upto_message: self.upto_message,
             turn,
         }
     }
+}
+
+/// Reads the pending mail and comments again for a successor turn, so that
+/// each item is in the prompt that succeeds once and is delivered once.
+pub(super) fn take_over_pending(core: &Core, state: &mut TurnState<'_>) -> Result<()> {
+    let upto = state.turn.upto_message;
+    let (inbox, history_mail) = pending_inbox(core, state.conversation, &state.role, upto)?;
+    state.comments = pending_comments(core, state.conversation, &state.role, upto)?;
+    attribute_inbox(core, state.conversation, &inbox, &state.turn.id)?;
+    state.inbox = inbox;
+    state.history_mail = history_mail;
+    Ok(())
 }
 
 fn pending_inbox(
@@ -197,7 +206,7 @@ struct SetupParts<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 
@@ -234,21 +243,36 @@ impl<'a> SetupParts<'a> {
     }
 }
 
-fn profile_provider(profile: &Result<ResolvedProfile>) -> String {
+fn profile_provider(profile: &Result<ProfileChain>) -> String {
     profile
         .as_ref()
-        .map_or("unconfigured", |profile| agent::name(profile.provider))
+        .map_or("unconfigured", |chain| agent::name(chain.primary.provider))
         .to_string()
 }
 
-fn resume_session(core: &Core, setup: &SetupParts<'_>, provider: &str) -> Result<Option<String>> {
-    core.session_for_turn(
-        setup.conversation,
-        &setup.role,
+fn resume_session(
+    core: &Core,
+    setup: &SetupParts<'_>,
+    provider: &str,
+) -> Result<(Option<String>, bool, bool)> {
+    let query = rounds::SessionQuery {
+        conversation: setup.conversation,
+        role: &setup.role,
         provider,
-        &setup.session_policy,
-        setup.profile.as_ref().ok(),
-        &setup.cwd,
-        &setup.add_dirs,
-    )
+        policy: &setup.session_policy,
+        chain: setup.profile.as_ref().ok(),
+        cwd: &setup.cwd,
+        add_dirs: &setup.add_dirs,
+    };
+    resumable_session(core, &query)
+}
+
+/// The session a turn resumes, whether it continues a pending handoff, and
+/// whether the live CLI must be replaced first.
+pub(super) fn resumable_session(
+    core: &Core,
+    query: &rounds::SessionQuery<'_>,
+) -> Result<(Option<String>, bool, bool)> {
+    let recorded = core.session_for_turn(query)?;
+    core.interview_session(query.conversation, query.role, recorded)
 }

@@ -1,3 +1,4 @@
+use super::super::provider_blocks::switched_turns;
 use super::super::*;
 
 impl Store {
@@ -19,9 +20,10 @@ impl Store {
         conversation: &str,
         plan_ids: &[String],
     ) -> Result<Vec<PlanHistory>> {
+        let switched = switched_turns(&self.db(), conversation)?;
         plan_ids
             .iter()
-            .map(|id| self.plan_history(conversation, id))
+            .map(|id| self.assemble_history(conversation, id, Some(&switched)))
             .collect()
     }
 }

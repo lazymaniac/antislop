@@ -1,8 +1,10 @@
 use super::super::{app::jump_guard::move_hint, palette::wrap_hint, visual_text_lines};
 use super::model::DetailPage;
 use super::*;
+use crate::config::ValidationIssue;
+use crate::config::validation::{same_provider_warnings, string_array_from_text};
 use crate::lean::tui::render::clear_of_mode_badge;
-use ratatui::{layout::Rect, text::Line};
+use ratatui::{layout::Rect, text::Line, widgets::Block};
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -11,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 enum ControlKind {
     Boolean,
     Choice,
+    List,
     ProfileReference,
     Text,
 }
@@ -56,6 +59,7 @@ enum TextTone {
     Error,
     Header,
     Selected,
+    Warning,
 }
 
 const FOOTER_ACTIONS: [&str; 8] = [
@@ -101,6 +105,24 @@ const ADDITION_ACTIONS: [&str; 3] = ["Up/Down/Tab choose", "Enter add", "Esc can
 const ADDITION_PRIORITY: [&str; 4] = ["? help", "Esc cancel", "Enter add", "↑/↓ choose"];
 const PICKER_ACTIONS: [&str; 3] = ["Up/Down move", "Enter pick", "Esc cancel"];
 const PICKER_PRIORITY: [&str; 4] = ["? help", "Esc cancel", "Enter pick", "↑/↓ move"];
+const FALLBACK_ACTIONS: [&str; 6] = [
+    "a add",
+    "x/Del remove",
+    "u/d move",
+    "↑/↓ select",
+    "Enter apply",
+    "Esc cancel",
+];
+const FALLBACK_PRIORITY: [&str; 7] = [
+    "? help",
+    "Esc cancel",
+    "Enter apply",
+    "a add",
+    "x/Del remove",
+    "u/d move",
+    "↑/↓ select",
+];
+const NOTE_WIDTH: usize = 72;
 
 fn hint_rows(
     theme: &Theme,
@@ -126,6 +148,63 @@ fn hint_rows(
     let mut rows = action_rows(&chrome(priority), width);
     rows.truncate(room);
     rows
+}
+
+fn field_actions(actions: &[&'static str], list: bool) -> Vec<&'static str> {
+    actions
+        .iter()
+        .map(|action| match *action {
+            "Ctrl+O models" if list => "Enter edit",
+            action => action,
+        })
+        .collect()
+}
+
+fn draw_overlay(frame: &mut Frame, theme: &Theme, lines: Vec<Line<'static>>) {
+    let area = frame.area();
+    let compact = compact_overlay(area);
+    let rect = if compact {
+        area
+    } else {
+        let width = lines
+            .iter()
+            .map(|line| line.width())
+            .max()
+            .unwrap_or(40)
+            .saturating_add(4)
+            .clamp(40, usize::from(area.width)) as u16;
+        let height = (lines.len() as u16 + 2).min(area.height).max(1);
+        Rect {
+            x: area.x + area.width.saturating_sub(width) / 2,
+            y: area.y + area.height.saturating_sub(height) / 2,
+            width,
+            height,
+        }
+    };
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Block::default().style(theme.overlay()), rect);
+    let content = if compact {
+        rect
+    } else {
+        Rect {
+            x: rect.x + 1,
+            y: rect.y + 1,
+            width: rect.width.saturating_sub(2),
+            height: rect.height.saturating_sub(2),
+        }
+    };
+    frame.render_widget(Paragraph::new(lines), content);
+}
+
+fn compact_overlay(area: Rect) -> bool {
+    area.width < 40 || area.height < 9
+}
+
+fn warning_lines(warnings: &[ValidationIssue], path: &[String]) -> impl Iterator<Item = String> {
+    warnings
+        .iter()
+        .filter(move |warning| warning.path == path)
+        .map(|warning| format!("Warning: {warning}"))
 }
 
 fn overlay_hint_width(area: Rect, inset: usize) -> usize {
@@ -250,12 +329,12 @@ impl ConfigEditor {
             panel_area,
         );
         let title = Line::styled(theme.clean(&panel.title()), theme.title());
-        let actions: &[&str] = if self.pending {
-            &["Applying..."]
+        let actions = if self.pending {
+            vec!["Applying..."]
         } else if self.pager_detail.is_some() {
-            &DETAIL_ACTIONS
+            DETAIL_ACTIONS.to_vec()
         } else {
-            &FOOTER_ACTIONS
+            field_actions(&FOOTER_ACTIONS, self.selected_fallback_field())
         };
         let footer_width = usize::from(clear_of_mode_badge(panel_area, area).width);
         let action_rows = self.held_hint(theme, footer_width).unwrap_or_else(|| {
@@ -344,14 +423,14 @@ impl ConfigEditor {
         } else if let Some(active_section) =
             panel.section(&active).or_else(|| panel.sections.first())
         {
-            let plan = self.section_plan(active_section);
+            let width = usize::from(right.width);
+            let plan = self.section_plan(active_section, width);
             let selected_row = plan
                 .iter()
                 .position(
                     |row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected),
                 )
                 .unwrap_or(0);
-            let width = usize::from(right.width);
             let format = |row| self.format_planned(row, theme, width, false, viewport > 1);
             let row_height = |row| 1 + usize::from(format(row).label_above.is_some());
             let mut start = selected_row;
@@ -402,19 +481,16 @@ impl ConfigEditor {
                 panel_area.bottom().saturating_sub(footer_y),
             ),
         );
-        if self.adding.is_some() {
-            self.draw_addition(frame, theme);
-        } else if self.model_picker.is_some() {
-            self.draw_model_picker(frame, theme);
-        } else if let Some((x, y)) = cursor {
+        if !self.draw_open_overlay(frame, theme)
+            && let Some((x, y)) = cursor
+        {
             frame.set_cursor_position((x, y));
         }
         None
     }
 
-    /// Cheap row plan for one section: no value formatting or wrapping.
     /// Every descriptor appears exactly once, in grouped presentation order.
-    fn section_plan(&self, section: &Section<'_>) -> Vec<PlannedRow> {
+    fn section_plan(&self, section: &Section<'_>, width: usize) -> Vec<PlannedRow> {
         let mut plan = vec![
             PlannedRow::Text(section.label.clone(), TextTone::Accent),
             PlannedRow::Text(section.description.clone(), TextTone::Dim),
@@ -448,6 +524,11 @@ impl ConfigEditor {
             ));
             return plan;
         }
+        let warnings = if section.key == "profiles" {
+            self.draft_warnings()
+        } else {
+            Vec::new()
+        };
         let mut current_entry = None;
         let mut current_group = None;
         for (entry, group, descriptor, index) in section.grouped_fields() {
@@ -475,6 +556,13 @@ impl ConfigEditor {
                 }
                 current_group = Some(group);
             }
+            for warning in warning_lines(&warnings, descriptor.path()) {
+                plan.extend(
+                    visual_text_lines(&warning, width.max(1))
+                        .into_iter()
+                        .map(|line| PlannedRow::Text(line, TextTone::Warning)),
+                );
+            }
             plan.push(PlannedRow::Field {
                 index,
                 label: descriptor.label.clone(),
@@ -501,6 +589,7 @@ impl ConfigEditor {
                     TextTone::Error => theme.error(),
                     TextTone::Header => theme.card_header(),
                     TextTone::Selected => theme.selected(),
+                    TextTone::Warning => theme.warning(),
                 },
             ))
         };
@@ -572,8 +661,10 @@ impl ConfigEditor {
             let cell = usize::from(selected) - cursor_cell;
             (value_room.saturating_sub(cell).max(1), value_room)
         };
-        let (shown, column) = if selected {
+        let (shown, column) = if selected && kind != ControlKind::List {
             cursor_window(&value, value_width)
+        } else if selected {
+            (fit(theme, &value.text, value_width), value.cursor)
         } else {
             (fit(theme, &value.text, value_width), 0)
         };
@@ -673,13 +764,13 @@ impl ConfigEditor {
             }
         }
         let lines = super::super::visual_text_lines(&value.text, value_width);
-        let shown = if selected {
+        let shown = if selected && kind != ControlKind::List {
             lines
                 .get(row)
                 .or_else(|| lines.last())
                 .cloned()
                 .unwrap_or_default()
-        } else if field.error.is_some() {
+        } else if field.error.is_some() || kind == ControlKind::List {
             fit(theme, &value.text, value_width)
         } else {
             value.text.clone()
@@ -761,6 +852,7 @@ impl ConfigEditor {
                     } else {
                         lines.push("No error on this field.".into());
                     }
+                    lines.extend(warning_lines(&self.draft_warnings(), &field.path));
                     lines.extend(status);
                     lines
                 } else {
@@ -790,6 +882,7 @@ impl ConfigEditor {
                 "Ctrl+N add provider/profile/route".into(),
                 "Ctrl+D delete selected entry".into(),
                 "Ctrl+O discover models on a model field".into(),
+                "Enter edit the list on a fallback field".into(),
                 "F2 next page: Diagnostics, Source, Actions".into(),
                 "↑/↓ fields; PgUp/PgDn scroll an open detail page".into(),
                 "Shift+←/→ switch section".into(),
@@ -816,7 +909,7 @@ impl ConfigEditor {
         let Some((section, choices, selected)) = self.adding.as_ref() else {
             return;
         };
-        let compact = area.width < 40 || area.height < 9;
+        let compact = compact_overlay(area);
         let mut lines = vec![Line::styled(
             theme.chrome(&format!("Add {section}")),
             theme.title(),
@@ -853,40 +946,7 @@ impl ConfigEditor {
                 .into_iter()
                 .map(|hint| Line::styled(hint, theme.dim())),
         );
-        let rect = if compact {
-            area
-        } else {
-            let width = lines
-                .iter()
-                .map(|line| line.width())
-                .max()
-                .unwrap_or(40)
-                .saturating_add(4)
-                .clamp(40, usize::from(area.width)) as u16;
-            let height = (lines.len() as u16 + 2).min(area.height).max(1);
-            Rect {
-                x: area.x + area.width.saturating_sub(width) / 2,
-                y: area.y + area.height.saturating_sub(height) / 2,
-                width,
-                height,
-            }
-        };
-        frame.render_widget(Clear, rect);
-        frame.render_widget(
-            ratatui::widgets::Block::default().style(theme.overlay()),
-            rect,
-        );
-        let content = if compact {
-            rect
-        } else {
-            Rect {
-                x: rect.x + 1,
-                y: rect.y + 1,
-                width: rect.width.saturating_sub(2),
-                height: rect.height.saturating_sub(2),
-            }
-        };
-        frame.render_widget(Paragraph::new(lines), content);
+        draw_overlay(frame, theme, lines);
     }
 
     /// The model picker overlay: the discovered candidates, the discovery
@@ -899,7 +959,7 @@ impl ConfigEditor {
         if area.width < 12 || area.height < 5 {
             return;
         }
-        let compact = area.width < 40 || area.height < 9;
+        let compact = compact_overlay(area);
         let target = self
             .model_picker
             .as_ref()
@@ -995,43 +1055,113 @@ impl ConfigEditor {
                 .into_iter()
                 .map(|hint| Line::styled(hint, theme.dim())),
         );
-        // Compact terminals get the picker as a full-area bounded viewport
-        // instead of a centred box; the candidate window above already
-        // scrolls to keep the selection visible at any height.
-        let rect = if compact {
-            area
-        } else {
-            let width = lines
-                .iter()
-                .map(|line| line.width())
-                .max()
-                .unwrap_or(40)
-                .saturating_add(4)
-                .clamp(40, usize::from(area.width)) as u16;
-            let height = (lines.len() as u16 + 2).min(area.height).max(1);
-            ratatui::layout::Rect {
-                x: area.x + area.width.saturating_sub(width) / 2,
-                y: area.y + area.height.saturating_sub(height) / 2,
-                width,
-                height,
-            }
+        // Compact terminals get the picker as a full-area bounded viewport;
+        // the candidate window above already scrolls to keep the selection
+        // visible at any height.
+        draw_overlay(frame, theme, lines);
+    }
+
+    fn draw_fallback_editor(&self, frame: &mut Frame, theme: &Theme) {
+        let area = frame.area();
+        let Some(list) = self.fallback_editor.as_ref() else {
+            return;
         };
-        frame.render_widget(Clear, rect);
-        frame.render_widget(
-            ratatui::widgets::Block::default().style(theme.overlay()),
-            rect,
+        let inset = if compact_overlay(area) { 0 } else { 2 };
+        let width = usize::from(area.width).saturating_sub(inset);
+        let (title, rows, selected, actions, priority): (_, _, _, &[&str], &[&str]) =
+            match list.adding {
+                Some(choice) => (
+                    "Add to",
+                    self.fallback_candidates(list),
+                    choice,
+                    &ADDITION_ACTIONS,
+                    &ADDITION_PRIORITY,
+                ),
+                None => (
+                    "Fallbacks of",
+                    list.entries
+                        .iter()
+                        .enumerate()
+                        .map(|(index, entry)| format!("{}. {entry}", index + 1))
+                        .collect(),
+                    list.selected,
+                    &FALLBACK_ACTIONS,
+                    &FALLBACK_PRIORITY,
+                ),
+            };
+        let room = usize::from(area.height).saturating_sub(1 + inset);
+        let hints = hint_rows(theme, actions, priority, width, (room / 2).max(1));
+        let available = room.saturating_sub(hints.len()).max(1);
+        let notes = self.fallback_notes(theme, width.min(NOTE_WIDTH));
+        let visible = rows
+            .len()
+            .min(
+                available
+                    .saturating_sub(notes.len())
+                    .max(available.div_ceil(2)),
+            )
+            .max(1);
+        let start = selected
+            .saturating_sub(visible - 1)
+            .min(rows.len().saturating_sub(visible));
+        let mut lines = vec![Line::styled(
+            fit(theme, &format!("{title} {}", list.profile), width),
+            theme.title(),
+        )];
+        if rows.is_empty() {
+            lines.push(Line::styled(fit(theme, "No fallbacks", width), theme.dim()));
+        }
+        for (index, row) in rows.iter().enumerate().skip(start).take(visible) {
+            let (marker, style) = if index == selected {
+                (">", theme.selected())
+            } else {
+                (" ", theme.text())
+            };
+            lines.push(Line::styled(
+                fit(theme, &format!("{marker} {row}"), width),
+                style,
+            ));
+        }
+        lines.extend(notes.into_iter().take(available.saturating_sub(visible)));
+        lines.extend(
+            hints
+                .into_iter()
+                .map(|hint| Line::styled(hint, theme.dim())),
         );
-        let content = if compact {
-            rect
-        } else {
-            Rect {
-                x: rect.x + 1,
-                y: rect.y + 1,
-                width: rect.width.saturating_sub(2),
-                height: rect.height.saturating_sub(2),
-            }
+        draw_overlay(frame, theme, lines);
+    }
+
+    fn fallback_notes(&self, theme: &Theme, width: usize) -> Vec<Line<'static>> {
+        let Some(list) = self.fallback_editor.as_ref().filter(|l| l.adding.is_none()) else {
+            return Vec::new();
         };
-        frame.render_widget(Paragraph::new(lines), content);
+        let error = self
+            .fields
+            .get(self.selected)
+            .filter(|field| {
+                string_array_from_text(&field.input.text).as_ref() == Some(&list.entries)
+            })
+            .and_then(|field| field.error.as_ref())
+            .map(|error| (format!("ERROR: {error}"), theme.error()));
+        let providers = self.provider_by_entry();
+        let warnings = same_provider_warnings(&list.profile, &list.entries, |name| {
+            providers.get(name).copied()
+        });
+        list.note
+            .map(|note| (note.to_owned(), theme.warning()))
+            .into_iter()
+            .chain(error)
+            .chain(
+                warnings
+                    .into_iter()
+                    .map(|warning| (format!("Warning: {warning}"), theme.warning())),
+            )
+            .flat_map(|(text, style)| {
+                visual_text_lines(&theme.clean(&text), width.max(1))
+                    .into_iter()
+                    .map(move |line| Line::styled(line, style))
+            })
+            .collect()
     }
 
     /// Compact pager: title, a section pager row, a bounded field window
@@ -1056,7 +1186,8 @@ impl ConfigEditor {
             .section(&active)
             .map(|section| section.label.clone())
             .unwrap_or(active.clone());
-        let mut actions = COMPACT_ACTIONS.to_vec();
+        let list = self.selected_fallback_field();
+        let mut actions = field_actions(&COMPACT_ACTIONS, list);
         let header = if let Some(page) = self.pager_detail {
             vec![Line::styled(
                 fit(theme, &format!("{} detail", page.label()), width),
@@ -1102,11 +1233,13 @@ impl ConfigEditor {
         } else if self.pager_detail.is_some() {
             hint_rows(theme, &DETAIL_ACTIONS, &DETAIL_ACTIONS, hint_width, room)
         } else {
-            hint_rows(theme, &actions, &COMPACT_PRIORITY, hint_width, room)
+            let priority = field_actions(&COMPACT_PRIORITY, list);
+            hint_rows(theme, &actions, &priority, hint_width, room)
         };
         let hints_y = area.bottom() - hints.len() as u16;
         let status_y = hints_y - 1;
         let body_height = usize::from(status_y - body_y);
+        let mut cursor = None;
         if body_height > 0 {
             if let Some(detail) = self.pager_detail {
                 let lines = self.detail_lines(detail, panel, theme, width);
@@ -1124,7 +1257,7 @@ impl ConfigEditor {
             } else if let Some(active_section) =
                 panel.section(&active).or_else(|| panel.sections.first())
             {
-                let plan = self.section_plan(active_section);
+                let plan = self.section_plan(active_section, width);
                 let selected_row = plan
                     .iter()
                     .position(|row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected))
@@ -1157,7 +1290,6 @@ impl ConfigEditor {
                     );
                     rendered.truncate(body_height);
                 }
-                let mut cursor = None;
                 let mut visible = Vec::new();
                 for (offset, row) in rendered.into_iter().enumerate() {
                     if row.field == Some(self.selected)
@@ -1174,9 +1306,6 @@ impl ConfigEditor {
                     Paragraph::new(visible),
                     Rect::new(area.x, body_y, area.width, body_height as u16),
                 );
-                if let Some((x, y)) = cursor {
-                    frame.set_cursor_position((x, y));
-                }
             }
         }
         let status = self.status_line();
@@ -1201,17 +1330,30 @@ impl ConfigEditor {
             ),
             Rect::new(area.x, hints_y, area.width, area.bottom() - hints_y),
         );
-        if self.adding.is_some() {
-            self.draw_addition(frame, theme);
-            area.y
-        } else if self.model_picker.is_some() {
-            self.draw_model_picker(frame, theme);
-            area.y
-        } else if self.pager_detail.is_some() {
+        if self.draw_open_overlay(frame, theme) {
+            return area.y;
+        }
+        if let Some((x, y)) = cursor {
+            frame.set_cursor_position((x, y));
+        }
+        if self.pager_detail.is_some() {
             status_y
         } else {
             body_y - 1
         }
+    }
+
+    fn draw_open_overlay(&self, frame: &mut Frame, theme: &Theme) -> bool {
+        if self.adding.is_some() {
+            self.draw_addition(frame, theme);
+        } else if self.model_picker.is_some() {
+            self.draw_model_picker(frame, theme);
+        } else if self.fallback_editor.is_some() {
+            self.draw_fallback_editor(frame, theme);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// What replaces every key hint while these settings wait for a move.
@@ -1331,6 +1473,8 @@ fn cursor_window(value: &ControlValue, width: usize) -> (String, usize) {
 fn control_kind(field: &Field) -> ControlKind {
     if field.is_boolean() {
         ControlKind::Boolean
+    } else if field.is_fallback_list() {
+        ControlKind::List
     } else if field.is_profile_reference() {
         ControlKind::ProfileReference
     } else if !field.choices.is_empty() {
@@ -1344,6 +1488,11 @@ fn control_value(field: &Field, kind: ControlKind) -> ControlValue {
     let raw = field.input.text.as_str();
     let raw_cursor = grapheme_cursor(raw, field.input.cursor);
     let (value, value_cursor) = match kind {
+        ControlKind::List => match string_array_from_text(raw) {
+            Some(names) if names.is_empty() => ("(none)".into(), 0),
+            Some(names) => (names.join(", "), 0),
+            None => (raw.into(), 0),
+        },
         ControlKind::Boolean if raw == "true" => replaced_value("On", raw, raw_cursor),
         ControlKind::Boolean if raw == "false" => replaced_value("Off", raw, raw_cursor),
         ControlKind::Choice if raw.is_empty() => ("(choose)".into(), 0),

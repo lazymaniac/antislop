@@ -89,7 +89,7 @@ fn request_review(
         input
             .core
             .config_snapshot()
-            .resolve(input.spec.kind, RoleKind::Reviewer),
+            .resolve_chain(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
     );
@@ -126,7 +126,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
         .core
         .turn(input.setup, input.cancel, |session, inputs| {
             let first = session.introduce();
-            tasks::reviewer_result_prompt(
+            Ok(tasks::reviewer_result_prompt(
                 &input.reviewdir.to_string_lossy(),
                 input.spec,
                 input.report.clone(),
@@ -137,7 +137,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
                 &input.user_checks,
                 inputs,
                 &input.selected_risks,
-            )
+            ))
         })
 }
 

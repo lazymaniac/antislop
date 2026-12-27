@@ -133,7 +133,7 @@ impl Core {
                     } else {
                         prompt.push_str(tasks::FEATURE_PLANNING_RULES);
                     }
-                    prompt
+                    Ok(prompt)
                 },
             )?
             .map_err(Error::Invalid)?;

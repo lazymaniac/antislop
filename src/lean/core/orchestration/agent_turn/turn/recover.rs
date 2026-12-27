@@ -354,21 +354,35 @@ struct Settled {
 
 fn run(wait: Wait, parked: ParkedTurn) {
     let core = wait.core.clone();
-    if let Err(mut error) = recover(&wait, &parked) {
-        core.release_recovered(&parked.context.conversation, &parked.context.role);
-        if wait.cancel.load(Ordering::SeqCst)
-            && let Err(failed) = core.store.cancel_continuation(&parked.context.turn_id)
-        {
-            error = failed;
-        }
-        core.notice(
-            &parked.context.conversation,
-            &format!(
-                "could not recover the parked {} turn: {error}",
-                parked.context.role
-            ),
-        );
+    let Err(error) = git::cancelled_by(&wait.cancel, || recover(&wait, &parked)) else {
+        return;
+    };
+    let cancelled = wait.cancel.load(Ordering::SeqCst);
+    give_up(&core, &parked, cancelled, error);
+    // Freed first: the wait's operation would refuse a restart of its task.
+    drop(wait);
+    if cancelled
+        && let Some(owner) = &parked.task
+        && let Err(error) = restart_task(&core, &parked.context.conversation, owner)
+    {
+        let notice = format!("agent restart failed: {error}");
+        core.notice(&parked.context.conversation, &notice);
     }
+}
+
+/// Keeps the result for the next start, or drops it with its cancelled work.
+fn give_up(core: &Core, parked: &ParkedTurn, cancelled: bool, mut error: Error) {
+    core.release_recovered(&parked.context.conversation, &parked.context.role);
+    if cancelled && let Err(failed) = core.store.cancel_continuation(&parked.context.turn_id) {
+        error = failed;
+    }
+    core.notice(
+        &parked.context.conversation,
+        &format!(
+            "could not recover the parked {} turn: {error}",
+            parked.context.role
+        ),
+    );
 }
 
 fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
@@ -813,6 +827,7 @@ fn restored_state<'a>(
         inbox,
         history_mail: parked.attribution.history_mail.iter().copied().collect(),
         comments: parked.attribution.comments.clone(),
+        blocked: Vec::new(),
         upto_message: parked.attribution.upto_message,
         turn,
     }
@@ -842,6 +857,8 @@ fn resume(
         cancel,
         events,
         prompt: &prompt,
+        // A profile with a fallback never parks, so this prompt is complete.
+        relies_on_live_cli: false,
         caller: caller_for(&parked.continuation),
     };
     let _execution = wait_until_due(&run, parked)?;
@@ -877,7 +894,7 @@ fn resume(
     };
     run.attach(&prepared)?;
     let send = run.next_send(&claim.authority)?;
-    drive(&run, &mut prepared, send)
+    run::drive(&run, &mut prepared, send).map_err(|failed| failed.error)
 }
 
 fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {

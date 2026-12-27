@@ -21,6 +21,7 @@ pub use validation::ValidationIssue;
 
 use crate::{Error, Result, require};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -46,6 +47,25 @@ pub struct ResolvedProfile {
     pub native_effort: Option<String>,
     pub work_kind: WorkKind,
     pub role: RoleKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileChain {
+    pub primary: ResolvedProfile,
+    pub fallbacks: Vec<ResolvedProfile>,
+    /// Whether the configuration names a fallback. `fallbacks` can run empty
+    /// while a turn moves along the chain.
+    pub has_fallback: bool,
+}
+
+impl From<ResolvedProfile> for ProfileChain {
+    fn from(primary: ResolvedProfile) -> Self {
+        Self {
+            primary,
+            fallbacks: Vec::new(),
+            has_fallback: false,
+        }
+    }
 }
 
 impl Config {
@@ -94,6 +114,38 @@ impl Config {
     pub fn resolve(&self, work_kind: WorkKind, role: RoleKind) -> Result<ResolvedProfile> {
         self.validate()?;
         let name = self.profile_name(work_kind, role)?;
+        self.resolve_named(name, work_kind, role)
+    }
+
+    pub fn resolve_chain(&self, kind: WorkKind, role: RoleKind) -> Result<ProfileChain> {
+        let mut chain = ProfileChain::from(self.resolve(kind, role)?);
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![chain.primary.profile.as_str()];
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            if name != chain.primary.profile {
+                chain.fallbacks.push(self.resolve_named(name, kind, role)?);
+                chain.has_fallback = true;
+            }
+            pending.extend(
+                self.profile(name)?
+                    .fallback
+                    .iter()
+                    .rev()
+                    .map(String::as_str),
+            );
+        }
+        Ok(chain)
+    }
+
+    fn resolve_named(
+        &self,
+        name: &str,
+        work_kind: WorkKind,
+        role: RoleKind,
+    ) -> Result<ResolvedProfile> {
         let profile = self.profile(name)?;
         let provider = self
             .providers

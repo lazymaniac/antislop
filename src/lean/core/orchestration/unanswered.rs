@@ -1,3 +1,4 @@
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 
 impl Core {
@@ -7,10 +8,10 @@ impl Core {
         // cut off by a restart does not. A resumed CLI session already saw
         // everything its line of turns delivered, so it is not pasted again.
         let after = match self.store.last_orchestration_turn(conversation)? {
-            Some(turn) if turn.status == TurnStatus::Interrupted => self
-                .store
-                .last_orchestration_answered(conversation)?
-                .max(self.session_delivered_floor(conversation)?),
+            Some(turn) if turn.status == TurnStatus::Interrupted => {
+                let cut_off_fallback = self.store.is_switch_successor(&turn.id)?;
+                self.paste_floor(conversation, cut_off_fallback)?
+            }
             Some(turn) => turn.upto_message,
             None => 0,
         };
@@ -59,6 +60,41 @@ impl Core {
             .into_iter()
             .filter(|message| orchestration_input(message) && message.seq <= upto)
             .collect())
+    }
+
+    /// The history after `after`: the answered messages and every answer. An
+    /// answer is recorded after its message, so the answered boundary does not
+    /// bound it.
+    pub(super) fn handled_since(&self, conversation: &str, after: u64) -> Result<Vec<Message>> {
+        let answered = self.store.last_orchestration_answered(conversation)?;
+        Ok(self
+            .store
+            .orchestration_messages_after(conversation, after)?
+            .into_iter()
+            .filter(|message| !orchestration_input(message) || message.seq <= answered)
+            .collect())
+    }
+
+    pub(in crate::lean) fn paste_floor(
+        &self,
+        conversation: &str,
+        lacks_history: bool,
+    ) -> Result<u64> {
+        let answered = self.store.last_orchestration_answered(conversation)?;
+        Ok(if lacks_history {
+            answered
+        } else {
+            answered.max(self.session_delivered_floor(conversation)?)
+        })
+    }
+
+    pub(in crate::lean) fn has_no_earlier_context(
+        &self,
+        conversation: &str,
+        role: &str,
+        session: SessionContext,
+    ) -> Result<bool> {
+        Ok(session.switched || session.fresh() && self.store.fell_back(conversation, role)?)
     }
 
     /// The lower bound for pasted orchestration messages: everything the

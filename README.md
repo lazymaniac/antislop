@@ -144,8 +144,9 @@ antislop doctor    # checks the configuration and that every profile's CLI launc
 antislop           # opens the TUI
 ```
 
-`antislop init` routes all work to the CLIs it finds. A plan never starts while
-a CLI it needs cannot be launched: the refusal names the profiles that would.
+`antislop init` routes all work to the CLIs it finds. A plan does not start while
+a route has no profile that can be launched, counting its
+[fallbacks](#provider-fallback): the refusal names what was tried.
 
 Then just type what you want:
 
@@ -293,6 +294,159 @@ code and cannot be turned off:
 They cover what the change adds or makes worse. For H004 and H006–H010 an issue
 must name the place and a better version; otherwise it does not block.
 
+### Provider fallback
+
+A profile can name other profiles to continue with when its provider stops it:
+
+```toml
+[profiles.planner]
+provider = "claude"
+effort = "high"
+fallback = ["planner-backup"]
+
+[profiles.planner-backup]
+provider = "codex"
+effort = "high"
+```
+
+`fallback` works wherever the profile is routed: orchestrator, planner, workers
+and reviewers. Each backup needs its `[providers.*]` table. Use a separate
+profile such as `planner-backup`: a profile cannot name itself, and circular
+fallbacks (`a` → `b` → `a`) are rejected, as are unknown or repeated names.
+
+Order is depth-first. With `a.fallback = ["b", "c"]` and `b.fallback = ["d"]`,
+the order is `a`, `b`, `d`, `c`. Each profile is tried at most once per turn.
+Without a `fallback` list nothing changes.
+
+**What causes a switch:**
+
+- the usage quota or a spend limit is used up, or the credit balance is empty;
+- the CLI is logged out, its login has expired or is invalid, or it asks you to
+  log in;
+- the CLI's executable is missing, or the CLI fails to start (after one restart);
+- the provider is overloaded, failing or unreachable, and the CLI has stopped
+  retrying. Only these messages count:
+  - Claude: a 529 overloaded or other 5xx server error, server-side throttling,
+    `Request rejected (429)`, or a network failure (no connection, DNS, route or
+    proxy, a dropped connection, a timeout or no response);
+  - Codex: the model is at capacity, a high-demand or 503 error, 429 or 503
+    after its retries, or a lost or timed-out response stream;
+  - Agy: high traffic, or a network issue connecting to the server;
+  - Gemini: high demand, or `fetch failed`;
+  - OpenCode: `Cannot connect to API` (refused or dropped connection);
+- with Pi, after it stops retrying: a lost connection to the model server, a busy
+  or unloading model, or a local model running out of memory.
+
+OpenCode and Pi have no overload or server-error message that switches.
+
+An agent whose one-time setup is missing (`antislop setup agy`,
+`sudo antislop setup gemini`) is replaced by its fallback too. The setup is
+checked on every turn instead of being remembered for 5 minutes, so the agent is
+used again as soon as the setup is done.
+
+**What does not:** a failed or rejected task result, an approval dialog, your own
+cancel or pause, stopping or restarting the daemon, a crash in mid-work without a
+recognised provider message, and agent text or code that only mentions a quota or
+login.
+
+**After a switch** the blocked CLI is stopped. A fallback that takes over from a
+CLI that was refused starts a fresh session. Edits in the worktree stay, and it
+is told to inspect them before going on. Pending messages and comments move to
+it. The transcript shows the switch. An orchestrator or planner in such a
+session is also told the earlier messages and answers, as context. When the main
+profile returns, it also starts fresh, and an orchestrator or planner is told
+them too, as long as the profile still has its `fallback` list. If you remove the
+list to use it sooner, an orchestrator, planner or plan reviewer can instead
+continue its session from before the block, without what the fallback answered.
+
+**Blocked profiles are remembered** for the whole project. Every conversation and
+role whose profile has the same name, provider, binary, arguments, model and
+effort passes it over and starts with a fallback that is not blocked. A role
+routed to a profile without a `fallback` list tries it anyway.
+
+While the block is only remembered, a role keeps the fallback's own session from
+message to message. Workers and reviewers do so only within the same round, and
+the auditor always starts fresh. An orchestrator, planner or plan reviewer also
+starts fresh if a daemon restart cut off its turn. A session is never handed to
+another profile or provider.
+
+The block lasts until the reset time that the CLI's own limit message names, when
+that message ends the CLI's output and antislop can read the time (a clock time
+in your local zone, up to about a day away), otherwise 5 minutes. Claude's
+weekly, 5-hour and usage limit messages also keep their time when its open limit
+menu stands below them before a prompt. A time in a server's or proxy's text does
+not count. Restarting the daemon keeps the block. When every profile is blocked,
+each is tried again; if all are refused, the turn fails with
+`[all_profiles_blocked]` and each profile's reason, and a task waits for you.
+Retrying tries the providers again.
+
+To use a blocked profile's provider sooner, for example after buying more usage,
+do one of these in the configuration editor and save with `Ctrl+S`:
+
+- change the profile's `model` or `effort`;
+- route the role to another profile (a copy under another name is enough);
+- if the blocked profile is the one the role is routed to, remove its
+  `fallback` list. The role's next turn runs it, and a successful turn forgets
+  the block, so you can then put the list back.
+
+A fallback on the same provider is allowed, but it may share the same quota or
+login, so it can be blocked too.
+
+**In the TUI** configuration editor, press `Enter` on a profile's `fallback`
+field: `a` adds, `x` or `Del` removes, `u`/`d` or `Shift+↑/↓` reorders, `Enter`
+applies and `Esc` cancels. Then save with `Ctrl+S`.
+
+**`antislop doctor`** checks that every profile's CLI launches, fallbacks
+included, and shows which profiles each one backs up. A missing CLI is a failure
+even when a fallback covers it. A same-provider fallback gets a warning. It also
+checks Agy's setup, but not Gemini's, and it cannot tell whether you are logged
+in or have quota left.
+
+**Limits:**
+
+- Switching depends on recognising the provider's message. Only part of the
+  messages come from real recordings: many of Claude's limit, login, server and
+  network errors, Codex's overload, server and lost-connection errors, the Agy
+  and Gemini sign-in screens, the network errors of Agy, Gemini and OpenCode, and
+  Pi's connection, model and memory errors. The screen recordings of server and
+  network errors come from a fake or broken server, so they show how a CLI
+  renders an error, not what a provider sends. The rest are taken from CLI
+  documentation, source or binaries, or are synthetic, and may look different on
+  screen.
+- An unrecognised message is not a reason to switch, but a CLI that fails before
+  it takes its first prompt can still switch as a failed start, whatever it
+  printed. With a fallback, a Claude or Codex turn ends with the raw error when
+  the CLI is idle and an error it marks as its own is its last output.
+- Without a fallback nothing changes, so a turn with such an error can stay
+  running until you cancel it. For Agy, Gemini, OpenCode and Pi it can stay
+  running even with a fallback.
+- With a fallback, a line that only starts like a limit message can end a turn
+  of any CLI but Pi with `[provider_limit]`, when the CLI then prints nothing for
+  10 seconds. It does not switch.
+- Codex has no recognised message for a server it cannot reach: it keeps waiting
+  for the network. For Agy, Gemini and OpenCode only a refused and a dropped
+  connection were recorded, so other network failures may not be recognised.
+- Some documented Claude limit messages stay unrecognised, such as
+  `Usage credits required for 1M context`; see
+  [Known limits](docs/provider-blocks.md#known-limits).
+- OpenCode's login errors are not recognised.
+- A whole limit message quoted as the very last output, with its leading mark
+  (such as `⎿` or `■`) where it has one, cannot be told from a real one. The turn
+  moves to the fallback, and the profile is passed over for the whole project
+  until the quoted time (up to about a day away), or for 5 minutes when antislop
+  cannot read one. There is no command to clear a block; see **To use a blocked
+  profile's provider sooner** above.
+- A quoted limit message with other output below it can still switch, for
+  5 minutes, when the CLI exits. A few wordings, such as a weekly or 5-hour
+  limit, can also switch when the CLI prints nothing for 10 seconds while it
+  shows no sign of work.
+- Other quoted messages, such as a login message, can be mistaken for the CLI's
+  own too: with their leading mark, or alone on their line when they have none.
+- Older antislop versions reject a configuration file that uses `fallback`.
+
+[docs/provider-blocks.md](docs/provider-blocks.md) lists every recognised message
+and where it comes from.
+
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
@@ -425,8 +579,7 @@ which autonomous mode also does with `policy.single_agent = true`. Other dialogs
 follow the existing approval flow, including trust of runtime-allocated directories.
 
 Older configurations are never rewritten automatically; the launcher tells you
-what to change. A short guide for running antislop through Pi, optionally with
-local models via Unsloth, lives in [docs/pi-and-local-models.md](docs/pi-and-local-models.md).
+what to change.
 
 ### Useful commands
 

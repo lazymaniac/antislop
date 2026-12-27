@@ -81,6 +81,8 @@ pub(super) struct ParkedRun<'a> {
     pub(super) cancel: &'a AtomicBool,
     pub(super) events: &'a TurnEvents<'a>,
     pub(super) prompt: &'a str,
+    /// The prompt leaves out what only the live CLI still has.
+    pub(super) relies_on_live_cli: bool,
     pub(super) caller: TurnCaller,
 }
 
@@ -89,6 +91,7 @@ impl ParkedRun<'_> {
     /// anything is typed into it.
     pub(super) fn attach(&self, prepared: &PreparedAgent) -> Result<()> {
         let native = &prepared.native;
+        native.set_fallback_available(self.state.has_fallback());
         native.set_tool_handler(self.handler.clone())?;
         native.set_protocol_observer(protocol_observer(self.core, self.state))?;
         native.set_approver(approver(
@@ -319,7 +322,7 @@ impl ParkedRun<'_> {
             self.core
                 .native
                 .retire_role(self.state.conversation, &self.state.role)?;
-            restart_native(self, prepared)?;
+            run::restart_native(self, prepared)?;
         }
         check_retained_inputs(self.core, self.state)?;
         self.next_send(&claim.authority)

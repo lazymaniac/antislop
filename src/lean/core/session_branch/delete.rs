@@ -13,7 +13,7 @@ impl Core {
     /// else refuses the deletion and is named. Returns the session's branch
     /// when it is kept because `main` does not contain it.
     pub fn delete_session(&self, conversation: &str, discard: bool) -> Result<Option<String>> {
-        let _lease = self.reserve_deletion(conversation)?;
+        let lease = self.reserve_deletion(conversation)?;
         let resources = Resources::load(self, conversation)?;
         if !discard {
             let unsaved = resources.unsaved()?;
@@ -26,7 +26,7 @@ impl Core {
             self.native.retire_conversation(conversation)?,
             "an agent of this session is still closing; delete the session again in a moment",
         )?;
-        let kept = resources.release_git(self)?;
+        let kept = git::cancelled_by(&lease.cancel, || resources.release_git(self))?;
         resources.remove_files(self)?;
         self.store.delete_session(conversation)?;
         Ok(kept)
@@ -45,15 +45,7 @@ impl Core {
             self.is_idle_with_plans(conversation, &plans),
             "stop this session's work before deleting it",
         )?;
-        self.activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .insert(conversation.to_owned());
-        Ok(FinishLease {
-            core: self,
-            conversation,
-        })
+        Ok(FinishLease::take(self, conversation))
     }
 }
 

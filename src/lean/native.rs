@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
+pub(crate) mod blocks;
 mod discovery;
 mod doing;
 mod readiness;
@@ -25,7 +26,8 @@ mod stops;
 pub(in crate::lean) mod transport;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
-mod session;
+pub(crate) mod session;
+use session::kept::Kept;
 
 /// Adapts fixture scripts to the interactive CLI protocol in tests.
 #[cfg(test)]
@@ -115,6 +117,15 @@ pub(crate) enum Alive {
     Parked(agent::ParkedBlock),
 }
 
+struct Prompted {
+    /// The terminal's lines before the prompt, each with its count.
+    lines: HashMap<String, usize>,
+    /// The unrecognised error that ends the output, and since when.
+    unrecognised: Option<(String, Instant)>,
+    /// The last look for that error.
+    looked: Kept<Option<String>>,
+}
+
 pub struct Session {
     conversation: String,
     core: Weak<Core>,
@@ -157,6 +168,15 @@ pub struct Session {
     /// Stop lines the terminal held when the current prompt was typed; `None`
     /// until one was. Only output beyond them stops the turn.
     stop_baseline: Mutex<Option<stops::StopLines>>,
+    /// Block detection is on; see `set_fallback_available`.
+    fallback_available: AtomicBool,
+    /// Why the provider blocked the last run, until it is taken.
+    block: Mutex<Option<blocks::ProviderBlock>>,
+    /// What is known since the current run typed its prompt; kept only while
+    /// block detection is on.
+    prompted: Mutex<Option<Prompted>>,
+    /// The terminal's rows as last read.
+    kept_rows: Mutex<Kept<String>>,
     /// Startup history/refusal classification, used until the first prompt.
     startup: Mutex<startup::StartupTracker>,
     /// The limit that parked the current turn.
@@ -168,6 +188,18 @@ pub struct Session {
     durable_submit_hook: Mutex<Option<Arc<transport::DurableSubmitHook>>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
+}
+
+/// The scope of one profile's session in the role's current phase.
+pub(in crate::lean) fn role_session_scope(
+    core: &Core,
+    conversation: &str,
+    role: &str,
+    profile: &str,
+) -> String {
+    // The profile too: two profiles may launch the same command, and a CLI
+    // that names no session would then be kept for the other one.
+    format!("{}:{profile}", role_phase_scope(core, conversation, role))
 }
 
 /// The per-phase session scope: a CLI fetches its tool list once at launch,

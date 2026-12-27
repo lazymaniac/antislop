@@ -62,6 +62,16 @@ binary = "pi"
 provider = "agy"
 # model = "gemini-4-argon-high"
 effort = "high"
+# Optional: profiles to continue with when this one's provider stops it (quota,
+# login, a CLI that cannot start, overload). They must be other profiles, without
+# cycles; see the README section "Provider fallback". To use it, uncomment this
+# line and the table below, and keep a [providers.*] table for the backup's
+# provider. Older antislop versions reject a file with `fallback`.
+# fallback = ["agent-backup"]
+
+# [profiles.agent-backup]
+# provider = "codex"
+# effort = "high"
 
 [orchestrator]
 profile = "agent"

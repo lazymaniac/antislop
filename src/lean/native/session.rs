@@ -1,7 +1,84 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use std::cell::LazyCell;
+mod detection;
+pub(super) mod kept;
 
+pub(crate) mod fallback {
+    use super::*;
+    use crate::lean::doctor::{self, LaunchObstacle};
+
+    impl Session {
+        /// Turns block detection on or off; it is off for a new session. Set
+        /// it for every attempt of a turn whose profile chain has more than
+        /// one profile, the attempt on the last profile included, and leave it
+        /// off for a chain of one. It does not say that an untried profile
+        /// remains. While off, a run behaves as without detection and stores
+        /// no block.
+        pub(crate) fn set_fallback_available(&self, available: bool) {
+            self.fallback_available.store(available, Ordering::SeqCst);
+        }
+
+        /// Why the provider blocked the last run, if it did.
+        pub(crate) fn take_block(&self) -> Option<ProviderBlock> {
+            self.block.lock().ok()?.take()
+        }
+    }
+
+    /// What refuses a launch of `provider`'s CLI: an executable that cannot be
+    /// found, or a missing setup. `setup` is [`launch::setup_ready`].
+    fn launch_refusal(
+        provider: ProviderKind,
+        binary: &Path,
+        setup: &dyn Fn(ProviderKind) -> Result<()>,
+    ) -> Option<(BlockCause, Error)> {
+        match doctor::launch_obstacle(provider, binary, setup) {
+            Err(LaunchObstacle::Executable(missing)) => {
+                let refusal = invalid(format!("cannot launch {missing}"));
+                Some((BlockCause::CliMissing, refusal))
+            }
+            Err(LaunchObstacle::Setup(refusal)) => Some((BlockCause::StartFailed, refusal)),
+            Ok(_) => Some((BlockCause::StartFailed, setup(provider).err()?)),
+        }
+    }
+
+    /// Why a CLI could not be spawned: an executable that cannot be found, or a
+    /// missing setup when that is what refused the launch. Any other error is
+    /// not a block.
+    pub(crate) fn spawn_block(
+        provider: ProviderKind,
+        binary: &Path,
+        error: &Error,
+        setup: &dyn Fn(ProviderKind) -> Result<()>,
+    ) -> Option<ProviderBlock> {
+        let (cause, refusal) = launch_refusal(provider, binary, setup)?;
+        let (refusal, launch) = (refusal.to_string(), error.to_string());
+        if refusal == launch {
+            return Some(ProviderBlock::new(cause, &launch));
+        }
+        (cause == BlockCause::CliMissing)
+            .then(|| ProviderBlock::new(cause, &format!("{refusal}: {launch}")))
+    }
+
+    /// Refuses, ahead of a launch, what [`spawn_block`] would name a block.
+    pub(crate) fn require_startable(provider: ProviderKind, binary: &Path) -> Result<()> {
+        match launch_refusal(provider, binary, &launch::setup_ready) {
+            Some((_, refusal)) => Err(refusal),
+            None => Ok(()),
+        }
+    }
+
+    /// Why a CLI that failed at startup could not be started a second time.
+    pub(crate) fn restart_block(
+        provider: ProviderKind,
+        binary: &Path,
+        error: &Error,
+    ) -> ProviderBlock {
+        spawn_block(provider, binary, error, &launch::setup_ready)
+            .unwrap_or_else(|| ProviderBlock::new(BlockCause::StartFailed, &error.to_string()))
+    }
+}
 impl Session {
     pub(super) fn start(
         core: &Core,
@@ -137,6 +214,10 @@ impl Session {
             invocation: crate::id(),
             next_submission: Mutex::new(None),
             stop_baseline: Mutex::new(None),
+            fallback_available: AtomicBool::new(false),
+            block: Mutex::new(None),
+            prompted: Mutex::new(None),
+            kept_rows: Mutex::default(),
             startup: Mutex::new(startup::StartupTracker::new(resumed)),
             limit_block: Mutex::new(None),
             limit_reported: AtomicBool::new(false),
@@ -169,9 +250,8 @@ impl Session {
         if let Some((_, seen)) = &exit {
             terminal::drain(&self.screen, *seen);
         }
-        let screen =
-            terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]");
-        let buffer = LazyCell::new(|| terminal::buffer(&self.screen));
+        let screen = self.redacted_tail();
+        let buffer = LazyCell::new(|| self.scrollback_buffer());
         if let Some(pi) = &self.pi {
             pi.poll()?;
             pi.check_transport(&screen)?;
@@ -184,7 +264,8 @@ impl Session {
         });
         let record = self.submission_record()?;
         // A limit printed after the terminal result does not undo that result.
-        let completed = record.state == agent::SubmissionState::Completed;
+        // With a fallback the next turn must still know about it.
+        let completed = record.state == agent::SubmissionState::Completed && !self.detects_blocks();
 
         let baseline = self.stop_baseline.lock().map_err(invalid)?;
         if baseline.is_some() {
@@ -198,6 +279,8 @@ impl Session {
                     })
                 })
                 .flatten();
+            let found = (stop, limit);
+            let (stop, limit) = self.heed_limit(record.state, &screen, found, baseline.as_ref());
             drop(baseline);
             // A process that exited cannot be parked: its quota line reports
             // the exit. Login and dialog causes keep their own marker.
@@ -219,7 +302,9 @@ impl Session {
             }
             // An active limit menu would take the keys of a prompt not yet
             // typed, however often its line was already reported.
-            if record.state == agent::SubmissionState::ProvenUnsubmitted
+            if (record.state == agent::SubmissionState::ProvenUnsubmitted
+                || self.between_turns_with_fallback(record.state))
+                && self.menu_may_count(&screen)
                 && let Some((limit, status)) = stops::live_limit(
                     self.spec.provider,
                     &screen,
@@ -260,7 +345,12 @@ impl Session {
         if let Some(error) = exited {
             return Err(error);
         }
-        if let Some(limit) = observation.limit {
+        // With another profile to move to, only an open quota menu keeps the
+        // prompt back: any other limit shown here may be replayed history, and
+        // the prompt finds out.
+        if let Some(limit) = observation.limit
+            && self.menu_may_count(&screen)
+        {
             let block = self.parked_from_limit(limit, screen, observation.evidence)?;
             return Ok(Alive::Parked(block));
         }
@@ -285,6 +375,10 @@ impl Session {
             submission_evidence.push("provider limit still showing in the terminal tail".into());
         }
         submission_evidence.extend(evidence);
+        if self.detects_blocks() && record.state == agent::SubmissionState::ProvenUnsubmitted {
+            let block = ProviderBlock::new(BlockCause::Quota, &limit.raw_line);
+            self.store_block(block.with_reset_as_of(store::now_ms()));
+        }
         let block = agent::ParkedBlock {
             reset_at_ms: limit.reset_at_ms,
             raw_line: limit.raw_line,
@@ -303,13 +397,7 @@ impl Session {
     fn check_alive_for_wait(&self) -> Result<()> {
         match self.check_alive()? {
             Alive::Ready => Ok(()),
-            Alive::Parked(block) => Err(StopCause::ProviderLimit.diagnostic(
-                if block.raw_screen.is_empty() {
-                    block.raw_line
-                } else {
-                    block.raw_screen
-                },
-            )),
+            Alive::Parked(block) => Err(limit_error(block)),
         }
     }
 
@@ -433,6 +521,7 @@ impl Session {
                 return Ok(());
             }
             self.check_alive_for_wait()?;
+            self.end_at_login_screen()?;
             self.serve_approval(cancel)?;
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -521,6 +610,8 @@ impl Session {
             Ok(Alive::Ready)
         };
         let result = match pre {
+            // The turn moves to another profile instead of waiting here.
+            Ok(Alive::Parked(block)) if self.detects_blocks() => return Err(limit_error(block)),
             Ok(Alive::Parked(block)) => Ok(agent::RunOutcome::Parked(block)),
             Ok(Alive::Ready) => {
                 require(
@@ -532,9 +623,18 @@ impl Session {
                 if let Ok(mut pulse) = self.pulse.lock() {
                     *pulse = doing::Pulse::default();
                 }
-                self.execute(registry, turn, prompt, cancel)
+                self.forget_block();
+                let result = self.execute(registry, turn, prompt, cancel);
+                match &result {
+                    Ok(_) => self.forget_block(),
+                    Err(error) => self.record_block(error, cancel),
+                }
+                result
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                self.record_early_block(&error, cancel);
+                return Err(error);
+            }
         };
         // A turn that did not complete never spawns provider history queries,
         // but the gateway may already have named its session.
@@ -793,7 +893,7 @@ impl Session {
     ) -> Result<agent::RunOutcome> {
         match self.execute_inner(registry, turn, prompt, cancel) {
             Ok(outcome) => Ok(agent::RunOutcome::Completed(outcome)),
-            Err(error) if is_limit_stop(&error) => {
+            Err(error) if is_limit_stop(&error) && !self.detects_blocks() => {
                 match self.limit_block.lock().map_err(invalid)?.clone() {
                     Some(block) => Ok(agent::RunOutcome::Parked(block)),
                     None => Err(error),
@@ -895,6 +995,7 @@ impl Session {
         let prompt_buffer = terminal::buffer(&self.screen);
         *self.stop_baseline.lock().map_err(invalid)? =
             Some(stops::stop_lines(self.spec.provider, &prompt_buffer));
+        self.mark_prompt()?;
         // The durable transition is deliberately before the PTY closure:
         // partial writes and write errors remain PossiblySubmitted.
         self.submission
@@ -1044,30 +1145,41 @@ impl Session {
             return Ok(());
         }
         let paused = core.store.paused_by_user(&self.conversation)?;
-        let mut tracker = readiness.lock().map_err(invalid)?;
-        let ready = if let Some(pi) = &self.pi {
-            pi.submitted_turn_idle()?
-                .is_some_and(|idle| tracker.observe_pi(idle, paused))
-        } else {
-            let screen = terminal::tail(&self.screen, SCREEN_LINES)
-                .replace(self.gateway.token(), "[REDACTED]");
-            tracker.observe(self.spec.provider, &screen, false, paused)
-        };
-        drop(tracker);
+        let ready = self.ready_unless_gave_up(&mut *readiness.lock().map_err(invalid)?, paused)?;
         if ready && !cancel.load(Ordering::SeqCst) {
-            let reminder = self
-                .gateway
-                .reminder(self.pi.as_ref().map(|pi| pi.alias()), turn)?;
-            self.gateway.while_pending(turn, || {
-                if cancel.load(Ordering::SeqCst) {
-                    return Ok(());
-                }
-                core.execution
-                    .while_active(turn, || terminal::Session::submit(&self.screen, &reminder))
-                    .transpose()?;
-                Ok(())
-            })?;
+            self.type_reminder(&core, turn, cancel)?;
         }
+        Ok(())
+    }
+
+    /// Fails the turn of a CLI that gave up; otherwise whether it is due a
+    /// reminder.
+    fn ready_unless_gave_up(&self, tracker: &mut readiness::Tracker, paused: bool) -> Result<bool> {
+        if let Some(pi) = &self.pi {
+            let Some(report) = pi.submitted_turn()? else {
+                return Ok(false);
+            };
+            self.end_if_pi_gave_up(report.final_error.as_deref())?;
+            return Ok(tracker.observe_pi(report.idle, paused));
+        }
+        let screen = self.redacted_tail();
+        let confirming = self.end_if_cli_gave_up(&screen)?;
+        Ok(!confirming && tracker.observe(self.spec.provider, &screen, false, paused))
+    }
+
+    fn type_reminder(&self, core: &Core, turn: &str, cancel: &AtomicBool) -> Result<()> {
+        let reminder = self
+            .gateway
+            .reminder(self.pi.as_ref().map(|pi| pi.alias()), turn)?;
+        self.gateway.while_pending(turn, || {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            core.execution
+                .while_active(turn, || terminal::Session::submit(&self.screen, &reminder))
+                .transpose()?;
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -1202,6 +1314,14 @@ fn update_review_selection(core: &Core, turn: &str, gateway: &mcp::Gateway) -> R
             "reviewer turn {turn} has no pinned review risk binding; register it with the risk-retention turn API before launch"
         ))),
     }
+}
+
+fn limit_error(block: agent::ParkedBlock) -> Error {
+    StopCause::ProviderLimit.diagnostic(if block.raw_screen.is_empty() {
+        block.raw_line
+    } else {
+        block.raw_screen
+    })
 }
 
 /// Whether the wait loops stopped on a provider limit, as

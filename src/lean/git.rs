@@ -13,6 +13,7 @@ mod read;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
+mod entries;
 mod integration;
 mod session_merge;
 mod snapshots;
@@ -20,6 +21,9 @@ mod untracked;
 mod worktree;
 pub(crate) use artifacts::{commit_artifacts, commit_artifacts_with_message};
 pub use changes::*;
+#[cfg(test)]
+pub(crate) use entries::observed as worktree_lock;
+pub(crate) use entries::{cancelled_by, entries_git, entries_ok, wait_for};
 pub use integration::*;
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub use snapshots::*;
@@ -35,6 +39,8 @@ use std::process::Command;
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     #[cfg(test)]
     test_observation::arguments(args);
+    #[cfg(test)]
+    entries::observed::command(dir, args);
     Ok(command(dir).args(args).output()?)
 }
 
@@ -358,7 +364,7 @@ mod tests {
         );
     }
 
-    fn repo() -> tempfile::TempDir {
+    pub(super) fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         ok(path, &["init", "--quiet", "-b", "main"]).unwrap();

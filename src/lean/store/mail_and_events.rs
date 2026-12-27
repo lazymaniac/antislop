@@ -5,6 +5,22 @@ mod event_encoding;
 
 pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
 
+pub(super) fn log_turn_event(
+    db: &Connection,
+    conversation: &str,
+    turn: &str,
+    plan: Option<&str>,
+    kind: &str,
+    payload: &Value,
+    created_ms: i64,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![conversation, turn, plan, kind, payload.to_string(), created_ms],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
     pub fn pending_mail_plans(&self) -> Result<Vec<(String, String)>> {
@@ -80,7 +96,8 @@ impl Store {
         self.conversation(conversation)?;
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid
+            "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id)
              FROM turns WHERE conversation_id=?1 ORDER BY started_ms ASC, rowid ASC",
         )?;
         let rows = statement.query_map([conversation], |row| {
@@ -96,9 +113,13 @@ impl Store {
                 started_ms: row.get(8)?,
                 finished_ms: row.get(9)?,
                 pid: row.get(10)?,
+                profile: row.get(11)?,
+                switched_to: None,
             })
         })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let mut sessions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        provider_blocks::name_switched_turns(&db, conversation, &mut sessions)?;
+        Ok(sessions)
     }
 
     pub fn latest_event_seq(&self, conversation: &str) -> Result<u64> {

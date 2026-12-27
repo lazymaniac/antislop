@@ -1,0 +1,17 @@
+  ┃
+  ┃  say hello
+  ┃
+
+  ┃
+  ┃  Cannot connect to API: The socket connection was closed unexpectedly. For more information, pass `verbose: true`
+  ┃  in the second argument to fetch()
+  ┃
+
+     ▣  Build · Fake model
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Fake model Fake
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ~/project                                                        tab agents  ctrl+p commands

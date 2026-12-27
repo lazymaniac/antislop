@@ -613,14 +613,14 @@ fn parked_recovery_cancel_is_available_while_the_daemon_accepts_no_work() {
                 role: ORCHESTRATOR.into(),
                 profile: harness
                     .config
-                    .resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+                    .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
                 cwd: harness.directory.path().into(),
                 add_dirs: vec![],
                 upto_message: 0,
                 review_generation: None,
             },
             &AtomicBool::new(false),
-            |_, _| "Synthetic assignment".into(),
+            |_, _| Ok("Synthetic assignment".into()),
         )
         .unwrap_err()
         .to_string();
@@ -1572,5 +1572,7 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/lock_wait.rs"]
+mod lock_wait;
 #[path = "recovery/restart.rs"]
 mod restart;

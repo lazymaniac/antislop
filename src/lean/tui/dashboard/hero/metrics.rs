@@ -45,7 +45,7 @@ impl Details {
         vec![vec![Span::styled(
             theme.clean(&format!(
                 "{} · {} · {}",
-                agent.provider,
+                agent.profiled_provider(),
                 agent.model.as_deref().unwrap_or("default model"),
                 agent.effort.as_deref().unwrap_or("default effort")
             )),

@@ -1,4 +1,6 @@
-use super::super::tui::view::{REFRAMING_HEADING, clean, park_reset_label, reframing_text};
+use super::super::tui::view::{
+    AgentSwitch, REFRAMING_HEADING, clean, park_reset_label, reframing_text,
+};
 use serde_json::Value;
 use std::io::Write;
 
@@ -63,11 +65,18 @@ pub fn describe(event: &Value) -> Option<String> {
         "plan_proposed" => Some(describe_plan(payload)),
         "audit" => Some(review_lines("audit", payload).join("\n")),
         "task" => Some(describe_task(payload)),
-        "turn_finished" if payload["status"] != "done" => Some(format!(
-            "✗ {}: {}",
-            value(payload, "status"),
-            value(payload, "error")
+        "agent_switched" => Some(format!(
+            "↳ {} {}",
+            value(payload, "role").split(':').next().unwrap_or_default(),
+            AgentSwitch::read(payload).line(event["created_ms"].as_i64())
         )),
+        "turn_finished" if payload["status"] != "done" && !payload["switched_to"].is_string() => {
+            Some(format!(
+                "✗ {}: {}",
+                value(payload, "status"),
+                value(payload, "error")
+            ))
+        }
         _ => describe_status(kind, payload),
     }
 }
@@ -344,6 +353,7 @@ pub(super) fn print(event: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::local_time::local_datetime;
     use serde_json::json;
 
     #[test]
@@ -359,6 +369,34 @@ mod tests {
         let plan = describe(&json!({"kind":"plan_proposed","payload":{"tasks":[{"id":"R1","title":"Split","kind":"implementation","change_kind":"code"}],"review":null,"automatic":false}})).unwrap();
         assert!(plan.contains("[R1] Split (implementation, modifies files)"));
         assert!(plan.ends_with("Plan received."));
+    }
+
+    #[test]
+    fn a_switch_prints_one_line_and_no_intermediate_failure() {
+        let finished = json!({"kind":"turn_finished","payload":{
+            "role":"worker:uuid","status":"failed","error":"usage limit","switched_to":"next"}});
+        assert_eq!(describe(&finished), None);
+        let line = describe(
+            &json!({"kind":"agent_switched","created_ms":1_700_000_000_000_i64,"payload":{
+            "role":"worker:uuid","from_profile":"opus","from_provider":"claude",
+            "to_profile":"sonnet","to_provider":"codex","cause":"login",
+            "reason":"Please log in\nRun /login","resets_at_ms":1_700_003_600_000_i64}}),
+        )
+        .unwrap();
+        let time = |ms| local_datetime(ms).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "↳ worker switched opus (claude) → sonnet (codex): login required · at {} · resets {} · Please log in Run /login",
+                time(1_700_000_000_000),
+                time(1_700_003_600_000)
+            )
+        );
+        assert_eq!(
+            describe(&json!({"kind":"turn_finished","payload":{"status":"failed","error":"boom"}}))
+                .as_deref(),
+            Some("✗ failed: boom")
+        );
     }
 
     #[test]

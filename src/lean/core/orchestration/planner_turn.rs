@@ -5,10 +5,12 @@ use crate::lean::core::orchestration::prompt_helpers::format_messages;
 use crate::lean::core::plan::answer::PlanAnswer;
 use crate::lean::*;
 use prompt::{PlannerPrompt, planner_prompt_text};
+use std::cell::RefCell;
 
 #[path = "planner_turn/prompt.rs"]
 mod prompt;
 use super::comment_helpers::{CommentContext, comment_context};
+use super::handled::{Shown, append_history};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
@@ -29,6 +31,17 @@ struct PlannerTurnContext<'a> {
     comments: CommentContext,
 }
 
+impl PlannerTurnContext<'_> {
+    fn shown(&self) -> Shown<'_> {
+        Shown {
+            scope: Some(self.scope_context.as_deref().unwrap_or(&self.requirements)),
+            requirements: &self.requirements,
+            documents: &self.comments.documents,
+            ..Shown::default()
+        }
+    }
+}
+
 impl Core {
     pub(in crate::lean) fn planner_turn(
         self: &Arc<Self>,
@@ -36,11 +49,11 @@ impl Core {
         upto: u64,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = self.planner_turn_context(conversation, upto, None)?;
+        let context = RefCell::new(self.planner_turn_context(conversation, upto, None)?);
         let Some(answer) = self.run_planner_turn(&context, cancel)? else {
             return Ok(());
         };
-        self.handle_planner_answer(&context, &answer, cancel)?;
+        self.handle_planner_answer(&context.into_inner(), &answer, cancel)?;
         self.store.finish_role_continuations(conversation, PLANNER)
     }
 
@@ -64,14 +77,21 @@ impl Core {
         upto: u64,
         recovered: Option<&'a str>,
     ) -> Result<PlannerTurnContext<'a>> {
+        self.planner_context_for(conversation, upto, recovered, false)
+    }
+
+    fn planner_context_for<'a>(
+        &self,
+        conversation: &'a str,
+        upto: u64,
+        recovered: Option<&'a str>,
+        lacks_history: bool,
+    ) -> Result<PlannerTurnContext<'a>> {
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let delivered = match recovered {
             Some(turn) => self.store.delivered_before_turn(conversation, turn)?,
-            None => self
-                .store
-                .last_orchestration_answered(conversation)?
-                .max(self.session_delivered_floor(conversation)?),
+            None => self.paste_floor(conversation, lacks_history)?,
         };
         let asked = self.asked_since(conversation, delivered, upto)?;
         let workflow = self.store.workflow(conversation)?;
@@ -158,10 +178,12 @@ impl Core {
 
     fn run_planner_turn(
         self: &Arc<Self>,
-        context: &PlannerTurnContext<'_>,
+        current: &RefCell<PlannerTurnContext<'_>>,
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
-        let setup = planner_setup(context);
+        let context = current.borrow();
+        let (conversation, upto) = (context.conversation, context.upto);
+        let setup = planner_setup(&context);
         // The runtime runs the planning DAG before the Planner when the active
         // regime uses specialist consultations (`small-change` lets the Planner
         // sketch the plan alone without external consultations).
@@ -178,7 +200,7 @@ impl Core {
                     let provider = setup
                         .profile
                         .as_ref()
-                        .map_or("unconfigured", |profile| agent::name(profile.provider));
+                        .map_or("unconfigured", |chain| agent::name(chain.primary.provider));
                     let turn = self.store.start_turn(
                         context.conversation,
                         PLANNER,
@@ -200,8 +222,18 @@ impl Core {
         if context.revision.is_none() && !context.reviewed_draft {
             announce_planner_draft(&self.store, context.conversation)?;
         }
-        self.turn(setup, cancel, |_session, inputs| {
-            let mut prompt = planner_prompt(context, inputs);
+        drop(context);
+        self.turn(setup, cancel, |session, inputs| {
+            let lacks_history = self.has_no_earlier_context(conversation, PLANNER, session)?;
+            if lacks_history {
+                *current.borrow_mut() = self.planner_context_for(conversation, upto, None, true)?;
+            }
+            let context = current.borrow();
+            let mut prompt = planner_prompt(&context, inputs);
+            if lacks_history {
+                let history = self.handled_since(conversation, 0)?;
+                append_history(&history, &context.shown(), &mut prompt, inputs);
+            }
             if !reports.is_empty() {
                 prompt.push_str(if context.replaced.is_some() {
                     crate::lean::prompts::PLANNER_REREAD_REPORTS
@@ -210,7 +242,7 @@ impl Core {
                 });
                 prompt.push_str(&reports);
             }
-            prompt
+            Ok(prompt)
         })
     }
 
@@ -329,7 +361,7 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         role: PLANNER.into(),
         profile: context
             .config
-            .resolve(WorkKind::Planning, RoleKind::Planner),
+            .resolve_chain(WorkKind::Planning, RoleKind::Planner),
         cwd: context.project.clone(),
         add_dirs: vec![],
 

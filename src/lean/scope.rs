@@ -189,7 +189,7 @@ impl Store {
             })
         {
             text.push_str(&format!(
-                "\n{} message {}:\n{}\n",
+                prompts::template!(SCOPE_MESSAGE),
                 message.author, message.seq, message.text
             ));
         }

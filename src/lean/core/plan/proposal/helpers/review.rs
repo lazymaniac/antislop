@@ -31,7 +31,7 @@ impl Core {
                 );
                 let mut prompt = prompt + &dependency_note;
                 append_team_guidance(&mut prompt, team_guidance.as_ref());
-                prompt
+                Ok(prompt)
             },
         )
     }
