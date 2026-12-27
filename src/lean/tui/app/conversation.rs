@@ -1,5 +1,6 @@
 use super::super::workspace::new_session;
 use super::super::*;
+use crate::lean::store::now_ms;
 mod poller;
 use poller::Poller;
 
@@ -196,6 +197,7 @@ impl App {
     }
 
     fn start_poller(&mut self) {
+        self.opened_ms = now_ms();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop_poller = stop.clone();
         let conversation = self.active_conversation_key();

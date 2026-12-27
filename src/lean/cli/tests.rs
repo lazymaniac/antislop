@@ -86,3 +86,13 @@ fn config_symlink_is_resolved_to_its_target() {
         target.canonicalize().unwrap()
     );
 }
+
+#[test]
+fn chat_says_where_a_prepared_code_review_starts() {
+    let event = serde_json::json!({"kind":"code_review_requested",
+        "payload":{"scope":{"commit":"HEAD~1"},"note":"That commit."}});
+    let line = presentation::describe(&event).unwrap();
+    assert!(line.contains("commit `HEAD~1`"), "{line}");
+    assert!(line.contains("terminal UI with /code-review"), "{line}");
+    assert!(line.contains("written report without the list"), "{line}");
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::review::Requested;
 use serde_json::Value;
 
 pub(super) fn on_review_offered(
@@ -117,5 +118,26 @@ pub(super) fn on_code_review(
             crate::lean::tui::theme::Tone::Waiting,
         );
         view.reviews.insert(format!("worker:{task}"), lines);
+    }
+}
+
+pub(super) fn on_review_requested(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _: String,
+    _: &str,
+) {
+    if let Ok(scope) = serde_json::from_value(payload["scope"].clone()) {
+        let seq = arrival_seq(view, event);
+        view.requested_review = Some(Requested { seq, scope });
+    }
+}
+
+/// A review that started since makes the prepared one stale. The session's one
+/// review is announced again as its findings are marked or fixed.
+pub(super) fn on_review_progress(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+    if payload["review"].is_string() && !std::mem::replace(&mut view.review_announced, true) {
+        view.requested_review = None;
     }
 }

@@ -9,7 +9,7 @@ mod scope;
 #[cfg(test)]
 mod tests;
 
-use crate::lean::code_review::CHECK_SCOPE_AGAIN;
+use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope};
 pub use findings::{Choice, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line, Page};
 pub use keys::Act;
 pub use reply::{Failure, Preview, Read, Reply, ReviewInfo, SkippedFile, Started};
@@ -39,6 +39,14 @@ impl Tab {
 }
 
 const CHECK_HERE: &str = "This new session checks the scope itself; press Enter again to start.";
+
+/// A scope that an agent prepared for the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requested {
+    /// The event that asked for it, which tells one request from the next.
+    pub seq: u64,
+    pub scope: Scope,
+}
 
 /// What the session holds, as far as the daemon has said.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -103,6 +111,11 @@ pub struct ReviewScreen {
     reads: u64,
     /// The newest read answered; older replies are dropped.
     answered: u64,
+    /// The newest prepared request the form was filled with.
+    prepared: u64,
+    /// Set while a prepared scope waits for the first read, which says what the
+    /// screen holds; the value is whether the session is paused.
+    unshown: Option<bool>,
 }
 
 impl ReviewScreen {
@@ -196,8 +209,14 @@ impl ReviewScreen {
         }
     }
 
-    /// The texts of the finding that is shown, when they have to be read.
+    /// What the screen asks on its own: the check of a prepared scope once a
+    /// read was answered, else the texts of the finding that is shown.
     pub fn follow(&mut self) -> Act {
+        if self.held != Held::Unread
+            && let Some(paused) = self.unshown.take()
+        {
+            return self.bring_up_form(paused);
+        }
         if !self.on_findings() {
             return Act::None;
         }
@@ -255,6 +274,7 @@ impl ReviewScreen {
             read => self.read(read),
         }
         self.answered = self.reads;
+        self.unshown = None;
         self.check = ScopeCheck::Unchecked;
         self.renewing = false;
         self.tab = Tab::Findings;

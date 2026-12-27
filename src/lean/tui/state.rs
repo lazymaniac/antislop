@@ -129,6 +129,8 @@ pub struct App {
     /// Highest history sequence advertised by the daemon for each conversation.
     pub(super) history_bounds: HashMap<ConversationKey, Arc<AtomicU64>>,
     pub(super) caught_up_generation: Option<u64>,
+    /// When the shown session was opened; what it did before is history.
+    pub(super) opened_ms: i64,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
@@ -364,6 +366,7 @@ macro_rules! initial_app {
             stop_poller: Arc::new(AtomicBool::new(false)),
             history_bounds: Default::default(),
             caught_up_generation: None,
+            opened_ms: 0,
             tick: 0,
             view: View::default(),
             prompt_focus: Default::default(),

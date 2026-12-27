@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::code_review::Scope;
 
 impl Core {
     pub(in crate::lean) fn require_open_agent_turn(
@@ -241,28 +242,66 @@ impl Core {
         tool: &str,
         args: &Value,
     ) -> Result<Value> {
-        let interviewing = self.store.workflow(conversation)?.interviewing();
-        let orchestrator = matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR);
-        require(
-            if tool == "ask_user" {
-                (role == PLANNER && !interviewing) || orchestrator
-            } else {
-                orchestrator && interviewing
-            },
-            "the tool is unavailable for this role or phase",
-        )?;
-        if orchestrator && interviewing {
-            require(
-                !self.reframing_eligible_turn(conversation, turn)?,
-                "a work request is reframed first: call submit_reframing, or finish_turn for an information-only answer",
-            )?;
-        }
+        self.require_interview_tool(conversation, role, turn, tool)?;
         let mut result = turn_result::tool_result(tool, args)?;
         if role == PLANNER
             && let TurnResult::Question { question } = &mut result
         {
             question.id = format!("{PLANNER_DECISION_PREFIX}{turn}-{}", question.id);
         }
-        self.record_result(turn, result)
+        match &result {
+            TurnResult::CodeReviewRequest { scope, note } => {
+                self.request_code_review(conversation, turn, scope, note, &result)
+            }
+            _ => self.record_result(turn, result),
+        }
+    }
+
+    fn require_interview_tool(
+        &self,
+        conversation: &str,
+        role: &str,
+        turn: &str,
+        tool: &str,
+    ) -> Result<()> {
+        let interviewing = self.store.workflow(conversation)?.interviewing();
+        let orchestrator = matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR);
+        let allowed = match tool {
+            "ask_user" => (role == PLANNER && !interviewing) || orchestrator,
+            "open_code_review" => {
+                orchestrator && interviewing && self.offers_review_screen(conversation)?
+            }
+            _ => orchestrator && interviewing,
+        };
+        require(allowed, "the tool is unavailable for this role or phase")?;
+        if orchestrator && interviewing {
+            require(
+                !self.reframing_eligible_turn(conversation, turn)?,
+                "a work request is reframed first: call submit_reframing, or finish_turn for an information-only answer",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Resolves the scope at once, so that the agent can ask the user about a
+    /// refused one, and hands it to the review screen.
+    fn request_code_review(
+        &self,
+        conversation: &str,
+        turn: &str,
+        scope: &Scope,
+        note: &str,
+        result: &TurnResult,
+    ) -> Result<Value> {
+        self.resolve_review_scope(conversation, scope)?;
+        let recorded = self.record_result(turn, result.clone())?;
+        self.store.append_event(
+            conversation,
+            Some(turn),
+            None,
+            "code_review_requested",
+            &json!({"scope": scope, "note": note}),
+        )?;
+        Ok(recorded)
     }
 }

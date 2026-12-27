@@ -1,13 +1,15 @@
 //! The review screen in the app: opening it, handing it input and replies, and
 //! asking the daemon what it needs.
 
-use super::super::input_owner::Mode;
+use super::super::input_owner::{InputKind, InputOwner, Mode};
 use super::super::keymap;
 use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crossterm::event::{KeyEvent, MouseEvent};
 use std::path::Path;
 use std::time::Instant;
+
+const PREPARED: &str = "✓ a code review is prepared; /code-review opens it";
 
 impl App {
     /// Opens the session's review screen as it was left.
@@ -20,8 +22,12 @@ impl App {
         if let Some(editor) = self.config_editor.as_mut() {
             editor.visible = false;
         }
-        self.review.get_or_insert_default().visible = true;
+        let screen = self.review.get_or_insert_default();
+        screen.visible = true;
+        let requested = self.view.requested_review.as_ref();
+        let act = requested.map_or(Act::None, |found| screen.adopt(found, self.view.paused));
         self.read_code_review();
+        self.perform_review(act);
     }
 
     /// What was answered while another session was shown asked no further, so
@@ -191,11 +197,51 @@ impl App {
         });
     }
 
-    /// Reads the review again when the daemon says that it changed.
+    /// Reads the review again when the daemon says that it changed, and tells
+    /// of one that an agent prepared.
     pub(in crate::lean::tui) fn follow_code_review(&mut self, events: &[Value]) {
         let changed = |event: &Value| event["kind"] == "code_review_progress";
         if events.iter().any(changed) {
             self.read_code_review();
+        }
+        self.follow_requested_review(events);
+    }
+
+    /// A request replayed from the history of an opened session is only
+    /// announced; one made since may also open the screen.
+    fn follow_requested_review(&mut self, events: &[Value]) {
+        let Some(requested) = self.view.requested_review.as_ref() else {
+            // A later page of the history can supersede what was announced.
+            self.notice.take_if(|notice| *notice == PREPARED);
+            return;
+        };
+        let screen = self.review.as_ref();
+        let taken = screen.is_some_and(|screen| screen.has_taken(requested));
+        let asked = |event: &&Value| event["kind"] == "code_review_requested";
+        let mut asks = events.iter().filter(asked).peekable();
+        if taken || asks.peek().is_none() {
+            return;
+        }
+        if asks.any(|event| event["created_ms"].as_i64() >= Some(self.opened_ms)) {
+            self.offer_requested_review();
+        } else {
+            self.notice = Some(PREPARED.into());
+        }
+    }
+
+    /// Opens the screen unless that would cover something or take the keys
+    /// meant for a draft.
+    fn offer_requested_review(&mut self) {
+        // A prompt waiting in the decision dock counts: its keys are the user's.
+        let owner = self.input_owner(InputKind::Key);
+        let free = matches!(owner, InputOwner::Navigation | InputOwner::Composer)
+            && !self.native_focused()
+            && self.input.text.is_empty()
+            && !self.has_pending_images();
+        if free {
+            self.open_code_review();
+        } else {
+            self.notice = Some(PREPARED.into());
         }
     }
 

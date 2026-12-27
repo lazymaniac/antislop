@@ -1,5 +1,6 @@
 use super::gateway::{
-    ASK, ASK_USER, REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS, State, TOOL, WAIT,
+    ASK, ASK_USER, OPEN_CODE_REVIEW, REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS,
+    State, TOOL, WAIT,
 };
 use super::{judged, schema};
 use crate::lean::prompts;
@@ -164,12 +165,16 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
         } else {
             names.retain(|name| *name != SUBMIT_REQUIREMENTS);
         }
+        if !(state.interviewing && state.review_screen) {
+            names.retain(|name| *name != OPEN_CODE_REVIEW);
+        }
         // Scoped reframing mode (set from the real turn boundary) offers
         // `submit_reframing` and suppresses the generic requirements
         // finishing path; ordinary mode never lists it.
         if state.reframing && state.interviewing {
             names.push(SUBMIT_REFRAMING);
-            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | ASK_USER));
+            names
+                .retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | OPEN_CODE_REVIEW | ASK_USER));
         }
         // Both need finished work. Only the merge is also possible right after
         // delivery, before the session is finalized.
@@ -385,6 +390,7 @@ fn orchestrator_tools() -> Vec<&'static str> {
         "current_turn",
         ASK_USER,
         SUBMIT_REQUIREMENTS,
+        OPEN_CODE_REVIEW,
         "read_dependency_result",
         "read_planning_result",
         "read_plan_context",
@@ -566,6 +572,14 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
                 "branch":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_BRANCH}
             }),
             vec!["turn", "markdown", "branch"],
+        ),
+        "open_code_review" => (
+            format!(prompts::template!(TOOL_OPEN_CODE_REVIEW), RETRY = RETRY),
+            json!({
+                "scope":schema::scope(),
+                "note":{"type":"string","description":prompts::TOOL_OPEN_CODE_REVIEW_NOTE}
+            }),
+            vec!["turn", "scope", "note"],
         ),
         "complete" => (
             format!(prompts::template!(TOOL_COMPLETE), RETRY = RETRY),

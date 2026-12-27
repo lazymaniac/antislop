@@ -27,6 +27,8 @@ pub(crate) const WAIT: &str = "wait_for_answer";
 pub(crate) const ASK_USER: &str = "ask_user";
 /// Ends an interview turn with the requirements summary.
 pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
+/// Ends an interview turn by preparing the review screen; it starts no review.
+pub(crate) const OPEN_CODE_REVIEW: &str = "open_code_review";
 /// Ends an eligible orchestrator interview turn with a one-per-entry reframing.
 pub(crate) const SUBMIT_REFRAMING: &str = "submit_reframing";
 /// Ends a review turn with its findings; the runtime derives the verdict.
@@ -46,6 +48,7 @@ pub(super) fn is_terminal(name: &str) -> bool {
             | WAIT
             | ASK_USER
             | SUBMIT_REQUIREMENTS
+            | OPEN_CODE_REVIEW
             | SUBMIT_REFRAMING
             | REPORT_FINDINGS
             | CONFIRM_FINDINGS
@@ -119,6 +122,9 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
+    /// The session's rigor is `code-review`, so its interview may prepare the
+    /// review screen.
+    pub(super) review_screen: bool,
     /// The scoped reframing mode: `submit_reframing` is offered only when
     /// this is set (by the turn boundary) alongside an open interview.
     pub(super) reframing: bool,
@@ -317,6 +323,12 @@ impl Gateway {
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
         state.plan_running = plan_running;
+        Ok(())
+    }
+
+    /// Whether the session's review requests go to the review screen.
+    pub(crate) fn set_screen_offer(&self, offered: bool) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.review_screen = offered;
         Ok(())
     }
 

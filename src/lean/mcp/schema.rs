@@ -49,6 +49,20 @@ pub(super) fn question() -> Value {
     })
 }
 
+/// `open_code_review`: what to review, in the wire form of the review scope.
+pub(super) fn scope() -> Value {
+    let text = json!({"type":"string","minLength":1});
+    let one = |kind: &str, value: Value| object(json!({kind: value}), &[kind]);
+    let range = object(json!({"from":text,"to":text}), &["from", "to"]);
+    json!({"description":prompts::TOOL_OPEN_CODE_REVIEW_SCOPE,"anyOf":[
+        {"enum":["project","working_diff"]},
+        one("paths", json!({"type":"array","minItems":1,"items":text})),
+        one("symbol", text.clone()),
+        one("commit", text.clone()),
+        one("range", range),
+    ]})
+}
+
 /// `select`: the options an options task weighed and the one it chose.
 pub(super) fn selection() -> Value {
     let alternative = object(

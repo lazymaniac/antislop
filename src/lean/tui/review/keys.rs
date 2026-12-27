@@ -1,6 +1,6 @@
 //! What a key or a click on the review screen means.
 
-use super::{Held, Hit, Kind, ReviewScreen, ScopeCheck, ScopeForm, Tab};
+use super::{Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::Scope;
 use crate::lean::store::ReviewState;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -115,6 +115,7 @@ impl ReviewScreen {
         if self.starting() {
             return Act::None;
         }
+        self.unshown = None;
         self.renewing = true;
         self.scroll = 0;
         self.last_enter = Some(now);
@@ -146,6 +147,43 @@ impl ReviewScreen {
             ScopeCheck::Unchecked | ScopeCheck::Refused(_) => self.begin_check(),
             ScopeCheck::Checking(_) | ScopeCheck::Starting(_) => Act::None,
         }
+    }
+
+    /// Whether the form was already filled with this request or a later one.
+    pub fn has_taken(&self, requested: &Requested) -> bool {
+        requested.seq <= self.prepared
+    }
+
+    /// Puts a prepared scope on the form and asks for its check. Each request
+    /// does so once, so a later visit keeps what the user made of the form.
+    pub fn adopt(&mut self, requested: &Requested, paused: bool) -> Act {
+        if self.has_taken(requested) || self.starting() {
+            return Act::None;
+        }
+        self.prepared = requested.seq;
+        self.form.fill(&requested.scope);
+        self.check = ScopeCheck::Unchecked;
+        // Before the first read, a review that still runs cannot be seen.
+        if self.held == Held::Unread {
+            self.unshown = Some(paused);
+            return Act::None;
+        }
+        self.bring_up_form(paused)
+    }
+
+    /// Brings up the filled form and checks it. A review that still runs stays
+    /// on screen instead, with the form behind `n`.
+    pub(super) fn bring_up_form(&mut self, paused: bool) -> Act {
+        if self.starting() {
+            return Act::None;
+        }
+        if matches!(self.held, Held::Review(_)) {
+            self.renew(paused);
+            if !self.renewing {
+                return Act::None;
+            }
+        }
+        self.begin_check()
     }
 
     pub fn begin_check(&mut self) -> Act {

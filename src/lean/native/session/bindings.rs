@@ -68,6 +68,7 @@ pub(super) fn configure_tool_phase(
     let plan_running = core.activity.plan_running(conversation);
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
     gateway.set_reframing_mode(core.reframing_eligible(conversation)?)?;
+    gateway.set_screen_offer(core.offers_review_screen(conversation)?)?;
     gateway
         .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
     gateway.set_session_actions(core.store.has_finished_goal(conversation)?)

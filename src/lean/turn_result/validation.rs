@@ -192,6 +192,7 @@ impl TurnResult {
         match self {
             Self::Report { text, .. }
             | Self::Plan { document: text, .. }
+            | Self::CodeReviewRequest { note: text, .. }
             | Self::Requirements { markdown: text, .. } => text.clone(),
             Self::Reframing {
                 reframed_request, ..

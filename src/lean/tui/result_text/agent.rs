@@ -7,7 +7,7 @@ pub(in crate::lean::tui) fn agent_result(raw: &str) -> String {
         return raw.to_owned();
     };
     match result {
-        TurnResult::Report { text, .. } => text,
+        TurnResult::Report { text, .. } | TurnResult::CodeReviewRequest { note: text, .. } => text,
         TurnResult::Requirements { markdown, .. } => markdown,
         TurnResult::Question { question } => question.transcript(),
         TurnResult::Completed { .. } => worker_report(raw),

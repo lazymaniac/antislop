@@ -1,3 +1,4 @@
+use super::super::code_review::Scope;
 use super::super::tui::view::{REFRAMING_HEADING, clean, park_reset_label, reframing_text};
 use serde_json::Value;
 use std::io::Write;
@@ -97,6 +98,7 @@ fn describe_status(kind: &str, payload: &Value) -> Option<String> {
                 question.context, question.question, choices, question.id
             ))
         }
+        "code_review_requested" => describe_review_request(payload),
         "paused" if payload["paused"] == true => {
             Some("⏸ paused: new steps wait, /continue resumes".into())
         }
@@ -136,6 +138,15 @@ fn describe_status(kind: &str, payload: &Value) -> Option<String> {
         "plan_invalid" => Some(format!("✗ plan rejected: {}", value(payload, "error"))),
         _ => None,
     }
+}
+
+/// `antislop chat` has no review screen, so it says where the review starts.
+fn describe_review_request(payload: &Value) -> Option<String> {
+    let scope: Scope = serde_json::from_value(payload["scope"].clone()).ok()?;
+    Some(format!(
+        "A code review of {scope} is prepared. Start it in the terminal UI with /code-review. \
+         For a written report without the list of findings, ask for one here."
+    ))
 }
 
 fn value(payload: &Value, key: &str) -> String {

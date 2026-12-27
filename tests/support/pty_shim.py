@@ -251,6 +251,9 @@ def words_result(text, prompt=""):
     reframing = fenced(text, "reframing")
     if reframing is not None and "submit_reframing" in tools:
         return "submit_reframing", json.loads(reframing.group(1))
+    review_request = fenced(text, "code_review")
+    if review_request is not None and "open_code_review" in tools:
+        return "open_code_review", json.loads(review_request.group(1))
     if "ask_user" in tools:
         block = fenced(text, "question")
         if block is not None:

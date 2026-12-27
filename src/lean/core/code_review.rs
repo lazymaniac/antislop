@@ -226,6 +226,12 @@ impl Core {
         self.store.code_review(conversation)?.ok_or_else(missing)
     }
 
+    /// Whether a review asked for in chat is prepared on the review screen
+    /// and not planned.
+    pub(in crate::lean) fn offers_review_screen(&self, conversation: &str) -> Result<bool> {
+        Ok(self.store.team(conversation)? == tasks::Team::CodeReview)
+    }
+
     fn code_review_project(&self, conversation: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(
             self.store.conversation(conversation)?.project,

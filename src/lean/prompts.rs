@@ -109,6 +109,11 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
     - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
 
+/// Added to the interview of a `code-review` session.
+pub(crate) const CODE_REVIEW_INTERVIEW_INSTRUCTIONS: &str = "\nSESSION RIGOR: code-review.\n\n\
+    - When the user asks for a review of code, call open_code_review instead of submit_requirements. It fills in the review screen and starts no review: the user starts it there. Give as scope exactly what the user named; keep a commit, range or branch as they wrote it, and review a branch as a range that ends at it. If the target is missing or unclear, or the scope is refused, ask with ask_user.\n\
+    - Use submit_requirements for a request the review screen cannot answer, such as one that also asks for changes, and when the user asks for a written report without the list of findings. Users of `antislop chat`, which has no review screen, can ask for that report.\n";
+
 /// The first turn of a work entry: deepen the request, record it, stop.
 pub(crate) const REFRAMING_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n\
     If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe.\n\n\
@@ -333,6 +338,9 @@ pub(crate) const PLANNER_FINISH_BLOCKER: &str = "True when planning cannot proce
 pub(crate) const PLANNER_FINISH_RESUME_CONDITION: &str =
     "The concrete prerequisite that would unblock planning, and who can supply it";
 
+pub(crate) const TOOL_OPEN_CODE_REVIEW_SCOPE: &str = "What to review: \"project\", \"working_diff\" (uncommitted changes), {\"paths\":[...]} relative to the project root, {\"symbol\":name}, {\"commit\":name} or {\"range\":{\"from\":name,\"to\":name}}";
+pub(crate) const TOOL_OPEN_CODE_REVIEW_NOTE: &str =
+    "One or two sentences to the user, in their language, on what the review screen will cover";
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markdown";
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
@@ -861,6 +869,7 @@ macro_rules! template {
     (FINISH_TURN) => { "End the turn with your answer. {RETRY}" };
     (TOOL_ASK_USER) => { "Ask the user one question with 2–6 choices; this ends your turn and the answer arrives as the user's next message. {RETRY}" };
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
+    (TOOL_OPEN_CODE_REVIEW) => { "Interview of a code-review session only: fill in the review screen with what the user asked to have reviewed. It starts no review; only the user starts one. A refused scope leaves the turn open. This ends your turn. {RETRY}" };
     (TOOL_SUBMIT_REFRAMING) => { "Interview only, once per interview entry: reframe the user's original request. State the expert contrast, the rawest material, the methods and tools, independent evidence (or explicitly that it is unavailable), and the reframed request. The runtime derives the conversation, turn, source boundary and entry identity; do not claim them. This ends your turn. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };

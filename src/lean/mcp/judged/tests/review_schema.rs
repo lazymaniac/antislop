@@ -8,7 +8,7 @@ fn no_agent_can_mark_findings() {
     names.insert("submit_reframing");
     let known = "answer_agent ask ask_user complete confirm_findings consult_planning \
         create_session_pr current_turn decide_approval defer_to_user finish_turn get_images \
-        inspect_plan_witness merge_session_with_main preview_plan_revision read_audit \
+        inspect_plan_witness merge_session_with_main open_code_review preview_plan_revision read_audit \
         read_dependency_result read_evidence read_plan_context read_planning_result \
         read_task_contract read_turn_input record_evidence report_blocker report_findings \
         request_replan resume_task retry_task review revise_plan select submit_plan \

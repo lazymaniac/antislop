@@ -102,6 +102,7 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "report_findings" => findings::report_tool(args),
         "confirm_findings" => findings::confirm_tool(args),
         "submit_reframing" => reframing_tool_result(args),
+        "open_code_review" => code_review_tool(args),
         "submit_requirements" => {
             let branch = required_text(args, "branch")?.trim().to_owned();
             super::validation::validate_session_branch_name(&branch)?;
@@ -113,6 +114,15 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         }
         _ => task_tool_result(tool, args),
     }
+}
+
+fn code_review_tool(args: &serde_json::Value) -> Result<TurnResult> {
+    let scope = serde_json::from_value(args["scope"].clone())
+        .map_err(|error| crate::invalid(format!("scope: {error}")))?;
+    Ok(TurnResult::CodeReviewRequest {
+        scope,
+        note: required_text(args, "note")?,
+    })
 }
 
 fn reframing_tool_result(args: &serde_json::Value) -> Result<TurnResult> {

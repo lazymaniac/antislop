@@ -83,6 +83,8 @@ pub struct ScopeForm {
     /// `None` is the kind itself.
     pub focus: Option<Field>,
     texts: [InputBuffer; 5],
+    /// The paths of a prepared scope, which may be more than one.
+    listed: Vec<String>,
 }
 
 impl ScopeForm {
@@ -97,15 +99,7 @@ impl ScopeForm {
     pub fn scope(&self) -> Scope {
         match self.kind {
             Kind::Project => Scope::Project,
-            Kind::Path => {
-                let path = self.typed(Field::Path);
-                Scope::Paths(
-                    Some(path)
-                        .filter(|path| !path.is_empty())
-                        .into_iter()
-                        .collect(),
-                )
-            }
+            Kind::Path => Scope::Paths(self.paths()),
             Kind::Symbol => Scope::Symbol(self.typed(Field::Symbol)),
             Kind::Commit => Scope::Commit(self.typed(Field::Commit)),
             Kind::Range => Scope::Range {
@@ -114,6 +108,48 @@ impl ScopeForm {
             },
             Kind::Uncommitted => Scope::WorkingDiff,
         }
+    }
+
+    /// The listed paths while their field still shows them, else the one typed.
+    fn paths(&self) -> Vec<String> {
+        let typed = self.typed(Field::Path);
+        if typed == self.listed.join(", ") {
+            return self.listed.clone();
+        }
+        let typed = Some(typed).filter(|path| !path.is_empty());
+        typed.into_iter().collect()
+    }
+
+    /// Puts a scope that was named elsewhere on the form.
+    pub fn fill(&mut self, scope: &Scope) {
+        self.focus = None;
+        self.kind = match scope {
+            Scope::Project => Kind::Project,
+            Scope::WorkingDiff => Kind::Uncommitted,
+            Scope::Paths(paths) => {
+                let paths = paths.iter();
+                self.listed = paths.map(|path| sanitize_single_line_paste(path)).collect();
+                self.set(Field::Path, &self.listed.join(", "));
+                Kind::Path
+            }
+            Scope::Symbol(name) => {
+                self.set(Field::Symbol, name);
+                Kind::Symbol
+            }
+            Scope::Commit(name) => {
+                self.set(Field::Commit, name);
+                Kind::Commit
+            }
+            Scope::Range { from, to } => {
+                self.set(Field::From, from);
+                self.set(Field::To, to);
+                Kind::Range
+            }
+        };
+    }
+
+    fn set(&mut self, field: Field, text: &str) {
+        self.texts[field as usize] = InputBuffer::with_text(sanitize_single_line_paste(text));
     }
 
     pub fn turn(&mut self, back: bool) {
