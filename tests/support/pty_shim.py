@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import termios
@@ -517,9 +518,11 @@ def rpc(method, params=None, ident=None):
 tools = set()
 
 
-def dialog(kind, fd):
+def dialog(kind, fd, busy=False):
     """Shows the approval dialog a test left next to the fixture (`.dialog.<kind>`)
-    and waits for one key, as the real CLIs do; the key is recorded in `.keys`."""
+    and waits for one key, as the real CLIs do; the key is recorded in `.keys`.
+    A `busy` one leaves `.shown` once drawn and keeps printing, so the daemon
+    does not take the CLI for idle."""
     path = here + ".dialog." + kind
     if not os.path.exists(path):
         return
@@ -527,6 +530,12 @@ def dialog(kind, fd):
         text = shown.read().replace("\n", "\r\n")
     sys.stdout.write("\x1b[2J\x1b[H" + text)
     sys.stdout.flush()
+    if busy:
+        open(here + ".shown", "w").close()
+    while busy and not select.select([fd], [], [], 0.05)[0]:
+        # Saves and restores the cursor: output that leaves the screen as is.
+        sys.stdout.write("\x1b7\x1b8")
+        sys.stdout.flush()
     key = os.read(fd, 1)
     with open(here + ".keys", "ab") as record:
         record.write(key)
@@ -809,12 +818,16 @@ def main():
             refused = finish(turn, text, seen, retry)
         # A limit the CLI reports after the turn already ended.
         show(".after_result")
-        # `.die_after_answer`: once, the CLI stays busy for a while and exits.
+        # `.die_after_answer`: once, the CLI stays busy until the test leaves
+        # `.dialog.exit`, asks that, and exits when answered.
         if os.path.exists(here + ".die_after_answer"):
             os.remove(here + ".die_after_answer")
             with Working():
-                time.sleep(1.5)
-            return 1
+                while not os.path.exists(here + ".dialog.exit"):
+                    time.sleep(0.01)
+            dialog("exit", fd, busy=True)
+            # Nothing runs between clearing the dialog and the exit.
+            os._exit(1)
 
 
 sys.exit(main())

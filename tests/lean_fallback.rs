@@ -25,6 +25,7 @@ const LOGIN: &str = "⎿  Not logged in · Please run /login\n❯";
 const OVERLOAD: &str = "⎿  API Error: Repeated 529 Overloaded errors. The API is at capacity — \
 this is usually temporary. Try again in a moment. If it persists, check https://status.claude.com.\n❯";
 const DIALOG: &str = include_str!("fixtures/approvals/claude/bash_live.txt");
+const AGY_DIALOG: &str = include_str!("fixtures/approvals/agy/command.txt");
 const BOXED_OVERLOADS: [(&str, &str); 2] = [
     (
         "claude-primary",
@@ -2776,6 +2777,26 @@ fn a_missing_executable_leaves_a_cli_that_names_no_session_running() {
     }
 }
 
+/// The third exchange, whose turn finds the kept CLI running. That CLI exits
+/// when its approval dialog is answered, and only a turn waiting to type its
+/// prompt asks for the answer. The message is sent once the dialog is drawn,
+/// or a prompt typed before it would be read as that answer.
+fn exchange_that_ends_the_cli(fixture: &Fixture, core: &Arc<Core>, conversation: &str, name: &str) {
+    fixture.leave(name, ".dialog.exit", AGY_DIALOG);
+    fixture.leave(name, ".answer", "MY-ANSWER-3");
+    wait_until("the exit dialog was never shown", || {
+        fixture.beside(name, ".shown").exists()
+    });
+    core.send(conversation, WORDS[2]).unwrap();
+    wait_until("no approval was requested", || {
+        !events(core, conversation, "approval_requested").is_empty()
+    });
+    let request = events(core, conversation, "approval_requested").remove(0);
+    core.answer_approval(conversation, request["request"].as_str().unwrap(), "1")
+        .unwrap();
+    wait_for_answers(core, conversation, 3);
+}
+
 /// The kept CLI ends while the next turn waits for it to settle, so the one
 /// that replaces it has had no prompt.
 #[test]
@@ -2794,7 +2815,7 @@ fn a_kept_cli_that_ends_before_its_prompt_is_replaced_by_one_told_everything() {
         exchange(&fixture, &core, &conversation, running, 1);
         fixture.leave(running, ".die_after_answer", "");
         exchange(&fixture, &core, &conversation, running, 2);
-        exchange(&fixture, &core, &conversation, running, 3);
+        exchange_that_ends_the_cli(&fixture, &core, &conversation, running);
 
         assert_eq!(fixture.launches(running), 2);
         let prompts = fixture.prompts(running);
