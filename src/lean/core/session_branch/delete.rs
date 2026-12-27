@@ -2,7 +2,7 @@
 //! go last, so an interrupted deletion can be repeated.
 use super::finish::FinishLease;
 use super::*;
-use crate::lean::paths::{RENAMED_FROM, present};
+use crate::lean::paths::unfinished_rename;
 
 mod files;
 mod history;
@@ -39,7 +39,7 @@ impl Core {
     /// names not registered, so their histories would be left without a trace.
     fn require_finished_rename(&self) -> Result<()> {
         require(
-            !present(&self.state.join(RENAMED_FROM))?,
+            unfinished_rename(&self.state)?.is_none(),
             "the rename of the project state directory is not finished; restarting antislop \
              retries it, and the session can be deleted after that",
         )

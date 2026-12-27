@@ -2,7 +2,6 @@
 //! command there that runs a program another repository's configuration names.
 use super::*;
 
-const ANOTHER: &str = "its .git file leads to another repository";
 const CHECKOUT: &str = "redirected";
 
 /// An executable script that only marks that it ran, then runs `rest`.
@@ -35,16 +34,10 @@ fn name_programs(fixture: &Fixture, config: &Path) -> [PathBuf; 2] {
 
 /// Every file below `directory`; an unreadable one has no contents.
 fn contents(directory: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
-    let mut found = BTreeMap::new();
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            found.extend(contents(&entry.path()));
-        } else {
-            found.insert(entry.path(), fs::read(entry.path()).ok());
-        }
-    }
-    found
+    let files = test_support::files_below(directory).into_iter();
+    files
+        .map(|path| (path.clone(), fs::read(path).ok()))
+        .collect()
 }
 
 /// Where the redirected `.git` file leads Git, and the programs named there.
@@ -52,6 +45,15 @@ struct Planted {
     repository: PathBuf,
     entry: PathBuf,
     markers: [PathBuf; 2],
+}
+
+impl Planted {
+    fn reason(&self) -> String {
+        format!(
+            "its .git file leads to {}, which is not part of this project's repository",
+            self.entry.display()
+        )
+    }
 }
 
 /// A clone of the project with an entry for a checkout named like the redirected
@@ -127,7 +129,8 @@ impl Scene {
             self.project_marker.exists(),
             "the project's own did not run"
         );
-        let shown = format!("left {} untouched: {ANOTHER}", self.checkout().display());
+        let (checkout, reason) = (self.checkout(), planted.reason());
+        let shown = format!("left {} untouched: {reason}", checkout.display());
         let texts: Vec<_> = reports.into_iter().map(|report| report.text).collect();
         assert!(texts.contains(&shown), "{texts:?}");
         assert!(pending(&self.fixture).is_empty());
@@ -303,8 +306,8 @@ impl Waiting {
         for marker in &planted.markers {
             assert!(!marker.exists(), "{}", marker.display());
         }
-        let path = checkout.display();
-        let start = format!("{path} still needs its Git link repaired: {ANOTHER}");
+        let (path, reason) = (checkout.display(), planted.reason());
+        let start = format!("{path} still needs its Git link repaired: {reason}");
         let shown = notices(&core, &fixture.conversation);
         assert!(
             shown.iter().any(|text| text.starts_with(&start)),

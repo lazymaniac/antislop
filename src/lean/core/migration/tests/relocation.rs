@@ -1,10 +1,11 @@
 use super::*;
 use crate::lean::core::open::NO_REAPER;
+use crate::lean::core::test_support;
 use crate::lean::core::worktree::paths::{
     branch, prune_worktrees, release_settled_views, worktree_path,
 };
 use crate::lean::paths::RENAMED_FROM;
-use crate::lean::store::{Conversation, Message};
+use crate::lean::store::Conversation;
 use std::os::unix::fs::PermissionsExt;
 use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
@@ -18,10 +19,10 @@ mod redirected;
 const STARTS: usize = 20;
 
 fn rename_state(fixture: &mut Fixture) -> PathBuf {
+    record_identity(fixture, &fixture.project);
     let former = fixture.state.clone();
     let current = fixture.root.join("renamed");
-    fs::rename(&former, &current).unwrap();
-    fs::write(current.join(RENAMED_FROM), former.as_os_str().as_bytes()).unwrap();
+    test_support::rename_state(&former, &current);
     fixture.state = current;
     former
 }
@@ -347,39 +348,8 @@ fn finished_session(core: &Arc<Core>, project: &Path, write: impl FnOnce(&Path))
         "acceptance_criteria": [{"id": "C1", "text": "The result is written"}]
     });
     let mut task = core.store.add_plan(id, &[spec]).unwrap().remove(0);
-    task.status = status::APPROVED.into();
-    task.report = Some("Wrote the result.".into());
-    core.store.update_task(&task).unwrap();
-    core.store.test_completion(&task, "Wrote the result.");
-    let scope = core.store.create_scope(id, "Write result").unwrap();
-    core.store
-        .bind_plan_scope(id, &task.plan_id, &scope.id)
-        .unwrap();
     write(&worktree);
-    let binding = core.final_audit_binding(id, &task.plan_id).unwrap();
-    core.store
-        .append_event(
-            id,
-            None,
-            Some(&task.plan_id),
-            "audit",
-            &json!({"plan": task.plan_id, "approved": true, "findings": [], "binding": binding}),
-        )
-        .unwrap();
-    let report: Message = core
-        .store
-        .add_message(id, RUNTIME, "## Independent audit\nApproved")
-        .unwrap();
-    let turn = core
-        .store
-        .start_turn(id, ORCHESTRATOR, "fixture", report.seq, Some(&task.plan_id))
-        .unwrap();
-    core.store
-        .finish_turn(&turn.id, TurnStatus::Done, None)
-        .unwrap();
-    core.store
-        .add_message(id, ORCHESTRATOR, "audit status: complete")
-        .unwrap();
+    core.test_approval(&mut task, "Wrote the result.");
     core.store
         .db()
         .execute(

@@ -16,17 +16,18 @@ impl Migration<'_> {
                 .store
                 .runtime_conversation(Some(&pending.identity), None);
         }
-        match CheckoutIdentity::decode(&pending.identity) {
-            Some(CheckoutIdentity::Task { plan, .. } | CheckoutIdentity::Base { plan, .. }) => {
-                self.store.runtime_conversation(Some(&plan), None)
-            }
-            Some(
-                CheckoutIdentity::Writer { task, .. }
-                | CheckoutIdentity::Resume { task, .. }
-                | CheckoutIdentity::View { task, .. },
-            ) => self.store.runtime_conversation(None, Some(&task)),
-            None => Ok(None),
-        }
+        self.checkout_owner(CheckoutIdentity::decode(&pending.identity))
+    }
+
+    pub(super) fn checkout_owner(
+        &self,
+        identity: Option<CheckoutIdentity>,
+    ) -> Result<Option<String>> {
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        let (plan, task) = identity.plan_or_task();
+        self.store.runtime_conversation(plan, task)
     }
 
     pub(super) fn half_moved(&mut self, resource: &Resource) -> Result<bool> {

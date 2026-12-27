@@ -3,7 +3,7 @@ use rusqlite::Row;
 use std::collections::BTreeMap;
 
 impl Store {
-    fn listed<T>(
+    pub(in crate::lean::store) fn listed<T>(
         &self,
         query: &str,
         read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,

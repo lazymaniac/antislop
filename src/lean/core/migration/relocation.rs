@@ -1,9 +1,8 @@
 use super::*;
-use crate::lean::paths::{RENAMED_FROM, relocate, sync_directory, write_synced};
+use crate::lean::paths::{RENAMED_FROM, relocate, sync_directory, unfinished_rename, write_synced};
 use crate::lean::store::runtime_moves::{PendingRepair, Relocation};
 use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStringExt;
 
 mod histories;
 pub(in crate::lean) mod link;
@@ -49,7 +48,7 @@ impl Migration<'_> {
         &mut self,
         reports: &mut Vec<Report>,
     ) -> std::result::Result<(), Failure> {
-        let former = self.former_state()?;
+        let former = unfinished_rename(self.state)?;
         if let Some(former) = &former {
             self.record_repairs(former, reports)?;
             self.completed_step()?;
@@ -80,15 +79,6 @@ impl Migration<'_> {
                  the next start retries"
             ),
         }
-    }
-
-    fn former_state(&self) -> Result<Option<PathBuf>> {
-        let former = match fs::read(self.state.join(RENAMED_FROM)) {
-            Ok(bytes) => PathBuf::from(OsString::from_vec(bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        Ok((former.is_absolute() && former != self.state).then_some(former))
     }
 
     fn record_repairs(&mut self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {
@@ -215,22 +205,9 @@ impl Migration<'_> {
         if let Some(conversation) = self.session_of_directory(name) {
             return Some(conversation);
         }
-        let owner = self
-            .store
-            .runtime_name_owner(Namespace::Checkout, name)
-            .ok()
-            .flatten()
-            .and_then(|owner| {
-                self.owner(&PendingName {
-                    namespace: Namespace::Checkout,
-                    identity: owner.identity,
-                    name: owner.name.clone(),
-                    target: owner.name,
-                })
-                .ok()
-                .flatten()
-            });
-        owner.or_else(|| self.latest_conversation())
+        let identity = self.store.checkout_identity(name);
+        let owner = identity.and_then(|identity| self.checkout_owner(identity));
+        owner.ok().flatten().or_else(|| self.latest_conversation())
     }
 
     pub(super) fn waits_for_repair(&self, resource: &Resource) -> bool {

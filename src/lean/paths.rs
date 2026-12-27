@@ -1,11 +1,14 @@
 //! Durable user-owned locations, independent of disposable worktrees.
 use super::daemon::state_lock_owner;
+use super::git;
 use super::names::is_sha256_hex;
 use super::process_tree::{kill_leftovers, terminate_validation_leftovers};
-use crate::{Error, Result, require};
+use crate::{Error, Result, hash, require};
+use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 fn environment_path(name: &str) -> Option<PathBuf> {
@@ -292,6 +295,24 @@ fn second_database(projects: &Path, selected: &Path, identity: &str, name: &str)
     })
 }
 
+/// The former path of the state directory while a start still has to carry its
+/// contents over. None when the file names `state`, a real path, itself: that
+/// is left when the directory could not be renamed, and nothing has moved.
+pub(in crate::lean) fn unfinished_rename(state: &Path) -> Result<Option<PathBuf>> {
+    let file = state.join(RENAMED_FROM);
+    let former = match fs::read(&file) {
+        Ok(bytes) => PathBuf::from(OsString::from_vec(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(Error::Invalid(format!(
+                "could not read {}: {error}",
+                file.display()
+            )));
+        }
+    };
+    Ok((former.is_absolute() && former != state).then_some(former))
+}
+
 fn rename_state(
     projects: &Path,
     selected: &Path,
@@ -299,14 +320,10 @@ fn rename_state(
     name: &str,
 ) -> Result<(PathBuf, Option<String>)> {
     let former = selected.canonicalize()?;
-    match fs::read(former.join(RENAMED_FROM)) {
-        Ok(earlier) => require(
-            earlier == former.as_os_str().as_encoded_bytes(),
-            "the daemon has not finished an earlier rename yet",
-        )?,
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
+    require(
+        unfinished_rename(&former)?.is_none(),
+        "the daemon has not finished an earlier rename yet",
+    )?;
     kill_leftovers(&former);
     terminate_validation_leftovers(&former);
     write_synced(&former, MARKER, identity.as_bytes())?;
@@ -481,7 +498,7 @@ fn identity_hash(kind: &str, path: &Path) -> String {
     let mut key = kind.as_bytes().to_vec();
     key.push(0);
     key.extend_from_slice(path.as_os_str().as_encoded_bytes());
-    crate::hash(&key)
+    hash(&key)
 }
 
 fn identity_and_name(project: &Path) -> Result<(String, String)> {
@@ -497,7 +514,7 @@ fn identity_and_name(project: &Path) -> Result<(String, String)> {
 /// The directory that identifies `project`, with its kind: the Git common
 /// directory, or `project` itself outside Git.
 fn identified_directory(project: &Path) -> Result<(&'static str, PathBuf)> {
-    let output = super::git::git(project, &["rev-parse", "--git-common-dir"])?;
+    let output = git::git(project, &["rev-parse", "--git-common-dir"])?;
     if output.status.success() {
         let common = String::from_utf8(output.stdout)
             .map_err(|error| Error::Invalid(format!("git common directory: {error}")))?;
@@ -924,6 +941,10 @@ mod tests {
             notice.contains("could not give") && notice.contains("retries"),
             "{notice}"
         );
+        let real = legacy.canonicalize().unwrap();
+        let named = std::fs::read(real.join(RENAMED_FROM)).unwrap();
+        assert_eq!(named, real.as_os_str().as_encoded_bytes());
+        assert_eq!(unfinished_rename(&real).unwrap(), None, "nothing moved");
         assert_eq!(name_of(&open(&root, &mine)), "app");
         assert_eq!(entries(&root), ["app"]);
     }

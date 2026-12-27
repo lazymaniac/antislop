@@ -13,4 +13,6 @@ pub(in crate::lean) mod review;
 mod session_branch;
 pub(super) mod state;
 pub(in crate::lean) mod task;
+#[cfg(test)]
+mod test_support;
 pub(in crate::lean) mod worktree;

@@ -60,12 +60,8 @@ impl Resources {
     }
 
     fn owns(&self, identity: &CheckoutIdentity) -> bool {
-        use CheckoutIdentity::{Base, Resume, View, Writer};
-        let has_task = |id: &String| self.tasks.iter().any(|task| &task.id == id);
-        match identity {
-            CheckoutIdentity::Task { plan, task } => has_task(task) || self.plans.contains(plan),
-            Writer { task, .. } | Resume { task, .. } | View { task, .. } => has_task(task),
-            Base { plan, .. } => self.plans.contains(plan),
-        }
+        let (plan, task) = identity.plan_or_task();
+        plan.is_some_and(|id| self.plans.iter().any(|plan| plan == id))
+            || task.is_some_and(|id| self.tasks.iter().any(|task| task.id == id))
     }
 }

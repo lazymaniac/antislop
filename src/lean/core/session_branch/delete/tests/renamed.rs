@@ -4,11 +4,12 @@ use super::*;
 use crate::hash;
 use crate::lean::core::migration::{self, Budget};
 use crate::lean::core::open::NO_REAPER;
+use crate::lean::core::test_support::{files_below, rename_state};
 use crate::lean::paths::RENAMED_FROM;
-use crate::lean::store::TurnStatus;
 use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use std::{fs, slice};
 
@@ -34,52 +35,12 @@ fn restarted(fixture: Fixture, state: &Path, between: impl FnOnce()) -> Fixture 
     }
 }
 
-/// Renames the state directory the way a frontend does, before its start.
-fn rename(former: &Path, current: &Path) {
-    fs::rename(former, current).unwrap();
-    fs::write(current.join(RENAMED_FROM), former.as_os_str().as_bytes()).unwrap();
-}
-
-/// Records an approved audit of the task's result and its delivery.
-fn approve(fixture: &mut Fixture) {
-    let (store, conversation) = (&fixture.core.store, &fixture.conversation);
-    let plan = fixture.task.plan_id.clone();
-    fixture.task.status = status::APPROVED.into();
-    fixture.task.report = Some("Wrote the result.".into());
-    store.update_task(&fixture.task).unwrap();
-    store.test_completion(&fixture.task, "Wrote the result.");
-    let scope = store.create_scope(conversation, "Result").unwrap();
-    store
-        .bind_plan_scope(conversation, &plan, &scope.id)
-        .unwrap();
-    let binding = fixture.core.final_audit_binding(conversation, &plan);
-    let audit = json!({"plan":plan,"approved":true,"findings":[],"binding":binding.unwrap()});
-    store
-        .append_event(conversation, None, Some(&plan), "audit", &audit)
-        .unwrap();
-    let report = store
-        .add_message(conversation, RUNTIME, "Approved")
-        .unwrap();
-    let turn = store
-        .start_turn(
-            conversation,
-            ORCHESTRATOR,
-            "fixture",
-            report.seq,
-            Some(&plan),
-        )
-        .unwrap();
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
-    store
-        .add_message(conversation, ORCHESTRATOR, "audit status: complete")
-        .unwrap();
-}
-
 /// Completes the session, which keeps the task's uncommitted file in a view
 /// history and removes its checkouts.
 fn complete(fixture: &mut Fixture) {
     fs::write(fixture.checkout().join(DRAFT), "draft\n").unwrap();
-    approve(fixture);
+    let core = &fixture.core;
+    core.test_approval(&mut fixture.task, "Wrote the result.");
     let phase = "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1";
     let store = &fixture.core.store;
     store.db().execute(phase, [&fixture.conversation]).unwrap();
@@ -164,7 +125,7 @@ fn deleted_after_renames(renames: usize, goes_on: bool) {
     for number in 0..renames {
         let former = fixture.core.state.clone();
         let current = former.with_file_name(format!("renamed-{number}"));
-        fixture = restarted(fixture, &current, || rename(&former, &current));
+        fixture = restarted(fixture, &current, || rename_state(&former, &current));
         states.push(current);
     }
     assert!(holders(&fixture).contains(&view_reference(&fixture, &name)));
@@ -212,7 +173,7 @@ fn histories_of_a_view_renamed_along_with_the_state_directory_go() {
     let former = fixture.core.state.clone();
     let current = former.with_file_name("renamed");
 
-    let fixture = restarted(fixture, &current, || rename(&former, &current));
+    let fixture = restarted(fixture, &current, || rename_state(&former, &current));
 
     let renamed = current_name(&fixture, &identity);
     assert_ne!(renamed, name);
@@ -246,7 +207,7 @@ fn deleted_after_a_stop(steps: usize) -> bool {
     let current = former.with_file_name("renamed");
     let mut stopped = false;
     let fixture = restarted(fixture, &current, || {
-        rename(&former, &current);
+        rename_state(&former, &current);
         let store = Store::open(&current.join("core.db")).unwrap();
         let budget = Budget {
             limit: Duration::from_secs(600),
@@ -274,24 +235,19 @@ fn a_history_survives_a_stop_at_any_step_and_goes_with_the_session() {
     assert!(steps > 6, "only {steps} steps");
 }
 
-fn read_files(directory: &Path, found: &mut BTreeMap<PathBuf, Vec<u8>>) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            read_files(&path, found);
-        } else if !entry.file_name().to_string_lossy().starts_with("core.db") {
-            found.insert(path.clone(), fs::read(path).unwrap_or_default());
-        }
-    }
-}
-
 /// Everything a deletion changes: references and branches, checkouts, files
 /// and, as the count of rows its connection has written, rows.
-fn everything(fixture: &Fixture) -> (String, String, BTreeMap<PathBuf, Vec<u8>>, i64) {
+fn everything(fixture: &Fixture) -> (String, String, BTreeMap<PathBuf, Option<Vec<u8>>>, i64) {
     let git = |args: &[&str]| git::ok(&fixture.project, args).unwrap();
-    let mut files = BTreeMap::new();
-    read_files(&fixture.core.state, &mut files);
+    let is_database = |path: &PathBuf| {
+        let name = path.file_name().unwrap().as_encoded_bytes();
+        name.starts_with(b"core.db")
+    };
+    let files = files_below(&fixture.core.state)
+        .into_iter()
+        .filter(|path| !is_database(path))
+        .map(|path| (path.clone(), fs::read(path).ok()))
+        .collect();
     let db = fixture.core.store.db();
     let written = db.query_row("SELECT total_changes()", [], |row| row.get(0));
     let checkouts = git(&["worktree", "list", "--porcelain"]);
@@ -310,7 +266,7 @@ fn unfinished_rename() -> Fixture {
     let former = fixture.core.state.clone();
     let current = former.with_file_name("renamed");
     let fixture = restarted(fixture, &current, || {
-        rename(&former, &current);
+        rename_state(&former, &current);
         fs::write(&config, "[broken").unwrap();
     });
     fs::write(&config, readable).unwrap();
@@ -338,4 +294,39 @@ fn an_unfinished_rename_refuses_the_deletion_until_a_start_finishes_it() {
     fixture.delete(true).unwrap();
     fixture.assert_gone();
     assert_eq!(antislop_references(&fixture), "");
+}
+
+#[test]
+fn a_rename_that_failed_does_not_hold_back_the_deletion() {
+    NO_REAPER.set(true);
+    let fixture = Fixture::new();
+    removed_view(&fixture);
+    let state = fixture.core.state.clone();
+    let file = state.join(RENAMED_FROM);
+    let named = state.as_os_str().as_bytes();
+    let fixture = restarted(fixture, &state, || fs::write(&file, named).unwrap());
+    assert!(!holders(&fixture).is_empty());
+
+    fixture.delete(true).unwrap();
+
+    fixture.assert_gone();
+    assert_eq!(antislop_references(&fixture), "");
+    assert_eq!(fs::read(&file).unwrap(), named);
+}
+
+#[test]
+fn an_unreadable_record_of_a_rename_refuses_the_deletion() {
+    NO_REAPER.set(true);
+    let fixture = Fixture::new();
+    removed_view(&fixture);
+    let file = fixture.core.state.join(RENAMED_FROM);
+    fs::write(&file, "").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let before = everything(&fixture);
+
+    let error = fixture.delete(true).unwrap_err().to_string();
+
+    let expected = format!("could not read {}: Permission denied", file.display());
+    assert!(error.starts_with(&expected), "{error}");
+    assert!(everything(&fixture) == before, "the refusal changed state");
 }

@@ -37,9 +37,8 @@ fn repair_counts(count: usize, refusing: &[usize]) -> Counts {
 fn repairs_of_one_repository_share_git_commands() {
     for count in [2, 7] {
         let clean = repair_counts(count, &[]);
-        // the project's identity, identity, repair and view histories, then one
-        // status per checkout
-        assert_eq!((clean.commands, clean.histories), (count + 4, 1));
+        // identity, repair and view histories, then one status per checkout
+        assert_eq!((clean.commands, clean.histories), (count + 3, 1));
         for refusing in [0, count / 2, count - 1] {
             let refused = repair_counts(count, &[refusing]);
             assert!(refused.commands <= clean.commands + 2, "{refused:?}");
@@ -47,7 +46,7 @@ fn repairs_of_one_repository_share_git_commands() {
         }
     }
     let two_refused = repair_counts(7, &[1, 4]);
-    assert!(two_refused.commands <= 7 + 4 + 4, "{two_refused:?}");
+    assert!(two_refused.commands <= 7 + 3 + 4, "{two_refused:?}");
 }
 
 fn repair_notices(reports: &[Report]) -> Vec<&str> {

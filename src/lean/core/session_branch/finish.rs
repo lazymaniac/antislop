@@ -497,18 +497,6 @@ mod tests {
             .add_plan(&conversation.id, &[spec])
             .unwrap()
             .remove(0);
-        task.status = status::APPROVED.into();
-        task.report = Some("Wrote result.txt with the completed result.".into());
-        core.store.update_task(&task).unwrap();
-        core.store
-            .test_completion(&task, task.report.as_deref().unwrap());
-        let scope = core
-            .store
-            .create_scope(&conversation.id, "Write result")
-            .unwrap();
-        core.store
-            .bind_plan_scope(&conversation.id, &task.plan_id, &scope.id)
-            .unwrap();
         std::fs::write(result.worktree.join("result.txt"), "complete result").unwrap();
         let task_path = worktree_path(&core.state, &retired).unwrap();
         let task_branch = branch(&retired).unwrap();
@@ -540,42 +528,7 @@ mod tests {
             .unwrap()
             .join("measurements.txt");
         std::fs::write(&evidence, "retained evidence").unwrap();
-        let binding = core
-            .final_audit_binding(&conversation.id, &task.plan_id)
-            .unwrap();
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                Some(&task.plan_id),
-                "audit",
-                &json!({"plan":task.plan_id,"approved":true,"findings":[],"binding":binding}),
-            )
-            .unwrap();
-        let report = core
-            .store
-            .add_message(&conversation.id, RUNTIME, "## Independent audit\nApproved")
-            .unwrap();
-        let turn = core
-            .store
-            .start_turn(
-                &conversation.id,
-                ORCHESTRATOR,
-                "fixture",
-                report.seq,
-                Some(&task.plan_id),
-            )
-            .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
-        core.store
-            .add_message(
-                &conversation.id,
-                ORCHESTRATOR,
-                "audit status: complete - all requirements verified",
-            )
-            .unwrap();
+        core.test_approval(&mut task, "Wrote result.txt with the completed result.");
         assert!(
             core.pending_session_completion(&conversation)
                 .unwrap()

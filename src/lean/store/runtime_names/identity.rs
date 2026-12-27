@@ -41,6 +41,16 @@ impl CheckoutIdentity {
         encode(&["view", task, kind, &generation, &round.to_string()])
     }
 
+    /// The plan or else the task whose session the checkout belongs to.
+    pub(in crate::lean) fn plan_or_task(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Task { plan, .. } | Self::Base { plan, .. } => (Some(plan), None),
+            Self::Writer { task, .. } | Self::Resume { task, .. } | Self::View { task, .. } => {
+                (None, Some(task))
+            }
+        }
+    }
+
     pub(in crate::lean) fn decode(encoded: &str) -> Option<Self> {
         let parts = decode(encoded)?;
         Some(match parts.as_slice() {

@@ -192,7 +192,10 @@ fn another_repository_at_the_baseline_is_left_alone() {
     fs::write(repository.join("own"), "own").unwrap();
     let commit = git::commit_all(&repository, git::CommitPurpose::TestFixture).unwrap();
     git::add_worktree(&repository, &baseline, "separate", &commit).unwrap();
-    assert_refused(&fixture, &baseline, "another repository", &baseline);
+    let entry = repository.canonicalize().unwrap().join(".git/worktrees");
+    let entry = entry.join("baseline");
+    let why = format!("its .git file leads to {}, which is not", entry.display());
+    assert_refused(&fixture, &baseline, &why, &baseline);
 }
 
 #[test]

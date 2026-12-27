@@ -1,6 +1,6 @@
 //! Whose repository a checkout belongs to is decided before Git runs in it:
 //! `git status` runs programs that the repository's configuration names.
-use super::link::used_by_git;
+use super::link::{leads_elsewhere, used_by_git};
 use super::*;
 use crate::lean::paths::repository_identity;
 
@@ -14,10 +14,8 @@ impl Migration<'_> {
                 _ => Link::Unreachable,
             });
         };
-        let identity = repository_identity(&used.repository);
-        if !used.keeps_to_its_repository() || !self.own_repositories()?.contains(&identity) {
-            let why = "its .git file leads to another repository";
-            return Ok(Link::Foreign(why.into()));
+        if !used.keeps_to_its_repository() || !self.is_recorded(&used.repository)? {
+            return Ok(Link::Foreign(leads_elsewhere(&used.directory)));
         }
         Ok(match examine(checkout, former) {
             Link::Current(_) => Link::Current(used.repository),
@@ -26,20 +24,10 @@ impl Migration<'_> {
         })
     }
 
-    /// The recorded repositories, and those of conversations' projects for
-    /// which none is recorded.
-    fn own_repositories(&self) -> Result<&BTreeSet<String>> {
-        if let Some(own) = self.own_repositories.get() {
-            return Ok(own);
-        }
-        let recorded = self.store.recorded_projects()?;
-        let unrecorded = self
-            .store
-            .conversation_projects()?
-            .into_iter()
-            .filter(|project| !recorded.contains_key(project))
-            .filter_map(|project| project_identity(Path::new(&project)).ok());
-        let own = unrecorded.chain(recorded.values().cloned()).collect();
-        Ok(self.own_repositories.get_or_init(|| own))
+    /// A project's repository is recorded before its first conversation is.
+    fn is_recorded(&self, repository: &Path) -> Result<bool> {
+        let identity = repository_identity(repository);
+        let mut recorded = self.store.recorded_projects()?.into_values();
+        Ok(recorded.any(|recorded| recorded == identity))
     }
 }

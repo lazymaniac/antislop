@@ -242,12 +242,10 @@ impl Store {
 
     /// Every registered checkout, of all sessions.
     pub(in crate::lean) fn checkout_owners(&self) -> Result<Vec<Owner>> {
-        let db = self.db();
-        let mut statement =
-            db.prepare("SELECT identity,name,target,legacy FROM runtime_names WHERE namespace=?1")?;
-        let namespace = Namespace::Checkout;
-        let rows = statement.query_map([namespace.as_str()], |row| read_owner(namespace, row))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.listed(
+            "SELECT identity,name,target,legacy FROM runtime_names WHERE namespace='checkout'",
+            |row| read_owner(Namespace::Checkout, row),
+        )
     }
 }
 

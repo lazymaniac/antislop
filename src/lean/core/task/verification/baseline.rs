@@ -4,7 +4,7 @@
 
 use crate::lean::core::migration::relocation::BASELINE;
 use crate::lean::core::migration::relocation::link::{
-    Entry, Link, entry_of, registered_checkout, require_directory,
+    Entry, Link, entry_of, leads_elsewhere, registered_checkout, require_directory,
 };
 use crate::lean::paths::present;
 use crate::lean::*;
@@ -123,7 +123,7 @@ fn own_admin(path: &Path, common: &Path) -> Examined<PathBuf> {
     let Entry { repository, admin } = entry_of(path).map_err(reason)?;
     match admin.file_name() {
         Some(name) if same_place(&repository, common) => Ok(common.join("worktrees").join(name)),
-        _ => Err("its .git file leads to another repository".into()),
+        _ => Err(leads_elsewhere(&admin)),
     }
 }
 

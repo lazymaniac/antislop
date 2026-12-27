@@ -21,6 +21,14 @@ fn foreign<T>(why: impl Into<String>) -> Examined<T> {
     Err(Link::Foreign(why.into()))
 }
 
+/// The reason to leave a checkout alone whose `.git` file leads to `directory`.
+pub(in crate::lean) fn leads_elsewhere(directory: &Path) -> String {
+    format!(
+        "its .git file leads to {}, which is not part of this project's repository",
+        directory.display()
+    )
+}
+
 pub(super) fn examine(checkout: &Path, former: &Path) -> Link {
     linked(checkout, former).unwrap_or_else(|link| link)
 }
@@ -89,7 +97,7 @@ fn git_directory(dot_git: &Path) -> Examined<String> {
 /// What Git would use for a checkout, as real paths.
 pub(super) struct GitUse {
     /// The directory its `.git` file names.
-    directory: PathBuf,
+    pub directory: PathBuf,
     /// The repository that directory's `commondir` file names, else the directory.
     pub repository: PathBuf,
 }

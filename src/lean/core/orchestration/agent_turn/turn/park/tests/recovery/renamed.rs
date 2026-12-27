@@ -1,9 +1,8 @@
 //! A parked turn whose state directory an upgrade renamed while it waited.
 
 use super::*;
-use crate::lean::paths::RENAMED_FROM;
+use crate::lean::core::test_support::rename_state;
 use crate::lean::prompts;
-use std::os::unix::ffi::OsStrExt;
 
 impl Harness {
     /// `reopen`, with the state directory renamed in between as an upgrade
@@ -11,8 +10,7 @@ impl Harness {
     pub(in super::super) fn reopen_renamed(&mut self, startup: Startup) -> PathBuf {
         let former = self.stop_daemon();
         let current = former.with_file_name("renamed");
-        std::fs::rename(&former, &current).unwrap();
-        std::fs::write(current.join(RENAMED_FROM), former.as_os_str().as_bytes()).unwrap();
+        rename_state(&former, &current);
         self.start_daemon(&current, startup);
         former
     }
