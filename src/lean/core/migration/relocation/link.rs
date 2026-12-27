@@ -79,10 +79,59 @@ fn git_directory(dot_git: &Path) -> Examined<String> {
         Err(error) if error.kind() == ErrorKind::InvalidData => String::new(),
         Err(_) => return Err(Link::Unreachable),
     };
-    match text.trim_end().strip_prefix("gitdir: ") {
+    // Git keeps other trailing white space as part of the path.
+    match text.trim_end_matches(['\n', '\r']).strip_prefix("gitdir: ") {
         Some(directory) => Ok(directory.to_owned()),
         None => foreign("its .git file is broken"),
     }
+}
+
+/// What Git would use for a checkout, as real paths.
+pub(super) struct GitUse {
+    /// The directory its `.git` file names.
+    directory: PathBuf,
+    /// The repository that directory's `commondir` file names, else the directory.
+    pub repository: PathBuf,
+}
+
+impl GitUse {
+    /// Git also reads configuration from `directory`, so one outside the
+    /// repository's own entries could bring programs of its own.
+    pub(super) fn keeps_to_its_repository(&self) -> bool {
+        let entries = self.repository.join("worktrees").canonicalize();
+        self.directory == self.repository
+            || entries.is_ok_and(|entries| self.directory.parent() == Some(&entries))
+    }
+}
+
+/// Read from files alone; none if the link or the repository is missing,
+/// unreadable or damaged.
+pub(super) fn used_by_git(checkout: &Path) -> Option<GitUse> {
+    require_directory(checkout).ok()?;
+    let named = git_directory(&checkout.join(".git")).ok()?;
+    // Not `resolve`: like Git, this follows a symlink before the `..` after it.
+    let directory = checkout.join(named).canonicalize().ok()?;
+    let repository = common_of(&directory)?;
+    Some(GitUse {
+        directory,
+        repository,
+    })
+}
+
+fn common_of(directory: &Path) -> Option<PathBuf> {
+    let file = directory.join("commondir");
+    if !present(&file).ok()? {
+        // A worktree entry that lost the file is damaged, not a repository.
+        return directory
+            .join("objects")
+            .is_dir()
+            .then(|| directory.to_path_buf());
+    }
+    let named = fs::read_to_string(file)
+        .ok()
+        .filter(|text| !text.is_empty())?;
+    let named = named.trim_end_matches(['\n', '\r']);
+    directory.join(named).canonicalize().ok()
 }
 
 /// The `.git` file that an entry names.

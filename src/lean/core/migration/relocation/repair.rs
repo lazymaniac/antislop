@@ -25,7 +25,7 @@ impl Migration<'_> {
     ) -> std::result::Result<Linked, Failure> {
         let mut linked = Linked::new();
         for repair in self.store.pending_repairs()? {
-            let Some(link) = self.pending_link(&repair) else {
+            let Some(link) = self.pending_link(&repair)? else {
                 self.store.forget_repair(&repair)?;
                 continue;
             };
@@ -118,8 +118,9 @@ impl Migration<'_> {
     }
 }
 
+/// Asks Git with a command that runs none of the repository's programs.
 fn unreadable(checkout: &Path) -> Error {
-    match git::ok(checkout, &["status", "--porcelain"]) {
+    match git::common_directory(checkout) {
         Err(error) => error,
         Ok(_) => Error::Invalid("its repository cannot be read".into()),
     }

@@ -37,8 +37,9 @@ fn repair_counts(count: usize, refusing: &[usize]) -> Counts {
 fn repairs_of_one_repository_share_git_commands() {
     for count in [2, 7] {
         let clean = repair_counts(count, &[]);
-        // identity, repair and view histories, then one status per checkout
-        assert_eq!((clean.commands, clean.histories), (count + 3, 1));
+        // the project's identity, identity, repair and view histories, then one
+        // status per checkout
+        assert_eq!((clean.commands, clean.histories), (count + 4, 1));
         for refusing in [0, count / 2, count - 1] {
             let refused = repair_counts(count, &[refusing]);
             assert!(refused.commands <= clean.commands + 2, "{refused:?}");
@@ -46,7 +47,7 @@ fn repairs_of_one_repository_share_git_commands() {
         }
     }
     let two_refused = repair_counts(7, &[1, 4]);
-    assert!(two_refused.commands <= 7 + 3 + 4, "{two_refused:?}");
+    assert!(two_refused.commands <= 7 + 4 + 4, "{two_refused:?}");
 }
 
 fn repair_notices(reports: &[Report]) -> Vec<&str> {
@@ -123,6 +124,7 @@ fn a_damaged_bare_repository_stays_unknown() {
     )
     .unwrap();
     let bare = fixture.root.join("bare");
+    record_identity(&fixture, &bare);
     git::add_worktree(&bare, &fixture.worktree("there"), "there", &fixture.commit).unwrap();
     rename_state(&mut fixture);
     fs::rename(bare.join("objects"), fixture.root.join("objects")).unwrap();
@@ -140,6 +142,7 @@ fn an_unavailable_repository_does_not_hold_back_another() {
     let project = fixture.project.to_str().unwrap();
     git::ok(&fixture.root, &["clone", "--quiet", project, "other"]).unwrap();
     let other = fixture.root.join("other");
+    record_identity(&fixture, &other);
     let there = fixture.worktree("there");
     git::add_worktree(&other, &there, "there", &fixture.commit).unwrap();
     Fixture::dirty(&there);

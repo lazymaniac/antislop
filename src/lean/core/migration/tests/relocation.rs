@@ -13,6 +13,7 @@ mod batched;
 mod checks;
 mod citations;
 mod path_columns;
+mod redirected;
 
 const STARTS: usize = 20;
 

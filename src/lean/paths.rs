@@ -472,16 +472,37 @@ pub fn project_identity(project: &Path) -> Result<String> {
     Ok(identity_and_name(project)?.0)
 }
 
+/// `project_identity` of the repository whose common directory has the real path `common`.
+pub(in crate::lean) fn repository_identity(common: &Path) -> String {
+    identity_hash("git", common)
+}
+
+fn identity_hash(kind: &str, path: &Path) -> String {
+    let mut key = kind.as_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(path.as_os_str().as_encoded_bytes());
+    crate::hash(&key)
+}
+
 fn identity_and_name(project: &Path) -> Result<(String, String)> {
-    let project = project.canonicalize()?;
-    let output = super::git::git(&project, &["rev-parse", "--git-common-dir"])?;
-    let (kind, identity) = if output.status.success() {
+    let (kind, identity) = identified_directory(&project.canonicalize()?)?;
+    let named = if kind == "git" && identity.file_name().is_some_and(|n| n == ".git") {
+        identity.parent().unwrap_or(&identity)
+    } else {
+        &identity
+    };
+    Ok((identity_hash(kind, &identity), readable_name(named)))
+}
+
+/// The directory that identifies `project`, with its kind: the Git common
+/// directory, or `project` itself outside Git.
+fn identified_directory(project: &Path) -> Result<(&'static str, PathBuf)> {
+    let output = super::git::git(project, &["rev-parse", "--git-common-dir"])?;
+    if output.status.success() {
         let common = String::from_utf8(output.stdout)
             .map_err(|error| Error::Invalid(format!("git common directory: {error}")))?;
-        (
-            "git",
-            project.join(common.trim_end_matches('\n')).canonicalize()?,
-        )
+        let common = project.join(common.trim_end_matches('\n'));
+        Ok(("git", common.canonicalize()?))
     } else {
         // A broken or inaccessible repository must not silently select a new database.
         let has_git = project
@@ -493,17 +514,8 @@ fn identity_and_name(project: &Path) -> Result<(String, String)> {
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-        ("directory", project)
-    };
-    let mut key = kind.as_bytes().to_vec();
-    key.push(0);
-    key.extend_from_slice(identity.as_os_str().as_encoded_bytes());
-    let named = if kind == "git" && identity.file_name().is_some_and(|n| n == ".git") {
-        identity.parent().unwrap_or(&identity)
-    } else {
-        &identity
-    };
-    Ok((crate::hash(&key), readable_name(named)))
+        Ok(("directory", project.to_path_buf()))
+    }
 }
 
 #[cfg(test)]

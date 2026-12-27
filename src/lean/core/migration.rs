@@ -10,6 +10,7 @@ use crate::lean::store::runtime_names::{
     self, CheckoutIdentity, NameRequest, Namespace, session_branch_identity,
 };
 use crate::lean::*;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::rc::Rc;
@@ -60,6 +61,7 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
         store,
         state: &state,
         repositories: BTreeMap::new(),
+        own_repositories: OnceCell::new(),
         steps_left: budget.stop_after,
     };
     let mut reports = Vec::new();
@@ -113,6 +115,8 @@ struct Migration<'a> {
     store: &'a Store,
     state: &'a Path,
     repositories: BTreeMap<String, Rc<Repository>>,
+    /// Identities, read once a checkout asks for them.
+    own_repositories: OnceCell<BTreeSet<String>>,
     steps_left: Option<usize>,
 }
 

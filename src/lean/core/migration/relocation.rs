@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStringExt;
 
 mod histories;
 pub(in crate::lean) mod link;
+mod owner;
 mod repair;
 use link::{Link, examine};
 
@@ -119,43 +120,46 @@ impl Migration<'_> {
             }
             for name in entries(&root)? {
                 let path = root.join(&name);
-                match examine(&path, &former.join(directory).join(&name)) {
+                match self.examine_own(&path, &former.join(directory).join(&name))? {
                     Link::Current(_) => {}
                     Link::Former(_) | Link::Unreachable => repairs.push(path),
                     Link::Foreign(why) => reports.push(self.untouched(&path, &why)),
                 }
             }
         }
-        repairs.extend(self.baseline_repair(former));
+        repairs.extend(self.baseline_repair(former)?);
         Ok(repairs)
     }
 
     /// The baseline, if its link needs repair. Nothing else about it is
     /// reported: the next check recreates it or says why it cannot.
-    fn baseline_repair(&self, former: &Path) -> Option<PathBuf> {
+    fn baseline_repair(&self, former: &Path) -> Result<Option<PathBuf>> {
         let path = self.state.join(BASELINE);
         if path.parent().is_some_and(not_a_directory) {
-            return None;
+            return Ok(None);
         }
-        let link = examine(&path, &former.join(BASELINE));
-        matches!(link, Link::Former(_) | Link::Unreachable).then_some(path)
+        let link = self.examine_own(&path, &former.join(BASELINE))?;
+        Ok(matches!(link, Link::Former(_) | Link::Unreachable).then_some(path))
     }
 
     /// Where a pending checkout's `.git` file leads; none once it is removed.
-    fn pending_link(&self, repair: &PendingRepair) -> Option<Link> {
+    fn pending_link(&self, repair: &PendingRepair) -> Result<Option<Link>> {
         let checkout = &repair.current;
-        if *checkout == self.state.join(BASELINE) {
-            let directory = checkout.parent()?;
+        if *checkout == self.state.join(BASELINE)
+            && let Some(directory) = checkout.parent()
+        {
             if not_a_directory(directory) {
                 let why = format!("{} is not a real directory", directory.display());
-                return Some(Link::Foreign(why));
+                return Ok(Some(Link::Foreign(why)));
             }
             // The user may delete `verification` as a whole.
             if matches!(present(directory), Ok(false)) {
-                return None;
+                return Ok(None);
             }
         }
-        (!removed(checkout)).then(|| examine(checkout, &repair.former))
+        (!removed(checkout))
+            .then(|| self.examine_own(checkout, &repair.former))
+            .transpose()
     }
 
     fn move_session_records(&self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {
