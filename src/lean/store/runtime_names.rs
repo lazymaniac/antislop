@@ -3,7 +3,7 @@
 use super::*;
 use crate::hash;
 use crate::lean::names;
-use rusqlite::Transaction;
+use rusqlite::{Row, Transaction};
 
 #[path = "session_names.rs"]
 mod session_names;
@@ -207,17 +207,20 @@ fn find(
         .query_row(
             &lookup_query(columns),
             params![namespace.as_str(), value],
-            |row| {
-                Ok(Owner {
-                    namespace,
-                    identity: row.get(0)?,
-                    name: row.get(1)?,
-                    target: row.get(2)?,
-                    legacy: row.get(3)?,
-                })
-            },
+            |row| read_owner(namespace, row),
         )
         .optional()?)
+}
+
+/// Reads the columns `identity,name,target,legacy`.
+fn read_owner(namespace: Namespace, row: &Row<'_>) -> rusqlite::Result<Owner> {
+    Ok(Owner {
+        namespace,
+        identity: row.get(0)?,
+        name: row.get(1)?,
+        target: row.get(2)?,
+        legacy: row.get(3)?,
+    })
 }
 
 impl Store {
@@ -235,6 +238,16 @@ impl Store {
     ) -> Result<Option<CheckoutIdentity>> {
         let owner = self.runtime_name_owner(Namespace::Checkout, name)?;
         Ok(owner.and_then(|owner| CheckoutIdentity::decode(&owner.identity)))
+    }
+
+    /// Every registered checkout, of all sessions.
+    pub(in crate::lean) fn checkout_owners(&self) -> Result<Vec<Owner>> {
+        let db = self.db();
+        let mut statement =
+            db.prepare("SELECT identity,name,target,legacy FROM runtime_names WHERE namespace=?1")?;
+        let namespace = Namespace::Checkout;
+        let rows = statement.query_map([namespace.as_str()], |row| read_owner(namespace, row))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 }
 

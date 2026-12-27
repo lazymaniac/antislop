@@ -67,7 +67,7 @@ impl Resources {
         Ok(found)
     }
 
-    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+    pub(super) fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         self.allocations
             .iter()
             .map(|allocation| &allocation.path)
@@ -107,29 +107,8 @@ impl Resources {
                 git::delete_branch(project, &allocation.branch)?;
             }
         }
-        self.remove_history(project)?;
+        self.remove_history(core, project)?;
         self.release_result(project)
-    }
-
-    fn remove_history(&self, project: &Path) -> Result<()> {
-        let session = format!(
-            "refs/antislop/session-history/{}/",
-            crate::hash(self.conversation.as_bytes())
-        );
-        let mut references: Vec<String> = self
-            .paths()
-            .map(|path| {
-                let name = crate::hash(path.as_os_str().as_encoded_bytes());
-                format!("refs/antislop/view-history/{name}")
-            })
-            .collect();
-        let listed = git::ok(project, &["for-each-ref", "--format=%(refname)", &session])?;
-        references.extend(listed.lines().map(str::to_owned));
-        for reference in references {
-            // Deleting a reference that does not exist succeeds.
-            git::ok(project, &["update-ref", "-d", &reference])?;
-        }
-        Ok(())
     }
 
     fn release_result(&self, project: &Path) -> Result<Option<String>> {

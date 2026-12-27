@@ -1,6 +1,8 @@
 use super::*;
 use crate::lean::core::worktree::paths::{branch, worktree_path};
 
+mod history;
+
 const TREE: &str = "HEAD^{tree}";
 
 struct Fixture {

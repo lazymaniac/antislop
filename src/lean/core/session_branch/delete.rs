@@ -4,6 +4,7 @@ use super::finish::FinishLease;
 use super::*;
 
 mod files;
+mod history;
 mod resources;
 use crate::lean::core::worktree::cleanup::allocations::entry_names;
 use resources::Resources;
