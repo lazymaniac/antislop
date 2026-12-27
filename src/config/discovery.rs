@@ -713,7 +713,7 @@ fn push_line(
 }
 
 /// The durable identity the discovery marker is scoped to: the owning
-/// project's canonical state directory when a directory is given (so
+/// project's canonical state directory when it has one (so
 /// `kill_leftovers` for that project reaches it, and another project's
 /// processes are never matched), else the global state root.
 fn discovery_state_hint(directory: Option<&Path>) -> PathBuf {
@@ -721,7 +721,7 @@ fn discovery_state_hint(directory: Option<&Path>) -> PathBuf {
         let canonical = directory
             .canonicalize()
             .unwrap_or_else(|_| directory.to_owned());
-        if let Ok(state) = crate::lean::paths::project_state(&canonical) {
+        if let Ok(Some(state)) = crate::lean::paths::find_project_state(&canonical) {
             return state.canonicalize().unwrap_or(state);
         }
         return canonical;

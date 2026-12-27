@@ -1,4 +1,8 @@
 use super::*;
+use daemon::lock_record::{self, StartPhase};
+#[cfg(test)]
+use std::cell::Cell;
+use std::fs::{self, File};
 
 mod hold;
 
@@ -32,10 +36,42 @@ impl Core {
     }
 
     pub fn open_with(state: &Path, config: Config, startup: Startup) -> Result<Arc<Self>> {
+        daemon::private_directory(state)?;
+        Self::open_in(state, config, startup, false)
+    }
+
+    pub(in crate::lean) fn open_served(
+        state: &Path,
+        config: Config,
+        startup: Startup,
+    ) -> Result<Arc<Self>> {
+        if !state.is_dir() {
+            return Err(paths::moved(state));
+        }
+        daemon::check_private_directory(state)?;
+        Self::open_in(state, config, startup, true)
+    }
+
+    /// The socket is bound: a frontend now asks this daemon, not its lock file.
+    pub(in crate::lean) fn mark_serving(&self) -> Result<()> {
+        lock_record::record_phase(&self.state_lock, None)
+    }
+
+    /// `served`: frontends wait for this start, so it records its phase.
+    fn open_in(state: &Path, config: Config, startup: Startup, served: bool) -> Result<Arc<Self>> {
         let lock = state_lock(state)?;
+        let record = |phase| match served {
+            true => lock_record::record_phase(&lock, Some(phase)),
+            false => Ok(()),
+        };
+        record(StartPhase::Starting)?;
         let store = Store::open(&state.join("core.db"))?;
         let interrupted = recover_agents_and_turns(&store, state)?;
+        record(StartPhase::Migrating)?;
+        let reports = core::migration::run(&store, state, Default::default())?;
+        record(StartPhase::Starting)?;
         let core = make_core(state, config, store, lock)?;
+        core::migration::announce(&core, reports);
         restore_startup(&core, interrupted, startup)?;
         Ok(core)
     }
@@ -69,20 +105,12 @@ impl Core {
 }
 
 fn state_lock(state: &Path) -> Result<std::fs::File> {
-    daemon::private_directory(state)?;
     write_state_gitignore(state)?;
-    let lock = open_lock_file(state)?;
+    let lock = paths::open_lock(&state.join("core.lock"))?;
     acquire_lock(&lock, state)?;
-    record_lock_owner(&lock)?;
+    confirm_location(&lock, state)?;
+    lock_record::record_owner(&lock)?;
     Ok(lock)
-}
-
-/// The holder's pid lets a frontend name a daemon it cannot reach.
-fn record_lock_owner(lock: &std::fs::File) -> Result<()> {
-    use std::os::unix::fs::FileExt;
-    lock.set_len(0)?;
-    lock.write_all_at(format!("{}\n", std::process::id()).as_bytes(), 0)?;
-    Ok(())
 }
 
 fn write_state_gitignore(state: &Path) -> Result<()> {
@@ -93,17 +121,20 @@ fn write_state_gitignore(state: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_lock_file(state: &Path) -> Result<std::fs::File> {
-    Ok(std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(state.join("core.lock"))?)
+fn confirm_location(lock: &File, state: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let held = lock.metadata()?;
+    let found = fs::metadata(state.join("core.lock"));
+    if found.is_ok_and(|found| (found.dev(), found.ino()) == (held.dev(), held.ino())) {
+        Ok(())
+    } else {
+        Err(paths::moved(state))
+    }
 }
 
 fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while !try_lock(lock) {
+    while !paths::try_lock(lock) {
         require(
             std::time::Instant::now() < deadline,
             &match daemon::state_lock_owner(state) {
@@ -117,16 +148,6 @@ fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     Ok(())
-}
-
-fn try_lock(lock: &std::fs::File) -> bool {
-    // SAFETY: the descriptor remains owned by Core for the lock's lifetime.
-    unsafe {
-        libc::flock(
-            std::os::fd::AsRawFd::as_raw_fd(lock),
-            libc::LOCK_EX | libc::LOCK_NB,
-        ) == 0
-    }
 }
 
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
@@ -154,7 +175,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         store,
         native: native::Registry::default(),
         weak: std::sync::OnceLock::new(),
-        _lock: lock,
+        state_lock: lock,
         execution: core::execution::Execution::new(config.policy.single_agent),
         config: core::state::ConfigState::new(config),
         state: state.canonicalize()?,
@@ -173,7 +194,17 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
     Ok(core)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test whose own cleanup calls the thread below would race.
+    pub(super) static NO_REAPER: Cell<bool> = const { Cell::new(false) };
+}
+
 fn spawn_native_reaper(core: &Arc<Core>) {
+    #[cfg(test)]
+    if NO_REAPER.get() {
+        return;
+    }
     let weak = Arc::downgrade(core);
     std::thread::spawn(move || {
         loop {

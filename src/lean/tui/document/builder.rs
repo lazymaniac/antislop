@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lean::daemon::state_subdirectory;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -79,8 +80,8 @@ pub(super) fn private_file(path: &Path) -> Result<File> {
 
 impl Builder {
     pub fn new(state: &Path) -> Result<Self> {
-        let directory = state.join("inspection-cache").join(crate::id());
-        crate::lean::daemon::private_directory(&directory)?;
+        let directory =
+            state_subdirectory(state, &Path::new("inspection-cache").join(crate::id()))?;
         let files = Arc::new(Files(directory));
         let text = private_file(&files.0.join("text"))?;
         Ok(Self {

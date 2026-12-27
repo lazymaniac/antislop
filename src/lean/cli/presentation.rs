@@ -34,6 +34,16 @@ pub(super) fn latest_plan(events: &[Value]) -> Option<PresentedPlan> {
         })
 }
 
+pub(super) fn pending_cleanup(events: &[Value], earlier: Option<Value>) -> Option<Value> {
+    events
+        .iter()
+        .fold(earlier, |pending, event| match event["kind"].as_str() {
+            Some("session_cleanup_pending") => Some(event.clone()),
+            Some(kind) if crate::lean::CLEANUP_NOTICE_ENDS.contains(&kind) => None,
+            _ => pending,
+        })
+}
+
 /// One terminal line for an event, if it is worth one.
 pub fn describe(event: &Value) -> Option<String> {
     let payload = &event["payload"];
@@ -397,6 +407,19 @@ mod tests {
                 .as_deref(),
             Some("✗ failed: boom")
         );
+    }
+
+    #[test]
+    fn a_cleanup_stays_pending_until_the_session_moves_on() {
+        let waiting = json!({"kind":"session_cleanup_pending","payload":{"text":"waits"}});
+        let other = json!({"kind":"notice","payload":{}});
+        let pending = pending_cleanup(&[waiting.clone(), other.clone()], None);
+        assert_eq!(pending, Some(waiting.clone()));
+        assert_eq!(pending_cleanup(&[other], pending.clone()), pending);
+        for kind in crate::lean::CLEANUP_NOTICE_ENDS {
+            let ended = json!({"kind":kind,"payload":{}});
+            assert_eq!(pending_cleanup(&[ended], pending.clone()), None, "{kind}");
+        }
     }
 
     #[test]

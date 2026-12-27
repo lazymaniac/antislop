@@ -373,7 +373,7 @@ fn events_result(
         "doing": activity.doing,
         "quiet_since": activity.quiet_since,
         "changes": core.change_stats(conversation),
-        "idle": core.frontend_idle(conversation)?,
+        "idle": core.frontend_idle(conversation, after)?,
         "has_more": has_more,
         "history_unavailable": history_unavailable,
         "oldest_seq": oldest_seq,

@@ -21,6 +21,7 @@ mod launch;
 mod local_time;
 mod mail;
 pub mod mcp;
+pub mod names;
 pub mod native;
 pub mod paths;
 #[cfg(test)]
@@ -267,6 +268,8 @@ pub const COMMENT_PREFIX: &str = "[user comment #";
 /// Checks each plan before the user sees it.
 const PLAN_REVIEWER: &str = "plan-reviewer";
 const PLAN_LINT: &str = "plan-lint";
+/// Events after which an earlier cleanup notice no longer describes the session.
+const CLEANUP_NOTICE_ENDS: [&str; 3] = ["workflow", "plan_proposed", "session_completed"];
 /// Checks, after a plan ran, that the user's request was fully delivered.
 const AUDITOR: &str = "auditor";
 
@@ -275,7 +278,7 @@ pub struct Core {
     pub(crate) native: native::Registry,
     pub(crate) weak: std::sync::OnceLock<std::sync::Weak<Core>>,
     /// One process owns a state directory at a time.
-    _lock: std::fs::File,
+    state_lock: std::fs::File,
     /// When this process took the state directory; a session last used
     /// before it may hold instructions of an older build.
     opened_ms: i64,

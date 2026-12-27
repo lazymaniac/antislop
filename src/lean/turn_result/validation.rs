@@ -1,5 +1,6 @@
 use super::tool_results::SubmittedPlan;
 use super::types::{Selection, TurnResult};
+use crate::lean::names;
 use crate::lean::tasks::{TaskContract, Verdict};
 use crate::{Error, Result, require};
 use std::collections::{HashMap, HashSet};
@@ -306,7 +307,6 @@ pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
             | "revert"
     );
     let valid_slug = !slug.is_empty()
-        && slug.len() <= 60
         && !slug.starts_with('-')
         && !slug.ends_with('-')
         && !slug.contains("--")
@@ -314,8 +314,8 @@ pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
     crate::require(
-        trimmed == branch && valid_kind && valid_slug,
-        "branch: expected conventional branch name in type/short-kebab-slug format using lowercase ASCII letters, digits, and single hyphens (1-60 chars after the slash), e.g. feat/ui-design-specialist",
+        trimmed == branch && branch.len() <= names::MAX && valid_kind && valid_slug,
+        "branch: expected conventional branch name in type/short-kebab-slug format using lowercase ASCII letters, digits, and single hyphens (at most 64 bytes including the type), e.g. feat/ui-design-specialist",
     )
 }
 

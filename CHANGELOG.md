@@ -8,6 +8,34 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - When an agent CLI prints an error and exits at once, the failure always shows
   that error. Before, the last lines could be missing, and a login prompt could
   be reported as a plain exit.
+- Generated names are short now. Task, review and scratch checkouts and their
+  branches, task runtime directories, plan-base records, session checkouts,
+  records and branches, and project state directories now have names of at most
+  64 bytes (not counting `antislop/`), with no full UUID or 64-character hash.
+- Existing state is migrated automatically at start, keeping uncommitted files,
+  branch tips and cited runtime files:
+  - A running daemon defers the rename of its project state directory until it
+    has stopped and antislop is reopened.
+  - A start takes on no further resources after a few seconds, so a large
+    backlog may take several starts.
+  - The first start after the upgrade can take longer when there are many
+    checkouts; antislop waits for it, or says that it is still running and asks
+    you to reopen shortly.
+  - A resource that cannot be renamed safely, such as a locked worktree, keeps
+    its name and stays usable; it is reported and retried at the next start.
+  - A worktree whose repository is gone is reported at each start until you
+    restore the repository or remove that checkout directory.
+  - Provider sessions that ran in a moved directory are not resumed; the agent
+    starts fresh with a handoff.
+  - An older antislop opens migrated state, but looks for unfinished work under
+    the long names and does not find it.
+- Some names stay long on purpose. The new bound covers generated directory
+  names shown in agent tool calls, and these are internal storage not normally
+  shown there: Pi launch directories and session files (`pi/<32 hex>`),
+  activation log files (`activation-logs/<64 hex>-...`),
+  `session-content/<uuid>` and `inspection-cache/<uuid>`. Git's
+  `.git/worktrees/<old name>` directories also stay, because Git has no command
+  to rename them.
 - When a review sends work back or a question is answered, the worker and the
   reviewer continue their own previous session in the next round. A changed
   profile or task input, a failed or stopped turn, a retry or restart, and work

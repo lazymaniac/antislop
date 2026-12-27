@@ -3,6 +3,7 @@ use crate::config::ProviderKind;
 use crate::invalid;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
+use crate::lean::store::runtime_moves::rewrite_stored_paths;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
@@ -344,25 +345,31 @@ echo '{"type":"turn.completed"}'
     profile.provider = ProviderKind::Codex;
     profile.binary = script;
     profile.args = vec!["--fake-cli".into()];
-    for (round, expected) in [(2, true), (3, true)] {
-        assert_eq!(
-            core.session_for_turn(&SessionQuery {
-                conversation: &conversation,
-                role: &role,
-                provider: "codex",
-                policy: &SessionPolicy::TaskRound {
-                    task: task.id.clone(),
-                    round
-                },
-                chain: Some(&ProfileChain::from(profile.clone())),
-                cwd: dir.path(),
-                add_dirs: &[]
-            })
-            .unwrap()
-            .is_some(),
-            expected
-        );
+    let resumed = |round, cwd: &Path| {
+        core.session_for_turn(&SessionQuery {
+            conversation: &conversation,
+            role: &role,
+            provider: "codex",
+            policy: &SessionPolicy::TaskRound {
+                task: task.id.clone(),
+                round,
+            },
+            chain: Some(&ProfileChain::from(profile.clone())),
+            cwd,
+            add_dirs: &[],
+        })
+        .unwrap()
+    };
+    assert!(resumed(2, dir.path()).is_some());
+    assert!(resumed(3, dir.path()).is_some());
+    let moved = dir.path().join("moved");
+    {
+        let mut db = core.store.db();
+        let tx = db.transaction().unwrap();
+        rewrite_stored_paths(&tx, dir.path(), &moved).unwrap();
+        tx.commit().unwrap();
     }
+    assert!(resumed(2, &moved).is_none());
 }
 
 #[test]
@@ -1456,7 +1463,7 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
         let expected = core
             .state
             .join("task-state")
-            .join(&task.id)
+            .join(&task.checkout)
             .join(format!("g{}", task.input_generation));
         if reviewer {
             // The reviewer gets no write instructions and no scratch anchor.

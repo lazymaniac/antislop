@@ -4,6 +4,7 @@ use crate::lean::core::execution::Lease;
 use crate::lean::core::orchestration::RecoveredReply;
 use crate::lean::core::state::{RecoveredResult, ScopedOperation};
 use crate::lean::mcp::CANCELLED;
+use crate::lean::native::TurnDirectory;
 use crate::lean::store::parked_turns::{
     Continuation, LaunchAuthority, ParkPolicy, ParkStage, ParkedTask, ParkedTurn,
 };
@@ -878,7 +879,7 @@ fn resume(
         "the turn completed but its result was not retained",
     )?;
     check_retained_inputs(core, state)?;
-    let spec = restored_spec(parked, claim.parked.identity)?;
+    let spec = restored_spec(core, parked, claim.parked.identity)?;
     let native = core.native.prepare_scoped(
         core,
         state.conversation,
@@ -897,7 +898,7 @@ fn resume(
     run::drive(&run, &mut prepared, send).map_err(|failed| failed.error)
 }
 
-fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {
+fn restored_spec(core: &Core, parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {
     let provider = agent::provider(&parked.context.provider)?;
     let spec = &parked.spec;
     Ok(agent::Spec {
@@ -907,7 +908,7 @@ fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::S
         model: spec.model.clone(),
         effort: spec.effort.clone(),
         cwd: parked.context.cwd.clone(),
-        runtime: spec.runtime.clone(),
+        runtime: core.state.clone(),
         add_dirs: parked.context.add_dirs.clone(),
         resume,
     })
@@ -972,9 +973,20 @@ fn recorded_identity(core: &Core, parked: &ParkedTurn) -> Result<Option<String>>
             .flatten());
     }
     let since = launches.iter().map(|launch| launch.started_ms).min();
-    Ok(since
-        .filter(|_| parked.context.provider == "codex")
-        .and_then(|since| core.native.codex_rollout(&parked.context.cwd, id, since)))
+    match since.filter(|_| parked.context.provider == "codex") {
+        Some(since) => rollout_session(core, parked, since),
+        None => Ok(None),
+    }
+}
+
+fn rollout_session(core: &Core, parked: &ParkedTurn, since_ms: i64) -> Result<Option<String>> {
+    let id = parked.context.turn_id.as_str();
+    let former = core.store.cwd_moved_from(id, &parked.context.cwd)?;
+    let ran_in = TurnDirectory {
+        current: &parked.context.cwd,
+        former: former.as_deref(),
+    };
+    Ok(core.native.codex_rollout(ran_in, id, since_ms))
 }
 
 fn caller_for(continuation: &Continuation) -> TurnCaller {

@@ -1,6 +1,7 @@
 //! Opens a pull request for a finished session from a temporary checkout.
 
 use super::*;
+use crate::lean::core::worktree::paths::prune_worktrees;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -15,7 +16,11 @@ impl Core {
         self.create_session_pr_with(conversation, "gh")
     }
 
-    pub(super) fn create_session_pr_with(&self, conversation: &str, gh: &str) -> Result<Value> {
+    pub(in crate::lean) fn create_session_pr_with(
+        &self,
+        conversation: &str,
+        gh: &str,
+    ) -> Result<Value> {
         let result = match self.operation(conversation) {
             Ok(operation) => self.session_pr(conversation, &operation.cancel, gh)?,
             Err(refused) => failed(refused.to_string()),
@@ -30,6 +35,8 @@ impl Core {
             Ok(finished) => {
                 let project = self.store.conversation(conversation)?.project;
                 git::cancelled_by(cancel, || {
+                    // A cancelled removal leaves a record that still holds the branch.
+                    let _ = prune_worktrees(&self.store, Path::new(&project));
                     pr_from_checkout(Path::new(&project), &finished, gh)
                 })
             }
@@ -59,6 +66,7 @@ impl Core {
         let Some(branch) = text("branch") else {
             return Ok(Err("completed session branch"));
         };
+        let branch = self.store.current_session_branch(conversation, &branch)?;
         Ok(match text("summary") {
             Some(summary) => Ok(FinishedSession { branch, summary }),
             None => Err("completed session summary"),
@@ -93,8 +101,6 @@ fn pr_from_checkout(project: &Path, finished: &FinishedSession, gh: &str) -> Val
 
 fn check_out(project: &Path, path: &Path, branch: &str) -> std::result::Result<(), String> {
     let target = path.to_str().unwrap_or_default();
-    // A cancelled removal leaves a record that still holds the branch.
-    let _ = git::prune_worktrees(project);
     match git::entries_git(project, &["worktree", "add", "--quiet", target, branch]) {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => Err(format!(

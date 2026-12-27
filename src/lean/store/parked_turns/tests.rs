@@ -127,7 +127,6 @@ fn request(turn: &str, claim: Option<&str>) -> ParkRequest {
             args: vec!["--verbose".into()],
             model: Some("model".into()),
             effort: None,
-            runtime: "/state".into(),
             resume: None,
         },
         attribution: Attribution {

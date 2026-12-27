@@ -840,7 +840,8 @@ impl Session {
                         self.opencode_session(&registry.claimed(), Some(cancel))
                     }
                     ProviderKind::Codex => {
-                        registry.codex_rollout(&self.spec.cwd, turn, self.started_ms)
+                        let ran_in = TurnDirectory::unmoved(&self.spec.cwd);
+                        registry.codex_rollout(ran_in, turn, self.started_ms)
                     }
                     _ => None,
                 }

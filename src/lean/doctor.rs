@@ -192,7 +192,7 @@ fn version(binary: &Path) -> String {
 pub fn report(
     project: &Path,
     config_path: &Path,
-    state: &Path,
+    state: Option<&Path>,
     out: &mut dyn std::io::Write,
 ) -> Result<bool> {
     let executable = std::env::current_exe()?;
@@ -206,7 +206,10 @@ pub fn report(
     )?;
     writeln!(out, "project: {}", project.display())?;
     writeln!(out, "config:  {}", config_path.display())?;
-    writeln!(out, "state:   {}", state.display())?;
+    match state {
+        Some(state) => writeln!(out, "state:   {}", state.display())?,
+        None => writeln!(out, "state:   none yet; the first chat creates it")?,
+    }
     let config = match Config::load(config_path) {
         Ok(config) => config,
         Err(error) => {
@@ -501,7 +504,7 @@ mod tests {
             );
             fs::write(&path, text).unwrap();
             let mut out = Vec::new();
-            let healthy = report(dir.path(), &path, dir.path(), &mut out).unwrap();
+            let healthy = report(dir.path(), &path, Some(dir.path()), &mut out).unwrap();
             (healthy, String::from_utf8(out).unwrap())
         };
 

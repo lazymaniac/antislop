@@ -274,7 +274,14 @@ fn writer_base_through_options_includes_both_dependency_chains_and_local_user_ch
         "local edit\n"
     );
     assert!(!root.join("config.txt").exists());
-    let scratch = writer_base_scratch(&root.join(".antislop"), &tasks[4].plan_id, "t5");
+    let scratch = writer_base_scratch(
+        &core.store,
+        &root.join(".antislop"),
+        root,
+        &tasks[4].plan_id,
+        "t5",
+    )
+    .unwrap();
     assert!(!scratch.exists());
     assert!(!scratch.with_extension("patch").exists());
 

@@ -55,6 +55,9 @@ impl Core {
         let Some((turn, Some(session))) = recorded else {
             return Ok(None);
         };
+        if self.store.turn_moved_from(&turn)?.is_some() {
+            return Ok(None);
+        }
         let Some(context) = self.store.run_context(conversation, &turn)? else {
             return Ok(None);
         };

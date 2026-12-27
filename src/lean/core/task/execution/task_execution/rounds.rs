@@ -432,7 +432,13 @@ impl Execution<'_> {
             .map_err(Error::from)
             .and_then(|verdict| runtime::citations(self.core, self.task, report, &verdict))
             .and_then(|text| {
-                runtime::sweep_uncited(&self.core.state, &self.task.id, &text, started)
+                runtime::sweep_uncited(
+                    &self.core.store,
+                    &self.core.state,
+                    &self.task.id,
+                    &text,
+                    started,
+                )
             });
         let text = match swept {
             Ok(sweep) if sweep.removed.is_empty() && sweep.errors.is_empty() => return,

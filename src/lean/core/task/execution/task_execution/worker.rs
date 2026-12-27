@@ -1,6 +1,7 @@
 use super::RoundState;
+use crate::lean::core::plan::helpers::resume_scratch;
 use crate::lean::core::task::verification;
-use crate::lean::core::worktree::paths::{task_path_component, worktree_branch, worktree_path};
+use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::*;
 mod completion;
 pub(in crate::lean) use completion::commit_round;
@@ -171,13 +172,16 @@ fn combine_saved_checkpoint(
     } else {
         git::common_base(project, base, result)?
     };
+    let scratch = resume_scratch(
+        &core.store,
+        &core.state,
+        project,
+        &task.id,
+        task.input_generation,
+    )?;
     let combined = git::combine_checkpoint_or_conflict(
         project,
-        &core.state.join("worktrees").join(format!(
-            "resume-{}-g{}",
-            task_path_component(&task.id)?,
-            task.input_generation
-        )),
+        &scratch,
         onto,
         &checkpoint_base,
         result,

@@ -35,6 +35,10 @@ impl Drop for FinishLease<'_> {
     }
 }
 
+fn cleanup_pending_text(error: &Error) -> String {
+    format!("Session cleanup is pending: {error}")
+}
+
 impl Core {
     /// Read a completed result without recreating its disposable checkout.
     pub(in crate::lean) fn session_result_fingerprint(
@@ -42,7 +46,7 @@ impl Core {
         conversation: &str,
         project: &Path,
     ) -> Result<String> {
-        if !self.session_branch_path(conversation).try_exists()? {
+        if !self.session_branch_path(conversation)?.try_exists()? {
             return git::integrated_fingerprint(&self.session_worktree(conversation, project)?);
         }
         let record = self.load_session_branch(conversation)?;
@@ -72,10 +76,7 @@ impl Core {
                     }
                     // A merged session branch may have been deleted by the user.
                     // Its completed result remains identified by its recorded commit.
-                    let commit: Option<String> = self.store.db().query_row(
-                        "SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch')=?2 AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
-                        rusqlite::params![conversation,record.branch,record.project], |row| row.get(0)).optional()?.flatten();
-                    let Some(commit) = commit else {
+                    let Some(commit) = self.completed_commit(conversation, &record)? else {
                         return Err(Error::Invalid(format!(
                             "session integration branch {} is missing; restore its Git ref before retrying",
                             record.branch
@@ -87,14 +88,69 @@ impl Core {
         }
     }
 
+    fn completed_commit(
+        &self,
+        conversation: &str,
+        record: &SessionBranch,
+    ) -> Result<Option<String>> {
+        let former = match self.store.renamed_session_branch(conversation)? {
+            Some((former, current)) if current == record.branch => former,
+            _ => record.branch.clone(),
+        };
+        Ok(self.store.db().query_row(
+            "SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch') IN (?2,?4) AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
+            rusqlite::params![conversation,record.branch,record.project,former], |row| row.get(0)).optional()?.flatten())
+    }
+
     /// Streaming clients stay until the final branch and cleanup summary are recorded.
-    pub(in crate::lean) fn frontend_idle(&self, conversation: &str) -> Result<bool> {
+    pub(in crate::lean) fn frontend_idle(
+        &self,
+        conversation: &str,
+        delivered: u64,
+    ) -> Result<bool> {
         if !self.is_idle(conversation) {
             return Ok(false);
         }
-        Ok(self
+        if self
             .pending_session_completion(&self.store.conversation(conversation)?)?
-            .is_none())
+            .is_none()
+        {
+            return Ok(true);
+        }
+        let Err(wait) = self.require_repaired_session_checkout(conversation) else {
+            return Ok(false);
+        };
+        let wait = cleanup_pending_text(&wait);
+        Ok(self
+            .last_cleanup_pending(conversation)?
+            .is_some_and(|(seq, text)| seq <= delivered && text == wait))
+    }
+
+    fn last_cleanup_pending(&self, conversation: &str) -> Result<Option<(u64, String)>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT seq,json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending'
+                 AND seq>coalesce((SELECT max(seq) FROM events WHERE conversation_id=?1 AND kind IN (SELECT value FROM json_each(?2))),0)
+                 ORDER BY seq DESC LIMIT 1",
+                [conversation, &json!(CLEANUP_NOTICE_ENDS).to_string()],
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub(in crate::lean) fn require_repaired_session_checkout(
+        &self,
+        conversation: &str,
+    ) -> Result<()> {
+        if !self.session_branch_path(conversation)?.try_exists()? {
+            return Ok(());
+        }
+        self.store.require_repaired(
+            "session checkout",
+            &self.load_session_branch(conversation)?.worktree,
+        )
     }
 
     /// Leave finished sessions as they are from now on, so that whoever reads a
@@ -129,7 +185,11 @@ impl Core {
                     continue;
                 }
             }
-            let Some(result) = self.finish_if_still_idle(&conversation) else {
+            let result = match self.require_repaired_session_checkout(&conversation.id) {
+                Err(wait) => Some(Err(wait)),
+                Ok(()) => self.finish_if_still_idle(&conversation),
+            };
+            let Some(result) = result else {
                 continue;
             };
             if let Err(error) = result {
@@ -164,11 +224,9 @@ impl Core {
 
     /// Says once why the session's checkouts are still there.
     fn record_pending_cleanup(&self, conversation: &str, error: &Error) {
-        let text = format!("Session cleanup is pending: {error}");
-        let previous: Option<String> = self.store.db().query_row(
-            "SELECT json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending' ORDER BY seq DESC LIMIT 1",
-            [conversation], |row| row.get(0)).optional().ok().flatten();
-        if previous.as_deref() != Some(&text) {
+        let text = cleanup_pending_text(error);
+        let previous = self.last_cleanup_pending(conversation).ok().flatten();
+        if previous.is_none_or(|(_, previous)| previous != text) {
             let _ = self.store.append_event(
                 conversation,
                 None,
@@ -300,7 +358,7 @@ impl Core {
                     ],
                 )?;
             }
-            git::prune_worktrees(&project)?;
+            prune_worktrees(&self.store, &project)?;
             (Some(record.branch), Some(commit))
         } else {
             (None, None)
@@ -420,6 +478,10 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::core::plan::helpers::writer_base_scratch;
+    use crate::lean::core::task::runtime;
+    use crate::lean::core::worktree::paths::{branch, worktree_path};
+    use crate::lean::store::runtime_names::{CheckoutIdentity, NameRequest, Namespace, allocate};
 
     #[test]
     fn completion_preserves_the_final_branch_and_releases_only_its_owned_resources() {
@@ -456,75 +518,38 @@ mod tests {
             .add_plan(&conversation.id, &[spec])
             .unwrap()
             .remove(0);
-        task.status = status::APPROVED.into();
-        task.report = Some("Wrote result.txt with the completed result.".into());
-        core.store.update_task(&task).unwrap();
-        core.store
-            .test_completion(&task, task.report.as_deref().unwrap());
-        let scope = core
-            .store
-            .create_scope(&conversation.id, "Write result")
-            .unwrap();
-        core.store
-            .bind_plan_scope(&conversation.id, &task.plan_id, &scope.id)
-            .unwrap();
         std::fs::write(result.worktree.join("result.txt"), "complete result").unwrap();
-        let task_path = core.state.join("worktrees").join(&retired.id);
-        let task_branch = format!("antislop/{}", retired.id);
+        let task_path = worktree_path(&core.state, &retired).unwrap();
+        let task_branch = branch(&retired).unwrap();
         git::add_worktree(&project, &task_path, &task_branch, &original).unwrap();
         std::fs::write(task_path.join("unfinished.txt"), "retained checkpoint").unwrap();
-        let orphan = format!("antislop/{}-observation-g0", retired.id);
+        let orphan_name = {
+            let mut db = core.store.db();
+            let tx = db.transaction().unwrap();
+            let identity = CheckoutIdentity::view(&retired.id, "observation", 0, 0);
+            let name = allocate(
+                &tx,
+                &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+            )
+            .unwrap();
+            tx.commit().unwrap();
+            name
+        };
+        let orphan = format!("antislop/{orphan_name}");
         git::ok(&project, &["branch", &orphan, &original]).unwrap();
-        let scratch = crate::lean::core::plan::helpers::writer_base_scratch(
-            &core.state,
-            &task.plan_id,
-            "write",
-        );
+        let scratch =
+            writer_base_scratch(&core.store, &core.state, &project, &task.plan_id, "write")
+                .unwrap();
         let scratch_branch = format!(
             "antislop/combine-{}",
             scratch.file_name().unwrap().to_string_lossy()
         );
         git::add_worktree(&project, &scratch, &scratch_branch, &original).unwrap();
-        let evidence = crate::lean::core::task::runtime::directory(&core.state, &task)
+        let evidence = runtime::directory(&core.store, &core.state, &task)
             .unwrap()
             .join("measurements.txt");
         std::fs::write(&evidence, "retained evidence").unwrap();
-        let binding = core
-            .final_audit_binding(&conversation.id, &task.plan_id)
-            .unwrap();
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                Some(&task.plan_id),
-                "audit",
-                &json!({"plan":task.plan_id,"approved":true,"findings":[],"binding":binding}),
-            )
-            .unwrap();
-        let report = core
-            .store
-            .add_message(&conversation.id, RUNTIME, "## Independent audit\nApproved")
-            .unwrap();
-        let turn = core
-            .store
-            .start_turn(
-                &conversation.id,
-                ORCHESTRATOR,
-                "fixture",
-                report.seq,
-                Some(&task.plan_id),
-            )
-            .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
-        core.store
-            .add_message(
-                &conversation.id,
-                ORCHESTRATOR,
-                "audit status: complete - all requirements verified",
-            )
-            .unwrap();
+        core.test_approval(&mut task, "Wrote result.txt with the completed result.");
         assert!(
             core.pending_session_completion(&conversation)
                 .unwrap()
@@ -653,7 +678,7 @@ mod tests {
             .unwrap()
             .remove(&conversation.id);
         assert!(
-            core.frontend_idle(&conversation.id).unwrap(),
+            core.frontend_idle(&conversation.id, 0).unwrap(),
             "streaming clients can exit after the completion summary"
         );
 

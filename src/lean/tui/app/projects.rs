@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::lean::daemon::ControlRequest;
-use crate::lean::paths::project_state;
+use crate::lean::paths::find_project_state;
 use std::path::{Path, PathBuf};
 
 impl App {
@@ -192,12 +192,17 @@ impl App {
                 target.daemon.display()
             )));
         };
-        let owner_state = project_state(&canonical).map_err(|error| {
-            self.refuse_switch(format!(
+        let unresolved = |error: &str| {
+            format!(
                 "Could not resolve daemon for {}: {error}",
                 canonical.display()
-            ))
-        })?;
+            )
+        };
+        let owner_state = match find_project_state(&canonical) {
+            Ok(Some(state)) => state,
+            Ok(None) => return Err(self.refuse_switch(unresolved("it has no state directory"))),
+            Err(error) => return Err(self.refuse_switch(unresolved(&error.to_string()))),
+        };
         let owner_daemon = attention::daemon_key(&owner_state);
         if owner_daemon != target.daemon {
             return Err(self.reject_foreign_owner(&canonical, &owner_daemon, &target));

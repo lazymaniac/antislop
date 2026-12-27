@@ -65,29 +65,15 @@ impl Manual {
         store.task_by_id(&self.task.id).unwrap().unwrap()
     }
 
-    fn request(&self, task: &store::Task, action: RecoveryAction) -> TaskRecoveryRequest {
-        let core = &self.harness.core;
-        let conversation = &self.harness.conversation;
-        TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: task.plan_id.clone(),
-            task: task.id.clone(),
-            action,
-            freshness_token: core
-                .task_freshness_token(conversation, &task.plan_id, &task.id)
-                .unwrap(),
-            message: Some("Try again".into()),
-            consent_files: None,
-        }
-    }
-
     fn recover(&self, action: RecoveryAction) -> Result<TaskRecoveryResponse> {
-        let request = self.request(&self.row(), action);
+        let request = self.harness.recovery_request(&self.row(), action);
         self.harness.core.recover_task(request)
     }
 
     fn start_review(&self) -> Recovery {
-        let request = self.request(&self.row(), RecoveryAction::ReviewManualSnapshot);
+        let request = self
+            .harness
+            .recovery_request(&self.row(), RecoveryAction::ReviewManualSnapshot);
         let core = self.harness.core.clone();
         std::thread::spawn(move || core.recover_task(request))
     }
@@ -174,4 +160,25 @@ fn promptly<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'st
     let thread = std::thread::spawn(work);
     until(what, || thread.is_finished());
     thread.join().unwrap()
+}
+
+impl Harness {
+    pub(super) fn recovery_request(
+        &self,
+        task: &store::Task,
+        action: RecoveryAction,
+    ) -> TaskRecoveryRequest {
+        TaskRecoveryRequest {
+            conversation: self.conversation.clone(),
+            plan: task.plan_id.clone(),
+            task: task.id.clone(),
+            action,
+            freshness_token: self
+                .core
+                .task_freshness_token(&self.conversation, &task.plan_id, &task.id)
+                .unwrap(),
+            message: Some("Try again".into()),
+            consent_files: None,
+        }
+    }
 }

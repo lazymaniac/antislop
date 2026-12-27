@@ -892,6 +892,23 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
 }
 
 #[test]
+fn model_discovery_creates_no_state_for_a_project_without_any() {
+    let project = tempfile::tempdir().unwrap();
+    let state = || crate::lean::paths::find_project_state(project.path()).unwrap();
+    assert_eq!(state(), None);
+    let script = discovery_script(project.path(), "list-models", "echo some-model\n");
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(state(), None);
+}
+
+#[test]
 fn discovery_resolves_relative_binary_against_owner_directory() {
     let project_a = tempfile::tempdir().unwrap();
     let project_b = tempfile::tempdir().unwrap();
@@ -1433,10 +1450,9 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
         Some(dir.path()),
     );
     assert_eq!(listing.source, ListingSource::Live);
-    let expected = crate::lean::paths::project_state(dir.path())
-        .unwrap()
-        .display()
-        .to_string();
+    // Without a state directory no daemon serves the project; the marker then
+    // names the project itself.
+    let expected = (dir.path().canonicalize()).unwrap().display().to_string();
     let tag = fs::read_to_string(&tag).unwrap();
     assert!(
         tag.starts_with(&expected),

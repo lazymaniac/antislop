@@ -6475,6 +6475,7 @@ mod config_editor_acceptance {
     impl Daemon {
         fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
             test_socket(state);
+            antislop::lean::daemon::private_directory(state).unwrap();
             let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
                 .args(["__core"])
                 .arg(project)
@@ -10141,7 +10142,7 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
 
 #[test]
 fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves_other_entries() {
-    use antislop::lean::paths::project_state;
+    use antislop::lean::paths::open_project_state;
     use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
     use std::fs;
     use std::process::Command as ProcessCommand;
@@ -10194,8 +10195,8 @@ fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves
     let wt2_canon = wt2.canonicalize().unwrap();
     let repo_b_canon = repo_b.canonicalize().unwrap();
 
-    let state_shared = project_state(&wt1_canon).unwrap();
-    let state_other = project_state(&repo_b_canon).unwrap();
+    let state_shared = open_project_state(&wt1_canon).unwrap().path;
+    let state_other = open_project_state(&repo_b_canon).unwrap().path;
     fs::create_dir_all(&state_shared).unwrap();
     fs::create_dir_all(&state_other).unwrap();
     let daemon_shared = daemon_key(&state_shared);

@@ -144,6 +144,37 @@ CREATE INDEX IF NOT EXISTS interview_reframings_by_conversation ON interview_ref
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;
 
+-- Durable registry of generated runtime names (checkouts, sessions, plans).
+-- Deliberately has no foreign key to conversations, plans or tasks: rows are
+-- kept when a session is deleted because the checkout or branch may still
+-- exist; keeping the row reserves the name permanently and lets cleanup
+-- identify the resource.
+CREATE TABLE IF NOT EXISTS runtime_names(
+ namespace TEXT NOT NULL CHECK(namespace IN ('checkout','session','plan')),
+ identity TEXT NOT NULL,  -- full, length-framed
+ name TEXT NOT NULL,      -- effective now
+ target TEXT,             -- planned compact name while migration is pending
+ legacy TEXT,             -- former name, kept for reverse lookup
+ detail TEXT,             -- last migration error
+ PRIMARY KEY(namespace,identity), UNIQUE(namespace,name));
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_names_target ON runtime_names(namespace,target) WHERE target IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runtime_names_legacy ON runtime_names(namespace,legacy) WHERE legacy IS NOT NULL;
+
+-- Paths that moved, so that citations of a former path still match.
+-- `done` = 1 is a completed move; writers of a completed move set it
+-- explicitly. 0 means only that the directory has moved but its Git link
+-- still needs repair, which only a rename of the project directory writes.
+-- Such a rename also has a row for the state directory itself, by which
+-- deleting a session finds the view histories below former ones.
+CREATE TABLE IF NOT EXISTS runtime_moves(
+ former TEXT PRIMARY KEY, current TEXT NOT NULL, repository TEXT,
+ done INTEGER NOT NULL DEFAULT 0);
+-- Turns that ran in a directory that has since moved. Their provider sessions
+-- are not resumed.
+CREATE TABLE IF NOT EXISTS moved_contexts(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ former_cwd TEXT NOT NULL);
+
 -- One row per turn that ever parked. Unsettled rows own their (conversation, role)
 -- scope; a settled row is the turn's terminal receipt.
 CREATE TABLE IF NOT EXISTS parked_turns(

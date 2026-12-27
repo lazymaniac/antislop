@@ -1,4 +1,8 @@
 use super::*;
+use std::fs;
+
+#[path = "tests/baseline.rs"]
+mod baseline;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -206,4 +210,32 @@ fn cancelling_ends_the_command_with_its_children_and_records_nothing() {
     assert_ne!(unsafe { libc::kill(child, 0) }, 0, "the child survived");
     let tree = git::tree_identity(&fixture.worktree, &result).unwrap();
     assert_eq!(fixture.core.recorded_check(&tree, &command).unwrap(), None);
+}
+
+#[test]
+fn a_baseline_deleted_by_hand_is_created_again() {
+    let fixture = fixture();
+    let command = fixture.command();
+    let broken = fixture.commit("broken\n");
+    let baseline = fixture.core.state.join("verification").join("baseline");
+    let target = baseline.to_str().unwrap();
+    fixture.verify(&command, &fixture.base, &broken);
+    for (locked, text) in [(false, "unlocked\n"), (true, "locked\n")] {
+        if locked {
+            git::ok(&fixture.project, &["worktree", "lock", target]).unwrap();
+        }
+        fs::remove_dir_all(&baseline).unwrap();
+        assert!(git::is_registered_worktree(&fixture.project, &baseline).unwrap());
+        // A new tree and base, so that no recorded check answers for them.
+        let base = fixture.commit(&format!("broken {text}"));
+        let result = fixture.commit(&format!("still broken {text}"));
+
+        let report = fixture.verify(&command, &base, &result);
+
+        let at_base = report.checks[0].base_failure.as_ref().unwrap();
+        assert_eq!(
+            fs::read_to_string(at_base).unwrap(),
+            format!("broken {text}")
+        );
+    }
 }

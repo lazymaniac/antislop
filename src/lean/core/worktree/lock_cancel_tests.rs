@@ -135,7 +135,7 @@ fn resolved_merge(f: &Fixture) -> String {
         .unwrap()
         .id;
     assert_eq!(merge(f, &turn)["status"], "conflicts");
-    let scratch = f.core.session_merge_path(&f.conversation);
+    let scratch = f.core.session_merge_path(&f.conversation).unwrap();
     fs::write(scratch.join("a.txt"), "both\n").unwrap();
     git::ok(&scratch, &["add", "a.txt"]).unwrap();
     turn
@@ -173,7 +173,7 @@ fn a_stopping_daemon_ends_the_waits_of_a_merge_and_of_the_cleanup() {
     let f = fixture();
     let (task, checkout) = settled_checkout(&f);
     let turn = resolved_merge(&f);
-    let scratch = f.core.session_merge_path(&f.conversation);
+    let scratch = f.core.session_merge_path(&f.conversation).unwrap();
     let signals = tempfile::tempdir().unwrap();
 
     thread::scope(|scope| {
@@ -224,6 +224,9 @@ fn a_cancelled_wait_to_remove_the_result_branch_keeps_the_session() {
     let f = fixture();
     let result = f.core.persisted_session_branch(&f.conversation).unwrap();
     let result = result.unwrap();
+    let session = crate::hash(f.conversation.as_bytes());
+    let history = format!("refs/antislop/session-history/{session}/task");
+    git::ok(&f.project, &["update-ref", &history, "HEAD"]).unwrap();
     let signals = tempfile::tempdir().unwrap();
 
     thread::scope(|scope| {

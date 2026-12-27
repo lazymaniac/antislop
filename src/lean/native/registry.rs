@@ -1,6 +1,8 @@
 use super::*;
 use crate::lean::git;
 mod history_view;
+#[cfg(test)]
+mod moved_tests;
 use history_view::restore_view_directory;
 
 impl Registry {
@@ -85,7 +87,11 @@ impl Registry {
         let _context = git::cancelled_by(&operation.cancel, || {
             recorded_context(core, conversation, &turn_id)
         })?;
-        self.prepare_scoped(core, conversation, role_key, &spec, &scope)
+        let session = self.prepare_scoped(core, conversation, role_key, &spec, &scope);
+        match core.store.cwd_moved_from(&turn_id, &spec.cwd)? {
+            Some(former) => report_moved(core, conversation, role_key, &former, &spec, session),
+            None => session,
+        }
     }
 
     /// Releases completed, unattached CLIs before their directory is removed.
@@ -388,6 +394,29 @@ impl Session {
                 || spec.resume == self.identity()
                 || !self.primed.load(Ordering::SeqCst))
             && self.check_alive().is_ok())
+    }
+}
+
+fn report_moved(
+    core: &Core,
+    conversation: &str,
+    role_key: &str,
+    former: &Path,
+    spec: &agent::Spec,
+    session: Result<Arc<Session>>,
+) -> Result<Arc<Session>> {
+    let text = format!(
+        "the {role_key} session ran in {}; that directory is now {}, and the provider \
+         may not resume the session from there",
+        former.display(),
+        spec.cwd.display()
+    );
+    match session {
+        Ok(session) => {
+            core.notice(conversation, &text);
+            Ok(session)
+        }
+        Err(error) => Err(invalid(format!("{error}; {text}"))),
     }
 }
 

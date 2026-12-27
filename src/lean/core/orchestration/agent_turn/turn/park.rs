@@ -251,7 +251,6 @@ impl ParkedRun<'_> {
                 args: spec.args.clone(),
                 model: spec.model.clone(),
                 effort: spec.effort.clone(),
-                runtime: spec.runtime.clone(),
                 resume: spec.resume.clone(),
             },
             attribution: Attribution {
@@ -332,11 +331,13 @@ impl ParkedRun<'_> {
     pub(super) fn next_send(&self, authority: &LaunchAuthority) -> Result<Send> {
         let turn = self.state.turn.id.as_str();
         match authority {
-            LaunchAuthority::OriginalPrompt { .. } => Ok(Send::original(self.prompt)),
+            LaunchAuthority::OriginalPrompt { .. } => {
+                Ok(Send::original(&self.after_move(self.prompt)?))
+            }
             // `Blocked` forbids only a launch: the live session that may
             // hold the prompt is asked to continue.
             LaunchAuthority::ResumeOnly { .. } | LaunchAuthority::Blocked => {
-                let text = prompts::PARKED_CONTINUATION.to_owned();
+                let text = self.after_move(prompts::PARKED_CONTINUATION)?;
                 Ok(Send {
                     attempt: self.core.store.prepare_continuation(turn, &text)?,
                     origin: PromptOrigin::Continuation,
@@ -360,6 +361,9 @@ pub(super) fn wake_due(registry: &native::Registry, reset_at_ms: Option<i64>, si
         |reset| reset + millis(timing.grace),
     )
 }
+
+#[path = "park/moved.rs"]
+mod moved;
 
 #[cfg(test)]
 #[path = "park/tests.rs"]

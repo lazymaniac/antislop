@@ -1,4 +1,6 @@
 use super::*;
+use crate::lean::daemon::state_subdirectory;
+use std::path::Path;
 
 mod paste;
 
@@ -319,9 +321,9 @@ impl App {
     fn paste_clipboard_image(&mut self) {
         match super::clipboard::read_image() {
             Ok(bytes) => {
-                let directory = self.daemon_key().join("clipboard-images");
                 let result = (|| -> crate::Result<std::path::PathBuf> {
-                    crate::lean::daemon::private_directory(&directory)?;
+                    let directory =
+                        state_subdirectory(self.client.state_dir(), Path::new("clipboard-images"))?;
                     let path = directory.join(format!("{}.png", crate::id()));
                     std::fs::write(&path, bytes)?;
                     Ok(path)

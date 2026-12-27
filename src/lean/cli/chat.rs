@@ -1,7 +1,7 @@
 use super::super::daemon::{Client, Request};
 use super::super::tui::view::clean;
 use super::Options;
-use super::presentation::{PresentedPlan, latest_plan, print};
+use super::presentation::{PresentedPlan, latest_plan, pending_cleanup, print};
 use crate::Result;
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal};
@@ -21,15 +21,16 @@ pub(super) fn run(args: &[String]) -> Result<()> {
 }
 
 fn connect(args: &[String]) -> Result<(Options, Client)> {
-    let mut options = Options::parse(args)?;
+    let options = Options::parse(args)?;
     crate::config::Config::load(&options.config)?;
-    options.prepare()?;
-    let client = Client::connect(
+    let state = options.prepare()?;
+    let mut client = Client::connect(
         &options.project,
         &options.config,
-        &options.state,
+        &state.path,
         &std::env::current_exe()?,
     )?;
+    client.add_notice(state.notice);
     Ok((options, client))
 }
 
@@ -57,11 +58,16 @@ fn stream(options: &Options, client: Client, conversation: String) -> Result<()>
     // `/resume` refers to the plan that was shown.
     let mut last = 0;
     let mut plan = None;
+    let mut cleanup = None;
     loop {
         let (page, _) = events(&client, &conversation, last, 0)?;
         let Some(event) = page.last() else { break };
         last = event["seq"].as_u64().unwrap_or(last);
         plan = latest_plan(&page).or(plan);
+        cleanup = pending_cleanup(&page, cleanup);
+    }
+    if let Some(event) = &cleanup {
+        print(event);
     }
     if let Some(message) = &options.message {
         send_message(&client, &conversation, message)?;

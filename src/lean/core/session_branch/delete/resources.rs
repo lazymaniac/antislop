@@ -1,6 +1,7 @@
 //! What a session owns in Git: checkouts, branches and history references.
 use super::*;
 use crate::lean::core::worktree::cleanup::allocations::{Allocation, allocations};
+use crate::lean::core::worktree::paths::prune_worktrees;
 
 pub(super) struct Resources {
     pub conversation: String,
@@ -19,17 +20,17 @@ impl Resources {
         let project = PathBuf::from(core.store.conversation(conversation)?.project);
         let project = git::is_repository(&project).then_some(project);
         let tasks = core.store.tasks_of_conversation(Some(conversation))?;
-        let record = if core.session_branch_path(conversation).try_exists()? {
+        let record = if core.session_branch_path(conversation)?.try_exists()? {
             Some(core.load_session_branch(conversation)?)
         } else {
             None
         };
         Ok(Self {
-            allocations: allocations(&core.state, project.as_deref(), &tasks)?,
+            allocations: allocations(&core.store, &core.state, project.as_deref(), &tasks)?,
             plans: core.store.plans_of_conversation(conversation)?,
             checkouts: [
-                core.session_worktree_path(conversation),
-                core.session_merge_path(conversation),
+                core.session_worktree_path(conversation)?,
+                core.session_merge_path(conversation)?,
             ],
             conversation: conversation.to_owned(),
             project,
@@ -66,7 +67,7 @@ impl Resources {
         Ok(found)
     }
 
-    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+    pub(super) fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         self.allocations
             .iter()
             .map(|allocation| &allocation.path)
@@ -74,13 +75,13 @@ impl Resources {
     }
 
     fn has_own_commits(&self, project: &Path, branch: &str) -> Result<bool> {
-        if !branch_exists(project, branch)? {
+        if !git::branch_exists(project, branch)? {
             return Ok(false);
         }
         let result = self.record.as_ref().map(|record| record.branch.as_str());
         let mut arguments = vec!["rev-list".into(), "--count".into(), reference(branch)];
         for known in ["main"].into_iter().chain(result) {
-            if branch_exists(project, known)? {
+            if git::branch_exists(project, known)? {
                 arguments.push(format!("^{}", reference(known)));
             }
         }
@@ -100,35 +101,14 @@ impl Resources {
         let Some(project) = &self.project else {
             return Ok(None);
         };
-        git::prune_worktrees(project)?;
+        prune_worktrees(&core.store, project)?;
         for allocation in &self.allocations {
-            if branch_exists(project, &allocation.branch)? {
+            if git::branch_exists(project, &allocation.branch)? {
                 git::delete_branch(project, &allocation.branch)?;
             }
         }
-        self.remove_history(project)?;
+        self.remove_history(core, project)?;
         self.release_result(project)
-    }
-
-    fn remove_history(&self, project: &Path) -> Result<()> {
-        let session = format!(
-            "refs/antislop/session-history/{}/",
-            crate::hash(self.conversation.as_bytes())
-        );
-        let mut references: Vec<String> = self
-            .paths()
-            .map(|path| {
-                let name = crate::hash(path.as_os_str().as_encoded_bytes());
-                format!("refs/antislop/view-history/{name}")
-            })
-            .collect();
-        let listed = git::ok(project, &["for-each-ref", "--format=%(refname)", &session])?;
-        references.extend(listed.lines().map(str::to_owned));
-        for reference in references {
-            // Deleting a reference that does not exist succeeds.
-            git::ok(project, &["update-ref", "-d", &reference])?;
-        }
-        Ok(())
     }
 
     fn release_result(&self, project: &Path) -> Result<Option<String>> {
@@ -136,10 +116,10 @@ impl Resources {
             return Ok(None);
         };
         let branch = record.branch.clone();
-        if !branch_exists(project, &branch)? {
+        if !git::branch_exists(project, &branch)? {
             return Ok(None);
         }
-        let merged = branch_exists(project, "main")?
+        let merged = git::branch_exists(project, "main")?
             && git::git(
                 project,
                 &[

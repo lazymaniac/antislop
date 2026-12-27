@@ -152,7 +152,10 @@ pub(super) fn drive(
                     return Err(error.into());
                 }
             },
-            Err(error) => Err(error),
+            Err(error) => match turn.refused_after_move(prepared, &error)? {
+                Some(refusal) => return Err(refusal.into()),
+                None => Err(error),
+            },
         };
         if let Err(error) = &result {
             record_session_of_failure(turn, prepared, error)?;

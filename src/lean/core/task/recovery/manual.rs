@@ -16,10 +16,6 @@ fn snapshot_conflict(files: &[String]) -> Error {
     ))
 }
 
-// Keep each ls-tree invocation comfortably below common ARG_MAX limits. The
-// restore pathspecs travel on stdin, so their total size does not consume argv.
-const SNAPSHOT_LOOKUP_ARG_BUDGET: usize = 64 * 1024;
-
 fn restore_snapshot_conflicts(project: &Path, snapshot: &str, files: &[String]) -> Result<()> {
     restore_snapshot_conflicts_counted(project, snapshot, files).map(|_| ())
 }
@@ -29,7 +25,8 @@ fn restore_snapshot_conflicts_counted(
     snapshot: &str,
     files: &[String],
 ) -> Result<usize> {
-    restore_snapshot_conflicts_with_budget(project, snapshot, files, SNAPSHOT_LOOKUP_ARG_BUDGET)
+    // Only the ls-tree paths count: the restore pathspecs travel on stdin.
+    restore_snapshot_conflicts_with_budget(project, snapshot, files, git::ARGUMENT_BUDGET)
         .map(|(launches, _)| launches)
 }
 
@@ -41,16 +38,10 @@ fn restore_snapshot_conflicts_with_budget(
 ) -> Result<(usize, usize)> {
     // Validate every path before querying or changing the working tree. In
     // particular, a later unsafe path must not follow earlier restores.
-    for file in files {
-        let relative = Path::new(file);
-        require(
-            !file.is_empty()
-                && relative
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
-            "invalid path in manual recovery snapshot",
-        )?;
-    }
+    require(
+        files.iter().all(|file| git::Parent::is_below(file)),
+        "invalid path in manual recovery snapshot",
+    )?;
 
     let mut present = std::collections::HashSet::new();
     let mut process_count = 0;
@@ -357,23 +348,8 @@ fn snapshot_lookup_batches<'a>(
     snapshot: &str,
     lookup_arg_budget: usize,
 ) -> Vec<&'a [String]> {
-    let fixed_args_bytes = snapshot_lookup_fixed_arg_bytes(project, snapshot);
-    let mut batches = Vec::new();
-    let mut start = 0;
-    let mut bytes = fixed_args_bytes;
-    for (index, file) in files.iter().enumerate() {
-        let cost = file.len() + 1;
-        if index > start && bytes + cost > lookup_arg_budget {
-            batches.push(&files[start..index]);
-            start = index;
-            bytes = fixed_args_bytes;
-        }
-        bytes += cost;
-    }
-    if start < files.len() {
-        batches.push(&files[start..]);
-    }
-    batches
+    let fixed_bytes = snapshot_lookup_fixed_arg_bytes(project, snapshot);
+    git::argument_batches(files, fixed_bytes, lookup_arg_budget)
 }
 
 #[cfg(test)]
@@ -486,12 +462,8 @@ mod tests {
             std::fs::read_to_string(dir.path().join("many/conflict-2299-long-name.txt")).unwrap(),
             "snapshot: many/conflict-2299-long-name.txt\n"
         );
-        let lookup_batches = snapshot_lookup_batches(
-            dir.path(),
-            &conflicts,
-            &snapshot,
-            SNAPSHOT_LOOKUP_ARG_BUDGET,
-        );
+        let lookup_batches =
+            snapshot_lookup_batches(dir.path(), &conflicts, &snapshot, git::ARGUMENT_BUDGET);
         assert!(
             lookup_batches.len() > 1,
             "test must exercise bounded lookup chunks"

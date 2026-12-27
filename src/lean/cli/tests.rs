@@ -31,7 +31,7 @@ fn parsing_the_options_creates_nothing() {
     ])
     .unwrap();
     assert_eq!(options.config, config.canonicalize().unwrap());
-    assert_eq!(options.state, state);
+    assert_eq!(options.state.as_ref(), Some(&state));
     let after = std::fs::read_dir(fixture.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())

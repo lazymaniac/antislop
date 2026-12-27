@@ -1,6 +1,14 @@
 use super::*;
+use crate::lean::core::task::runtime;
+use crate::lean::core::worktree::legacy::adopt_existing_checkouts;
+use crate::lean::core::worktree::paths::{branch, release_settled_views, worktree_path};
+use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
+use rusqlite::params;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::process::Command;
 
-fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
+pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     assert!(
@@ -53,7 +61,38 @@ fn drain_until(core: &Core, done: impl Fn() -> bool) {
     }
 }
 
-fn checkout(core: &Core, task: &Task, suffix: &str, commit: &str) -> PathBuf {
+fn allocate_view(
+    core: &Core,
+    task: &Task,
+    kind: &str,
+    generation: i64,
+    round: u32,
+    commit: &str,
+) -> (String, PathBuf) {
+    let root = PathBuf::from(
+        core.store
+            .conversation(&core.store.plan_conversation(&task.plan_id).unwrap())
+            .unwrap()
+            .project,
+    );
+    let name = {
+        let mut db = core.store.db();
+        let tx = db.transaction().unwrap();
+        let identity = CheckoutIdentity::view(&task.id, kind, generation, round);
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some(kind)),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        name
+    };
+    let path = core.state.join("worktrees").join(&name);
+    git::add_worktree(&root, &path, &format!("antislop/{name}"), commit).unwrap();
+    (name, path)
+}
+
+fn legacy_checkout(core: &Core, task: &Task, suffix: &str, commit: &str) -> PathBuf {
     let root = PathBuf::from(
         core.store
             .conversation(&core.store.plan_conversation(&task.plan_id).unwrap())
@@ -71,9 +110,9 @@ fn approved_tasks_release_clean_views_and_keep_dirty_and_other_task_views() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let root = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
     let mut task = tasks[0].clone();
-    let clean = checkout(&core, &task, "observation-g0", &commit);
-    let dirty = checkout(&core, &task, "review-g0-1", &commit);
-    let other = checkout(&core, &tasks[1], "observation-g0", &commit);
+    let (clean_name, clean) = allocate_view(&core, &task, "observation", 0, 0, &commit);
+    let (_, dirty) = allocate_view(&core, &task, "review", 0, 1, &commit);
+    let (_, other) = allocate_view(&core, &tasks[1], "observation", 0, 0, &commit);
     std::fs::write(dirty.join("unsaved"), "preserve this work").unwrap();
     let head = git::head(&root).unwrap();
     let index = std::fs::read(root.join(".git/index")).unwrap();
@@ -100,7 +139,7 @@ fn approved_tasks_release_clean_views_and_keep_dirty_and_other_task_views() {
     assert!(
         !git::branches(&root, "antislop/")
             .unwrap()
-            .contains(&format!("antislop/{}-observation-g0", task.id))
+            .contains(&format!("antislop/{clean_name}"))
     );
     assert_eq!(git::head(&root).unwrap(), head);
     assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
@@ -121,19 +160,19 @@ fn approved_tasks_release_clean_views_and_keep_dirty_and_other_task_views() {
 fn old_generations_are_cleaned_after_execution_without_losing_writer_commits() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let dirty = checkout(&core, task, "observation-g1", &commit);
+    let (_, dirty) = allocate_view(&core, task, "observation", 1, 0, &commit);
     std::fs::write(dirty.join("unsaved"), "unsaved").unwrap();
-    let stable = core.state.join("worktrees").join(&task.id);
+    let stable = worktree_path(&core.state, task).unwrap();
     git::add_worktree(
         &PathBuf::from(core.store.conversation(&conversation).unwrap().project),
         &stable,
-        &format!("antislop/{}", task.id),
+        &branch(task).unwrap(),
         &commit,
     )
     .unwrap();
     std::fs::write(stable.join("user-edit"), "preserve across inputs").unwrap();
-    let old_view = checkout(&core, task, "review-g0-1", &commit);
-    let current_view = checkout(&core, task, "observation-g2", &commit);
+    let (_, old_view) = allocate_view(&core, task, "review", 0, 1, &commit);
+    let (_, current_view) = allocate_view(&core, task, "observation", 2, 0, &commit);
     let _run = core
         .store
         .create_scope(&conversation, "Changed inputs")
@@ -167,7 +206,7 @@ fn old_generations_are_cleaned_after_execution_without_losing_writer_commits() {
 fn cleanup_preserves_a_checkout_reassigned_to_a_user_branch() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut task = tasks[0].clone();
-    let path = checkout(&core, &task, "observation-g0", &commit);
+    let (_, path) = allocate_view(&core, &task, "observation", 0, 0, &commit);
     assert!(
         std::process::Command::new("git")
             .args(["switch", "--quiet", "-c", "user-work"])
@@ -217,7 +256,8 @@ fn cleanup_does_not_follow_a_worktree_directory_symlink_into_another_repository(
 fn old_writer_contracts_protect_uncommitted_ignored_artifacts() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let writer = checkout(&core, task, "g0", &commit);
+    let writer = legacy_checkout(&core, task, "g0", &commit);
+    adopt_existing_checkouts(&core.store, &core.state).unwrap();
     std::fs::create_dir(writer.join(".antislop")).unwrap();
     std::fs::write(writer.join(".antislop/report.md"), "uncommitted report").unwrap();
     assert!(git::is_clean(&writer), "the report is ignored by Git");
@@ -254,9 +294,9 @@ fn deferred_old_round_views_are_released_even_when_the_task_stalls() {
     let mut task = tasks[0].clone();
     task.round = 2;
     core.store.update_task(&task).unwrap();
-    let old = checkout(&core, &task, "review-g0-1", &commit);
-    let current = checkout(&core, &task, "review-g0-2", &commit);
-    let observation = checkout(&core, &task, "observation-g0", &commit);
+    let (_, old) = allocate_view(&core, &task, "review", 0, 1, &commit);
+    let (_, current) = allocate_view(&core, &task, "review", 0, 2, &commit);
+    let (_, observation) = allocate_view(&core, &task, "observation", 0, 0, &commit);
     let pin = core.try_pin_worktree(&old).unwrap();
     core.set_status(&conversation, &mut task, status::COORDINATING)
         .unwrap();
@@ -274,7 +314,7 @@ fn deferred_old_round_views_are_released_even_when_the_task_stalls() {
 fn view_cleanup_holds_only_its_checkout_lease_during_external_work() {
     let (_directory, core, _conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let path = checkout(&core, task, "observation-g0", &commit);
+    let (_, path) = allocate_view(&core, task, "observation", 0, 0, &commit);
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (continue_tx, continue_rx) = std::sync::mpsc::channel();
     let cleanup_core = core.clone();
@@ -302,7 +342,7 @@ fn view_cleanup_holds_only_its_checkout_lease_during_external_work() {
 fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking() {
     let (_directory, core, _conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let path = checkout(&core, task, "observation-g0", &commit);
+    let (name, path) = allocate_view(&core, task, "observation", 0, 0, &commit);
     let _run = core
         .store
         .create_scope(
@@ -346,7 +386,7 @@ fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking(
                 .project,
         ),
         &path,
-        &format!("antislop/{}-observation-g0", task.id),
+        &format!("antislop/{name}"),
         &commit,
     )
     .unwrap();
@@ -358,15 +398,15 @@ fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking(
 fn retired_checkouts_leave_no_ignored_files_behind() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut task = tasks[0].clone();
-    let writer = core.state.join("worktrees").join(&task.id);
+    let writer = worktree_path(&core.state, &task).unwrap();
     git::add_worktree(
         &PathBuf::from(core.store.conversation(&conversation).unwrap().project),
         &writer,
-        &format!("antislop/{}", task.id),
+        &branch(&task).unwrap(),
         &commit,
     )
     .unwrap();
-    let view = checkout(&core, &task, "observation-g0", &commit);
+    let (_, view) = allocate_view(&core, &task, "observation", 0, 0, &commit);
     for path in [&writer, &view] {
         // A tagged build cache, an untagged one and other ignored state.
         let tag = "Signature: 8a477f597d28d172789f06886806bc55\n# cache\n";
@@ -400,15 +440,15 @@ fn retired_checkouts_leave_no_ignored_files_behind() {
 fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut source = tasks[0].clone();
-    let writer = core.state.join("worktrees").join(&source.id);
+    let writer = worktree_path(&core.state, &source).unwrap();
     git::add_worktree(
         &PathBuf::from(core.store.conversation(&conversation).unwrap().project),
         &writer,
-        &format!("antislop/{}", source.id),
+        &branch(&source).unwrap(),
         &commit,
     )
     .unwrap();
-    let runtime = crate::lean::core::task::runtime::directory(&core.state, &source).unwrap();
+    let runtime = runtime::directory(&core.store, &core.state, &source).unwrap();
     for file in ["journal", "snapshot", "training.json"] {
         std::fs::write(runtime.join(file), file).unwrap();
     }
@@ -417,7 +457,7 @@ fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
         .unwrap();
     drain_until(&core, || !writer.exists());
     crate::lean::core::worktree::paths::release_settled_views(&core.store, &core.state).unwrap();
-    let handoff = crate::lean::core::task::runtime::sources(&core, &tasks[1]).unwrap();
+    let handoff = runtime::sources(&core, &tasks[1]).unwrap();
     assert_eq!(handoff.len(), 1);
     assert_eq!(handoff[0]["task"], source.id);
     assert_eq!(handoff[0]["available"], true);
@@ -426,7 +466,7 @@ fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
         runtime.parent().unwrap().to_string_lossy().as_ref()
     );
     source.input_generation += 1;
-    let next = crate::lean::core::task::runtime::directory(&core.state, &source).unwrap();
+    let next = runtime::directory(&core.store, &core.state, &source).unwrap();
     assert_ne!(runtime, next);
     for file in ["journal", "snapshot", "training.json"] {
         assert_eq!(std::fs::read_to_string(runtime.join(file)).unwrap(), file);
@@ -446,7 +486,7 @@ fn approval_keeps_only_the_runtime_generation_that_produced_the_result() {
         )
         .unwrap();
     let owner = core.state.join("task-state").join(&task.id);
-    let other = crate::lean::core::task::runtime::directory(&core.state, &tasks[1]).unwrap();
+    let other = runtime::directory(&core.store, &core.state, &tasks[1]).unwrap();
     let outside = directory.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     for name in ["g0/run-1", "g1/run-2", "notes"] {
@@ -469,4 +509,189 @@ fn approval_keeps_only_the_runtime_generation_that_produced_the_result() {
     assert!(owner.join("g1/run-2").is_dir());
     assert!(owner.join("notes").is_dir() && owner.join("g2").is_symlink());
     assert!(outside.is_dir() && other.is_dir());
+}
+
+#[test]
+fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_foreign_and_symlinks_untouched()
+ {
+    let (_directory, core, conversation, tasks, commit) = fixture();
+    let root = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
+    let mut compact_task = tasks[0].clone();
+    let mut legacy_task = tasks[1].clone();
+
+    // Give legacy_task a legacy-style registered name via update (simulating backfilled task).
+    let legacy_writer_name = format!(
+        "legacy-fix-{}",
+        crate::hash(format!("{}:{}", legacy_task.plan_id, legacy_task.id))
+    );
+    core.store
+        .db()
+        .execute(
+            "UPDATE runtime_names SET name=?1, target=?2 WHERE namespace='checkout' AND identity=?3",
+            params![
+                legacy_writer_name,
+                legacy_task.checkout,
+                CheckoutIdentity::task(&legacy_task.plan_id, &legacy_task.id),
+            ],
+        )
+        .unwrap();
+    legacy_task = core.store.task_by_id(&legacy_task.id).unwrap().unwrap();
+    assert_eq!(legacy_task.checkout, legacy_writer_name);
+
+    // Compact settled writer (clean) + compact settled view (clean) + compact dirty view.
+    let compact_writer = worktree_path(&core.state, &compact_task).unwrap();
+    let compact_writer_branch = branch(&compact_task).unwrap();
+    git::add_worktree(&root, &compact_writer, &compact_writer_branch, &commit).unwrap();
+    let (compact_view_name, compact_view) =
+        allocate_view(&core, &compact_task, "observation", 0, 0, &commit);
+    let (compact_dirty_view_name, compact_dirty_view) =
+        allocate_view(&core, &compact_task, "review", 0, 1, &commit);
+    fs::write(compact_dirty_view.join("dirty.txt"), "keep").unwrap();
+
+    // Legacy settled writer (clean) + legacy settled view (clean) + legacy dirty writer (-g0).
+    let legacy_writer = worktree_path(&core.state, &legacy_task).unwrap();
+    let legacy_writer_branch = branch(&legacy_task).unwrap();
+    git::add_worktree(&root, &legacy_writer, &legacy_writer_branch, &commit).unwrap();
+    let legacy_view = legacy_checkout(&core, &legacy_task, "observation-g0", &commit);
+    let legacy_dirty_writer = legacy_checkout(&core, &legacy_task, "g0", &commit);
+    fs::write(legacy_dirty_writer.join("unsaved.txt"), "keep").unwrap();
+
+    // Unregistered directory and branch (including one that looks like a view for a missing task).
+    let unregistered_name = "unregistered-checkout";
+    let unregistered = core.state.join("worktrees").join(unregistered_name);
+    git::add_worktree(
+        &root,
+        &unregistered,
+        &format!("antislop/{unregistered_name}"),
+        &commit,
+    )
+    .unwrap();
+    let unknown_task_view_name = "99999999-9999-4999-8999-999999999999-observation-g0";
+    let unknown_task_view = core.state.join("worktrees").join(unknown_task_view_name);
+    git::add_worktree(
+        &root,
+        &unknown_task_view,
+        &format!("antislop/{unknown_task_view_name}"),
+        &commit,
+    )
+    .unwrap();
+
+    // Symlinked entry using a registered view name.
+    let symlink_target = tempfile::tempdir().unwrap();
+    let symlink_name = {
+        let mut db = core.store.db();
+        let tx = db.transaction().unwrap();
+        let identity = CheckoutIdentity::view(&compact_task.id, "observation", 5, 0);
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        name
+    };
+    let symlink_entry = core.state.join("worktrees").join(&symlink_name);
+    symlink(symlink_target.path(), &symlink_entry).unwrap();
+
+    // Foreign-repo worktree placed under a registered view name.
+    let foreign_repo = tempfile::tempdir().unwrap();
+    let foreign_root = foreign_repo.path().canonicalize().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet", "-b", "main"])
+            .current_dir(&foreign_root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(foreign_root.join("precious"), "foreign").unwrap();
+    let foreign_base = git::commit_all(&foreign_root, git::CommitPurpose::TestFixture).unwrap();
+    let foreign_view_name = {
+        let mut db = core.store.db();
+        let tx = db.transaction().unwrap();
+        let identity = CheckoutIdentity::view(&compact_task.id, "observation", 6, 0);
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        name
+    };
+    let foreign_entry = core.state.join("worktrees").join(&foreign_view_name);
+    git::add_worktree(
+        &foreign_root,
+        &foreign_entry,
+        &format!("antislop/{foreign_view_name}"),
+        &foreign_base,
+    )
+    .unwrap();
+
+    // Mark both tasks approved and run startup-style adoption + release.
+    for task in [&mut compact_task, &mut legacy_task] {
+        task.status = status::APPROVED.into();
+        core.store.update_task(task).unwrap();
+    }
+    release_settled_views(&core.store, &core.state).unwrap();
+
+    // Clean writers (compact and legacy) removed, branches kept.
+    assert!(!compact_writer.exists());
+    assert!(!legacy_writer.exists());
+    let branches = git::branches(&root, "antislop/").unwrap();
+    assert!(branches.contains(&compact_writer_branch));
+    assert!(branches.contains(&legacy_writer_branch));
+
+    // Clean settled views (compact and legacy) and their branches removed.
+    assert!(!compact_view.exists());
+    assert!(!legacy_view.exists());
+    assert!(!branches.contains(&format!("antislop/{compact_view_name}")));
+    assert!(!branches.contains(&format!("antislop/{}-observation-g0", legacy_task.id)));
+
+    // Dirty checkouts stay.
+    assert!(compact_dirty_view.exists());
+    assert!(branches.contains(&format!("antislop/{compact_dirty_view_name}")));
+    assert!(legacy_dirty_writer.exists());
+
+    // Unregistered, unknown-task, symlinked, and foreign entries are untouched.
+    assert!(unregistered.exists());
+    assert!(branches.contains(&format!("antislop/{unregistered_name}")));
+    assert!(unknown_task_view.exists());
+    assert!(branches.contains(&format!("antislop/{unknown_task_view_name}")));
+    assert!(
+        fs::symlink_metadata(&symlink_entry)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(symlink_target.path().exists());
+    assert!(foreign_entry.exists());
+    assert_eq!(
+        fs::read_to_string(foreign_entry.join("precious")).unwrap(),
+        "foreign"
+    );
+
+    // A view of a registered task whose session was deleted is still released.
+    let deleted_conversation = core
+        .store
+        .create_conversation(root.to_str().unwrap())
+        .unwrap()
+        .id;
+    let deleted_task = core
+        .store
+        .add_plan(
+            &deleted_conversation,
+            &[json!({"id":"gone","title":"Gone","acceptance_criteria":[{"id":"C1","text":"ok"}],"goal":"g","change_kind":"none","kind":"analysis"})],
+        )
+        .unwrap()
+        .remove(0);
+    let (deleted_view_name, deleted_view) =
+        allocate_view(&core, &deleted_task, "observation", 0, 0, &commit);
+    core.store.delete_session(&deleted_conversation).unwrap();
+    release_settled_views(&core.store, &core.state).unwrap();
+    assert!(!deleted_view.exists());
+    assert!(
+        !git::branches(&root, "antislop/")
+            .unwrap()
+            .contains(&format!("antislop/{deleted_view_name}"))
+    );
 }
