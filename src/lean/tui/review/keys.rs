@@ -1,8 +1,7 @@
 //! What a key or a click on the review screen means.
 
-use super::{Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
+use super::{Asked, Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::Scope;
-use crate::lean::store::ReviewState;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::{Duration, Instant};
 
@@ -12,6 +11,7 @@ use std::time::{Duration, Instant};
 const HELD: Duration = Duration::from_millis(2000);
 const RELEASE_ENTER: &str = "Release Enter for two seconds, then press it to start.";
 const STILL_RUNNING: &str = "This review is still running; stop it before starting another.";
+const OBSERVER: &str = "An observer cannot stop or continue a review.";
 
 /// What the screen asks the daemon for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,18 @@ pub enum Act {
         ids: Vec<String>,
         marked: bool,
     },
+    /// The files the review left out.
+    Skipped,
+    /// The reviewed files that the filter wants.
+    Files(Asked),
+    /// The checks of one of them.
+    FileChecks {
+        path: String,
+        asked: Asked,
+    },
+    /// Stops this review, not the session's other work.
+    Stop,
+    Continue,
 }
 
 impl ReviewScreen {
@@ -47,6 +59,16 @@ impl ReviewScreen {
         self.hint = None;
         if self.on_findings()
             && let Some(act) = self.findings_key(key)
+        {
+            return act;
+        }
+        if self.on_coverage()
+            && let Some(act) = self.coverage_key(key)
+        {
+            return act;
+        }
+        if !self.on_scope_step()
+            && let Some(act) = self.run_key(key)
         {
             return act;
         }
@@ -58,6 +80,24 @@ impl ReviewScreen {
             self.tabs_key(key, paused);
         }
         Act::None
+    }
+
+    /// Ctrl+X and Ctrl+R of a held review. The daemon decides what it allows.
+    fn run_key(&mut self, key: KeyEvent) -> Option<Act> {
+        if key.modifiers != KeyModifiers::CONTROL || key.kind != KeyEventKind::Press {
+            return None;
+        }
+        let act = match key.code {
+            KeyCode::Char('x') => Act::Stop,
+            KeyCode::Char('r') => Act::Continue,
+            _ => return None,
+        };
+        if self.observer {
+            self.hint = Some(OBSERVER.into());
+        } else if !std::mem::replace(&mut self.controlling, true) {
+            return Some(act);
+        }
+        Some(Act::None)
     }
 
     /// While a start is in flight no other scope may be checked or started.
@@ -103,6 +143,9 @@ impl ReviewScreen {
     pub fn paste(&mut self, text: &str) {
         if self.on_findings() {
             self.findings.paste(text);
+        } else if self.on_coverage() {
+            self.coverage.paste(text);
+            self.rebuild_coverage();
         } else if self.on_scope_step() && !self.starting() {
             self.edit(|form| form.paste(text));
         }
@@ -227,17 +270,18 @@ impl ReviewScreen {
         }
     }
 
-    fn show_tab(&mut self, tab: Tab) {
+    pub(super) fn show_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.scroll = 0;
         self.findings.menu = None;
         self.findings.searching = false;
+        self.coverage.menu = None;
+        self.coverage.searching = false;
+        self.coverage.open = None;
     }
 
     fn renew(&mut self, paused: bool) {
-        // A paused review is stored as running but does not run.
-        let running = !paused
-            && matches!(&self.held, Held::Review(review) if review.state == ReviewState::Running);
+        let running = matches!(&self.held, Held::Review(review) if review.runs(paused));
         if running || self.starting() {
             self.hint = Some(STILL_RUNNING.into());
             return;
@@ -254,6 +298,13 @@ impl ReviewScreen {
             match self.findings.menu.as_mut() {
                 Some(menu) => menu.step(down),
                 None => self.findings.vertical(lines),
+            }
+            return;
+        }
+        if self.on_coverage() {
+            match self.coverage.menu {
+                Some(_) => self.coverage.menu_step(down),
+                None => self.coverage.vertical(if down { 1 } else { -1 }),
             }
             return;
         }

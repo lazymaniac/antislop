@@ -1,6 +1,7 @@
 //! The review screen: a header, the scope step or a tab, and one footer row
 //! that a waiting decision takes over.
 
+mod coverage;
 mod detail;
 mod empty;
 mod findings;
@@ -21,6 +22,7 @@ use super::super::*;
 use super::chrome::{LONG_BADGE_FROM, attention_badge};
 use super::direction::{Head, paint_head_line};
 use crate::lean::tui::theme::Theme;
+use coverage::draw_coverage;
 use findings::draw_findings;
 use footer::draw_footer;
 use header::{draw_header, tab_row};
@@ -44,6 +46,8 @@ struct Around<'a> {
     keys: bool,
     /// It came back by itself and waits for a first move.
     held: bool,
+    /// The session is paused.
+    paused: bool,
 }
 
 /// Draws the screen over the whole frame; false while it is hidden.
@@ -64,11 +68,10 @@ pub(super) fn draw_review(
     ])
     .areas(frame.area());
     let top = beside_badge(app, frame, top, theme);
-    let paused = app.view.paused;
     let Some(screen) = app.review.as_mut() else {
         return false;
     };
-    draw_header(frame, top, screen, paused, theme);
+    draw_header(frame, top, screen, around.paused, theme);
     // Either the notice or a reply's hint may be the newer one, so both show.
     let reasons = [app.notice.as_deref(), screen.hint.as_deref()];
     let rest = draw_hint(frame, middle, reasons, theme);
@@ -83,6 +86,7 @@ fn around<'a>(app: &mut App, head: Option<&'a Head>) -> Around<'a> {
         head,
         keys: app.input_owner(InputKind::Key) == InputOwner::Review,
         held: app.is_held(InputOwner::Review),
+        paused: app.view.paused,
     }
 }
 
@@ -97,7 +101,7 @@ fn draw_bottom(
         Some(head) => paint_head_line(frame, row, head, theme),
         None => {
             let row = super::clear_of_mode_badge(row, frame.area());
-            draw_footer(frame, row, screen, theme, around.held);
+            draw_footer(frame, row, screen, theme, around);
         }
     }
 }
@@ -136,27 +140,35 @@ fn draw_content(
     theme: &Theme,
     keys: bool,
 ) {
-    let size = (frame.area().width, frame.area().height);
     screen.hits.clear();
-    let mut rows = Rows::new(area.width);
+    let rows = top_rows(screen, frame.area(), area.width, theme);
+    if !screen.on_findings() && !screen.on_coverage() {
+        return rows.show(frame, area, screen, keys);
+    }
+    let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
+    let [top, rest] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
+    rows.show(frame, top, screen, keys);
+    if screen.on_findings() {
+        draw_findings(frame, rest, screen, theme, keys);
+    } else {
+        draw_coverage(frame, rest, screen, theme, keys);
+    }
+}
+
+/// The rows above what a tab lists.
+fn top_rows(screen: &ReviewScreen, size: Rect, width: u16, theme: &Theme) -> Rows {
+    let mut rows = Rows::new(width);
     match &screen.held {
         Held::Review(review) if !screen.renewing => {
-            if size.0 >= TAB_ROW_FROM.0 && size.1 >= TAB_ROW_FROM.1 {
+            if size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1 {
                 rows.push(tab_row(screen, review, theme));
             }
             tab_rows(&mut rows, screen, review, theme);
         }
         _ => scope::rows(&mut rows, screen, theme),
     }
-    if screen.on_findings() {
-        let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
-        let [top, rest] =
-            Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
-        rows.show(frame, top, screen, keys);
-        draw_findings(frame, rest, screen, theme, keys);
-    } else {
-        rows.show(frame, area, screen, keys);
-    }
+    rows
 }
 
 /// Why the last key, command or request did nothing stays above the footer.
@@ -177,27 +189,13 @@ fn draw_hint(frame: &mut Frame, area: Rect, reasons: [Option<&str>; 2], theme: &
 
 /// The content of the tabs that list nothing yet.
 fn tab_rows(rows: &mut Rows, screen: &ReviewScreen, review: &ReviewInfo, theme: &Theme) {
-    let state = match screen.tab {
-        Tab::Findings => return,
-        Tab::Coverage => coverage_state(review),
-        Tab::Fix => {
-            let marked = screen.marked().unwrap_or_default();
-            format!("{} marked; no fix yet.", count(marked, "finding"))
-        }
-    };
+    if screen.tab != Tab::Fix {
+        return;
+    }
+    let marked = screen.marked().unwrap_or_default();
+    let state = format!("{} marked; no fix yet.", count(marked, "finding"));
     rows.text(1, &theme.chrome(&state), theme.text());
     if let Some(reason) = &review.reason {
         rows.text(1, &theme.clean(reason), theme.warning());
     }
-}
-
-fn coverage_state(review: &ReviewInfo) -> String {
-    format!(
-        "{} of {} done, {} skipped ({} unreadable), {} to run.",
-        review.checks_done(),
-        count(review.results.len() as u64, "check"),
-        count(review.skipped, "file"),
-        review.unreadable,
-        count(review.missing, "part"),
-    )
 }

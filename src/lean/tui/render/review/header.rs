@@ -63,11 +63,11 @@ fn title(screen: &ReviewScreen, paused: bool, room: usize, theme: &Theme) -> Str
 /// States are words: ASCII marks do not tell done from failed.
 fn state(review: &ReviewInfo, paused: bool) -> String {
     let word = match review.state {
-        ReviewState::Running if paused => "paused",
-        ReviewState::Running => "● running",
+        ReviewState::Running if review.runs(paused) => "● running",
+        ReviewState::Running => "paused",
         ReviewState::Stopped => "stopped",
         ReviewState::Interrupted => "interrupted",
-        ReviewState::Complete => "complete",
+        ReviewState::Complete => "finished",
     };
     format!("   {word} {} checks", checks(review))
 }

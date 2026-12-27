@@ -494,6 +494,21 @@ operations! {
         #[serde(default)]
         limit: Option<usize>,
     },
+    // The reviewed files and their counts, or with `path` the checks of one
+    // file. `states` and `text` keep what has a check they match.
+    regular Conversation(ConversationRequest) ReviewFiles {
+        conversation: String,
+        #[serde(default)]
+        after_path: String,
+        #[serde(default)]
+        limit: Option<usize>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        states: Vec<crate::lean::code_review::CheckStatus>,
+        #[serde(default)]
+        text: String,
+    },
     // Findings changed after the `(revision, number)` pair of the last row.
     regular Conversation(ConversationRequest) ReviewFindings {
         conversation: String,

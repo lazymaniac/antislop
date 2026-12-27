@@ -117,7 +117,10 @@ fn a_review_reads_with_its_parts_folded_results_and_skipped_pages() {
     assert_eq!(read.inventory, new.inventory);
     assert_eq!(read.state, ReviewState::Stopped);
     assert_eq!(read.reason.as_deref(), Some("out of quota"));
-    let folded = result(CheckStatus::Failed, "leak; 1 of 2 parts not reached");
+    let folded = result(
+        CheckStatus::Failed,
+        "leak; 1 of 2 parts not reached: timed out",
+    );
     let summary = CheckResult {
         check: "R002".into(),
         ..result(CheckStatus::NotReached, "")

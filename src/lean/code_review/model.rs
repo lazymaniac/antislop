@@ -3,7 +3,7 @@
 use crate::lean::prompts;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckStatus {
     Failed,
@@ -14,8 +14,9 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
-    /// The status with the lowest rank decides for a check with several parts.
-    fn rank(self) -> u8 {
+    /// The status with the lowest rank decides for a check with several parts
+    /// and is listed first among the checks of a file.
+    pub fn rank(self) -> u8 {
         match self {
             Self::Failed => 0,
             Self::NotReached => 1,
@@ -136,25 +137,36 @@ pub fn fold(results: &[CheckResult]) -> Option<CheckResult> {
     })
 }
 
-/// The distinct notes of the parts that decided the status.
+/// The distinct notes of the parts that decided the status. A failed check
+/// also says why other parts did not reach it, which nothing else would show.
 fn folded_note(results: &[CheckResult], status: CheckStatus) -> String {
+    let mut notes = distinct_notes(results, status);
+    let parts = results.iter();
+    let unreached = parts.filter(|result| result.status == CheckStatus::NotReached);
+    let unreached = unreached.count();
+    if status == CheckStatus::Failed && unreached > 0 {
+        let mut missed = format!(
+            prompts::template!(CHECK_PARTS_NOT_REACHED),
+            unreached = unreached,
+            parts = results.len()
+        );
+        let reasons = distinct_notes(results, CheckStatus::NotReached);
+        if !reasons.is_empty() {
+            missed = format!("{missed}: {}", reasons.join("; "));
+        }
+        notes.push(missed);
+    }
+    notes.join("; ")
+}
+
+fn distinct_notes(results: &[CheckResult], status: CheckStatus) -> Vec<String> {
     let mut notes: Vec<String> = Vec::new();
     for result in results.iter().filter(|result| result.status == status) {
         if !result.note.is_empty() && !notes.contains(&result.note) {
             notes.push(result.note.clone());
         }
     }
-    let parts = results.iter();
-    let unreached = parts.filter(|result| result.status == CheckStatus::NotReached);
-    let unreached = unreached.count();
-    if status == CheckStatus::Failed && unreached > 0 {
-        notes.push(format!(
-            prompts::template!(CHECK_PARTS_NOT_REACHED),
-            unreached = unreached,
-            parts = results.len()
-        ));
-    }
-    notes.join("; ")
+    notes
 }
 
 /// Whether a user may mark a finding, for instance to send it to a fix.
@@ -214,7 +226,10 @@ mod tests {
             part(CheckStatus::NotReached, ""),
             part(CheckStatus::Failed, "leak"),
         ]);
-        assert_eq!(folded.unwrap().note, "leak; 2 of 5 parts not reached");
+        assert_eq!(
+            folded.unwrap().note,
+            "leak; 2 of 5 parts not reached: timed out"
+        );
 
         let silent = fold(&[
             part(CheckStatus::Failed, ""),

@@ -137,7 +137,7 @@ fn marked_listing() -> App {
 fn the_list_shows_marks_and_groups() {
     let text = drawn(&mut marked_listing(), (80, 24));
     for part in [
-        "Code review / project   complete 3/3 checks",
+        "Code review / project   finished 3/3 checks",
         "marked 1",
         "1 Findings 4",
         "2 Coverage 3/3",

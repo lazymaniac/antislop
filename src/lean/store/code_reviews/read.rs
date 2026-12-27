@@ -16,6 +16,11 @@ impl Store {
         Ok(Some(review))
     }
 
+    /// The results of a review as its parts saved them, not yet joined.
+    pub fn code_review_part_results(&self, review: &str) -> Result<PartResults> {
+        saved_results(&self.db(), review)
+    }
+
     pub fn review_head(&self, review: &str) -> Result<ReviewHead> {
         let db = self.db();
         let head = db.query_row(
@@ -146,8 +151,11 @@ fn folded_results(db: &Connection, review: &str, parts: &[ReviewPart]) -> Result
     Ok(checks.filter_map(fold).collect())
 }
 
+/// What each part saved for a check, by check and position of the part.
+pub type PartResults = BTreeMap<(String, u32), CheckResult>;
+
 /// The saved results, ordered by check and then part.
-fn saved_results(db: &Connection, review: &str) -> Result<BTreeMap<(String, u32), CheckResult>> {
+fn saved_results(db: &Connection, review: &str) -> Result<PartResults> {
     let mut statement =
         db.prepare("SELECT check_id,status,note,part FROM code_review_results WHERE review=?1")?;
     let rows = statement.query_map([review], |row| {
@@ -161,7 +169,8 @@ fn saved_results(db: &Connection, review: &str) -> Result<BTreeMap<(String, u32)
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-fn not_reached(check: &str, reason: Option<&str>) -> CheckResult {
+/// A check that a part has no result for.
+pub(in crate::lean) fn not_reached(check: &str, reason: Option<&str>) -> CheckResult {
     CheckResult {
         check: check.to_owned(),
         status: CheckStatus::NotReached,

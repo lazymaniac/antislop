@@ -129,6 +129,13 @@ impl Fixture {
         self.start_daemon();
     }
 
+    /// Ends the daemon without a stop, as a crash does, and starts a fresh one.
+    /// What ran is left as it was.
+    pub fn crash_daemon(&mut self) {
+        self.daemon.take().expect("the fixture daemon runs").stop();
+        self.start_daemon();
+    }
+
     /// Client connected to this fixture's owned daemon.
     pub fn client(&self) -> &Client {
         &self.client

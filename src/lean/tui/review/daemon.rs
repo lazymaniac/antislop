@@ -1,7 +1,9 @@
 //! The requests of the review screen. Each blocks, so it runs off the draw
 //! loop.
 
-use super::{Failure, FindingText, Page, Preview, Read, Started};
+use super::reply::{FileChecks, FilesPage, SkippedPage};
+use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile, Started};
+use super::{FileCheck, FileRow};
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope, another_session_can};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request, SessionRequest};
 use crate::lean::tui::workspace::new_session;
@@ -63,6 +65,86 @@ pub fn mark(
         operation_id: Some(crate::id()),
         ids,
         marked,
+    };
+    call(client, request).map(drop)
+}
+
+/// Every skipped and unreadable file of the session's review.
+pub fn skipped(client: &Client, conversation: &str) -> Result<Vec<SkippedFile>, String> {
+    let mut files: Vec<SkippedFile> = Vec::new();
+    loop {
+        let after = files.last().map(|file| file.path.clone());
+        let request = ConversationRequest::ReviewSkipped {
+            conversation: conversation.into(),
+            after_path: after.unwrap_or_default(),
+            limit: Some(PAGE),
+        };
+        let page: SkippedPage = parsed(call(client, request)?)?;
+        let more = page.more && !page.skipped.is_empty();
+        files.extend(page.skipped);
+        if !more {
+            return Ok(files);
+        }
+    }
+}
+
+/// Every reviewed file the filter wants.
+pub fn files(client: &Client, conversation: &str, asked: &Asked) -> Result<Vec<FileRow>, String> {
+    let mut files: Vec<FileRow> = Vec::new();
+    loop {
+        let after = files.last().map(|file| file.path.clone());
+        let after = after.unwrap_or_default();
+        let request = review_files(conversation, None, after, asked);
+        let page: FilesPage = parsed(call(client, request)?)?;
+        let more = page.more && !page.files.is_empty();
+        files.extend(page.files);
+        if !more {
+            return Ok(files);
+        }
+    }
+}
+
+pub fn file_checks(
+    client: &Client,
+    conversation: &str,
+    path: String,
+    asked: &Asked,
+) -> Result<Vec<FileCheck>, String> {
+    let request = review_files(conversation, Some(path), String::new(), asked);
+    let reply: FileChecks = parsed(call(client, request)?)?;
+    Ok(reply.checks)
+}
+
+fn review_files(
+    conversation: &str,
+    path: Option<String>,
+    after_path: String,
+    asked: &Asked,
+) -> ConversationRequest {
+    ConversationRequest::ReviewFiles {
+        conversation: conversation.into(),
+        after_path,
+        limit: Some(PAGE),
+        path,
+        states: asked.states.clone(),
+        text: asked.text.clone(),
+    }
+}
+
+pub fn stop(client: &Client, conversation: &str) -> Result<(), String> {
+    let request = ConversationRequest::StopCodeReview {
+        conversation: conversation.into(),
+        operation_id: Some(crate::id()),
+    };
+    call(client, request).map(drop)
+}
+
+/// Runs what the review is missing; in a paused session it also lifts the pause
+/// when nothing else would start with it.
+pub fn resume(client: &Client, conversation: &str) -> Result<(), String> {
+    let request = ConversationRequest::ContinueCodeReview {
+        conversation: conversation.into(),
+        operation_id: Some(crate::id()),
     };
     call(client, request).map(drop)
 }

@@ -24,16 +24,17 @@ pub(super) fn draw(
         frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
         return;
     }
-    keep_in_view(findings);
+    let lines = findings.index.lines.len();
+    findings.top = in_view(findings.top, findings.at, findings.height, lines);
     let lines = visible(findings, area.width, theme);
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn keep_in_view(findings: &mut Findings) {
-    let height = findings.height;
-    let below = (findings.at + 1).saturating_sub(height);
-    let last = findings.index.lines.len().saturating_sub(height);
-    findings.top = findings.top.min(findings.at).max(below).min(last);
+/// The first line to draw, so that line `at` of `lines` is among `height`.
+pub(super) fn in_view(top: usize, at: usize, height: usize, lines: usize) -> usize {
+    let below = (at + 1).saturating_sub(height);
+    let last = lines.saturating_sub(height);
+    top.min(at).max(below).min(last)
 }
 
 /// The lines from the first one in view, as many as the list has room for.

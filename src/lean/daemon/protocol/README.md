@@ -40,7 +40,7 @@ maintained separately from the production declaration.
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (37) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
+| Conversation (38) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -97,13 +97,24 @@ repository, so only the session that previewed can start.
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
-state; a fixed one counts as `fixed` instead), `missing` (parts and failed or
+state; a fixed one counts as `fixed` instead, and with `files_left`, the files
+a size, risk or hygiene check has not reached), `missing` (parts and failed or
 stopped rechecks a continue would run), the number of reviewed `files`, of
 `skipped` and of `unreadable` files, the number of `marked` findings and
 `revision`. Read it again after each `code_review_progress` event.
 
 `review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
 after `after_path` (start with `""`). The list is fixed when the review starts.
+
+`review_files` returns `{"files":[{path, failed, passed, not_applicable,
+not_reached}],"more"}`, the reviewed files after `after_path` with how many of
+their checks have each result. With `path` it returns `{"checks":[{check,
+status, note, places, fixed}]}` of that file; `places` counts the findings no
+fix removed. A file takes a check's result from the parts that hold it; a check
+that failed only in other files passed it, and a command or gate is listed only
+where it failed. `states` and `text` keep the checks in one of these states
+whose id, title as the screen shows it, or note, or the file's path, contains
+the text, and the files that have one.
 
 `review_findings` returns `{"findings":[…],"more"}` in the order of
 `(revision, number)`. Start with `(0, 0)` and pass the pair of the last row;

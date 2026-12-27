@@ -2,7 +2,7 @@
 
 use super::Findings;
 use crate::lean::tui::review::{Act, ReviewScreen};
-use crate::lean::tui::sanitize_single_line_paste;
+use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 const OBSERVER: &str = "An observer cannot mark.";
@@ -46,11 +46,13 @@ impl Findings {
     fn take_typed(&mut self, key: KeyEvent) -> bool {
         let before = self.filter.clone();
         if let Some(menu) = self.menu.as_mut() {
-            if !menu.key(key.code, &mut self.filter) {
+            // Ctrl+R is not the menu's `r`, which resets the filter.
+            let chord = key.modifiers.contains(KeyModifiers::CONTROL);
+            if !chord && !menu.key(key.code, &mut self.filter) {
                 self.menu = None;
             }
         } else if self.searching {
-            self.search_key(key);
+            self.searching = type_filter(&mut self.filter.text, key);
         } else {
             return false;
         }
@@ -58,20 +60,6 @@ impl Findings {
             self.rebuild();
         }
         true
-    }
-
-    fn search_key(&mut self, key: KeyEvent) {
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            KeyCode::Enter => self.searching = false,
-            KeyCode::Esc => {
-                self.searching = false;
-                self.filter.text.clear();
-            }
-            // Ctrl+J is a newline, which a one-line filter cannot hold.
-            KeyCode::Char('j') if control => {}
-            _ => self.filter.text.edit_key(key),
-        }
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -115,12 +103,13 @@ impl Findings {
         true
     }
 
-    /// From the detail to the list, then out of the text filter.
+    /// From the detail to the list, then out of the text and check filters.
     fn step_back(&mut self) -> bool {
         if self.reading() {
             self.detail.close();
-        } else if !self.filter.text.is_empty() {
+        } else if !self.filter.text.is_empty() || !self.filter.checks.is_empty() {
             self.filter.text.clear();
+            self.filter.checks.clear();
             self.rebuild();
         } else {
             return false;
@@ -163,4 +152,20 @@ impl Findings {
             self.detail.failed = None;
         }
     }
+}
+
+/// A key of a text filter; false once it is left.
+pub(in crate::lean::tui::review) fn type_filter(text: &mut InputBuffer, key: KeyEvent) -> bool {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Enter => return false,
+        KeyCode::Esc => {
+            text.clear();
+            return false;
+        }
+        // Ctrl+J is a newline, which a one-line filter cannot hold.
+        KeyCode::Char('j') if control => {}
+        _ => text.edit_key(key),
+    }
+    true
 }

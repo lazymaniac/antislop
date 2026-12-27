@@ -1,5 +1,10 @@
 mod app;
 mod badge;
+mod coverage;
+mod coverage_drawn;
+mod coverage_files;
+mod coverage_rows;
+mod coverage_run;
 mod findings;
 mod findings_loading;
 mod findings_marks;

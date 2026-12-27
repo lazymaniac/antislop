@@ -139,6 +139,21 @@ impl App {
             Act::Start { scope, commit } => self.ask_review(move |client, conversation| {
                 Reply::Started(daemon::start(client, conversation, scope, commit))
             }),
+            Act::Load { .. } | Act::Open { .. } => self.read_review_part(act),
+            Act::Skipped | Act::Files(_) | Act::FileChecks { .. } => self.read_review_part(act),
+            Act::Mark {
+                request,
+                ids,
+                marked,
+            } => self.send_marks(request, ids, marked),
+            Act::Stop => self.ask_review(stop),
+            Act::Continue => self.ask_review(resume),
+        }
+    }
+
+    /// Reads what the review's reply does not carry.
+    fn read_review_part(&mut self, act: Act) {
+        match act {
             Act::Load { after } => self.ask_review(move |client, conversation| {
                 Reply::Findings(daemon::findings(client, conversation, after))
             }),
@@ -146,11 +161,15 @@ impl App {
                 let result = daemon::finding(client, conversation, &id);
                 Reply::Finding { id, result }
             }),
-            Act::Mark {
-                request,
-                ids,
-                marked,
-            } => self.send_marks(request, ids, marked),
+            Act::Skipped => self.ask_review(skipped),
+            Act::Files(asked) => self.ask_review(move |client, conversation| {
+                Reply::Files(daemon::files(client, conversation, &asked))
+            }),
+            Act::FileChecks { path, asked } => self.ask_review(move |client, conversation| {
+                let result = daemon::file_checks(client, conversation, path.clone(), &asked);
+                Reply::FileChecks { path, result }
+            }),
+            _ => {}
         }
     }
 
@@ -325,4 +344,16 @@ fn left_notice(started: &Started) -> &'static str {
         Some(_) => "✗ no code review started; check the scope in the new session",
         None => "✓ the code review started in a new session",
     }
+}
+
+fn skipped(client: &Client, conversation: &str) -> Reply {
+    Reply::Skipped(daemon::skipped(client, conversation))
+}
+
+fn stop(client: &Client, conversation: &str) -> Reply {
+    Reply::Controlled(daemon::stop(client, conversation))
+}
+
+fn resume(client: &Client, conversation: &str) -> Reply {
+    Reply::Controlled(daemon::resume(client, conversation))
 }

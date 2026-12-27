@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::lean::code_review::{FixCheck, Preview, Scope, inventory};
+use crate::lean::core::Wanted;
 use crate::lean::daemon::ConversationRequest as Q;
+use crate::lean::store::CodeReview;
 use crate::lean::tasks::Team;
 
 mod view;
@@ -17,7 +19,7 @@ pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
     route_pipeline(
         context,
         request,
-        &[scopes, reviews, findings, runs, marks, fixes, offers],
+        &[scopes, reviews, files, findings, runs, marks, fixes, offers],
     )
 }
 
@@ -49,6 +51,34 @@ fn reviews(context: &Context<'_>, request: Request) -> Result<Route> {
             limit,
         }) => skipped(context, &conversation, &after_path, limit)?,
         request => return Ok(Route::Unmatched(request)),
+    }))
+}
+
+/// The checks of the file at `path`, or without one a page of the files.
+fn files(context: &Context<'_>, request: Request) -> Result<Route> {
+    let Request::Conversation(Q::ReviewFiles {
+        conversation,
+        after_path,
+        limit,
+        path,
+        states,
+        text,
+    }) = request
+    else {
+        return Ok(Route::Unmatched(request));
+    };
+    let review = held(context, &conversation)?;
+    let wanted = Wanted::new(states, &text);
+    Ok(Route::Handled(match path {
+        Some(path) => {
+            let checks = context.core.review_file_checks(&review, &path, &wanted)?;
+            json!({"checks": checks})
+        }
+        None => {
+            let page = (after_path.as_str(), page_size(limit));
+            let (files, more) = context.core.review_files(&review, page, &wanted)?;
+            json!({"files": files, "more": more})
+        }
     }))
 }
 
@@ -148,10 +178,20 @@ fn shown_in(context: &Context<'_>, conversation: &str, commit: &str) -> Result<S
     Ok(repository.to_string_lossy().into_owned())
 }
 
+fn held(context: &Context<'_>, conversation: &str) -> Result<CodeReview> {
+    validate_project_conversation(context.core, context.project, conversation)?;
+    let found = context.core.store.code_review(conversation)?;
+    found.ok_or_else(no_review)
+}
+
 fn review_id(context: &Context<'_>, conversation: &str) -> Result<String> {
     validate_project_conversation(context.core, context.project, conversation)?;
     let found = context.core.store.code_review_id(conversation)?;
-    found.ok_or_else(|| Error::Invalid("this session holds no code review".into()))
+    found.ok_or_else(no_review)
+}
+
+fn no_review() -> Error {
+    Error::Invalid("this session holds no code review".into())
 }
 
 fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {

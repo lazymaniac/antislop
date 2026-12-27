@@ -4,7 +4,7 @@
 mod detail;
 mod filter;
 mod index;
-mod keys;
+pub(super) mod keys;
 mod mark;
 mod marks;
 mod menu;
@@ -116,6 +116,8 @@ impl Findings {
             checks: BTreeSet::from([check.to_owned()]),
             ..Filter::default()
         };
+        // A folded group would hide what was asked for.
+        self.folded.clear();
         self.menu = None;
         self.searching = false;
         self.detail.close();

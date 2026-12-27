@@ -45,6 +45,9 @@ pub struct ReviewInfo {
     /// Parts that a continue would run.
     pub missing: u64,
     pub marked: u64,
+    /// Raised by every change of the review.
+    #[serde(default)]
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -54,8 +57,14 @@ pub struct CheckInfo {
     pub source: Option<Source>,
     pub text: Option<String>,
     pub status: CheckStatus,
+    /// Why it did not pass or was not judged.
+    #[serde(default)]
+    pub note: String,
     /// Findings of this check by their state.
     pub findings: BTreeMap<String, u64>,
+    /// Reviewed files the check has not reached.
+    #[serde(default)]
+    pub files_left: u64,
 }
 
 impl ReviewInfo {
@@ -75,12 +84,65 @@ impl ReviewInfo {
         self.results.iter().filter(done).count()
     }
 
+    /// A paused review is stored as running but does not run.
+    pub fn runs(&self, paused: bool) -> bool {
+        self.state == ReviewState::Running && !paused
+    }
+
+    /// Whether something is missing that a continue would run.
+    pub fn can_continue(&self, paused: bool) -> bool {
+        self.missing > 0 && !self.runs(paused)
+    }
+
     /// Findings in `state`, or all of them.
     pub fn findings(&self, state: Option<&str>) -> u64 {
         let states = self.results.iter().flat_map(|result| &result.findings);
         let wanted = states.filter(|(found, _)| state.is_none_or(|state| *found == state));
         wanted.map(|(_, count)| count).sum()
     }
+}
+
+/// One reply of `review_skipped`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SkippedPage {
+    pub skipped: Vec<SkippedFile>,
+    pub more: bool,
+}
+
+/// How many checks of a reviewed file have each result.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileRow {
+    pub path: String,
+    pub failed: u64,
+    pub passed: u64,
+    pub not_applicable: u64,
+    pub not_reached: u64,
+}
+
+/// One reply of `review_files` without a path.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FilesPage {
+    pub files: Vec<FileRow>,
+    pub more: bool,
+}
+
+/// What a check found in one file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileCheck {
+    pub check: String,
+    pub status: CheckStatus,
+    pub note: String,
+    /// Findings of the check in the file that no fix removed.
+    pub places: u64,
+    /// Those that a fix removed.
+    #[serde(default)]
+    pub fixed: u64,
+}
+
+/// The reply of `review_files` with a path.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FileChecks {
+    pub checks: Vec<FileCheck>,
 }
 
 /// Why a start did not answer with a review.
@@ -151,4 +213,13 @@ pub enum Reply {
         request: u64,
         result: Result<(), String>,
     },
+    Skipped(Result<Vec<SkippedFile>, String>),
+    /// Every wanted file.
+    Files(Result<Vec<FileRow>, String>),
+    FileChecks {
+        path: String,
+        result: Result<Vec<FileCheck>, String>,
+    },
+    /// What became of a stop or a continue.
+    Controlled(Result<(), String>),
 }

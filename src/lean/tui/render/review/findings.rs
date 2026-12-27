@@ -1,6 +1,7 @@
 //! The findings tab: the line above the list, then the list, the detail or the
 //! filter menu.
 
+use super::super::super::InputBuffer;
 use super::super::super::buffer::around_cursor;
 use super::super::super::review::{Findings, Grouping, Held, ReviewInfo, ReviewScreen};
 use super::super::super::theme::Theme;
@@ -23,10 +24,15 @@ pub(super) fn draw_findings(
         return;
     };
     findings.wide = frame.area().width >= BESIDE_FROM;
-    let notice = notice(frame.area(), findings, review);
-    let [status, under, body] = areas(frame.area(), area, findings, notice.is_some());
+    // An empty list says why it could not be read itself.
+    let stale = findings.listing.failed.as_ref();
+    let stale = stale.filter(|_| !findings.index.lines.is_empty());
+    let stale = stale.map(|reason| format!("✗ {reason}"));
+    let notice = notice(frame.area(), stale, review);
+    let sized = areas(frame.area(), area, findings.searching, notice.is_some());
+    let [status, under, body] = sized;
     if findings.searching {
-        draw_search(frame, status, findings, theme, keys);
+        draw_search(frame, status, &findings.filter.text, theme, keys);
     } else {
         draw_line(frame, status, findings, review, theme);
     }
@@ -79,19 +85,16 @@ fn tall(size: Rect) -> bool {
     size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1
 }
 
-/// Why the list is stale, or why the review stopped. An empty list says the
-/// first itself, and a small terminal has no room for the second.
-fn notice(size: Rect, findings: &Findings, review: &ReviewInfo) -> Option<String> {
-    let stale = findings.listing.failed.as_ref();
-    let stale = stale.filter(|_| !findings.index.lines.is_empty());
-    let stale = stale.map(|reason| format!("✗ {reason}"));
-    stale.or_else(|| review.reason.clone().filter(|_| tall(size)))
+/// Why the list is stale or incomplete, or why the review stopped. A small
+/// terminal has no room for the second.
+pub(super) fn notice(size: Rect, failure: Option<String>, review: &ReviewInfo) -> Option<String> {
+    failure.or_else(|| review.reason.clone().filter(|_| tall(size)))
 }
 
 /// The line above the list, the notice and the room below them. A small
 /// terminal keeps the line only while the text filter is typed.
-fn areas(size: Rect, area: Rect, findings: &Findings, notice: bool) -> [Rect; 3] {
-    let line = u16::from(tall(size) || findings.searching);
+pub(super) fn areas(size: Rect, area: Rect, searching: bool, notice: bool) -> [Rect; 3] {
+    let line = u16::from(tall(size) || searching);
     Layout::vertical([
         Constraint::Length(line),
         Constraint::Length(u16::from(notice)),
@@ -100,7 +103,7 @@ fn areas(size: Rect, area: Rect, findings: &Findings, notice: bool) -> [Rect; 3]
     .areas(area)
 }
 
-fn draw_notice(frame: &mut Frame, row: Rect, notice: &str, theme: &Theme) {
+pub(super) fn draw_notice(frame: &mut Frame, row: Rect, notice: &str, theme: &Theme) {
     let text = theme.chrome(&theme.clean(notice)).replace('\n', " ");
     let text = theme.fit(&text, usize::from(row.width));
     frame.render_widget(Paragraph::new(text).style(theme.warning()), row);
@@ -134,8 +137,13 @@ fn draw_line(
     frame.render_widget(Paragraph::new(text).style(theme.dim()), row);
 }
 
-fn draw_search(frame: &mut Frame, row: Rect, findings: &Findings, theme: &Theme, keys: bool) {
-    let buffer = &findings.filter.text;
+pub(super) fn draw_search(
+    frame: &mut Frame,
+    row: Rect,
+    buffer: &InputBuffer,
+    theme: &Theme,
+    keys: bool,
+) {
     let room = usize::from(row.width).saturating_sub(3);
     let (shown, column) = around_cursor(&buffer.text, buffer.cursor, room);
     let text = format!(" /{}", theme.clean(shown));

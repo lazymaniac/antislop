@@ -1,3 +1,5 @@
+mod review;
+
 use super::super::keymap::{self, Keys};
 use super::*;
 use crate::lean::tui::visual_text_lines;
@@ -29,7 +31,7 @@ impl Help {
             Help::Plan => surface(help_plan(), keymap::PLAN),
             Help::History => surface(help_history(), keymap::HISTORY),
             Help::Config => surface(help_config(), &[]),
-            Help::Review => surface(help_review(), &[]),
+            Help::Review => review::lines(),
         }
     }
 
@@ -388,33 +390,5 @@ fn help_config() -> &'static [&'static str] {
         "Long errors      wrap below their field; F2 Diagnostics shows them in full",
         "Short of rows    F2 detail stays visible; its Actions page lists every key",
         "Every action works from the keyboard; pointer use is optional",
-    ]
-}
-
-fn help_review() -> &'static [&'static str] {
-    &[
-        "Code review screen",
-        "Tab / Shift+Tab  next / previous field",
-        "←/→              change the kind of scope; move in a text field",
-        "Enter            check the scope; press again to start the review",
-        "↑/↓, PgUp/PgDn   scroll",
-        "1 / 2 / 3        Findings / Coverage / Fix",
-        "Findings:",
-        "Space            mark a finding or a group",
-        "a                mark or unmark all shown",
-        "g / z            group by check or file / fold",
-        "f / /            filter menu / filter by text",
-        "r                read again after a failed read",
-        "Enter, Tab       open the detail / change sides",
-        "←/→, Esc         next finding / back to the list",
-        "Ctrl+Y           copy the selection or the finding",
-        "n                choose the scope of a new review",
-        "Esc              back one level, then hide the screen",
-        "Outside a text field:",
-        ":                command palette",
-        "o                switch session",
-        "J                what needs you; F9 also from a text field",
-        "?                help",
-        "Ctrl+C           quit frontend; daemon work continues",
     ]
 }

@@ -1,7 +1,9 @@
 //! Every check a review can run, collected from the sources that define them.
 
+use crate::config::review_risks::problem_of;
 use crate::config::{Config, WorkKind};
 use crate::lean::code_size::{Limits, Rule};
+use crate::lean::tasks::PREDEFINED_AGENT_POOL;
 use crate::lean::{prompts, risks, tasks};
 use crate::{Result, hash};
 use serde::{Deserialize, Serialize};
@@ -140,4 +142,30 @@ fn gate_checks() -> impl Iterator<Item = Check> {
         let id = format!("gate:{}", agent.id);
         Check::new(id, Source::Gate(agent.kind), agent.focus.to_owned())
     })
+}
+
+/// What a check is called where it is listed.
+pub fn check_title(id: &str, source: Option<Source>, text: &str) -> String {
+    match source {
+        Some(Source::Risk(_)) => format!("{id} {}", problem_of(text)),
+        Some(Source::Hygiene) => format!("{id} {text}"),
+        Some(Source::Command) => text.to_owned(),
+        Some(Source::Size) => size_title(id),
+        Some(Source::Gate(_)) => gate_title(id),
+        None => id.to_owned(),
+    }
+}
+
+/// `size:function_lines` reads as "Function lines".
+fn size_title(id: &str) -> String {
+    let name = id.trim_start_matches("size:").replace('_', " ");
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
+fn gate_title(id: &str) -> String {
+    let agent = id.trim_start_matches("gate:");
+    let known = PREDEFINED_AGENT_POOL.iter().find(|known| known.id == agent);
+    known.map_or_else(|| id.to_owned(), |known| known.title.to_owned())
 }

@@ -1,7 +1,7 @@
 //! Frozen messages of the code review requests.
 
 use super::Fixture;
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{CheckStatus, Scope};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
 use serde_json::{Value, json};
 
@@ -10,6 +10,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         resolve_scope(),
         code_review(),
         skipped(),
+        files(),
         findings(),
         finding(),
         start(),
@@ -73,6 +74,24 @@ fn skipped() -> Fixture {
     Fixture {
         defaults: json!({"after_path":"","limit":null}),
         optional: &["limit"],
+        ..required(request, expected)
+    }
+}
+
+fn files() -> Fixture {
+    let request = Q::ReviewFiles {
+        conversation: "c".into(),
+        after_path: "src/a.rs".into(),
+        limit: Some(7),
+        path: Some("src/b.rs".into()),
+        states: vec![CheckStatus::NotReached],
+        text: "nesting".into(),
+    };
+    let expected = json!({"op":"review_files","conversation":"c","after_path":"src/a.rs",
+        "limit":7,"path":"src/b.rs","states":["not_reached"],"text":"nesting"});
+    Fixture {
+        defaults: json!({"after_path":"","limit":null,"path":null,"states":[],"text":""}),
+        optional: &["limit", "path"],
         ..required(request, expected)
     }
 }

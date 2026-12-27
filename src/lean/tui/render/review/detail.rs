@@ -7,24 +7,31 @@ use super::text::outcome_word;
 use crate::lean::code_review::{FindingState, Origin};
 
 pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &mut Findings, theme: &Theme) {
-    let width = usize::from(area.width);
-    let height = usize::from(area.height);
     let Some(finding) = findings.current() else {
-        let hint = theme.fit("Move to a finding to see it.", width);
+        let hint = theme.fit("Move to a finding to see it.", usize::from(area.width));
         frame.render_widget(Paragraph::new(hint).style(theme.dim()), area);
         return;
     };
     let paragraphs = paragraphs(findings, finding, theme);
-    let wanted = findings.detail.scroll.saturating_add(height);
+    draw_paragraphs(frame, area, &paragraphs, &mut findings.detail.scroll);
+}
+
+/// Wrapped from `scroll`, which stops at the last full view.
+pub(super) fn draw_paragraphs(
+    frame: &mut Frame,
+    area: Rect,
+    paragraphs: &[(String, Style)],
+    scroll: &mut usize,
+) {
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    let wanted = scroll.saturating_add(height);
     let rows = paragraphs.iter().flat_map(|(text, style)| {
         wrapped_rows([text.as_str()], width, Paragraphs::Split).map(move |row| (row, *style))
     });
     let rows: Vec<_> = rows.take(wanted).collect();
-    findings.detail.scroll = findings
-        .detail
-        .scroll
-        .min(rows.len().saturating_sub(height));
-    let shown = rows.into_iter().skip(findings.detail.scroll);
+    *scroll = (*scroll).min(rows.len().saturating_sub(height));
+    let shown = rows.into_iter().skip(*scroll);
     let lines: Vec<Line> = shown.map(|(row, style)| Line::styled(row, style)).collect();
     frame.render_widget(Paragraph::new(lines), area);
 }

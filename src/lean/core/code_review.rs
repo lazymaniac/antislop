@@ -2,6 +2,7 @@
 //! wakes no orchestrator and holds the session's review slot while it runs.
 //! The same job checks fixed findings again; it may run nothing else.
 
+mod by_file;
 mod command;
 mod fix;
 mod freshness;
@@ -24,6 +25,7 @@ mod tests;
 use crate::lean::code_review::{HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
 use crate::lean::store::{CodeReview, PartChange, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
+pub use by_file::Wanted;
 use job::{Dispatch, Job, announce_progress, runners};
 use slot::PartsSlot;
 pub(in crate::lean::core) use slot::Slot;

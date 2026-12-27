@@ -1,7 +1,7 @@
 //! Which findings the list shows. A set with nothing in it lets all pass.
 
 use super::{CheckMeta, Finding};
-use crate::lean::code_review::{Origin, Severity};
+use crate::lean::code_review::{Origin, Severity, admits, mentions};
 use crate::lean::tui::InputBuffer;
 use std::collections::BTreeSet;
 
@@ -17,10 +17,6 @@ pub struct Filter {
     pub text: InputBuffer,
 }
 
-fn admits<T: Ord>(set: &BTreeSet<T>, value: &T) -> bool {
-    set.is_empty() || set.contains(value)
-}
-
 impl Filter {
     pub fn passes(&self, finding: &Finding, check: Option<&CheckMeta>, marked: bool) -> bool {
         let source = check.and_then(|check| check.source);
@@ -34,16 +30,10 @@ impl Filter {
     }
 
     fn matches_text(&self, finding: &Finding, check: Option<&CheckMeta>) -> bool {
-        let wanted = self.text.text.to_lowercase();
-        if wanted.is_empty() {
-            return true;
-        }
         let title = check.map_or("", |check| check.title.as_str());
         let number = format!("F{}", finding.number);
         let fields = [&finding.location(), &finding.check, title, &number];
-        fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(&wanted))
+        mentions(&fields, &self.text.text.to_lowercase())
     }
 
     /// What is filtered, for the line above the list; empty when nothing is.

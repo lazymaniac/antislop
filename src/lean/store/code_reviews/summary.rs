@@ -1,10 +1,21 @@
 //! What the screen reads of a review besides its rows: its id and counts.
 
 use super::*;
+use crate::lean::code_review::FindingState;
 use std::collections::BTreeMap;
 
 /// How many findings each check has in each state.
 pub type FindingCounts = BTreeMap<String, BTreeMap<String, u64>>;
+
+/// Where a finding that makes its check fail was reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailingPlace {
+    pub check: String,
+    pub part: u32,
+    pub path: Option<String>,
+    /// A fix removed it; the check stays failed.
+    pub fixed: bool,
+}
 
 impl Store {
     /// The id of the review a session holds, without reading the review.
@@ -33,6 +44,30 @@ impl Store {
             counts.entry(check).or_default().insert(state, count as u64);
         }
         Ok(counts)
+    }
+
+    /// The findings that hold against a check, whether in the scope or outside
+    /// it. Notes, candidates and rejected ones fail no check.
+    pub fn code_review_failing_places(&self, review: &str) -> Result<Vec<FailingPlace>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT check_id,part,path,outcome IS 'fixed' FROM code_review_findings
+             WHERE review=?1 AND state IN (?2,?3)",
+        )?;
+        let states = params![
+            review,
+            word(FindingState::Open)?,
+            word(FindingState::Outside)?
+        ];
+        let rows = statement.query_map(states, |row| {
+            Ok(FailingPlace {
+                check: row.get(0)?,
+                part: row.get(1)?,
+                path: row.get(2)?,
+                fixed: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// How many findings of the review are marked, whatever their state.

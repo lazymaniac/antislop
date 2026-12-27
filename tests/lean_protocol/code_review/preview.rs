@@ -38,6 +38,21 @@ fn assert_skipped(screen: &Screen, conversation: &str, preview: &Value) {
     );
 }
 
+/// The one reviewed file; an unreadable and a skipped one are in no row.
+fn assert_files(screen: &Screen, conversation: &str) {
+    let found = screen.ok(json!({"op":"review_files","conversation":conversation}));
+    assert_eq!(found["files"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["files"][0]["path"], "src/spaces.rs");
+    assert_eq!(found["more"], false);
+    let checks = screen.ok(json!({"op":"review_files","conversation":conversation,
+        "path":"src/spaces.rs","text":"trailing spaces"}));
+    assert_eq!(
+        checks["checks"][0]["check"], "size:trailing_spaces",
+        "{checks}"
+    );
+    assert_eq!(checks["checks"].as_array().unwrap().len(), 1, "{checks}");
+}
+
 fn assert_nothing_starts(screen: &Screen, request: Value, conversation: &str) {
     assert_eq!(screen.refused(request), "check the scope again");
     assert_eq!(screen.review(conversation), Value::Null);
@@ -75,6 +90,7 @@ fn a_code_review_starts_only_from_the_preview_and_keeps_its_unreadable_files() {
     screen.ok(start_of(&started, &preview));
     screen.ended(&started);
     assert_skipped(&screen, &started, &preview);
+    assert_files(&screen, &started);
     screen.restart();
 
     assert_skipped(&screen, &started, &preview);

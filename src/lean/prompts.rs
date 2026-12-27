@@ -751,6 +751,9 @@ pub(crate) const FIX_STOPPED: &str =
 
 // code_review/size.rs
 pub(crate) const SIZE_NO_SOURCE: &str = "No file of the scope is source code.";
+
+// core/code_review/by_file.rs
+pub(crate) const FAILURE_NAMES_NO_PLACE: &str = "the check failed without naming a place";
 pub(crate) const SIZE_SPLIT_FUNCTION: &str =
     "Split the function into smaller ones that each have a purpose of their own.";
 pub(crate) const SIZE_SPLIT_FILE: &str = "Move a coherent part of the file into its own module.";

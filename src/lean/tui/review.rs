@@ -1,6 +1,7 @@
 //! What the review screen holds and how daemon replies change it. It talks to
 //! no daemon and draws nothing.
 
+mod coverage;
 pub mod daemon;
 mod findings;
 mod keys;
@@ -10,9 +11,15 @@ mod scope;
 mod tests;
 
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope};
-pub use findings::{Choice, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line, Page};
+pub use coverage::{Asked, Coverage, Item, STATES, Skipped};
+pub use coverage::{Group as CoverageGroup, GroupKey as CoverageKey, Line as CoverageLine};
+pub use findings::{
+    CheckMeta, Choice, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line, Page,
+};
 pub use keys::Act;
-pub use reply::{Failure, Preview, Read, Reply, ReviewInfo, SkippedFile, Started};
+pub use reply::{
+    CheckInfo, Failure, FileCheck, FileRow, Preview, Read, Reply, ReviewInfo, SkippedFile, Started,
+};
 pub use scope::{Field, Kind, ScopeForm};
 
 use ratatui::layout::{Position, Rect};
@@ -104,6 +111,9 @@ pub struct ReviewScreen {
     /// Where the last frame drew what a click can reach.
     pub hits: Vec<(Rect, Hit)>,
     pub findings: Findings,
+    pub coverage: Coverage,
+    /// A stop or a continue is not answered yet.
+    pub controlling: bool,
     /// Another frontend controls the session.
     pub observer: bool,
     last_enter: Option<Instant>,
@@ -132,10 +142,16 @@ impl ReviewScreen {
         !self.on_scope_step() && self.tab == Tab::Findings
     }
 
+    pub fn on_coverage(&self) -> bool {
+        !self.on_scope_step() && self.tab == Tab::Coverage
+    }
+
     /// Whether a text field of the screen takes what is typed.
     pub fn typing(&self) -> bool {
         let field = self.on_scope_step() && self.form.focus.is_some();
-        field || (self.on_findings() && self.findings.searching)
+        field
+            || (self.on_findings() && self.findings.searching)
+            || (self.on_coverage() && self.coverage.searching)
     }
 
     /// The marked findings of the session's review; `None` while unknown. The
@@ -169,6 +185,10 @@ impl ReviewScreen {
             }
             Reply::Findings(result) => return self.listed(result),
             Reply::Finding { id, result } => self.findings.detail.answered(id, result),
+            Reply::Skipped(result) => self.skipped(result),
+            Reply::Files(result) => self.files_listed(result),
+            Reply::FileChecks { path, result } => self.file_checked(path, result),
+            Reply::Controlled(result) => return self.controlled(result),
             Reply::Marked { request, result } => {
                 self.findings.mark_answered(request, result.is_ok());
                 self.hint = result.err().or(self.hint.take());
@@ -202,6 +222,7 @@ impl ReviewScreen {
                 false
             }
         };
+        self.rebuild_coverage();
         if again || more {
             self.load_findings()
         } else {
@@ -210,12 +231,18 @@ impl ReviewScreen {
     }
 
     /// What the screen asks on its own: the check of a prepared scope once a
-    /// read was answered, else the texts of the finding that is shown.
+    /// read was answered, else what the shown tab still has to read: the texts
+    /// of its finding, or the files of the coverage.
     pub fn follow(&mut self) -> Act {
         if self.held != Held::Unread
             && let Some(paused) = self.unshown.take()
         {
             return self.bring_up_form(paused);
+        }
+        if let Held::Review(review) = &self.held
+            && self.on_coverage()
+        {
+            return self.coverage.next_read(review.revision);
         }
         if !self.on_findings() {
             return Act::None;
@@ -230,6 +257,7 @@ impl ReviewScreen {
             Ok(Some(review)) => {
                 self.findings.set_checks(&review.results);
                 self.held = Held::Review(Box::new(review));
+                self.rebuild_coverage();
             }
             Ok(None) => {
                 self.held = Held::Nothing;
@@ -266,6 +294,7 @@ impl ReviewScreen {
     /// read back leaves the reason instead.
     pub fn started(&mut self, review: Read) {
         self.held = Held::Unread;
+        self.coverage = Coverage::default();
         match review {
             Err(reason) => {
                 let unread = format!("The review started but cannot be read: {reason}");
@@ -313,6 +342,9 @@ impl ReviewScreen {
                 self.findings.listing.answered();
             }
             Act::Open { .. } => self.findings.detail.abandon(),
+            Act::Skipped => self.coverage.skipped = Skipped::Unread,
+            Act::Files(_) | Act::FileChecks { .. } => self.coverage.files.abandon(),
+            Act::Stop | Act::Continue => self.controlling = false,
             Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } => {}
         }
     }

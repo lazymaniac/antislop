@@ -8,7 +8,7 @@ use crate::lean::code_review::FindingState;
 use unicode_width::UnicodeWidthStr;
 
 /// Narrower than this, a line drops what it can do without.
-const NARROW: usize = 32;
+pub(super) const NARROW: usize = 32;
 /// From this width a group also says where its findings come from.
 const ORIGIN_FROM: usize = 56;
 

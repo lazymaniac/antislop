@@ -37,8 +37,10 @@ pub(in crate::lean) use fixes::NewFix;
 pub use model::*;
 pub(in crate::lean::store) use outcomes::advance_fix_in;
 pub(in crate::lean) use outcomes::{FixEnd, FixStep};
+pub use read::PartResults;
+pub(in crate::lean) use read::not_reached;
 pub(in crate::lean) use rechecks::Rechecked;
-pub use summary::FindingCounts;
+pub use summary::{FailingPlace, FindingCounts};
 
 /// Raises the revision of a review and returns it. Dropping the transaction
 /// without a commit takes the raise back.

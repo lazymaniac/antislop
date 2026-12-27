@@ -55,6 +55,7 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
     let (skipped, unreadable) = core.store.code_review_skipped_counts(&review.id)?;
     let marked = core.store.code_review_marked_count(&review.id)?;
     let parts: Vec<Value> = review.parts.iter().map(part).collect();
+    let left = core.review_files_left(review)?;
     Ok(json!({
         "review": review.id,
         "state": review.state,
@@ -64,7 +65,7 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
         "commit": review.snapshot,
         "base": review.base,
         "parts": parts,
-        "results": results(review, &counts),
+        "results": results(review, &counts, &left),
         "files": review.files_in_full().count(),
         "missing": core.missing_review_work(review),
         "skipped": skipped,
@@ -86,8 +87,9 @@ fn part(part: &ReviewPart) -> Value {
     })
 }
 
-/// The folded result of each check with what it is and its findings by state.
-fn results(review: &CodeReview, counts: &FindingCounts) -> Vec<Value> {
+/// The folded result of each check with what it is, its findings by state and
+/// the files it has still to reach.
+fn results(review: &CodeReview, counts: &FindingCounts, left: &BTreeMap<&str, u64>) -> Vec<Value> {
     let checks = review.inventory.iter();
     let checks: BTreeMap<&str, &Check> = checks.map(|check| (check.id.as_str(), check)).collect();
     let result = |result: &CheckResult| {
@@ -99,6 +101,7 @@ fn results(review: &CodeReview, counts: &FindingCounts) -> Vec<Value> {
             "status": result.status,
             "note": result.note,
             "findings": counts.get(&result.check).cloned().unwrap_or_default(),
+            "files_left": left.get(result.check.as_str()).copied().unwrap_or_default(),
         })
     };
     review.results.iter().map(result).collect()
