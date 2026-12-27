@@ -2,7 +2,6 @@
 //! and which of several limit messages a block is stored from.
 
 use super::*;
-use jiff::{ToSpan, Zoned};
 
 const MENU: &str = "1. Stop and wait for limit to reset";
 
@@ -49,8 +48,6 @@ fn an_open_quota_menu_after_a_result_keeps_the_prompt_back() {
     assert_eq!(block.unwrap().cause, blocks::BlockCause::Quota);
     assert_eq!(prompts, 1);
 }
-
-const PROSE: &str = "You've hit your usage limit is the title, and the rest is the hint.";
 
 #[test]
 fn a_login_screen_or_dialog_below_a_dropped_limit_still_keeps_the_prompt_back() {
@@ -133,8 +130,7 @@ fn a_menu_row_in_replayed_history_lets_the_first_prompt_be_typed() {
 
 #[test]
 fn a_running_turn_keeps_the_weekly_reset_above_a_usage_limit_row() {
-    let at = Zoned::now().checked_add(7.hours()).unwrap();
-    let time = at.strftime("%-I:%M%P");
+    let time = clock_past_five_hours();
     let spend = "⎿  You've hit your org's monthly spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage";
     let weekly = format!("Your weekly limit resets {time}");
     let row = format!("∷ Usage limit reached · set to continue automatically at {time}");
@@ -158,12 +154,7 @@ fn second_pi_turn(after: &str) -> (Result<agent::Outcome>, Option<blocks::Provid
     let core = core(dir.path());
     fs::write(dir.path().join("after_result.txt"), format!("{after}\r\n")).unwrap();
     let spec = pi_lifecycle_spec(&core, dir.path(), false);
-    let session = core
-        .native
-        .prepare_scoped(&core, "pi-kept", "worker:task", &spec, "")
-        .unwrap();
-    session.set_fallback_available(true);
-    pi_fixture_handler(&session);
+    let session = pi_session(&core, "pi-kept", &spec, true);
     let cancel = AtomicBool::new(false);
     session
         .run_completed(&core.native, "turn-1", "Report", &cancel)

@@ -1,7 +1,7 @@
 //! Which limit on the screen is the CLI's own and which is only quoted. Without
 //! a fallback every limit that `stops` reports counts.
 
-use super::layout::{Judged, closing_limit, judge, limit_menu_open, without_limit_rows};
+use super::layout::{Judged, closing_limit, limit_menu_open, without_limit_rows};
 use super::*;
 
 impl Session {
@@ -51,8 +51,7 @@ impl Session {
 
     /// The limit message that ends the output of a CLI that is not working.
     fn idle_at_limit(&self) -> Option<stops::LimitBlock> {
-        let visible = self.redacted_rows(usize::MAX);
-        let judged = judge(self.spec.provider, &visible);
+        let judged = self.judged();
         if judged.state == ScreenState::Working {
             return None;
         }

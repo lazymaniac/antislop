@@ -6,7 +6,7 @@ use crate::config::ProviderKind;
 use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
-use layout::{judge, last_messages, server_text_at_end};
+use layout::{Judged, judge, last_messages, server_text_at_end};
 use std::thread;
 
 mod heeded;
@@ -104,6 +104,10 @@ impl Session {
         self.redacted(fresh.join("\n"))
     }
 
+    fn judged(&self) -> Judged {
+        judge(self.spec.provider, &self.redacted_rows(usize::MAX))
+    }
+
     fn last_shown(&self, output: &str, screen_end: &str) -> Vec<String> {
         let provider = self.spec.provider;
         let mut last = last_messages(provider, output);
@@ -120,8 +124,7 @@ impl Session {
     /// other message there is replayed history.
     fn screen_block(&self, last_only: bool, exited: bool) -> Option<ProviderBlock> {
         let provider = self.spec.provider;
-        let visible = self.redacted_rows(usize::MAX);
-        let judged = judge(provider, &visible);
+        let judged = self.judged();
         if !exited && judged.state == ScreenState::Working {
             return None;
         }
@@ -131,7 +134,6 @@ impl Session {
         }
         let fresh = self.fresh_output();
         let submitted = fresh.is_some();
-        let retrying = judged.output.lines().any(readiness::is_retry_status);
         let block = printed_blocks(provider, fresh.as_deref().unwrap_or(&judged.output))
             .into_iter()
             .find(|block| {
@@ -139,7 +141,7 @@ impl Session {
                 (submitted || block.cause == BlockCause::Login)
                     && (is_last || !last_only)
                     && (block.cause != BlockCause::Unavailable
-                        || is_last && !retrying && judged.state == ScreenState::Ready)
+                        || is_last && !judged.is_retrying() && judged.state == ScreenState::Ready)
             })?;
         Some(match block.cause {
             BlockCause::Quota => self.quota_block(block, &judged, fresh.as_deref()),

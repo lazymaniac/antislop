@@ -1,7 +1,7 @@
 //! Ending a turn at an error of the CLI's own that no rule recognises. The turn
 //! fails with that error and records no block.
 
-use super::layout::{above_input_box, judge};
+use super::layout::above_input_box;
 use super::*;
 use crate::lean::agent::persisted_error;
 
@@ -37,9 +37,8 @@ impl Session {
     fn unrecognised_error_at_idle(&self, earlier: &HashMap<String, usize>) -> Option<String> {
         let provider = self.spec.provider;
         blocks::error_mark(provider)?;
-        let judged = judge(provider, &self.redacted_rows(usize::MAX));
-        let retrying = judged.output.lines().any(readiness::is_retry_status);
-        if judged.state != ScreenState::Ready || retrying {
+        let judged = self.judged();
+        if judged.state != ScreenState::Ready || judged.is_retrying() {
             return None;
         }
         let rows = self.redacted(self.scrollback_rows());

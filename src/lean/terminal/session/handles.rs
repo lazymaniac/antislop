@@ -1,6 +1,8 @@
 use super::super::*;
 use crate::config::ProviderKind;
 use native::approvals;
+#[cfg(test)]
+use std::cell::Cell;
 
 impl Core {
     /// Attaches a view to the role's terminal. A role without a running CLI
@@ -93,7 +95,7 @@ impl Core {
 
 #[cfg(test)]
 thread_local! {
-    static SCROLLBACK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SCROLLBACK_READS: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Session {

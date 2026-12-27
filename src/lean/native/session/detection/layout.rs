@@ -13,6 +13,12 @@ pub(super) struct Judged {
     pub(super) state: ScreenState,
 }
 
+impl Judged {
+    pub(super) fn is_retrying(&self) -> bool {
+        self.output.lines().any(readiness::is_retry_status)
+    }
+}
+
 pub(super) fn judge(provider: ProviderKind, screen: &str) -> Judged {
     let lines: Vec<&str> = screen.lines().collect();
     let last_lines = |lines: &[&str]| lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");

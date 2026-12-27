@@ -1,5 +1,6 @@
 use super::*;
 use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
+use jiff::{ToSpan, Zoned};
 use std::{
     env, fs, fs::Permissions, os::unix::fs::PermissionsExt, path::PathBuf, sync::mpsc, thread,
 };
@@ -3054,6 +3055,22 @@ pub(super) fn double_session(
     session
 }
 
+/// A clock time too far ahead for a 5-hour limit, as Claude prints it.
+fn clock_past_five_hours() -> String {
+    let at = Zoned::now().checked_add(7.hours()).unwrap();
+    at.strftime("%-I:%M%P").to_string()
+}
+
+fn pi_session(core: &Arc<Core>, name: &str, spec: &agent::Spec, detect: bool) -> Arc<Session> {
+    let session = core
+        .native
+        .prepare_scoped(core, name, "worker:task", spec, "")
+        .unwrap();
+    session.set_fallback_available(detect);
+    pi_fixture_handler(&session);
+    session
+}
+
 fn retire_double(
     core: &Arc<Core>,
     name: &str,
@@ -3103,6 +3120,7 @@ impl Claude<'_> {
 }
 
 const LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 4pm";
+const PROSE: &str = "You've hit your usage limit is the title, and the rest is the hint.";
 const AUTO_CONTINUE: &str = "∷ Usage limit reached · set to continue automatically at 2:30am";
 const OVERLOADED: &str =
     "  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)";
@@ -4249,12 +4267,7 @@ fn a_pi_error_is_a_block_once_pi_has_given_up() {
     ] {
         for detect in [true, false] {
             let conversation = format!("{name}-{detect}");
-            let session = core
-                .native
-                .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
-                .unwrap();
-            pi_fixture_handler(&session);
-            session.set_fallback_available(detect);
+            let session = pi_session(&core, &conversation, &spec, detect);
             let result = end_turn(&core, &session, prompt);
             let history = fs::read_to_string(session.identity().unwrap()).unwrap();
             let prompts = history.matches("\"role\":\"user\"").count();

@@ -3,10 +3,8 @@
 //! reset time.
 
 use super::*;
-use jiff::{ToSpan, Zoned};
 
 const WEEKLY: &str = "  ⎿  You've hit your weekly limit · resets 11:59pm";
-const PROSE: &str = "You've hit your usage limit is the title, and the rest is the hint.";
 const QUOTA_ERROR: &str = "error: quota exceeded and";
 const MORE: &str = "     and the rest of the file";
 
@@ -74,12 +72,7 @@ fn pi_turn(prompt: &str) -> (Result<agent::Outcome>, Option<blocks::ProviderBloc
     let row = format!("{QUOTA_ERROR}\r\n");
     fs::write(dir.path().join("during_turn.txt"), row).unwrap();
     let spec = pi_lifecycle_spec(&core, dir.path(), false);
-    let session = core
-        .native
-        .prepare_scoped(&core, "pi-quoting", "worker:task", &spec, "")
-        .unwrap();
-    session.set_fallback_available(true);
-    pi_fixture_handler(&session);
+    let session = pi_session(&core, "pi-quoting", &spec, true);
     let result = end_turn(&core, &session, prompt);
     let block = session.take_block();
     core.native.shutdown().unwrap();
@@ -110,8 +103,7 @@ fn refused(core: &Arc<Core>, root: &Path, name: &str, shown: Shown, marker: Opti
 /// Screens whose limit is the CLI's own, each with the start of the message
 /// that is stored and whether that message gives a reset time.
 fn real_limits() -> Vec<(&'static str, String, &'static str, Option<bool>)> {
-    let at = Zoned::now().checked_add(7.hours()).unwrap();
-    let time = at.strftime("%-I:%M%P");
+    let time = clock_past_five_hours();
     let above = format!(
         "  ⎿  You've hit your weekly limit · resets {time}\n\n∷ Usage limit reached · set to continue automatically at {time}"
     );
@@ -224,8 +216,7 @@ fn the_silence_of_a_cli_with_an_open_dialog_ends_no_turn() {
 fn a_limit_shown_before_the_prompt_lends_no_reset_to_a_new_one() {
     let dir = test_tempdir();
     let core = core(dir.path());
-    let at = Zoned::now().checked_add(7.hours()).unwrap();
-    let time = at.strftime("%-I:%M%P");
+    let time = clock_past_five_hours();
     let earlier = format!("  ⎿  You've hit your weekly limit · resets {time}");
     // Five hours at most lie ahead of this one, so its time is not read.
     let new = format!("∷ Usage limit reached · set to continue automatically at {time}");
