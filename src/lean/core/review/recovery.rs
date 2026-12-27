@@ -13,6 +13,19 @@ pub(in crate::lean) enum ReviewContinuation {
     Run(Option<ReviewRecovery>),
 }
 
+/// Whether `resume_interrupted_reviews` continues what `claim` stands for.
+pub(in crate::lean::core) fn is_resumed_review(claim: &InterruptionClaim) -> bool {
+    matches!(
+        claim.owner_kind.as_str(),
+        "proposal"
+            | "revision_job"
+            | "code_review"
+            | "queued_review"
+            | "queued_audit"
+            | "manual_review"
+    )
+}
+
 impl Core {
     pub(in crate::lean) fn resume_interrupted_reviews(
         self: &Arc<Self>,

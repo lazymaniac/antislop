@@ -129,6 +129,13 @@ impl Fixture {
         self.start_daemon();
     }
 
+    /// Ends the daemon without a stop, as a crash does, and starts a fresh one.
+    /// What ran is left as it was.
+    pub fn crash_daemon(&mut self) {
+        self.daemon.take().expect("the fixture daemon runs").stop();
+        self.start_daemon();
+    }
+
     /// Client connected to this fixture's owned daemon.
     pub fn client(&self) -> &Client {
         &self.client
@@ -203,6 +210,23 @@ impl Fixture {
             .path()
             .join(format!("foreground-{}.log", self.launches));
         Foreground::spawn(command, cols, rows, keyboard, log)
+    }
+
+    /// `antislop chat` on a pipe, which sends `message` and then prints what
+    /// happens instead of drawing it.
+    pub fn piped_chat(&self, message: &str) -> Command {
+        let mut command = Command::new(BIN);
+        command.current_dir(&self.project);
+        command.args(["chat", "--state"]).arg(&self.state);
+        command.args(["--conversation", &self.conversation]);
+        command.arg(message);
+        for (key, value) in self.environment() {
+            command.env(key, value);
+        }
+        for key in REMOVED_ENV {
+            command.env_remove(key);
+        }
+        command
     }
 
     pub fn db(&self) -> Connection {

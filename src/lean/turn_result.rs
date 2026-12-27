@@ -1,9 +1,12 @@
 //! Typed task results. Prose is evidence, never a control protocol.
+mod findings;
 mod review;
 mod tool_results;
 mod types;
 mod validation;
 
+pub use findings::Decision;
+pub(crate) use findings::NOT_RUN;
 pub use review::task_tool_result;
 pub use tool_results::{SubmittedPlan, report_with_deliverables, tool_result};
 pub(crate) use tool_results::{addressed, required_text};

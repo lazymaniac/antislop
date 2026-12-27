@@ -6506,6 +6506,8 @@ pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
     app
 }
 
+#[path = "tests/check_agents.rs"]
+mod check_agents;
 #[path = "tests/planning_addresses.rs"]
 mod planning_addresses;
 #[path = "tests/workbench_regressions.rs"]

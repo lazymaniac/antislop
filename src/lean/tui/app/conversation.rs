@@ -1,4 +1,6 @@
+use super::super::workspace::new_session;
 use super::super::*;
+use crate::lean::store::now_ms;
 mod poller;
 use poller::Poller;
 
@@ -37,6 +39,7 @@ impl App {
         self.activate_conversation(conversation.clone());
         let key = self.conversation_key(&conversation);
         self.restore_conversation(&key);
+        self.refresh_code_review();
         self.navigation
             .update_presentation(|presentation| presentation.native_input = false);
         self.schedule_output_document_fetch();
@@ -123,6 +126,7 @@ impl App {
         self.details = None;
         self.diff = None;
         self.plan_view = None;
+        self.review = None;
         self.editor = None;
         self.flow_editor = None;
         self.graph_link_source = None;
@@ -195,6 +199,7 @@ impl App {
     }
 
     fn start_poller(&mut self) {
+        self.opened_ms = now_ms();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop_poller = stop.clone();
         let conversation = self.active_conversation_key();
@@ -241,22 +246,7 @@ impl App {
             .unwrap_or_default();
         let updates = self.updates.clone();
         std::thread::spawn(move || {
-            let request = if project.as_os_str().is_empty() {
-                crate::lean::daemon::ControlRequest::Start
-            } else {
-                crate::lean::daemon::ControlRequest::StartIn {
-                    project: project.to_string_lossy().into_owned(),
-                }
-            };
-            let result = client
-                .call(&Request::Control(request))
-                .map_err(|error| error.to_string())
-                .and_then(|conversation| {
-                    conversation["id"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| "daemon returned a session without an id".to_owned())
-                });
+            let result = new_session(&client, &project);
             let update = Update::ConversationCreated {
                 project,
                 state_dir,

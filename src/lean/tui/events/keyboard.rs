@@ -74,11 +74,17 @@ impl App {
             self.toggle_attention();
             return true;
         }
+        if owner == InputOwner::Review {
+            return self.review_key(key);
+        }
         if matches!(
             owner,
             InputOwner::Navigation | InputOwner::Composer | InputOwner::Decision
         ) && self.scroll_completion_error(key)
         {
+            return true;
+        }
+        if owner == InputOwner::Composer && self.tab_focuses_offer(key) {
             return true;
         }
         if owner == InputOwner::Composer
@@ -118,10 +124,7 @@ impl App {
     }
 
     fn route_text(&mut self, owner: InputOwner, key: KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('y')
-            && !self.selection_blocked()
-        {
+        if keymap::copy_chord(key) && !self.selection_blocked() {
             self.pending_clipboard = self.text_selection.text();
             return true;
         }
@@ -779,7 +782,7 @@ impl App {
             return self.run_global(command);
         }
         if key.code == KeyCode::Esc {
-            self.prompt_focus = decision_queue::PromptFocus::Dismissed;
+            self.give_up_prompt_focus();
         } else {
             self.route_head_keys(key);
         }

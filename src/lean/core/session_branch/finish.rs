@@ -200,6 +200,7 @@ impl Core {
                 self.wake(&conversation.id);
             }
         }
+        self.recheck_ended_fixes();
     }
 
     /// Finishes the session under its lease, unless work arrived meanwhile.

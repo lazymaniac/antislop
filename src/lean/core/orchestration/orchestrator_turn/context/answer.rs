@@ -74,12 +74,7 @@ pub(super) fn finish(
                 &title,
                 context.upto,
             )?;
-            if !branch.is_empty() {
-                core.store.set_session_branch_name(conversation, &branch)?;
-            }
-            if git::is_repository(&context.project) {
-                core.create_session_branch(conversation, &context.project)?;
-            }
+            start_session_branch(core, context, &branch)?;
         }
         TurnResult::Plan { .. } => {
             return Err(crate::invalid("only the Planner can submit a plan"));
@@ -96,6 +91,23 @@ pub(super) fn finish(
     Ok(())
 }
 
+/// Without Git there is no branch, so no name is kept for one.
+fn start_session_branch(
+    core: &Core,
+    context: &OrchestrationContext<'_>,
+    branch: &str,
+) -> Result<()> {
+    if !git::is_repository(&context.project) {
+        return Ok(());
+    }
+    if !branch.is_empty() {
+        core.store
+            .set_session_branch_name(context.conversation, branch)?;
+    }
+    core.create_session_branch(context.conversation, &context.project)?;
+    Ok(())
+}
+
 fn finish_interview(
     core: &Core,
     context: &OrchestrationContext<'_>,
@@ -107,6 +119,9 @@ fn finish_interview(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "answer/no_git_tests.rs"]
+mod no_git_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

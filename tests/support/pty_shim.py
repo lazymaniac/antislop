@@ -206,6 +206,21 @@ def plain_review_args(text, verdict):
     return {"report": text.strip() or "Reviewed", "findings": findings}
 
 
+def judged_result():
+    """The tool and arguments of a check or confirm agent of a code review
+    that has nothing to report: every check passes and no candidate holds."""
+    listed = rpc("tools/list", {}, 20)["result"]["tools"]
+    inputs = {tool["name"]: tool["inputSchema"]["properties"] for tool in listed}
+    if "report_findings" in inputs:
+        checks = inputs["report_findings"]["checks"]["required"]
+        passed = {key: {"status": "passed"} for key in checks}
+        return "report_findings", {"checks": passed, "findings": []}
+    candidates = inputs["confirm_findings"]["decisions"]["items"]["properties"]["finding"]["enum"]
+    reason = "The fixture holds nothing"
+    decisions = [{"finding": key, "holds": False, "reason": reason} for key in candidates]
+    return "confirm_findings", {"decisions": decisions}
+
+
 def addressed_of(text):
     """The ```comments block's addressed comments, and the text without it."""
     block = fenced(text, "comments")
@@ -221,6 +236,9 @@ def addressed_of(text):
 def words_result(text, prompt=""):
     """How a role without a task ends its turn with an answer written for the
     earlier fenced blocks."""
+    # The agents of a code review have no words to end their turn with.
+    if tools & {"report_findings", "confirm_findings"}:
+        return judged_result()
     if "review" in tools:
         block = fenced(text, "verdict") or fenced(text, "json")
         try:
@@ -238,6 +256,9 @@ def words_result(text, prompt=""):
     reframing = fenced(text, "reframing")
     if reframing is not None and "submit_reframing" in tools:
         return "submit_reframing", json.loads(reframing.group(1))
+    review_request = fenced(text, "code_review")
+    if review_request is not None and "open_code_review" in tools:
+        return "open_code_review", json.loads(review_request.group(1))
     if "ask_user" in tools:
         block = fenced(text, "question")
         if block is not None:
@@ -549,6 +570,11 @@ def dialog(kind, fd, busy=False):
         sys.stdout.write("\x1b7\x1b8")
         sys.stdout.flush()
     key = os.read(fd, 1)
+    # A cursor key is an escape sequence, and only Enter confirms the choice.
+    while key.startswith(b"\x1b") and not key.endswith(b"\r"):
+        if not select.select([fd], [], [], 5)[0]:
+            break
+        key += os.read(fd, 1)
     with open(here + ".keys", "ab") as record:
         record.write(key)
     sys.stdout.write("\x1b[2J\x1b[H")

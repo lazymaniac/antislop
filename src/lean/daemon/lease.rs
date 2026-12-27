@@ -37,36 +37,56 @@ pub(super) fn scope(request: &Request) -> Option<(&str, Access)> {
             (conversation, Access::Follow)
         }
         Request::Conversation(C::TakeControl { conversation }) => (conversation, Access::Take),
-        Request::Conversation(C::Recover(request)) => (&request.conversation, Access::Change),
-        Request::Conversation(C::SendToAgent { message }) => {
-            (&message.conversation, Access::Change)
-        }
-        Request::Conversation(
-            C::AddSource { conversation, .. }
-            | C::Comment { conversation, .. }
-            | C::Send { conversation, .. }
-            | C::Reject { conversation, .. }
-            | C::Resume { conversation, .. }
-            | C::RestartOrchestrator { conversation, .. }
-            | C::Cancel { conversation, .. }
-            | C::Pause { conversation, .. }
-            | C::SetApprovalMode { conversation, .. }
-            | C::AnswerApproval { conversation, .. }
-            | C::ReviewComments { conversation, .. }
-            | C::CommentStatus { conversation, .. }
-            | C::Review { conversation, .. }
-            | C::RevisePlan { conversation, .. }
-            | C::SelectTeam { conversation, .. },
-        )
-        | Request::Terminal(T::TerminalInput { conversation, .. }) => {
-            (conversation, Access::Change)
-        }
+        Request::Conversation(request) => (
+            changed_work(request).or_else(|| changed_review(request))?,
+            Access::Change,
+        ),
+        Request::Terminal(T::TerminalInput { conversation, .. }) => (conversation, Access::Change),
         Request::Session(
             S::SessionAction { conversation, .. } | S::CompletionAction { conversation, .. },
         ) => (conversation, Access::Change),
         _ => return None,
     };
     Some((conversation.as_str(), access))
+}
+
+/// The conversation a request changes, other than through its code review.
+fn changed_work(request: &ConversationRequest) -> Option<&String> {
+    use super::ConversationRequest as C;
+    match request {
+        C::Recover(request) => Some(&request.conversation),
+        C::SendToAgent { message } => Some(&message.conversation),
+        C::AddSource { conversation, .. }
+        | C::Comment { conversation, .. }
+        | C::Send { conversation, .. }
+        | C::Reject { conversation, .. }
+        | C::Resume { conversation, .. }
+        | C::RestartOrchestrator { conversation, .. }
+        | C::Cancel { conversation, .. }
+        | C::Pause { conversation, .. }
+        | C::SetApprovalMode { conversation, .. }
+        | C::AnswerApproval { conversation, .. }
+        | C::ReviewComments { conversation, .. }
+        | C::CommentStatus { conversation, .. }
+        | C::Review { conversation, .. }
+        | C::RevisePlan { conversation, .. }
+        | C::SelectTeam { conversation, .. } => Some(conversation),
+        _ => None,
+    }
+}
+
+/// The conversation whose code review a request changes.
+fn changed_review(request: &ConversationRequest) -> Option<&String> {
+    use super::ConversationRequest as C;
+    match request {
+        C::StartCodeReview { conversation, .. }
+        | C::StopCodeReview { conversation, .. }
+        | C::ContinueCodeReview { conversation, .. }
+        | C::MarkFindings { conversation, .. }
+        | C::FixFindings { conversation, .. }
+        | C::AnswerReviewOffer { conversation, .. } => Some(conversation),
+        _ => None,
+    }
 }
 
 #[derive(Default)]

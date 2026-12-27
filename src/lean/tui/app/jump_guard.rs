@@ -141,6 +141,7 @@ impl App {
             Command::Filter => InputOwner::Filters,
             Command::TaskActions => InputOwner::Recovery,
             Command::Comment | Command::Reject => InputOwner::Editor,
+            Command::CodeReview => InputOwner::Review,
             _ => return,
         };
         self.release_hold(owner);
@@ -158,6 +159,7 @@ impl App {
             (self.recovery_consent.is_some(), InputOwner::Consent),
             (self.unblock.is_some(), InputOwner::Recovery),
             (self.editor.is_some(), InputOwner::Editor),
+            (self.review_visible(), InputOwner::Review),
             (self.plan_view.is_some(), InputOwner::Plan),
         ]
         .into_iter()
@@ -197,6 +199,7 @@ impl App {
         }
         self.opens_attention(key)
             || match owner {
+                InputOwner::Review => self.command_over_review(*key).is_some(),
                 InputOwner::Plan => {
                     matches!(keymap::plain_char(*key), Some(':' | '?' | 'y'))
                 }
@@ -268,6 +271,7 @@ impl App {
                     .as_ref()
                     .is_some_and(config::ConfigEditor::accepts_text)
             }
+            InputOwner::Review => text && self.mode() == Mode::Text,
             _ => false,
         }
     }

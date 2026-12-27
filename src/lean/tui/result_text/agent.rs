@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The submitted deliverable of any role, without exposing its storage protocol.
 pub(in crate::lean::tui) fn agent_result(raw: &str) -> String {
@@ -7,7 +7,7 @@ pub(in crate::lean::tui) fn agent_result(raw: &str) -> String {
         return raw.to_owned();
     };
     match result {
-        TurnResult::Report { text, .. } => text,
+        TurnResult::Report { text, .. } | TurnResult::CodeReviewRequest { note: text, .. } => text,
         TurnResult::Requirements { markdown, .. } => markdown,
         TurnResult::Question { question } => question.transcript(),
         TurnResult::Completed { .. } => worker_report(raw),
@@ -17,6 +17,9 @@ pub(in crate::lean::tui) fn agent_result(raw: &str) -> String {
                 "{report}\n\n{}",
                 section("Verdict", &serde_json::json!(verdict))
             )
+        }
+        judged @ (TurnResult::CheckReport { .. } | TurnResult::Confirmation { .. }) => {
+            section("Code review", &json!(judged))
         }
         TurnResult::Blocked {
             report,

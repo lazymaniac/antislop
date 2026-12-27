@@ -43,6 +43,9 @@ thread_local! {
 }
 
 pub(in crate::lean::git) fn command(dir: &Path, args: &[&str]) {
+    // Skips options before the command, such as `-c core.hooksPath=…`.
+    let options = args.chunks(2).take_while(|pair| pair[0] == "-c").count();
+    let args = &args[2 * options..];
     let entries = matches!(args, ["worktree", ..] | ["branch", "-D" | "-m", ..]);
     if !entries || SEEN.with(|seen| seen.borrow().is_none()) {
         return;

@@ -132,6 +132,11 @@ pub(super) const HISTORY: Keys = &[
     ('q', "close"),
 ];
 
+/// Ctrl+Y, which copies also where plain `y` is text.
+pub(super) fn copy_chord(key: KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y')
+}
+
 pub(super) fn plain_char(key: KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Char(ch)

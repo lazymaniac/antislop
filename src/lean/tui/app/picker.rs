@@ -340,8 +340,15 @@ impl App {
             details.query.hash(&mut query);
             (&details.key, details.content_tab(), query.finish())
         });
+        // What scrolls the review screen's text away from a selection.
+        let review = self.review.as_ref().filter(|review| review.visible);
+        let review = review.map(|review| {
+            let findings = &review.findings;
+            let scrolled = (review.scroll, findings.top, findings.detail.scroll);
+            (review.tab, findings.at, scrolled)
+        });
         format!(
-            "{}:{}:{}:{}:{:?}:{:?}",
+            "{}:{}:{}:{}:{:?}:{:?}:{review:?}",
             self.daemon_key().display(),
             self.conversation,
             self.generation,
@@ -359,6 +366,7 @@ impl App {
                 | InputOwner::Composer
                 | InputOwner::DetailsInput
                 | InputOwner::Plan
+                | InputOwner::Review
         ) || self.diff.is_some()
     }
 }

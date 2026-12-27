@@ -1,7 +1,24 @@
 use super::*;
 use crate::lean::core::orchestration::prompt_helpers::{blocked_report, stopped_report};
+use crate::lean::daemon::activation::draining;
+use crate::lean::store::FixStep;
 
 impl Core {
+    /// A plan of a fix that stopped short of its goal has not ended; its
+    /// findings say so.
+    pub(in crate::lean) fn note_stopped_fix(&self, conversation: &str, plan_id: &str) {
+        let stopped = self.store.plan(plan_id).and_then(|tasks| {
+            let revision = self.store.pending_scope_revision(plan_id)?;
+            let reached = self.store.plan_reached_goal(plan_id)?;
+            Ok(has_blocked_tasks(&tasks) || revision.is_some() || !reached)
+        });
+        match stopped {
+            Ok(true) => self.note_fix_step(conversation, FixStep::Stopped),
+            Ok(false) => {}
+            Err(error) => self.show_review_failure(conversation, &error),
+        }
+    }
+
     pub(super) fn finish_blocked_plan(
         self: &Arc<Self>,
         conversation: &str,

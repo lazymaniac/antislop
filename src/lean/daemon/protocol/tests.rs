@@ -175,8 +175,9 @@ mod fixtures;
 
 #[test]
 fn every_operation_matches_frozen_messages_in_both_directions() {
-    let fixtures = fixtures::fixtures();
-    assert_eq!(fixtures.len(), 60);
+    let mut fixtures = fixtures::fixtures();
+    fixtures.extend(fixtures::code_review::fixtures());
+    assert_eq!(fixtures.len(), 73);
     let mut operations = std::collections::BTreeSet::new();
     for fixture in fixtures {
         let expected = fixture.expected;

@@ -1,4 +1,5 @@
 use super::config::DiscoveryTarget;
+use super::review::{Reply, ReviewScreen};
 use super::state::ResizeAnchors;
 use super::*;
 use std::path::PathBuf;
@@ -60,6 +61,13 @@ pub enum Update {
         result: std::result::Result<(), String>,
         delivery_uncertain: bool,
     },
+    /// The daemon's reply to an answer to the review offer.
+    OfferAnswer {
+        conversation: ConversationKey,
+        operation_id: String,
+        accept: bool,
+        result: std::result::Result<(), String>,
+    },
     AgentMessage {
         conversation: ConversationKey,
         recipient: String,
@@ -114,6 +122,11 @@ pub enum Update {
         observer: bool,
     },
     Conversation(ConversationKey),
+    /// A reply to the review screen of one session.
+    Review {
+        conversation: ConversationKey,
+        reply: Reply,
+    },
     ConversationCreated {
         project: PathBuf,
         state_dir: PathBuf,
@@ -389,6 +402,7 @@ pub struct ConversationState {
     pub details: Option<Details>,
     pub diff: Option<DiffView>,
     pub plan_view: Option<PlanView>,
+    pub review: Option<ReviewScreen>,
     pub scroll: usize,
     pub found: Option<usize>,
     pub task_request_id: u64,
@@ -468,6 +482,7 @@ impl ConversationState {
         self.details = app.details.clone();
         self.diff = app.diff.clone();
         self.plan_view = app.plan_view.clone();
+        self.review = app.review.clone();
         self.flow_editor = app.flow_editor.clone();
         self.graph_link_source = app.graph_link_source.clone();
         self.recovery_consent = app.recovery_consent.clone();
@@ -518,6 +533,11 @@ impl ConversationState {
             self.diff = self.diff.take().or(saved.diff);
         }
         self.plan_view = self.plan_view.take().or(saved.plan_view);
+        // A landing only hid the review screen, which kept taking replies.
+        match &mut self.review {
+            Some(review) => review.visible |= ReviewScreen::on_display(saved.review.as_ref()),
+            None => self.review = saved.review,
+        }
         if self.editor.is_none()
             && self.flow_editor.is_none()
             && self.graph_filters.is_none()
@@ -585,6 +605,7 @@ impl ConversationState {
         app.details = self.details.clone();
         app.diff = self.diff.clone();
         app.plan_view = self.plan_view.clone();
+        app.review = self.review.clone();
         app.flow_editor = self.flow_editor.clone();
         app.graph_link_source = self.graph_link_source.clone();
         app.recovery_consent = self.recovery_consent.clone();

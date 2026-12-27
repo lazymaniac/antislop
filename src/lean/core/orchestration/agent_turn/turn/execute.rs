@@ -2,6 +2,8 @@ use super::*;
 use crate::config::ProviderKind;
 use crate::invalid;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::code_review::works_one_turn;
+use crate::lean::core::held::is_held_by_pause;
 use crate::lean::launch;
 use crate::lean::mcp::{Handler, ProtocolObserver};
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
@@ -85,12 +87,27 @@ fn attempt(
     let mut ended = prepared.and_then(|prepared| run_profile(context, state, prepared, prompt));
     let block = ended.as_mut().err().and_then(|failed| failed.block.take());
     let blocked = block.map(|block| note_block(core, state, &chain.primary, block, launched));
+    let mut outcome = ended.map_err(|failed| failed.error);
+    // No later turn of a review agent uses its CLI. Ending it while this turn
+    // holds its slot keeps one-agent mode to one CLI.
+    if works_one_turn(&state.role) {
+        let retired = core.native.retire_role(state.conversation, &state.role);
+        outcome = with_retirement(outcome, retired);
+    }
     Ok(Attempt {
-        outcome: ended.map_err(|failed| failed.error),
+        outcome,
         blocked: blocked.transpose()?,
         launched,
         started_ms,
     })
+}
+
+/// A CLI that cannot be ended must not hide why its turn failed.
+fn with_retirement(outcome: Result<agent::Outcome>, retired: Result<()>) -> Result<agent::Outcome> {
+    match (outcome, retired) {
+        (Err(failed), Err(retire)) => Err(invalid(format!("{failed}; {retire}"))),
+        (outcome, retired) => retired.and(outcome),
+    }
 }
 
 fn note_block(
@@ -212,10 +229,7 @@ fn enter_execution(
         let lease =
             core.execution
                 .enter(&state.turn.id, state.conversation, &state.role, cancel)?;
-        if ORCHESTRATION_ROLES.contains(&state.role.as_str())
-            || state.role == PLAN_REVIEWER
-            || !core.store.paused(state.conversation)?
-        {
+        if !is_held_by_pause(&state.role) || !core.store.paused(state.conversation)? {
             return Ok(lease);
         }
         // The conversation was paused while this turn queued. Do not reserve

@@ -1,8 +1,12 @@
+use super::code_reviews::{FixStep, advance_fix_in};
 use super::*;
 use crate::lean::CODE_REVIEW;
+use rusqlite::Transaction;
 
 #[path = "setup_and_conversations/completion_actions.rs"]
 mod completion_actions;
+#[path = "setup_and_conversations/goal.rs"]
+mod goal;
 #[path = "setup_and_conversations/schema.rs"]
 mod schema;
 use schema::{
@@ -28,6 +32,7 @@ impl Store {
         migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("provider_blocks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
+        migration.execute_batch(include_str!("code_reviews.sql"))?;
         widen_approval_modes(&migration)?;
         runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;
@@ -119,21 +124,9 @@ impl Store {
     }
 
     pub fn create_conversation(&self, project: &str) -> Result<Conversation> {
-        let conversation = Conversation {
-            id: crate::id(),
-            project: project.into(),
-            created_ms: now_ms(),
-        };
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute(
-            "INSERT INTO conversations(id,project,created_ms) VALUES(?1,?2,?3)",
-            params![
-                conversation.id,
-                conversation.project,
-                conversation.created_ms
-            ],
-        )?;
+        let conversation = insert_conversation(&tx, project)?;
         crate::lean::store::workflow::begin_interview(&tx, &conversation.id)?;
         tx.commit()?;
         Ok(conversation)
@@ -178,33 +171,9 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// The latest recorded work goal, falling back to the first user request.
-    pub fn conversation_goal(&self, conversation: &str) -> Result<String> {
-        let db = self.db();
-        let mut goal: Option<String> = db.query_row(
-            "SELECT s.summary FROM plan_scopes b JOIN scopes s ON s.id=b.scope_id JOIN plans p ON p.id=b.plan_id WHERE p.conversation_id=?1 ORDER BY p.created_ms DESC,p.rowid DESC,b.revision DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        ).optional()?;
-        if goal.is_none() {
-            goal = db.query_row(
-                "SELECT summary FROM scopes WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1",
-                [conversation],
-                |row| row.get(0),
-            ).optional()?;
-        }
-        if let Some(goal) = goal.filter(|goal| !goal.trim().is_empty()) {
-            return Ok(goal);
-        }
-        Ok(db.query_row(
-            "SELECT text FROM messages WHERE conversation_id=?1 AND author='user' ORDER BY seq LIMIT 1",
-            [conversation],
-            |row| self.content.sql_text(row, 0),
-        ).optional()?.unwrap_or_default())
-    }
-
     /// Permanently removes a stopped conversation and its persisted history.
-    pub fn delete_session(&self, conversation: &str) -> Result<()> {
+    /// Returns the code review whose findings it released as a fix session.
+    pub fn delete_session(&self, conversation: &str) -> Result<Option<String>> {
         // Match add_message's lock order: content writes acquire this before
         // the database mutex and keep it until their reference is committed.
         let _content_write = self.content_write.lock().expect("content write mutex");
@@ -223,6 +192,7 @@ impl Store {
             |row| row.get(0),
         )?;
         crate::require(!running, "stop this session's work before deleting it")?;
+        let released = advance_fix_in(&tx, conversation, FixStep::Deleted)?;
         let images = tx
             .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
             .query_map([conversation], |row| row.get::<_, String>(0))?
@@ -349,7 +319,7 @@ impl Store {
         for image in images {
             self.content.remove_image(&image)?;
         }
-        Ok(())
+        Ok(released)
     }
 
     /// Stores a message and announces it in the event log in one transaction.
@@ -476,6 +446,24 @@ impl Store {
             text: text.into(),
         })
     }
+}
+
+/// The row of a new session, which has no workflow yet.
+pub(super) fn insert_conversation(tx: &Transaction<'_>, project: &str) -> Result<Conversation> {
+    let conversation = Conversation {
+        id: crate::id(),
+        project: project.into(),
+        created_ms: now_ms(),
+    };
+    tx.execute(
+        "INSERT INTO conversations(id,project,created_ms) VALUES(?1,?2,?3)",
+        params![
+            conversation.id,
+            conversation.project,
+            conversation.created_ms
+        ],
+    )?;
+    Ok(conversation)
 }
 
 pub(super) fn insert_message(

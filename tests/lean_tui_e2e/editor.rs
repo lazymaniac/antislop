@@ -7,7 +7,10 @@ use crate::support::Foreground;
 use crate::support::helpers::leave_autofocused_composer;
 use antislop::lean::tui::{clipboard, sanitize::sanitize, selection::TextSelection};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::fs;
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
 
 const CTRL_T: &[u8] = b"\x14";
 const CTRL_W: &[u8] = b"\x17";
@@ -130,11 +133,14 @@ fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
 /// keys would then route through the workbench instead of the composer (a
 /// Ctrl+R there does not open the recipient picker).
 /// A short settle window before accepting the dock absorbs that transition.
+/// Each look waits until the frontend has drawn every key sent to it, so a
+/// slow machine does not use up the tries.
 fn return_to_dock(tui: &mut Foreground) {
     let workbench_visible = |tui: &Foreground| {
         tui.display.find("focus terminal").is_some() || tui.display.find("tab panes").is_some()
     };
     for _ in 0..4 {
+        tui.settle();
         if !workbench_visible(tui) {
             tui.pump_for(std::time::Duration::from_millis(300));
             if !workbench_visible(tui) {
@@ -143,8 +149,8 @@ fn return_to_dock(tui: &mut Foreground) {
         }
         tui.key(b"\x1d"); // Ctrl+] leaves a focused native CLI input
         tui.key(b"\x1b"); // Esc returns from the workbench
-        tui.pump_for(std::time::Duration::from_millis(200));
     }
+    tui.settle();
     assert!(
         !workbench_visible(tui),
         "workbench did not return to the dock; screen:\n{}",
@@ -1119,19 +1125,26 @@ fn copy_isolation() {
     fixture.stop();
 }
 
+/// The fixture `pbcopy` records exactly what the native fallback writes.
+fn install_recording_pbcopy(root: &Path, _: &Path) {
+    fs::create_dir_all(root.join("bin")).unwrap();
+    let script = root.join("bin/pbcopy");
+    let record = root.join("pbcopy-input");
+    let quoted = shell_quote(&record.display().to_string());
+    write_executable(&script, &format!("#!/bin/sh\ncat > {quoted}\n"));
+    // macOS checks a new script on its first run, which on a busy machine can
+    // use up the time that the product gives `pbcopy`.
+    #[cfg(target_os = "macos")]
+    {
+        let mut first = Command::new(&script);
+        let ran = first.stdin(Stdio::null()).status().unwrap();
+        assert!(ran.success(), "fixture pbcopy: {ran}");
+        fs::remove_file(&record).unwrap();
+    }
+}
+
 fn fallback_diagnostic() {
-    let setup = |root: &Path, _: &Path| {
-        std::fs::create_dir_all(root.join("bin")).unwrap();
-        // The fixture `pbcopy` records exactly what the native fallback writes.
-        write_executable(
-            &root.join("bin/pbcopy"),
-            &format!(
-                "#!/bin/sh\ncat > {}\n",
-                shell_quote(&root.join("pbcopy-input").display().to_string())
-            ),
-        );
-    };
-    let mut fixture = Fixture::configured(setup, |store, conversation| {
+    let mut fixture = Fixture::configured(install_recording_pbcopy, |store, conversation| {
         seed_user_message(store, conversation, "fallback clipboard witness");
     });
     let root = fixture.state.parent().unwrap().to_path_buf();

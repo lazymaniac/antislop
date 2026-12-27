@@ -1,3 +1,5 @@
+mod review;
+
 use super::super::keymap::{self, Keys};
 use super::*;
 use crate::lean::tui::visual_text_lines;
@@ -15,6 +17,7 @@ pub enum Help {
     Plan,
     History,
     Config,
+    Review,
 }
 
 impl Help {
@@ -28,6 +31,7 @@ impl Help {
             Help::Plan => surface(help_plan(), keymap::PLAN),
             Help::History => surface(help_history(), keymap::HISTORY),
             Help::Config => surface(help_config(), &[]),
+            Help::Review => review::lines(),
         }
     }
 
@@ -35,7 +39,9 @@ impl Help {
         let unavailable: &[char] = match self {
             Help::Chat | Help::Graph | Help::Details => &[],
             Help::Diff => &['/', 'y'],
-            Help::Comment | Help::Plan | Help::History | Help::Config => return Vec::new(),
+            Help::Comment | Help::Plan | Help::History | Help::Config | Help::Review => {
+                return Vec::new();
+            }
         };
         iter::once("Global keys (while not writing)".to_owned())
             .chain(

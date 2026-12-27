@@ -1,8 +1,10 @@
 use super::app::confirm::Confirm;
 use super::app::follow::Follow;
+use super::app::requests::in_order::InOrder;
 use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
+use super::review::ReviewScreen;
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -113,6 +115,10 @@ pub struct App {
     pub(super) text_origin: usize,
     pub(super) pending_clipboard: Option<String>,
     pub config_editor: Option<config::ConfigEditor>,
+    /// The review screen of the active session, shown or hidden.
+    pub(super) review: Option<ReviewScreen>,
+    /// Sends the marks of review findings.
+    pub(super) mark_sender: InOrder,
     pub(super) config_drafts: HashMap<String, config::ConfigEditor>,
     pub(super) agent_drafts: details::Drafts,
     pub client: Client,
@@ -123,6 +129,8 @@ pub struct App {
     /// Highest history sequence advertised by the daemon for each conversation.
     pub(super) history_bounds: HashMap<ConversationKey, Arc<AtomicU64>>,
     pub(super) caught_up_generation: Option<u64>,
+    /// When the shown session was opened; what it did before is history.
+    pub(super) opened_ms: i64,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
@@ -370,6 +378,7 @@ macro_rules! initial_app {
             stop_poller: Arc::new(AtomicBool::new(false)),
             history_bounds: Default::default(),
             caught_up_generation: None,
+            opened_ms: 0,
             tick: 0,
             view: View::default(),
             prompt_focus: Default::default(),
@@ -410,6 +419,8 @@ macro_rules! initial_app {
             conversation_deletions: Default::default(),
             diff: None,
             plan_view: None,
+            review: None,
+            mark_sender: Default::default(),
             editor: None,
             picker: None,
             picker_release_pending: false,

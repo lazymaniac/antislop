@@ -16,6 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -124,6 +125,7 @@ impl Fixture {
             thread::sleep(Duration::from_millis(20));
         };
         fs::write(run.join("plan-id.txt"), &plan).unwrap();
+        common::wait_until("the core is let go", || Arc::strong_count(&core) == 1);
         drop(core);
         let daemon_stderr = fs::File::create(run.join("daemon.stderr")).unwrap();
         let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))

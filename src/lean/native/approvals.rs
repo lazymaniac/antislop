@@ -6,7 +6,8 @@
 //! agent talking about permissions, or quoting a dialog in a report, never
 //! matches because prose is not followed by the footer on the last line.
 use crate::config::ProviderKind;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+mod claude;
 
 /// A key typed into the CLI to answer a dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,9 @@ pub(crate) struct Approval {
     pub fingerprint: String,
     /// For `Kind::Mcp`: the MCP server whose tool is asked for.
     pub server: Option<String>,
+    /// For `Kind::Trust`, when `summary` names more than the folder a yes
+    /// trusts: that folder.
+    pub trust_folder: Option<String>,
 }
 
 impl Approval {
@@ -98,139 +102,13 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
         .filter(|line| !line.trim().is_empty())
         .collect();
     match provider {
-        ProviderKind::Claude => claude(&lines, screen),
+        ProviderKind::Claude => claude::detect(&lines, screen),
         ProviderKind::Codex => codex(&lines),
         ProviderKind::Opencode => opencode(&lines),
         ProviderKind::Agy => agy(&lines),
         ProviderKind::Gemini => gemini(&lines),
         ProviderKind::Pi => None,
     }
-}
-
-fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
-    let footer = lines.len().checked_sub(1)?;
-    let hint = lines[footer].trim().to_ascii_lowercase();
-    if !(hint.starts_with("esc to cancel")
-        || hint.ends_with(" · esc to cancel")
-        || hint.starts_with("enter to confirm"))
-    {
-        return None;
-    }
-    if let Some((first, numbered)) = numbered_choices(lines, footer) {
-        let question = lines[first.checked_sub(1)?].trim();
-        if !question.ends_with('?') {
-            return None;
-        }
-        let mut summary = lines[..first - 1]
-            .iter()
-            .rev()
-            .take_while(|line| !is_solid_rule(line))
-            .map(|line| line.trim().trim_start_matches('│').trim().to_owned())
-            .filter(|line| !line.is_empty() && !is_rule(line) && !line.starts_with("Tip:"))
-            .collect::<Vec<_>>();
-        summary.reverse();
-        if summary.is_empty() {
-            return None;
-        }
-        let mut server = None;
-        let kind = if summary
-            .first()
-            .is_some_and(|head| head.eq_ignore_ascii_case("bash command"))
-        {
-            Kind::Command
-        } else if summary.first().is_some_and(|head| head == "Tool use")
-            && summary
-                .get(1)
-                .is_some_and(|line| line.trim_end().ends_with("Tool: (MCP)"))
-        {
-            server = summary[1]
-                .split_once(" — ")
-                .map(|(server, _)| server.trim().to_owned());
-            Kind::Mcp
-        } else {
-            Kind::Other
-        };
-        let choices = numbered
-            .into_iter()
-            .map(|(number, label, _)| {
-                let keys = char::from_digit(number, 10)
-                    .filter(|_| number > 0)
-                    .map(|digit| vec![Key::Char(digit)])
-                    .unwrap_or_default();
-                choice(number, label, keys)
-            })
-            .collect();
-        return finish(kind, summary.join("\n"), choices)
-            .map(|approval| Approval { server, ..approval });
-    }
-    let (first, marked) = marked_choices(lines, footer)?;
-    let trust_title = lines
-        .iter()
-        .rposition(|line| line.trim_start().starts_with("Trust this folder?"));
-    let legacy_title = lines
-        .iter()
-        .rposition(|line| line.trim_start().starts_with("Accessing workspace:"));
-    let (title, heading) = match trust_title {
-        Some(title) if legacy_title.is_none_or(|legacy| title > legacy) => {
-            (title, "Trust this folder?")
-        }
-        _ => (legacy_title?, "Accessing workspace:"),
-    };
-    let body = lines.get(title + 1..first)?;
-    if heading == "Accessing workspace:" && !body.iter().any(|line| line.contains("one you trust"))
-    {
-        return None;
-    }
-    let path = trust_path(screen, heading, lines[first].trim())?;
-    finish(Kind::Trust, path, navigation_choices(marked))
-}
-
-fn trust_path(screen: &str, heading: &str, first_choice: &str) -> Option<String> {
-    let raw: Vec<&str> = screen.lines().map(str::trim_end).collect();
-    let title = raw
-        .iter()
-        .rposition(|line| line.trim_start().starts_with(heading))?;
-    let full_row_width = raw[..title]
-        .iter()
-        .rfind(|line| !line.trim().is_empty())
-        .filter(|line| is_solid_rule(line))
-        .map(|line| line.width() - 1);
-    let unmarked = |line: &str| line.trim().trim_start_matches('│').trim_start().to_owned();
-    let start = title
-        + 1
-        + raw[title + 1..]
-            .iter()
-            .position(|line| unmarked(line).starts_with('/'))?;
-    let barred = raw[start].trim_start().starts_with('│');
-    let mut path = unmarked(raw[start]);
-    for pair in raw[start..].windows(2) {
-        let (above, line) = (pair[0], pair[1].trim());
-        let ends = if barred {
-            !line.starts_with('│')
-        } else {
-            line.is_empty()
-                || line == first_choice
-                || line.starts_with("Files here can run code")
-                || line.starts_with("Quick safety check")
-        };
-        if ends {
-            break;
-        }
-        let next = if barred {
-            unmarked(line)
-        } else {
-            line.to_owned()
-        };
-        let next_starts_wide = next.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
-        match full_row_width {
-            Some(full) if above.width() >= full => {}
-            Some(full) if above.width() + 1 == full && next_starts_wide => path.push('\n'),
-            Some(_) => path.push(' '),
-            None => path.push('\n'),
-        }
-        path.push_str(&next);
-    }
-    Some(path)
 }
 
 /// Agy draws a status line under its dialogs, so the footer is not the last line.
@@ -744,6 +622,7 @@ fn finish(kind: Kind, summary: String, choices: Vec<Choice>) -> Option<Approval>
         choices,
         fingerprint: crate::hash(identity.as_bytes()),
         server: None,
+        trust_folder: None,
     })
 }
 
@@ -775,7 +654,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn fixture(text: &str) -> &str {
+    pub(super) fn fixture(text: &str) -> &str {
         text.split_once('\n').map_or("", |(_, rest)| rest)
     }
     const CLAUDE_COMMAND: &str =

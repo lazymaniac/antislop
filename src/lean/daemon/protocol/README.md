@@ -33,14 +33,14 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 59 operations below have literal expected JSON and independently constructed
+All 71 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (25) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team` |
+| Conversation (38) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -73,3 +73,109 @@ the original receipt. The daemon checks project and frontend access on each call
 Reusing the UUID with another completion or action in that conversation fails.
 A fresh UUID requires the latest completion to remain active. The original
 `session_action` contract remains available to older clients.
+
+## Code review
+
+The daemon advertises `code_review_v1` in the identity response. All requests
+name a `conversation`; the four changes also take an `operation_id`, need
+control of the conversation and return at once. A session holds one review.
+
+`resolve_review_scope` takes a `scope` (`"project"`, `"working_diff"`,
+`{"paths":[…]}`, `{"symbol":…}`, `{"commit":…}` or
+`{"range":{"from":…,"to":…}}`) and returns `commit`, `base`, the number of
+`files` and `lines`, the first 50 reviewed `paths`, how many of the reviewed
+files are `uncommitted` (changed since HEAD) and `new` (not in HEAD), both
+null for a commit or range and without Git, the `skipped` files, the number of
+enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`) and
+the `switched_off` checks. The daemon keeps this preview in memory for the
+frontend and the repository that holds `commit`. `start_code_review` with its
+`scope` and `commit` uses exactly that value, also in another session of a Git
+project, and returns `{"review": <id>}`. Any other pair, or a restarted daemon,
+is refused with `check the scope again`. Without Git every session has its own
+repository, so only the session that previewed can start.
+
+`code_review` returns null without a review, otherwise `review`, `state`,
+`paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
+their files and checks), `results` (one per check, with its findings counted by
+state; a fixed one counts as `fixed` instead, and with `files_left`, the files
+a size, risk or hygiene check has not reached), `missing` (parts and failed or
+stopped rechecks a continue would run), the number of reviewed `files`, of
+`skipped` and of `unreadable` files, the number of `marked` findings and
+`revision`. Read it again after each `code_review_progress` event.
+
+A review of a commit, a range or uncommitted changes ends with a part of kind
+`summary`. Once it was tried, a `code_review_summary` event carries the
+`review`, its `scope` and the `report`, or the `error` that left none.
+
+`review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
+after `after_path` (start with `""`). The list is fixed when the review starts.
+
+`review_files` returns `{"files":[{path, failed, passed, not_applicable,
+not_reached}],"more"}`, the reviewed files after `after_path` with how many of
+their checks have each result. With `path` it returns `{"checks":[{check,
+status, note, places, fixed}]}` of that file; `places` counts the findings no
+fix removed. A file takes a check's result from the parts that hold it; a check
+that failed only in other files passed it, and a command or gate is listed only
+where it failed. `states` and `text` keep the checks in one of these states
+whose id, title as the screen shows it, or note, or the file's path, contains
+the text, and the files that have one.
+
+`review_findings` returns `{"findings":[…],"more"}` in the order of
+`(revision, number)`. Start with `(0, 0)` and pass the pair of the last row;
+a changed finding comes again. Both lists hold at most 500 entries per reply.
+A finding names its newest fix as `fix` (`conversation`, the session, and
+`order`, higher for a later fix), null without one. `outcome_note` is cut short,
+and `unchecked` is true where its recheck failed or was stopped and continue
+repeats it. `review_finding` returns one finding with its whole texts.
+
+`stop_code_review`, `continue_code_review` and `mark_findings` (`ids`,
+`marked`) return null. A list with one finding that is not of this review, or
+that may not be marked, changes nothing. Stop is also accepted while a runtime
+activation is pending.
+
+Findings of a fix that ended are `checking` until they are checked again, next
+to the running parts or, for a `complete` or `stopped` review, without changing
+its state. A review is `complete` once its parts are, also while a recheck
+still runs. Stop ends such a recheck as well and leaves its findings `left`.
+Continue repeats a failed or stopped recheck of a finding that was neither
+marked again nor taken by a newer fix.
+
+`preview_fix` says what a fix of the marked findings would do; a fix starts from
+the local branch `main`. It returns `findings` (`id`, `number` and `group`:
+`ready` with the `line` on `main`, null for a finding that names no line, such
+as a command failure without a path; `not_on_main` for code only in uncommitted
+changes or on another branch; or `outdated` with a `reason`), `fixes` (how many
+are `ready` or `outdated`), `recommendation` (`team` and `reason`, null without
+a marked finding) and a `token` that changes with a mark, a marked finding or
+`main`. When no fix can start in the repository, or the file of a marked finding
+cannot be read, it returns only `blocked`, the reason. The request makes a snapshot of the working tree and changes nothing.
+The daemon keeps the last preview of each review in memory.
+
+`fix_findings` (`token` of the last `preview_fix`, `team`) starts the fixes in a
+new session with a normal plan and returns its `conversation`. `team` is
+`small-change`, `feature`, `refactoring`, `security-fix` or `no-quality-gates`
+and is stored as the user's choice. The request is refused when nothing is
+marked, no marked finding can be fixed, or `token` no longer matches the marked
+findings and `main`; then preview again. The findings it takes lose their mark
+and get the outcome `waiting`; those not on `main` stay marked.
+
+The `outcome` of such a finding is `fixing` while the plan of its fix runs and
+`checking` from the end of the fix session until the runtime has run the check
+that found it again, on the result of the session and under the session of the
+review. It ends as `fixed`, `failing` or `left`; `outcome_note` names the branch,
+where the problem still is, or why nothing was checked. A fix session ends with
+`session_completed`, or, for a plan without final audit, with the published
+report of its approved tasks. A plan that stopped, also at a rejected or failed
+final audit, keeps its findings `fixing` with a note until the session is
+resumed, cancelled or deleted.
+
+## Review offer
+
+The first conversation of a repository that has a commit and source code, and
+no earlier conversation in any worktree, is offered a review of the whole
+project: a `review_offered` event with the number of `files` and `lines`. A
+repository is offered it once. `answer_review_offer` (`conversation`, `accept`
+and an `operation_id`) needs control of the conversation, returns null and
+appends `review_offer_answered` with `accept`. It starts no review and no agent.
+The same answer again changes nothing; a different one is refused. Deleting the
+session of an unanswered offer declines it.

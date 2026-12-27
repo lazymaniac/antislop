@@ -1,7 +1,10 @@
 use super::*;
 use crate::config::ProviderKind;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
+use bindings::{bind_part_of_role, configure_tool_phase, update_review_selection};
 use std::cell::{Cell, LazyCell};
+#[path = "session/bindings.rs"]
+mod bindings;
 mod detection;
 mod identity;
 pub(super) mod kept;
@@ -148,6 +151,7 @@ impl Session {
             gateway.set_audit_inputs(plan.is_some(), has_prior_audit)?;
         }
         gateway.set_capability_inputs(planning_reports, images)?;
+        bind_part_of_role(core, &conversation, role, &gateway)?;
         configure_tool_phase(core, &conversation, &gateway)?;
         let reframing = core.reframing_eligible(&conversation)?;
         if let Some((id, reviewer)) = super::super::task_role(role)
@@ -1228,38 +1232,6 @@ impl Session {
     }
 }
 
-/// Refresh the gateway's reviewer selection from the exact turn
-/// binding for `turn`. Non-reviewer turns clear it; reviewer turns
-/// use the pinned (or legacy-derived) selection, erroring on a
-/// missing/corrupt pin instead of rebuilding from live defaults.
-fn update_review_selection(core: &Core, turn: &str, gateway: &mcp::Gateway) -> Result<()> {
-    let role = core
-        .store
-        .db()
-        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-            row.get::<_, String>(0)
-        })
-        .optional()?;
-    let Some(role) = role else {
-        return gateway.clear_review_selection();
-    };
-    let Some((_, reviewer)) = super::super::task_role(&role) else {
-        return gateway.clear_review_selection();
-    };
-    if !reviewer {
-        return gateway.clear_review_selection();
-    }
-    match core.store.review_risk_binding_for_turn(turn)? {
-        crate::lean::store::ReviewRiskBinding::Pinned(risks)
-        | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
-            gateway.set_review_selection(risks.into_iter().map(Into::into).collect())
-        }
-        crate::lean::store::ReviewRiskBinding::Unreviewed => Err(invalid(format!(
-            "reviewer turn {turn} has no pinned review risk binding; register it with the risk-retention turn API before launch"
-        ))),
-    }
-}
-
 fn limit_error(block: agent::ParkedBlock) -> Error {
     StopCause::ProviderLimit.diagnostic(if block.raw_screen.is_empty() {
         block.raw_line
@@ -1274,18 +1246,4 @@ fn is_limit_stop(error: &Error) -> bool {
     error
         .to_string()
         .starts_with(&format!("[{}]", StopCause::ProviderLimit.marker()))
-}
-
-fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway) -> Result<()> {
-    let interviewing = core
-        .store
-        .find_workflow(conversation)?
-        .is_some_and(|workflow| workflow.interviewing());
-    let planner_revision = core.revisions.view(conversation).is_some();
-    let plan_running = core.activity.plan_running(conversation);
-    gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
-    gateway.set_reframing_mode(core.reframing_eligible(conversation)?)?;
-    gateway
-        .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
-    gateway.set_session_actions(core.store.has_finished_goal(conversation)?)
 }

@@ -9,6 +9,7 @@
 //! releases are still admitted only by shell's native_focused gate; other
 //! terminal events remain ignored there. No owner is cached across actions or
 //! conversation swaps.
+use super::review::ReviewScreen;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(super) enum InputOwner {
     Recovery,
     Editor,
     Interview,
+    Review,
     Decision,
     Plan,
     Composer,
@@ -69,6 +71,7 @@ impl App {
             Interview => self
                 .live_question()
                 .is_some_and(|form| !form.sending && form.selected == form.question.options.len()),
+            Review => self.review.as_ref().is_some_and(ReviewScreen::typing),
             Confirm | History | Help | Attention | Filters | AgentMenu | Consent | Recovery
             | Decision | Plan | Navigation => false,
         };
@@ -114,10 +117,14 @@ impl App {
             }
         } else if self.interview_visible() {
             Interview
+        } else if self.review_visible() {
+            Review
         } else if self.plan_view.is_some() {
             Plan
         } else if self.details.as_ref().is_some_and(|details| details.editing) {
             DetailsInput
+        } else if self.offer_holds_keys() {
+            Decision
         } else if composer_covers_search {
             Composer
         } else if self
@@ -126,7 +133,8 @@ impl App {
             .is_some_and(|details| details.searching)
         {
             DetailsInput
-        } else if self.prompt_focus == decision_queue::PromptFocus::Focused {
+        } else if self.prompt_focus == decision_queue::PromptFocus::Focused && !self.offer_is_head()
+        {
             Decision
         } else {
             Navigation

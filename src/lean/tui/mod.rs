@@ -12,6 +12,7 @@ mod app {
     pub(super) mod confirm;
     mod conversation;
     mod diff;
+    mod ended_checks;
     pub(in crate::lean::tui) mod follow;
     mod graph;
     mod interview;
@@ -21,6 +22,7 @@ mod app {
     pub(super) mod presence;
     mod projects;
     pub(super) mod requests;
+    mod review;
     pub(in crate::lean::tui) mod telling;
     mod workflow;
 }
@@ -74,6 +76,7 @@ mod planhistory;
 pub mod planview;
 mod render;
 mod result_text;
+mod review;
 pub mod sanitize;
 pub mod selection;
 mod shell;

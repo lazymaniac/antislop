@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod cli;
+pub mod code_review;
 pub mod code_size;
 pub mod content;
 mod core;
@@ -296,6 +297,8 @@ pub struct Core {
     changes: core::task::changes::ChangeStats,
     worktrees: core::state::WorktreeState,
     locks: core::state::Locks,
+    /// The review scope each frontend was last shown.
+    previews: code_review::Previews,
 }
 
 impl Drop for Core {

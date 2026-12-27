@@ -57,6 +57,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 10. [Command Palette, Pickers, Multi-Session, Multi-Project & Observer Control (`UI-PK`)](#10-command-palette-pickers-multi-session-multi-project--observer-control)
 11. [Configuration Editor & Model Discovery (`UI-CF`)](#11-configuration-editor--model-discovery)
 12. [Modal Isolation, Input Ownership Priority, Mouse Routing & Fault Resilience (`UI-MO`)](#12-modal-isolation-input-ownership-priority-mouse-routing--fault-resilience)
+13. [Code Review Screen (`UI-RV`, additional cases)](#13-code-review-screen)
 
 ---
 
@@ -551,11 +552,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Press `:` to open the command palette; filter with substring, select the workflow rigor entry (or press `M`), observe orchestrator recommendation banner (when present), and select each rigor level.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
+  4. In a new session (`n`) select the `code-review` rigor (`M`) and ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/code-review` and press `Enter`.
 - **Expected Design Results:**
   1. Composer header displays the active rigor label (or `Direct execution · <rigor>` when `/direct` is active).
   2. Selecting a rigor applies its workflow semantics (options tasks, quality gates, plan audit) consistently across planning and UI replay.
   3. `/direct` bypasses committee/gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
+  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/code-review`. `/code-review` opens the screen with that scope and leaves the selected rigor unchanged.
 
 ### `UI-ED-004`: Large Paste, Sanitization & Image Attachments (Drop & Clipboard)
 - **Component / Surface:** Paste Handler & Image Attachment Controls
@@ -655,7 +658,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.
   2. When an approval is held by the orchestrator (so it has no user row in the dock), the header's waiting count includes it (`2 decisions waiting`) while the dock's queue position counts only user-drawable items (`1 of 1`) — both numbers remain accurate by design.
-  3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; runtime-allocated worktree trust dialogs are answered automatically without nagging the user, while non-allocated directory dialogs go through approval.
+  3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; trust dialogs about a runtime-allocated directory are answered automatically without nagging the user, while non-allocated directory dialogs go through approval. Claude's `Trust this repository?`, shown in a linked worktree or a subfolder of a repository it has never trusted, asks about the repository's main folder rather than the allocated directory: it goes through approval unless that main folder is itself allocated. The approval names the main folder and, when the dialog shows `Opened from`, that folder too.
 
 ### `UI-DQ-003`: Interactive Interview & Scope Confirmation Flow
 - **Component / Surface:** Inline Interview Form & Bounded Scope Preview
@@ -1138,6 +1141,346 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 
 ---
 
+## 13. Code Review Screen
+
+These are additional cases: they are not part of the 70 frozen ids. Each screen
+area has its own range of numbers, so the numbering has gaps on purpose: `001–019`
+scope step, `020–039` findings, `040–059` coverage, `060–079` fixes, `080–089`
+summary and `090–099` first-open offer.
+
+### Additional case `UI-RV-001`: `/code-review` Opens the Scope Step
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **User Actions:**
+  1. Type `/code-review` in the composer and press `Enter`.
+  2. Press `Esc`.
+- **Expected Design Results:**
+  1. The screen `Code review / scope` opens with `< Whole project >`, `[ Check scope ]` and the hint `Enter check, again starts`.
+  2. `Esc` hides the screen.
+
+### Additional case `UI-RV-002`: The Actions Menu Opens the Scope Step
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **User Actions:**
+  1. Leave the composer, open the actions menu (`:`), filter for `Code review: choose` and press `Enter`.
+- **Expected Design Results:**
+  1. The entry reads `Code review: choose the scope and start`.
+  2. The scope step opens with `< Whole project >`.
+
+### Additional case `UI-RV-003`: Check the Scope, Then Start
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **User Actions:**
+  1. On the scope step press `Enter`.
+  2. Release the key for two seconds and press `Enter` again.
+- **Expected Design Results:**
+  1. The first `Enter` shows what the scope holds (`3 files,`, `: 1 uncommitted, 1 new.`, `src/new.rs`) and `Checks that will run`; no review is started.
+  2. The second `Enter` starts one review and shows `1 Findings` under `Code review / project`.
+
+### Additional case `UI-RV-004`: A Held `Enter` Does Not Start a Review
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P0
+- **Configurations:** `120×40`; keyboard with key repeat.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **User Actions:**
+  1. On the scope step hold `Enter` down past the answer of the check.
+- **Expected Design Results:**
+  1. The screen says `Release Enter for two seconds, then press it to start.`
+  2. `[ Start review ]` stays; no review and no agent turn starts.
+
+### Additional case `UI-RV-005`: A Scope That Matches No File
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **User Actions:**
+  1. Choose `< Path >` with `→`, press `Tab` and type `no/such/dir`.
+  2. Press `Enter`, wait two seconds and press `Enter` again.
+- **Expected Design Results:**
+  1. The screen gives the reason (no file matches the path) and says `No agent was started.`
+  2. No review and no agent turn starts, also after the second `Enter`.
+
+### Additional case `UI-RV-006`: Keys Are Text in the Scope Fields and `Esc` Keeps It
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **User Actions:**
+  1. On the scope step type `q 123hspzt`, choose `< Path >`, press `Tab` and type it again.
+  2. Press `Esc` and open the screen with `/code-review`.
+- **Expected Design Results:**
+  1. The characters run no command of the app (nothing quits or pauses); in the path field they appear as text.
+  2. The reopened screen still shows `< Path >` and the typed text.
+
+### Additional case `UI-RV-007`: A Second Review Starts in a New Session
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. One review has finished.
+- **User Actions:**
+  1. Press `n`.
+  2. Check the scope with `Enter` and start with a second `Enter`.
+- **Expected Design Results:**
+  1. `n` opens the scope step again.
+  2. The screen says `Started in a new session.`; each of the two sessions holds one review.
+
+### Additional case `UI-RV-008`: Scope Step on the Smallest Terminal
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40 → 12×5 → 80×24`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open.
+- **User Actions:**
+  1. Resize to `12×5`, then to `80×24`.
+  2. Press `Esc`.
+- **Expected Design Results:**
+  1. At `12×5` the screen still draws its header (`marked 0`).
+  2. At `80×24` the scope step is there again with `[ Check scope ]`.
+
+### Additional case `UI-RV-009`: Help, Actions and Sessions Over the Screen
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** The scope step is open.
+- **User Actions:**
+  1. Press `?`, then `Esc`.
+  2. Press `:`, then `Esc`.
+  3. Press `o`, then `Esc`.
+- **Expected Design Results:**
+  1. `?` shows the help of the code review screen, `:` the actions menu and `o` the session switcher, each over the review screen. The help names the keys of all three tabs: Findings, Coverage and Fix.
+  2. Every `Esc` returns to the scope step.
+
+### Additional case `UI-RV-010`: A Second Review Without Git
+- **Component / Surface:** Code Review Screen → Scope Step
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** The same files in a directory with no Git repository.
+- **User Actions:**
+  1. Check the scope and start a review; wait until it has finished.
+  2. Press `n`, check the scope and press `Enter`.
+  3. Release the key for two seconds and press `Enter`.
+- **Expected Design Results:**
+  1. The preview counts `3 files,` and says nothing about new files.
+  2. The new session says `This new session checks the scope itself`, shows `[ Start review ]` and starts nothing yet.
+  3. The next `Enter` starts the second review.
+
+### Additional case `UI-RV-020`: Marks Stay Across Sessions and Restarts
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`, and a second session.
+- **User Actions:**
+  1. Open the findings and press `Space` on the first one.
+  2. Switch to the other session (`o`) and back.
+  3. Quit, restart the daemon and open the findings again.
+- **Expected Design Results:**
+  1. The header counts `marked 1` and the finding shows `[x] high`.
+  2. The review screen is not shown over the other session.
+  3. The mark is there after switching back and after the restart.
+
+### Additional case `UI-RV-021`: A Finding That Arrives Above the Cursor
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`; the cursor is on the first finding.
+- **User Actions:**
+  1. While the list is open let a critical finding arrive, which is listed above.
+  2. Press `Space`.
+- **Expected Design Results:**
+  1. The new finding appears above the cursor.
+  2. `Space` marks the finding the cursor was on, not the new one.
+
+### Additional case `UI-RV-022`: A Refused Mark Is Undone
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`; a fix takes the first finding while the list is open.
+- **User Actions:**
+  1. Press `Space` on the first finding.
+- **Expected Design Results:**
+  1. The refusal says that the finding may not be marked.
+  2. The mark is taken back: `marked 0` and no `[x]`.
+
+### Additional case `UI-RV-023`: Findings on Small, ASCII and Colorless Terminals
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P1
+- **Configurations:** `12×5` and `80×24`; `NO_COLOR=1`, `ANTISLOP_ASCII=1`.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`.
+- **User Actions:**
+  1. At `12×5` press `Space`, `Enter` and `Esc`.
+  2. At `80×24` press `Enter`, `→` and `Esc`.
+- **Expected Design Results:**
+  1. At `12×5` the marked row reads `[x]H` and the opened finding `[x] high`; `Esc` returns to the list.
+  2. At `80×24` the opened finding shows `Suggested fix` and its text.
+  3. `→` moves to the next finding and `Esc` returns to `1 Findings`.
+
+### Additional case `UI-RV-024`: Widening Shows the Detail of the Finding
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P2
+- **Configurations:** `80×24 → 120×40`.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`.
+- **User Actions:**
+  1. Open the findings at `80×24`.
+  2. Widen the terminal to `120×40`.
+- **Expected Design Results:**
+  1. At `80×24` only the list is shown.
+  2. At `120×40` the detail of the finding under the cursor is read and shown beside the list without a key.
+
+### Additional case `UI-RV-040`: Stop and Continue a Review
+- **Component / Surface:** Code Review Screen → `2 Coverage`
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. `[verification]` has two commands, and the first one is still running.
+- **User Actions:**
+  1. Start the review and open `2 Coverage`.
+  2. Press `Ctrl+X`.
+  3. Press `Ctrl+R` and let the command finish.
+- **Expected Design Results:**
+  1. While it runs the footer offers `ctrl+x stop` and not `ctrl+r continue`.
+  2. The review reads `stopped`, both command rows `not reached` with `stopped by you`, and the footer offers `ctrl+r continue`.
+  3. `Ctrl+R` runs the commands again and both rows end `passed`.
+
+### Additional case `UI-RV-041`: Continue After a Daemon Restart
+- **Component / Surface:** Code Review Screen → `2 Coverage`
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** As for UI-RV-040, with a source file that cannot be read and another session that holds a paused plan.
+- **User Actions:**
+  1. Start the review, quit the TUI and let the daemon die and start again.
+  2. Open the screen with `/code-review` and go to `2 Coverage`.
+  3. Press `Ctrl+R` and let the command finish.
+- **Expected Design Results:**
+  1. The review reads `interrupted` and offers `ctrl+r continue`.
+  2. The unreadable file is listed with its reason.
+  3. The commands run and end `passed`; the paused plan of the other session is untouched and still paused.
+
+### Additional case `UI-RV-042`: Coverage by File
+- **Component / Surface:** Code Review Screen → `2 Coverage`
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. `[verification]` has two commands, which pass.
+- **User Actions:**
+  1. Start a review with `/code-review`, `Enter` to check the scope and `Enter` again, open `2 Coverage` and press `g`.
+  2. Press `/`, type `new.rs` and press `Enter`.
+  3. Press `Home`, `Enter` and `End`.
+- **Expected Design Results:**
+  1. The list is grouped by file, with what belongs to no single file under `Whole project`.
+  2. The filter hides `src/lib.rs`.
+  3. The opened file lists its checks, the hygiene checks such as `H001` and the size checks such as `Function lines` with their results.
+
+### Additional case `UI-RV-060`: Fix Two of Three Findings While the Review Works
+- **Component / Surface:** Code Review Screen → `3 Fix`
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** Three committed files each break the function size limit; a gate agent of the review is still working.
+- **User Actions:**
+  1. Start the review and mark the findings of `src/a.rs` and `src/b.rs`.
+  2. Open `3 Fix` and confirm `[ Create fix plan for 2 findings ]`.
+  3. Press `p`, accept the plan with `a`, and let the fix solve `src/a.rs` only.
+  4. Return to the review's session and open the screen.
+- **Expected Design Results:**
+  1. The two findings show `~ waiting`, and `p` opens the fix session with its plan.
+  2. `3 Fix` reads `1 fixed, 1 still failing`, with `x STILL FAILING` for `src/b.rs` and `+ fixed` for `src/a.rs`.
+  3. `1 Findings` marks `src/b.rs` `failing`, keeps `src/c.rs` and no longer lists `src/a.rs`.
+  4. The review itself is still running.
+
+### Additional case `UI-RV-080`: The Written Summary of a Change
+- **Component / Surface:** Code Review Screen → `2 Coverage`, Conversation, `antislop chat`
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **User Actions:**
+  1. Choose `< Uncommitted changes >`, check the scope and start.
+  2. Attach `antislop chat` through a pipe before the summary is written.
+  3. Open `2 Coverage`, then the conversation of the session.
+  4. Quit, restart the daemon and open the conversation again.
+- **Expected Design Results:**
+  1. `antislop chat` prints `Code review summary: working diff` and the summary.
+  2. Coverage shows `Written summary`, `written`, `shown in the conversation`.
+  3. The conversation shows the summary card, also after the restart.
+
+### Additional case `UI-RV-081`: A Summary That Fails, Then Continue
+- **Component / Surface:** Code Review Screen → `2 Coverage`, Conversation, `antislop chat`
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The agent that writes the summary fails.
+- **User Actions:**
+  1. Review the uncommitted changes and open `2 Coverage` and the conversation.
+  2. Restart with an agent that works, open the screen with `/code-review` and go to `2 Coverage`.
+  3. Press `Ctrl+R`.
+- **Expected Design Results:**
+  1. Coverage reads `not written` and the conversation `Summary not written`, both with the raw reason.
+  2. `Ctrl+R` writes the summary: Coverage reads `written` and the conversation shows the card.
+
+### Additional case `UI-RV-090`: Accepting the Offer Opens the Scope
+- **Component / Surface:** First-Open Review Offer in the Direction Dock
+- **Priority:** P0
+- **Configurations:** `120×40`; enhanced keyboard.
+- **Preconditions:** The first session of a repository that holds source code.
+- **User Actions:**
+  1. Read the offer above the composer.
+  2. Press `Tab`, then `Enter`.
+  3. Press `Esc`.
+- **Expected Design Results:**
+  1. The offer asks `Review the whole project?` with `1. Show the scope and checks first` and `2. No, do not offer this again`; the key row offers `tab offer`.
+  2. After `Enter` the scope step shows `< Whole project >`, already checked (`3 files,`, `[ Start review ]`); no review and no agent turn has started.
+  3. After `Esc` the offer is gone.
+
+### Additional case `UI-RV-091`: A Declined Offer Does Not Come Back
+- **Component / Surface:** First-Open Review Offer in the Direction Dock
+- **Priority:** P1
+- **Configurations:** `120×40`; degraded keyboard.
+- **Preconditions:** As for UI-RV-090.
+- **User Actions:**
+  1. Press `Tab`, `↓` and `Enter`.
+  2. Quit, restart the daemon and open the TUI again.
+- **Expected Design Results:**
+  1. The offer disappears.
+  2. It is not shown again, and nothing was started.
+
+### Additional case `UI-RV-092`: Typing Is Sent, Not Taken as an Answer
+- **Component / Surface:** First-Open Review Offer in the Direction Dock
+- **Priority:** P0
+- **Configurations:** `120×40`; enhanced and degraded keyboard.
+- **Preconditions:** As for UI-RV-090.
+- **User Actions:**
+  1. Without focusing the offer type `1fix the login bug` and press `Enter`.
+- **Expected Design Results:**
+  1. The text goes to the composer and is sent as a message, the leading digit included.
+  2. The offer is still open.
+
+### Additional case `UI-RV-093`: The Offer on Small and Plain Terminals
+- **Component / Surface:** First-Open Review Offer in the Direction Dock
+- **Priority:** P1
+- **Configurations:** `80×24`, `12×5`, `120×40`; `NO_COLOR=1` and `ANTISLOP_ASCII=1`.
+- **Preconditions:** As for UI-RV-090.
+- **User Actions:**
+  1. Press `Tab`.
+  2. At each size move with `↓` and `↑`.
+  3. Press `Esc`.
+- **Expected Design Results:**
+  1. The offer says that a full run can take long.
+  2. Both choices stay reachable at every size, in short words (`Scope`, `No`) at `12×5`.
+  3. `Esc` leaves the offer open and unfocused (`tab offer`).
+
+### Additional case `UI-RV-094`: An Observer Cannot Answer the Offer
+- **Component / Surface:** First-Open Review Offer in the Direction Dock
+- **Priority:** P1
+- **Configurations:** `120×40`.
+- **Preconditions:** As for UI-RV-090, while another frontend controls the session.
+- **User Actions:**
+  1. Click the second choice, then click it again.
+- **Expected Design Results:**
+  1. The first click highlights the choice.
+  2. The second says `observer: another frontend controls this conversation`, and the offer stays open.
+
+---
+
 ## Summary Coverage Matrix
 
 | Domain | Prefix | Count | Primary Surfaces Covered |
@@ -1155,3 +1498,6 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 | Configuration Editor & Discovery | `UI-CF` | 4 | Section/field editing & comment-preserving save, add/delete entries, async model discovery picker, validation/conflict/reload |
 | Modal Isolation, Mouse & Resilience | `UI-MO` | 5 | Stacked modal ownership, concurrent arriving events, pause/cancel/resume, daemon restart recovery, complete mouse/wheel matrix |
 | **Total** | | **70** | **All UI components, configurations, and cross-cutting invariants** |
+
+The table and its total count the 70 frozen ids only. Additional cases are not
+counted: `UI-CF-005` and the 26 `UI-RV` cases of section 13.

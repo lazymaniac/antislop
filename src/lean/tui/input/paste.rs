@@ -86,6 +86,10 @@ impl App {
             self.native_send(crate::lean::terminal::Input::Paste { text: text.into() });
             return true;
         }
+        // Pasted text belongs to a field, so it takes the keys from the offer.
+        if self.offer_holds_keys() {
+            self.unfocus_offer();
+        }
         match self.input_owner(InputKind::Paste) {
             InputOwner::Confirm
             | InputOwner::History
@@ -95,20 +99,27 @@ impl App {
             | InputOwner::Consent
             | InputOwner::Recovery
             | InputOwner::Decision => true,
+            InputOwner::Review => self.review_paste(text),
+            owner => self.paste_modal_editor(owner, text),
+        }
+    }
+
+    /// False when `owner` has no modal editor that takes text.
+    fn paste_modal_editor(&mut self, owner: InputOwner, text: &str) -> bool {
+        match owner {
             InputOwner::Flow => {
                 if let Some(editor) = self.flow_editor.as_mut() {
                     editor.paste(text);
                 }
-                true
             }
             InputOwner::Config => {
                 if let Some(editor) = self.config_editor.as_mut() {
                     editor.paste(text);
                 }
-                true
             }
-            _ => false,
+            _ => return false,
         }
+        true
     }
 
     fn paste_form(&mut self, text: &str) -> bool {

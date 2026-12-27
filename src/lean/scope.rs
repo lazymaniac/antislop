@@ -221,6 +221,13 @@ impl Core {
 }
 
 impl Store {
+    /// Whether the user accepted a changed scope in a session that started
+    /// without an interview: as a revision of the plan's scope, or confirmed
+    /// in a later interview, the only kind that records `scope_confirmed` there.
+    pub(in crate::lean) fn scope_change_accepted(&self, conversation: &str) -> Result<bool> {
+        Ok(self.db().query_row("SELECT EXISTS(SELECT 1 FROM scope_revision_proposals p JOIN plan_revision_jobs j ON j.id=p.request WHERE j.conversation_id=?1 AND p.state='accepted') OR EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='scope_confirmed')",[conversation],|r|r.get(0))?)
+    }
+
     pub(in crate::lean) fn pending_scope_revision(&self, plan: &str) -> Result<Option<String>> {
         Ok(self.db().query_row("SELECT p.request FROM scope_revision_proposals p JOIN plan_revision_jobs j ON j.id=p.request WHERE j.plan_id=?1 AND p.state='awaiting_acceptance' AND j.status='awaiting_acceptance'",[plan],|r|r.get(0)).optional()?)
     }

@@ -7,6 +7,7 @@ mod paste;
 impl App {
     pub(super) fn enter_composer(&mut self) {
         self.release_question();
+        self.unfocus_offer();
         if self.navigation.focus != NavigationFocus::Composer {
             self.navigation.composer_return =
                 Some((self.navigation.focus, self.navigation.background_focus));
@@ -76,6 +77,13 @@ impl App {
         }
         if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
             && self.navigation.screen == Screen::Workbench
+            && self.details.is_some()
+            && !self.prepare_message_editor()
+        {
+            return true;
+        }
+        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
+            && self.navigation.screen == Screen::Workbench
             && let Some(details) = &mut self.details
         {
             if details.selected_round.is_some()
@@ -93,7 +101,7 @@ impl App {
 
     pub(super) fn rearm_dismissed_decision(&mut self) {
         if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
-            self.prompt_focus = if self.decision_queue().is_empty() {
+            self.prompt_focus = if self.prompts_waiting() == 0 {
                 decision_queue::PromptFocus::Idle
             } else {
                 decision_queue::PromptFocus::Focused

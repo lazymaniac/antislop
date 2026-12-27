@@ -45,6 +45,7 @@ pub enum Command {
     /// Tells what happened while the user was away once more.
     WhileAway,
     ToggleNotifications,
+    CodeReview,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
     Palette,
@@ -54,7 +55,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 12] = [
+pub(super) const COMMANDS: [(Command, &str); 13] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -70,6 +71,10 @@ pub(super) const COMMANDS: [(Command, &str); 12] = [
     (
         Command::ConversationDetails,
         "Conversation details (inspector)",
+    ),
+    (
+        Command::CodeReview,
+        "Code review: choose the scope and start",
     ),
     (
         Command::TakeControl,

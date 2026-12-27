@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::task_role;
 
 mod cards;
 pub(super) use cards::{activity_line, card_lines, effect_lines};
@@ -179,10 +180,10 @@ pub(super) fn provider_of<'a>(view: &'a View, key: &str) -> Option<&'a str> {
     };
     match task_card(view, key) {
         Some((_, Role::Worker | Role::Reviewer)) => return provider(key),
-        None if key.contains(':') => return None,
+        None if task_role(key).is_some() => return None,
         _ => {}
     }
-    if let Some((_, id)) = key.split_once(':') {
+    if let Some((id, _)) = task_role(key) {
         let task = view.tasks.iter().find(|task| task.id == id)?;
         let (first, second) = if task.status == "reviewing" {
             ("reviewer", "worker")
@@ -226,7 +227,7 @@ pub(super) fn describe(view: &View, key: &str, theme: &Theme) -> String {
     match task_card(view, key) {
         Some((task, Role::Worker | Role::Pair)) => taskinfo::worker_status(task),
         Some((task, Role::Reviewer)) => taskinfo::reviewer_status(task),
-        None if key.contains(':') => "?".into(),
+        None if task_role(key).is_some() => "?".into(),
         None => describe_agent(view, key, theme),
     }
 }

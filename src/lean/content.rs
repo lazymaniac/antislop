@@ -1,10 +1,15 @@
 //! Immutable session text outside SQLite. References are opaque UUIDs; callers
 //! authorize access through the event that owns the reference.
-use crate::{Result, require};
+use crate::{Result, invalid, require};
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+mod bundle;
+pub use bundle::TextReference;
+pub(in crate::lean) use bundle::{Bundle, Slice};
 mod staging;
 pub(in crate::lean) use staging::PreparedContent;
 pub(in crate::lean) use staging::PublishedContent;
@@ -24,6 +29,13 @@ pub(in crate::lean) struct ImageReference {
 pub struct Reference {
     pub id: String,
     pub bytes: u64,
+}
+
+impl Reference {
+    /// `problem` with the content file it is about.
+    fn about(&self, problem: impl Display) -> String {
+        format!("session content {}: {problem}", self.id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +137,7 @@ impl Content {
             .open(self.image_directory.join(&id))?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::File::open(&self.image_directory)?.sync_all()?;
+        File::open(&self.image_directory)?.sync_all()?;
         Ok(ImageReference {
             id,
             mime_type: mime_type.into(),
@@ -190,7 +202,7 @@ impl Content {
         if let Some(hook) = hook {
             hook()?;
         }
-        std::fs::File::open(&self.directory)?.sync_all()?;
+        File::open(&self.directory)?.sync_all()?;
         Ok(())
     }
 
@@ -208,7 +220,7 @@ impl Content {
     pub(in crate::lean) fn path(&self, reference: &Reference) -> Result<PathBuf> {
         require(
             uuid::Uuid::parse_str(&reference.id).is_ok(),
-            "invalid content reference",
+            &reference.about("the id is not a UUID"),
         )?;
         Ok(self.directory.join(&reference.id))
     }
@@ -264,24 +276,32 @@ impl Content {
         Ok(reference)
     }
 
+    /// The file of `reference`, while it still has its recorded size.
+    fn open(&self, reference: &Reference) -> Result<File> {
+        let file = File::open(self.path(reference)?);
+        let file = file.map_err(|error| invalid(reference.about(error)))?;
+        let (held, recorded) = (file.metadata()?.len(), reference.bytes);
+        let changed = format!("it holds {held} bytes instead of {recorded}");
+        require(held == recorded, &reference.about(changed))?;
+        Ok(file)
+    }
+
     pub fn chunk(&self, reference: &Reference, offset: u64) -> Result<Chunk> {
-        require(offset <= reference.bytes, "content offset is out of range")?;
-        let mut file = std::fs::File::open(self.path(reference)?)?;
-        require(
-            file.metadata()?.len() == reference.bytes,
-            "session content size changed",
-        )?;
-        file.seek(SeekFrom::Start(offset))?;
+        let outside = format!("offset {offset} is past its {} bytes", reference.bytes);
+        require(offset <= reference.bytes, &reference.about(outside))?;
+        let mut file = self.open(reference)?;
         let mut bytes = Vec::with_capacity(CHUNK_BYTES);
-        file.take(CHUNK_BYTES as u64).read_to_end(&mut bytes)?;
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| file.take(CHUNK_BYTES as u64).read_to_end(&mut bytes))
+            .map_err(|error| invalid(reference.about(error)))?;
         // UTF-8 may end in the middle of a codepoint, but must start on a boundary.
         let valid = match std::str::from_utf8(&bytes) {
             Ok(_) => bytes.len(),
             Err(error) if error.error_len().is_none() => error.valid_up_to(),
-            Err(_) => {
-                return Err(crate::Error::Invalid(
-                    "content offset is not a UTF-8 boundary".into(),
-                ));
+            Err(error) => {
+                let at = offset + error.valid_up_to() as u64;
+                let broken = format!("no UTF-8 character starts at offset {at}");
+                return Err(invalid(reference.about(broken)));
             }
         };
         bytes.truncate(valid);
@@ -425,8 +445,12 @@ mod tests {
         }
         assert_eq!(restored, text);
         assert_eq!(Content::new(&database).read(&reference).unwrap(), text);
-        assert!(content.chunk(&reference, CHUNK_BYTES as u64).is_err());
-        assert!(content.chunk(&reference, reference.bytes + 1).is_err());
+        let refused = |offset| content.chunk(&reference, offset).unwrap_err().to_string();
+        let inside = format!("no UTF-8 character starts at offset {CHUNK_BYTES}");
+        assert_eq!(refused(CHUNK_BYTES as u64), reference.about(inside));
+        let (past, bytes) = (reference.bytes + 1, reference.bytes);
+        let outside = format!("offset {past} is past its {bytes} bytes");
+        assert_eq!(refused(past), reference.about(outside));
         assert!(
             content
                 .chunk(

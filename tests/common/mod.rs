@@ -34,6 +34,20 @@ impl Drop for ReleaseOnDrop {
     }
 }
 
+/// A `[verification]` command that holds a real review: it writes its process
+/// id to `started` in `directory` and waits until `release` exists there. It
+/// also ends once the directory is gone, so that a failed test leaves nothing.
+pub fn held_command(directory: &Path) -> String {
+    let started = directory.join("started");
+    let release = directory.join("release");
+    format!(
+        "echo $$ > '{}'; while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.05; done",
+        started.display(),
+        directory.display(),
+        release.display()
+    )
+}
+
 /// Resolve relative states against the child's cwd and reject socket fallback.
 pub fn assert_test_socket(state: &Path, process_cwd: &Path) {
     let resolved = if state.is_absolute() {

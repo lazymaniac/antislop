@@ -5,6 +5,7 @@ use super::super::tasks::{
     ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, UNKNOWN_ID_BYTES, bound, feedback_is_current,
     recovery_outcome, resets_card, status,
 };
+use super::review::Requested;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Paragraph};
@@ -30,8 +31,9 @@ pub use header::main_footer_hint;
 pub use model::*;
 pub use news::News;
 pub(super) use presentation::{
-    COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
-    change_words, is_planning_family, planning_family, planning_specialist, role_belongs_to,
+    CODE_CHECKS, COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage,
+    bounded_landing, change_words, is_check_role, is_planning_family, planning_family,
+    planning_specialist, role_belongs_to,
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
@@ -386,6 +388,15 @@ pub(in crate::lean::tui) struct ProgressEntry {
     pub(in crate::lean::tui) agent: Option<String>,
 }
 
+/// The daemon's open offer to have the whole project reviewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewOffer {
+    /// Sequence of the `review_offered` event.
+    pub seq: u64,
+    pub files: u64,
+    pub lines: u64,
+}
+
 /// An approval dialog of an agent CLI that waits for a decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -460,6 +471,10 @@ pub struct View {
     comment_inputs: HashMap<u64, CommentInput>,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
+    /// The review an agent prepared, until a review starts.
+    pub(super) requested_review: Option<Requested>,
+    /// The history has announced the session's one code review.
+    review_announced: bool,
     /// Sequence of the newest completion projected from history.
     latest_completion: Option<u64>,
     /// Unsettled persisted requests, including those available only by message ID.
@@ -540,6 +555,8 @@ pub struct View {
     pub autonomous: bool,
     /// Approval dialogs of agent CLIs that wait for a decision.
     pub approvals: Vec<PendingApproval>,
+    /// Until it is answered.
+    pub review_offer: Option<ReviewOffer>,
 
     /// Structured messages with observed actual states.
     pub messages: Vec<MessageEntry>,

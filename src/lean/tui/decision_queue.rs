@@ -9,13 +9,14 @@
 //! time would then disagree with the position that re-stamping produced.
 //!
 //! Arriving prompts focus the dock. An unfocused head can still claim the
-//! chat shortcuts. See
+//! chat shortcuts. The review offer is the exception: see [`offer`]. See
 //! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
 //! for the rule the dock names in its key hint.
 
 use super::{ConversationKey, Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+mod offer;
 pub(super) mod session_actions;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub(super) enum PromptFocus {
     Idle,
     Focused,
     Dismissed,
+    /// The user focused the review offer.
+    Offer,
 }
 
 /// Which decision a queue slot or a submit state refers to.
@@ -35,6 +38,8 @@ pub(in crate::lean::tui) enum QueueId {
     Question(u64),
     /// A session completion, by its arrival sequence.
     Completion(u64),
+    /// The offer to review the whole project; a session holds one at most.
+    Offer,
 }
 
 /// How far sending an approval answer has gotten.
@@ -113,6 +118,7 @@ pub(in crate::lean::tui) enum Subject<'a> {
     Question(&'a interview::Form),
     /// The session's active `TranscriptCard::Completion`.
     Completion(&'a view::TranscriptCard),
+    Offer(&'a view::ReviewOffer),
 }
 
 impl Decision<'_> {
@@ -124,6 +130,7 @@ impl Decision<'_> {
             Subject::Question(form) => form.question.options.len() + 1,
             Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions.len(),
             Subject::Completion(_) => 0,
+            Subject::Offer(_) => 2,
         }
     }
 }
@@ -142,6 +149,8 @@ enum Confirmation {
     /// surface that collects it, because no option of a question carries text
     /// the user has not typed yet.
     OpenAnswer { event: u64, option: usize },
+    /// Accept or decline the review offer.
+    Offer { accept: bool },
 }
 
 /// How far the queue head reaches into the chat surface's keys, read from the
@@ -256,13 +265,11 @@ impl super::App {
                 subject: Subject::Approval(approval),
             })
             .collect::<Vec<_>>();
-        if let Some(form) = self.live_question() {
-            queue.push(Decision {
-                id: QueueId::Question(form.event),
-                seq: form.event,
-                subject: Subject::Question(form),
-            });
-        }
+        queue.extend(self.live_question().map(|form| Decision {
+            id: QueueId::Question(form.event),
+            seq: form.event,
+            subject: Subject::Question(form),
+        }));
         if let Some(card @ view::TranscriptCard::Completion { seq, .. }) =
             self.view.active_completion()
         {
@@ -275,7 +282,18 @@ impl super::App {
         // Sorting is stable, so items that share a sequence — possible only
         // when an event omitted it — keep the order the view holds them in.
         queue.sort_by_key(|decision| decision.seq);
+        // The offer comes after every prompt, however late that one arrived.
+        queue.extend(self.queued_offer());
         queue
+    }
+
+    /// The queued decisions that wait for the user, which the offer does not.
+    pub(in crate::lean::tui) fn prompts_waiting(&self) -> usize {
+        let queue = self.decision_queue();
+        queue
+            .iter()
+            .filter(|head| head.id != QueueId::Offer)
+            .count()
     }
 
     /// The currently selected decision, its 1-based position in the arrival-ordered
@@ -288,7 +306,9 @@ impl super::App {
         if queue.is_empty() {
             return None;
         }
-        let total = queue.len();
+        // The offer is counted only while it is the head.
+        let behind = self.view.review_offer.is_some() && queue.len() > 1;
+        let total = queue.len() - usize::from(behind);
         let active = self.active_conversation_key();
         let index = self
             .selected_decisions
@@ -337,7 +357,7 @@ impl super::App {
     /// queue takes it over and the header counts it from there, which is what
     /// keeps the two from counting one dialog twice.
     pub(in crate::lean::tui) fn decisions_waiting(&self) -> usize {
-        self.decision_queue().len() + self.decisions_left_with_orchestrator()
+        self.prompts_waiting() + self.decisions_left_with_orchestrator()
     }
 
     /// Dialogs that wait on the orchestrator rather than on the user. The queue
@@ -420,7 +440,7 @@ impl super::App {
                 }
             }
             QueueId::Completion(_) => self.view.raise_completion_action(option),
-            QueueId::Approval(_) => {}
+            QueueId::Approval(_) | QueueId::Offer => {}
         }
     }
 
@@ -478,6 +498,9 @@ impl super::App {
                 (option < actions.len()).then_some(Confirmation::Completion { index: option })
             }
             Subject::Completion(_) => None,
+            Subject::Offer(_) => Some(Confirmation::Offer {
+                accept: option == 0,
+            }),
         }
     }
 
@@ -506,6 +529,7 @@ impl super::App {
                     form.summon();
                 }
             }
+            Confirmation::Offer { accept } => self.send_offer_answer(accept),
         }
     }
 
@@ -521,6 +545,7 @@ impl super::App {
             && self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
             && self.plan_view.is_none()
+            && !self.review_visible()
             && !self.details.as_ref().is_some_and(|details| details.editing)
             && self.graph_expanded.is_none()
     }
@@ -542,7 +567,8 @@ impl super::App {
     /// composer that holds text or an attached image keeps both, on every
     /// terminal, so Enter sends what was written and the decision stays
     /// waiting. An uncertain completion claims Enter under the same draft
-    /// rule and offers no options.
+    /// rule and offers no options. The review offer claims nothing until the
+    /// user focuses it.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
         use super::input_owner::{InputKind, InputOwner};
         let owner = self.input_owner(InputKind::Key);
@@ -551,6 +577,9 @@ impl super::App {
                 confirm: true,
                 selection: !delivery_uncertain,
             };
+        }
+        if self.offer_is_head() {
+            return HeadKeys::NONE;
         }
         let held = self.prompt_focus != PromptFocus::Dismissed
             && owner != InputOwner::DetailsInput
@@ -790,34 +819,55 @@ impl super::App {
             unreachable!()
         };
         let key = (conversation, QueueId::Approval(request));
+        self.settle_submission(key, &operation_id, result, delivery_uncertain);
+    }
+
+    /// Records what the reply to `operation` made of the submit at `key`. A
+    /// reply to another attempt changes nothing.
+    fn settle_submission(
+        &mut self,
+        key: (ConversationKey, QueueId),
+        operation: &str,
+        result: Result<(), String>,
+        delivery_uncertain: bool,
+    ) {
         let Some(Submit::Sending {
-            operation_id: pending,
+            operation_id,
             answer,
-        }) = self.decision_submissions.get(&key)
+        }) = self.decision_submissions.get(&key).cloned()
         else {
             return;
         };
-        if *pending != operation_id {
+        if operation_id != operation {
             return;
         }
-        let answer = answer.clone();
-        let settled = match result {
-            Ok(()) => Submit::Accepted {
-                operation_id,
-                answer,
-            },
-            Err(error) if delivery_uncertain => Submit::AwaitingResolution {
-                operation_id,
-                answer,
-                error,
-            },
-            Err(error) => Submit::Failed {
-                operation_id,
-                answer,
-                error,
-            },
-        };
+        let settled = settled(operation_id, answer, result, delivery_uncertain);
         self.decision_submissions.insert(key, settled);
+    }
+}
+
+/// What the reply makes of the attempt that was sent.
+fn settled(
+    operation_id: String,
+    answer: String,
+    result: Result<(), String>,
+    delivery_uncertain: bool,
+) -> Submit {
+    match result {
+        Ok(()) => Submit::Accepted {
+            operation_id,
+            answer,
+        },
+        Err(error) if delivery_uncertain => Submit::AwaitingResolution {
+            operation_id,
+            answer,
+            error,
+        },
+        Err(error) => Submit::Failed {
+            operation_id,
+            answer,
+            error,
+        },
     }
 }
 

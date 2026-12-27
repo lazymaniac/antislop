@@ -17,7 +17,7 @@ pub use bootstrap::bootstrap;
 mod chat;
 mod presentation;
 pub use activation::activate;
-pub use presentation::{describe, review_lines};
+pub use presentation::{describe, review_lines, summary_card};
 
 /// Select the configuration without creating files or directories.
 /// An explicit path or an existing project file never falls back on error.

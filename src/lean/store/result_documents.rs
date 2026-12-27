@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::content::PublishedContent;
 
 /// Metadata for one immutable, landed text output of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,10 +31,7 @@ impl Store {
     /// Publishes `text` and syncs its directory entry, so a caller may commit
     /// its reference. The returned lease protects the file from cleanup and
     /// must be held until that commit.
-    pub(in crate::lean) fn publish_durable_text(
-        &self,
-        text: &str,
-    ) -> Result<crate::lean::content::PublishedContent> {
+    pub(in crate::lean) fn publish_durable_text(&self, text: &str) -> Result<PublishedContent> {
         let prepared = self
             .content
             .prepare_text(text.as_bytes())?
@@ -98,36 +96,34 @@ impl Store {
             Err(error) => return self.discard_after_error(published, &mut db, error),
         };
         if !inserted {
-            drop(published);
-            self.content.remove_unreferenced(&mut db)?;
-            drop(db);
-            drop(guard);
-            return Ok(());
+            return self.discard(published, &mut db);
         }
         drop(published);
         drop(guard);
         Ok(())
     }
 
-    fn collect_orphan<T>(
-        &self,
-        published: crate::lean::content::PublishedContent,
-        error: crate::Error,
-    ) -> Result<T> {
+    fn collect_orphan<T>(&self, published: PublishedContent, error: crate::Error) -> Result<T> {
         let _guard = self.content_write.lock().expect("content write mutex");
         let mut db = self.db();
         self.discard_after_error(published, &mut db, error)
     }
 
-    fn discard_after_error<T>(
+    /// Removes published content that no row names.
+    pub(super) fn discard(&self, published: PublishedContent, db: &mut Connection) -> Result<()> {
+        drop(published);
+        self.content.remove_unreferenced(db)?;
+        Ok(())
+    }
+
+    pub(super) fn discard_after_error<T>(
         &self,
-        published: crate::lean::content::PublishedContent,
-        db: &mut rusqlite::Connection,
+        published: PublishedContent,
+        db: &mut Connection,
         error: crate::Error,
     ) -> Result<T> {
-        drop(published);
-        match self.content.remove_unreferenced(db) {
-            Ok(_) => Err(error),
+        match self.discard(published, db) {
+            Ok(()) => Err(error),
             Err(cleanup_error) => Err(crate::Error::Invalid(format!(
                 "{error}; unreferenced content cleanup also failed: {cleanup_error}"
             ))),

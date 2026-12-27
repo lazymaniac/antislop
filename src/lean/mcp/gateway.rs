@@ -1,3 +1,4 @@
+use crate::lean::code_review::Part;
 use crate::lean::prompts;
 // The one channel back from an interactive agent: a loopback MCP server
 // with role-scoped tools. The daemon types the prompt into the
@@ -26,10 +27,16 @@ pub(crate) const WAIT: &str = "wait_for_answer";
 pub(crate) const ASK_USER: &str = "ask_user";
 /// Ends an interview turn with the requirements summary.
 pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
+/// Ends an interview turn by preparing the review screen; it starts no review.
+pub(crate) const OPEN_CODE_REVIEW: &str = "open_code_review";
 /// Ends an eligible orchestrator interview turn with a one-per-entry reframing.
 pub(crate) const SUBMIT_REFRAMING: &str = "submit_reframing";
 /// Ends a review turn with its findings; the runtime derives the verdict.
 pub(crate) const REVIEW: &str = "review";
+/// Ends a check agent's turn with its statuses and findings.
+pub(crate) const REPORT_FINDINGS: &str = "report_findings";
+/// Ends a confirm agent's turn with one decision per candidate.
+pub(crate) const CONFIRM_FINDINGS: &str = "confirm_findings";
 /// The tools that end a task turn with its result.
 pub(crate) const TASK_RESULTS: [&str; 4] = ["complete", "select", REVIEW, "report_blocker"];
 
@@ -37,7 +44,14 @@ pub(crate) const TASK_RESULTS: [&str; 4] = ["complete", "select", REVIEW, "repor
 pub(super) fn is_terminal(name: &str) -> bool {
     matches!(
         name,
-        TOOL | SUBMIT_PLAN | WAIT | ASK_USER | SUBMIT_REQUIREMENTS | SUBMIT_REFRAMING
+        TOOL | SUBMIT_PLAN
+            | WAIT
+            | ASK_USER
+            | SUBMIT_REQUIREMENTS
+            | OPEN_CODE_REVIEW
+            | SUBMIT_REFRAMING
+            | REPORT_FINDINGS
+            | CONFIRM_FINDINGS
     ) || TASK_RESULTS.contains(&name)
 }
 
@@ -110,6 +124,9 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
+    /// The session's rigor is `code-review`, so its interview may prepare the
+    /// review screen.
+    pub(super) review_screen: bool,
     /// The scoped reframing mode: `submit_reframing` is offered only when
     /// this is set (by the turn boundary) alongside an open interview.
     pub(super) reframing: bool,
@@ -121,6 +138,9 @@ pub(super) struct State {
     /// Pinned reviewer risk selection for the current reviewer turn;
     /// the `review` schema is built from it, never from live defaults.
     pub(super) review_selection: Option<Vec<(String, String)>>,
+    /// The part a check or confirm agent works on; its result tool is built
+    /// from it and checked against it.
+    pub(super) review_part: Option<Part>,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
     pub(super) receipt: Option<(String, Value)>,
@@ -306,6 +326,12 @@ impl Gateway {
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
         state.plan_running = plan_running;
+        Ok(())
+    }
+
+    /// Whether the session's review requests go to the review screen.
+    pub(crate) fn set_screen_offer(&self, offered: bool) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.review_screen = offered;
         Ok(())
     }
 

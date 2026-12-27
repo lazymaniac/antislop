@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::code_review::Private;
 use crate::lean::git::worktree_lock::{hold_worktrees, wait_until, worktree_waiters};
 use crate::lean::store::runtime_moves::Relocation;
 use std::os::unix::fs::symlink;
@@ -219,6 +220,26 @@ fn another_repository_at_the_baseline_is_left_alone() {
     let entry = entry.join("baseline");
     let why = format!("its .git file leads to {}, which is not", entry.display());
     assert_refused(&fixture, &baseline, &why, &baseline);
+}
+
+/// A review of the project before it had a Git repository made the baseline.
+#[test]
+fn a_baseline_of_a_private_review_repository_is_replaced() {
+    for deleted in [false, true] {
+        let (fixture, baseline) = empty_place();
+        let unversioned = tempfile::tempdir().unwrap();
+        let state = fixture.core.state.canonicalize().unwrap();
+        let private = Private::of(&state, "session");
+        private.create(unversioned.path()).unwrap();
+        git::add_detached(private.path(), &baseline, "HEAD").unwrap();
+        if deleted {
+            private.discard().unwrap();
+        }
+
+        assert_checks_base(&fixture, "project");
+
+        assert_eq!(private.exists(), !deleted);
+    }
 }
 
 #[test]

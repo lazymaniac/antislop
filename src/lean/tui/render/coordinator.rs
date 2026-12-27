@@ -1,5 +1,7 @@
 use super::super::input_owner::InputOwner;
 use super::super::*;
+use super::overlays::draw_over_review;
+use super::review::draw_review;
 use crate::lean::tui::input_owner::Mode;
 
 const MODE_BADGE_WIDTH: u16 = 3;
@@ -125,6 +127,11 @@ impl App {
             }
             super::chrome::settings_attention_badge(frame, self, shared, theme);
             super::overlays::draw_foreground(self, frame, theme);
+            return;
+        }
+        // Settings take the keys ahead of the review screen, so they come first.
+        if draw_review(self, frame, theme, head) {
+            draw_over_review(self, frame, theme);
             return;
         }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);

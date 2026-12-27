@@ -45,8 +45,16 @@ impl Core {
     pub fn start(&self, project: &Path) -> Result<Conversation> {
         let _operation = self.operation("")?;
         let project = project.canonicalize()?;
-        Self::validate_session_project(&project)?;
+        // Without Git a project can still be reviewed; what needs it is
+        // refused when asked for.
+        let repository = git::is_repository(&project);
+        if repository {
+            Self::validate_session_project(&project)?;
+        }
         let identity = paths::project_identity(&project)?;
+        // Without Git there is no commit, so no review to offer.
+        let size = repository.then(|| self.review_offer_size(&project, &identity));
+        let size = size.flatten();
         let _lifecycle = self
             .locks
             .session_lifecycle
@@ -55,7 +63,8 @@ impl Core {
         self.require_accepting()?;
         self.store
             .record_project_identity(&project.to_string_lossy(), &identity)?;
-        self.store.create_conversation(&project.to_string_lossy())
+        self.store
+            .start_conversation(&project.to_string_lossy(), &identity, size)
     }
 
     /// Sends an addressed or broadcast message after validating recipient, plan, and delivery.

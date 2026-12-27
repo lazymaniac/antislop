@@ -1,3 +1,5 @@
+#[path = "lean_workflow/code_review.rs"]
+mod code_review;
 mod common;
 mod support;
 

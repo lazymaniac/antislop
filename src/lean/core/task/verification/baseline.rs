@@ -2,6 +2,7 @@
 //! prune` can take its entry away and another worktree can then get the same
 //! one, so what is at its place is decided before any Git command runs there.
 
+use crate::lean::code_review::Private;
 use crate::lean::core::migration::relocation::BASELINE;
 use crate::lean::core::migration::relocation::link::{
     Entry, Link, entry_of, leads_elsewhere, registered_checkout, require_directory,
@@ -16,7 +17,8 @@ enum Found {
     Nothing,
     /// A baseline Git can work in.
     Usable,
-    /// antislop's own baseline, whose entry Git pruned or gave to another checkout.
+    /// antislop's own baseline, whose entry Git pruned or gave to another checkout,
+    /// or that a review of a project without Git made for its private repository.
     Stale,
 }
 
@@ -24,27 +26,30 @@ enum Found {
 type Examined<T> = std::result::Result<T, String>;
 
 impl Core {
-    /// One checkout serves every baseline, so its build output is reused.
-    pub(super) fn baseline_checkout(&self, project: &Path, base: &str) -> Result<PathBuf> {
+    pub(in crate::lean::core) fn baseline_path(&self) -> PathBuf {
+        self.state.join(BASELINE)
+    }
+
+    /// One checkout serves every baseline, so its build output is reused. No hook
+    /// runs in it: a review checks commits whose hooks nobody has read yet.
+    pub(in crate::lean::core) fn baseline_checkout(
+        &self,
+        project: &Path,
+        base: &str,
+    ) -> Result<PathBuf> {
         let path = self.state.canonicalize()?.join(BASELINE);
         match found_at(project, &path, &self.store.former_paths(&path)?)? {
             Found::Usable => {
-                git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
-                // Ignored files, such as build output, stay.
-                git::ok(&path, &["clean", "--quiet", "--force", "-d"])?;
+                git::reset_to_commit(&path, base)?;
                 return Ok(path);
             }
             Found::Stale => empty_stale(&path)?,
             Found::Nothing => create_directory(directory_of(&path))?,
         }
         // A check never prunes, which could drop a checkout waiting for repair.
-        // Forcing twice takes over this path's own registration, even one
-        // locked by a creation that was killed.
-        let target = path.to_string_lossy();
-        let add = [
-            "worktree", "add", "--quiet", "--force", "--force", "--detach", &target, base,
-        ];
-        git::entries_ok(project, &add)?;
+        // This takes over the path's own registration, even one locked by a
+        // creation that was killed.
+        git::add_detached(project, &path, base)?;
         Ok(path)
     }
 }
@@ -67,7 +72,20 @@ fn found_at(project: &Path, path: &Path, former: &[PathBuf]) -> Result<Found> {
         return Ok(Found::Nothing);
     }
     let common = git::common_directory(project)?.canonicalize()?;
+    if of_private_review(path, &common) {
+        return Ok(Found::Stale);
+    }
     classify(path, &common, former).map_err(|why| refused(path, &why))
+}
+
+/// Whether the baseline belongs to the private repository of a review, which may
+/// be gone, and not to `common`.
+fn of_private_review(path: &Path, common: &Path) -> bool {
+    let state = directory_of(path).parent();
+    let entry = entry_of(path).ok();
+    let repository = entry.map(|entry| entry.repository);
+    let other = repository.filter(|repository| !same_place(repository, common));
+    other.is_some_and(|other| state.is_some_and(|state| Private::is_of(state, &other)))
 }
 
 /// Whether a directory is at `path`; anything else there is refused.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::lean::core::held::is_held_by_pause;
 use crate::lean::launch::providers::pi;
 
 pub(super) fn wait_until_resumed(
@@ -8,7 +9,7 @@ pub(super) fn wait_until_resumed(
     role: &str,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    if ORCHESTRATION_ROLES.contains(&role) || role == PLAN_REVIEWER {
+    if !is_held_by_pause(role) {
         return Ok(());
     }
     while !cancel.load(Ordering::SeqCst) && core.store.paused(conversation)? {

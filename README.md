@@ -36,10 +36,13 @@ antislop turns that into a small supervised team:
   with goals, dependencies and acceptance criteria, and an independent plan review
   checks the result before you accept it.
 - **Rigor levels that fit the work.** Choose how much process a request gets:
-  small change, feature, refactoring, security fix, plain code review, research or
+  small change, feature, refactoring, security fix, code review, research or
   documentation. A feature, for example, adds options analysis, quality gates
   (code quality & static analysis, testing, security & performance audit) and a
   final end-to-end & delivery audit.
+- **Code review with selective fixes.** Review the whole project, a part of it
+  or a change, read the findings on their own screen, mark the ones you want
+  fixed and have a plan fix them. See [Code review](#code-review).
 - **A live canvas of the whole job.** Every orchestration stage, task, worker and
   reviewer stage appears as a card with its state, timing and evidence. Zoom into
   any stage to follow the agent's real terminal, diffs, checks, reports and
@@ -116,6 +119,162 @@ mid-turn.
    "Merge with main" or "Continue work". Merging keeps your uncommitted changes
    in `main` and saves their earlier version under `refs/antislop/local-changes/`;
    the orchestrator resolves conflicts in a separate checkout first.
+
+## Code review
+
+A code review looks at code that already exists and lists findings, with the
+result of every check beside them. You choose what is reviewed, nothing starts
+before you confirm it, and you decide which findings get fixed.
+
+Findings that agents report can be wrong or incomplete, also after a second agent
+has confirmed them. Read them as claims to check, and do not take a review
+without findings as proof that the code is correct. A full review of a large
+project starts many agent turns and can take long.
+
+### Opening it
+
+- Type `/code-review` in the composer. It opens the review screen and sends
+  nothing to the agents.
+- Choose "Code review: choose the scope and start" in the actions menu (`:`).
+- Accept the offer. The first session of a repository that holds source code asks
+  "Review the whole project?" above the composer. It takes no key until you focus
+  it with `Tab` on an empty composer, or click it. "Show the scope and checks
+  first" opens the screen with the whole project already checked; "No, do not
+  offer this again" removes it. `Esc` leaves it waiting. A repository is offered
+  this once.
+- Ask in chat, in a session set to the `code-review` rigor (`M`). The
+  orchestrator fills in the review screen with the scope you named and starts
+  nothing. The screen opens by itself when it would cover nothing and you have no
+  unsent text; otherwise a notice names `/code-review`. A request that also asks
+  for changes, or asks for a written report without a list of findings, runs as
+  a planned task instead. `antislop chat` has no review screen: it says what was
+  prepared, and you can ask there for the written report.
+
+### Scope
+
+| Scope | What is reviewed |
+|---|---|
+| Whole project | All its files. |
+| Path | A file or a directory, relative to the project root. |
+| Symbol | The file that declares this name. |
+| Commit | A commit, compared with its first parent. |
+| Range | What changed from one commit to another (`From`, `To`). |
+| Uncommitted changes | The working tree, compared with `HEAD`. |
+
+`←`/`→` choose the kind, `Tab` moves to its fields, and `Enter` checks the scope:
+the screen shows how many files and lines it holds, which checks will run, which
+are switched off and which files are left out. A second `Enter` starts the
+review; an `Enter` held down does not.
+
+Whole project, path, symbol and uncommitted changes are reviewed as the files are
+now, new and uncommitted ones included. Your files, index, `HEAD` and branches
+stay as they are. Symbolic links, submodules and vendored, binary and generated
+files are skipped. A file that cannot be read is listed with the reason the
+system gave, and the rest is reviewed.
+
+A session holds one review. `n` on a finished or stopped review opens the scope
+again, and the next review starts in a new session.
+
+### What is checked
+
+| Checks | Where they come from |
+|---|---|
+| Size | The limits of [`[code_size]`](#size-of-written-code-code_size). antislop measures them itself; `enabled = false` switches them off. |
+| Project commands | Each command of [`[verification]`](#project-checks-verification), run by antislop on the reviewed code in a separate checkout. |
+| Risks | The [`[review_risks]`](#reviewer-risk-catalog-review_risks) catalog in effect, of every work kind. Shipped entries you removed are listed as switched off. |
+| Hygiene | [H001 and H003–H010](#what-every-review-of-written-code-checks). H005 judges the measured sizes. |
+| Gates | Code quality and static analysis, regression and edge cases, security and performance. A gate agent may build the project and run its tests; the gates work in a checkout that is separate from your files. |
+
+Agents judge the risks, the hygiene checks and the gates, with the reviewer
+profiles of your `[routing.*]`. The files are split into parts small enough for
+one agent. A review keeps the profiles and limits it started with.
+
+A finding that an agent reports counts only after a second agent has confirmed
+it. That agent works in a new session, in a separate checkout of the reviewed
+commit, and is told to change nothing. A rejected finding is not listed. Measured
+sizes and failed commands need no second agent.
+
+Each check ends with one of these results:
+
+| Result | Meaning |
+|---|---|
+| failed | It found a problem. |
+| passed | It looked and found none. |
+| not applicable (`n/a`) | The files hold nothing it can judge; the reason is given. |
+| not reached | It has no result: it has not run yet, was stopped or interrupted, or could not run. |
+| switched off | `antislop.toml` disables it. |
+
+### Reading and marking findings
+
+The screen has three tabs: `1` Findings, `2` Coverage and `3` Fix. A finding has
+a severity (critical, high, medium or low), a place, what was seen and usually a
+suggested fix. Two groups are listed apart: "Notes: oversized tests and older
+code" and "Outside the scope".
+
+`Enter` opens a finding. `g` groups by check or by file, `f` filters, `/` searches
+and `?` shows the screen's help. `Space` marks a finding or a whole group for fixing and
+`a` marks all that are shown. Findings outside the scope cannot be marked. Marks
+survive switching sessions and restarting.
+
+The Coverage tab shows the result of every check, by source or by file, and the
+unreadable and skipped files. `Enter` on a failed check opens its findings.
+
+A review of a commit, a range or uncommitted changes also ends with a written
+summary. It appears in the conversation as "Code review summary", `antislop chat`
+prints it, and Coverage says whether it was written.
+
+### Stopping and continuing
+
+`Ctrl+X` stops a running review. What has a result keeps it, and the rest is "not
+reached". `Ctrl+R` runs only what is missing.
+
+If the daemon restarts while a review runs, the review is marked interrupted and
+the session is paused. Open the screen and press `Ctrl+R`, or continue the
+session, to run what is missing.
+
+### Fixing what you marked
+
+The Fix tab compares each marked finding with the local `main`:
+
+- **Ready** — the code is on `main` (its lines may have moved).
+- **Outdated** — the code changed since the review. The finding is still taken,
+  and the planner is told to check first whether the problem still exists.
+- **Not on main** — the code is only in uncommitted changes or on another branch.
+  The fix leaves it out; commit it and merge it into `main` first.
+
+"Create fix plan" starts a new session from `main`. antislop recommends a rigor
+(`t` changes it), the planner drafts a plan in which every finding is an
+acceptance criterion, and you accept it like any other plan. `p` opens that
+session.
+
+You can fix in several batches: mark more findings and create another plan, also
+while one is running. Each fix is a session with its own branch, started from
+`main` as it is then. Two fixes that change the same file can conflict when you
+merge them.
+
+When a fix session ends, each of its findings is checked again on its branch, by
+the check that found it: sizes are measured again, the command runs again, and an
+agent's finding goes to a new confirming agent.
+
+| Outcome | Meaning |
+|---|---|
+| waiting, in fix | A fix session holds it, or it is being checked again. |
+| fixed | The check no longer reports it on the fix branch. It leaves the findings list. `main` has the fix only after you merge that branch. |
+| still failing | The check still reports it on the fix branch. It can be marked again. |
+| left | It was not fixed or not checked, for example because the fix session was cancelled or deleted, the plan had no task for it, or the check was stopped. It can be marked again. |
+
+`Ctrl+R` repeats a check that was stopped or gave no answer. A fix plan that
+stops before it is done keeps its findings "in fix"; cancel or delete that
+session to release them.
+
+### Projects without Git
+
+The whole project, a path or a symbol of a directory without Git can be reviewed.
+antislop keeps a copy of the files, compressed, in a private Git repository in
+its state directory, one per review session, and removes it with the session. It
+changes nothing in the project. There is no commit, range or uncommitted scope,
+no fixing and no first-open offer, and a directory that holds the state directory
+cannot be reviewed.
 
 ## Installation
 
@@ -247,6 +406,8 @@ and its time, and the agent's PTY tab shows the live output of that command. A
 program that holds its output back when it does not write to a terminal appears
 there late. One task is checked at a time, so another may wait for its turn.
 
+A [code review](#code-review) runs the same commands on the code it reviews.
+
 The commands run again for every corrected result, so a slow suite adds its time
 to each round. Versions of antislop without this feature reject a file that
 contains the section.
@@ -263,7 +424,9 @@ It works for any programming language, because it reads comments, text, brackets
 and indentation. Files it cannot read are named to the reviewer and never stop a
 task. Large functions and files in tests, and code that was over a limit before
 the change, do not stop a task either. Generated, vendored, data and
-documentation files are skipped.
+documentation files are skipped. A file is generated when its first five lines
+contain `@generated`, `code generated`, `autogenerated`, or both `do not edit`
+and `generat`, in any case.
 
 ```toml
 [code_size]
@@ -275,7 +438,7 @@ exclude = ["vendor/**"]
 Edit this section as TOML; the configuration editor keeps it unchanged. Versions
 of antislop without this feature reject a file that contains it.
 
-### What every code review checks
+### What every review of written code checks
 
 Besides the task's goal and acceptance criteria, nine checks apply to written
 code and cannot be turned off:
@@ -581,7 +744,13 @@ The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
 execution. Automatic mode selects recognized one-time permissions directly,
 which autonomous mode also does with `policy.single_agent = true`. Other dialogs
-follow the existing approval flow, including trust of runtime-allocated directories.
+follow the existing approval flow. The runtime answers a trust dialog itself, in
+every mode, only when the folder it asks about is one the runtime gave the agent
+to work in. In a linked Git worktree, or a subfolder, of a repository it has never
+trusted, Claude Code asks "Trust this repository?". A yes covers the whole
+repository, so the folder asked about is the repository's main folder, not the one
+the agent works in. The approval names the main folder and, in a worktree, the
+folder the agent was started in.
 
 Older configurations are never rewritten automatically; the launcher tells you
 what to change.
@@ -634,7 +803,7 @@ list while you write; `[F9 Attention: n]` in the header shows how many wait.
 
 While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 `Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
-further keys of its own: `?` lists them, and the palette keeps plan acceptance,
+further keys of its own, which its footer and `?` show, and the palette keeps plan acceptance,
 task editing, recovery, rigor and approval mode one search away.
 
 Runtime files (databases, logs, checkpoints, session history) live outside your

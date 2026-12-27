@@ -1,5 +1,6 @@
 use super::super::mail_and_events::log_turn_event;
 use super::*;
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, SUMMARY_ROLE};
 use crate::lean::store::mail_and_events::deliver_mail_tx;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, Row, ToSql, Transaction};
@@ -111,7 +112,7 @@ pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
     for turn in running_turn_rows(tx)? {
         record_running_turn(tx, &turn)?;
     }
-    settle_consultation_claims(tx)?;
+    settle_repeated_claims(tx)?;
     record_completed_workflow_assignments(tx)?;
     tx.execute(
         "UPDATE turns SET status='interrupted',finished_ms=?1
@@ -153,13 +154,15 @@ fn record_running_turn(tx: &Transaction<'_>, turn: &str) -> Result<()> {
     Ok(())
 }
 
-/// Nothing continues a consultation: it is requested again as a new one. The
-/// claim row stays, so what its stopped turn delivers late is still rejected.
-fn settle_consultation_claims(tx: &Transaction<'_>) -> Result<()> {
+/// Nothing continues the turn of a consultation or of a code review's agent: it
+/// is requested again as a new one. The claim row stays, so what its stopped
+/// turn delivers late is still rejected.
+fn settle_repeated_claims(tx: &Transaction<'_>) -> Result<()> {
     settle_claims(
         tx,
-        "owner_kind='turn' AND role LIKE 'planning-%' AND disposition='pending'",
-        &[],
+        "owner_kind='turn' AND disposition='pending'
+         AND (role LIKE 'planning-%' OR role LIKE ?2||'%' OR role LIKE ?3||'%' OR role=?4)",
+        &[&CHECK_ROLE, &CONFIRM_ROLE, &SUMMARY_ROLE],
     )?;
     Ok(())
 }

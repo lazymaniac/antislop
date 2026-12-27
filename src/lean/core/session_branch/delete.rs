@@ -29,9 +29,14 @@ impl Core {
             self.native.retire_conversation(conversation)?,
             "an agent of this session is still closing; delete the session again in a moment",
         )?;
-        let kept = git::cancelled_by(&lease.cancel, || resources.release_git(self))?;
+        let kept = git::cancelled_by(&lease.cancel, || {
+            self.release_code_review(conversation)?;
+            resources.release_git(self)
+        })?;
         resources.remove_files(self)?;
-        self.store.delete_session(conversation)?;
+        if let Some(review) = self.store.delete_session(conversation)? {
+            self.announce_released_findings(&review);
+        }
         Ok(kept)
     }
 

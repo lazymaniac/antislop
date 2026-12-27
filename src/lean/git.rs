@@ -4,21 +4,28 @@
 
 #[path = "git/recovery.rs"]
 mod recovery;
-pub(in crate::lean) use read::{blob_texts, check_text, output_text};
+pub(in crate::lean) use read::{
+    Blobs, blob_texts, check_text, output_text, project_prefix, require_commit,
+};
 pub use recovery::recovery_fingerprint;
 pub(crate) use recovery::repository_probe;
 mod arguments;
 mod artifact_update;
 mod artifacts;
 mod read;
+mod registry;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
 mod common;
 mod entries;
+#[cfg(test)]
+pub(crate) mod hook_fixture;
 mod integration;
+mod review_snapshot;
 mod session_merge;
 mod snapshots;
+mod stage;
 mod untracked;
 mod worktree;
 pub(crate) use arguments::{ARGUMENT_BUDGET, argument_batches};
@@ -30,6 +37,10 @@ pub use common::worktree_project;
 pub(crate) use entries::observed as worktree_lock;
 pub(crate) use entries::{cancelled_by, entries_git, entries_ok, wait_for};
 pub use integration::*;
+pub(crate) use registry::add_detached;
+pub(in crate::lean) use review_snapshot::{
+    TreeFile, review_snapshot, tree_files, tree_line_counts, tree_regular_paths,
+};
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub use snapshots::*;
 pub use untracked::deliver_untracked;
@@ -42,6 +53,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const KEEP_STALE_WORKTREES_THROUGH_AUTO_GC: &str = "gc.worktreePruneExpire=never";
+
+/// Options before the git command that keep it from running any hook. A
+/// relative `core.hooksPath` is looked up in the checkout git works on, so a
+/// checkout of a reviewed commit would run the hooks of that commit.
+const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     #[cfg(test)]
@@ -192,6 +208,7 @@ pub enum CommitPurpose {
     ArtifactInputSnapshot,
     SourceInputSnapshot,
     FinalAuditSnapshot,
+    ReviewSnapshot,
     #[cfg(test)]
     TestFixture,
 }
@@ -211,6 +228,7 @@ impl CommitPurpose {
             Self::ArtifactInputSnapshot => "chore: snapshot artifact inputs",
             Self::SourceInputSnapshot => "chore: snapshot source inputs",
             Self::FinalAuditSnapshot => "chore: snapshot integrated result for audit",
+            Self::ReviewSnapshot => "chore: snapshot workspace for code review",
             #[cfg(test)]
             Self::TestFixture => "chore: update test fixture",
         }
@@ -242,6 +260,7 @@ fn is_runtime_subject(subject: &str) -> bool {
         ArtifactInputSnapshot,
         SourceInputSnapshot,
         FinalAuditSnapshot,
+        ReviewSnapshot,
     ]
     .iter()
     .any(|purpose| purpose.subject() == subject)

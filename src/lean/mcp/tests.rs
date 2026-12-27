@@ -303,6 +303,7 @@ mod role_tests {
                 "current_turn",
                 "ask_user",
                 "submit_requirements",
+                "open_code_review",
                 "read_dependency_result", "read_planning_result",
                 "read_plan_context",
                 "read_task_contract",
@@ -1246,4 +1247,24 @@ fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
     gateway.set_reframing_mode(true).unwrap();
     let footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(footer.contains("`submit_reframing`"), "{footer}");
+}
+
+#[test]
+fn open_code_review_is_offered_only_in_a_code_review_interview() {
+    use crate::lean::mcp::tools::scoped_tools;
+    let offered = |role: &str, interviewing, review_screen, reframing| {
+        let state = State {
+            role: role.into(),
+            interviewing,
+            review_screen,
+            reframing,
+            ..State::default()
+        };
+        scoped_tools(&state).contains(&"open_code_review")
+    };
+    assert!(offered("orchestrator", true, true, false));
+    assert!(!offered("orchestrator", false, true, false));
+    assert!(!offered("orchestrator", true, false, false));
+    assert!(!offered("orchestrator", true, true, true));
+    assert!(!offered("planner", true, true, false));
 }

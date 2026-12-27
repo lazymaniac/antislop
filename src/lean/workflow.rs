@@ -1,9 +1,11 @@
 //! Durable interview checkpoint. Every conversation starts in its interview.
+use super::setup_and_conversations::insert_message;
 use super::{Store, now_ms};
 use crate::lean::PLANNER_DECISION_PREFIX;
 use crate::{Result, require};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
+use serde_json::json;
 
 #[path = "workflow/reframing.rs"]
 mod reframing;
@@ -495,6 +497,33 @@ fn confirm_and_promote_interview(
     Ok(false)
 }
 
+/// Enters planning without an interview: asking for the work with `request`
+/// confirmed `summary`. The planner, the plan review and the user's approval
+/// follow as after an interview.
+pub(super) fn begin_planning(
+    tx: &Transaction<'_>,
+    conversation: &str,
+    summary: &str,
+    request: &str,
+) -> Result<()> {
+    let seq = insert_message(tx, conversation, "user", request)?;
+    tx.execute(
+        "INSERT INTO session_workflow(conversation_id,phase,summary,upto_message) VALUES(?1,'planning',?2,?3)",
+        params![conversation, summary, seq as i64],
+    )?;
+    record_event(tx, conversation, "workflow", json!({"phase":"planning"}))?;
+    record_drafting(tx, conversation)
+}
+
+fn record_drafting(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
+    record_event(
+        tx,
+        conversation,
+        "planning_progress",
+        json!({"text":"Working on the plan draft"}),
+    )
+}
+
 fn current_interview(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
@@ -638,12 +667,7 @@ fn queue_planning_message(tx: &rusqlite::Transaction<'_>, conversation: &str) ->
         "message",
         serde_json::json!({"seq":seq,"author":"runtime","text":text,"internal":true}),
     )?;
-    record_event(
-        tx,
-        conversation,
-        "planning_progress",
-        serde_json::json!({"text":"Working on the plan draft"}),
-    )
+    record_drafting(tx, conversation)
 }
 
 /// Every conversation begins in its interview; planning follows from it.

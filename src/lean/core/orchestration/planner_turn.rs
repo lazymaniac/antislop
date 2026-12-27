@@ -29,6 +29,7 @@ struct PlannerTurnContext<'a> {
     plan_id: Option<String>,
     revision: Option<String>,
     reviewed_draft: bool,
+    fix_rules: String,
     recovery_origin: Option<String>,
     assignment: Option<store::WorkflowAssignment>,
 }
@@ -182,6 +183,7 @@ impl Core {
             plan_id,
             revision,
             reviewed_draft,
+            fix_rules: self.fix_planner_rules(conversation)?,
             recovery_origin: request.recovery_origin,
             assignment: request.assignment,
         })
@@ -429,6 +431,7 @@ fn planner_prompt(
         .request
         .for_session(core, context.conversation, session)?;
     let mut prompt = planner_assignment(context, &request, inputs);
+    prompt.push_str(&context.fix_rules);
     prompt.push_str(&request.comments.render(inputs));
     append_history(&request.handled, &context.shown(), &mut prompt, inputs);
     Ok(prompt)

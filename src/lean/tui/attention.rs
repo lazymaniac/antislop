@@ -533,6 +533,11 @@ impl AttentionQueue {
         self.failed() || self.daemons.values().any(|daemon| !daemon.answered)
     }
 
+    /// Whether the badge has nothing to report.
+    pub(super) fn quiet(&self) -> bool {
+        self.count() == 0 && !self.uncertain()
+    }
+
     /// What follows the name of the queue in the badge and the list title:
     /// the count of entries, marked when it may not be the whole story.
     pub(super) fn mark(&self, wide: bool) -> String {

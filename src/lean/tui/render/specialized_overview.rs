@@ -1,4 +1,6 @@
+use super::super::view::CODE_CHECKS;
 use super::super::*;
+use ratatui::layout::Margin;
 
 /// What stands in for an agent's terminal while the runtime checks its result.
 #[derive(Clone, Copy, Default)]
@@ -30,12 +32,7 @@ impl Details {
         let content_area = self.text_area;
         let content_scroll = self.scroll;
         frame.render_widget(Block::default().style(theme.terminal()), area);
-        let [inner, footer] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        let inner = inner.inner(ratatui::layout::Margin::new(
-            u16::from(area.width >= 30) * 2,
-            0,
-        ));
+        let (inner, footer) = terminal_areas(area);
         self.native_areas[0] = inner;
         let editing = std::mem::replace(&mut self.editing, false);
         let rendered = if let Some(log) = check_log {
@@ -44,56 +41,35 @@ impl Details {
         } else {
             self.draw_native_panel(frame, key, 0, true, inner, theme)
         };
-        let snapshot = self.native.get(key).filter(|_| check_log.is_none());
-        let error = snapshot.and_then(|snapshot| {
-            snapshot.error.as_deref().or_else(|| {
-                snapshot
-                    .screen
-                    .as_ref()
-                    .and_then(|screen| screen.error.as_deref())
-            })
-        });
+        let error = check_log
+            .is_none()
+            .then(|| self.terminal_error(key))
+            .flatten();
         if !rendered {
-            let status = match (error, notice) {
-                (Some(error), _) => Paragraph::new(theme.clean(error)).style(theme.warning()),
-                (None, Some(notice)) => Paragraph::new(theme.clean(notice)).style(theme.text()),
-                (None, None) => {
-                    let absent = self
-                        .native
-                        .get(key)
-                        .and_then(|snapshot| snapshot.absent.as_deref())
-                        .map(|absent| match absent {
-                            native_view::UNREPORTED if !running => native_view::ENDED,
-                            absent => absent,
-                        })
-                        .unwrap_or("native session has not started");
-                    Paragraph::new(format!(
-                        "{}{}",
-                        theme.clean(absent),
-                        theme.chrome(" · t terminal · T retry · i direction")
-                    ))
-                    .style(theme.dim())
-                }
-            };
+            let absent = self
+                .native
+                .get(key)
+                .and_then(|snapshot| snapshot.absent.as_deref())
+                .map(|absent| match absent {
+                    native_view::UNREPORTED if !running => native_view::ENDED,
+                    absent => absent,
+                });
+            let status = absent_terminal(key, error, notice, absent, theme);
             frame.render_widget(status.wrap(ratatui::widgets::Wrap { trim: true }), inner);
         }
-        let footer_text = match error {
-            Some(error) if rendered || inner.is_empty() => {
-                Paragraph::new(theme.clean(error)).style(theme.warning())
-            }
-            None if rendered && notice.is_some() => {
-                Paragraph::new(theme.clean(notice.unwrap_or_default())).style(theme.text())
-            }
-            _ => Paragraph::new(
-                theme.chrome("  t focus terminal    PgUp scrollback    Ctrl+] return"),
-            )
-            .style(theme.dim()),
-        };
-        frame.render_widget(footer_text, footer);
+        let error = error.filter(|_| rendered || inner.is_empty());
+        let notice = notice.filter(|_| rendered);
+        frame.render_widget(terminal_footer(error, notice, theme), footer);
         self.editing = editing;
         self.text_area = content_area;
         self.scroll = content_scroll;
         self.native_areas[1] = Rect::default();
+    }
+
+    fn terminal_error(&self, key: &str) -> Option<&str> {
+        let snapshot = self.native.get(key)?;
+        let screen_error = || snapshot.screen.as_ref()?.error.as_deref();
+        snapshot.error.as_deref().or_else(screen_error)
     }
 
     pub(super) fn draw_overview(
@@ -276,6 +252,49 @@ fn session_round_label(round: Option<u64>, running: bool) -> String {
         (None, true) => "LIVE".into(),
         (None, false) => "idle".into(),
     }
+}
+
+fn terminal_areas(area: Rect) -> (Rect, Rect) {
+    let [inner, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let margin = Margin::new(u16::from(area.width >= 30) * 2, 0);
+    (inner.inner(margin), footer)
+}
+
+fn absent_terminal(
+    key: &str,
+    error: Option<&str>,
+    notice: Option<&str>,
+    absent: Option<&str>,
+    theme: &Theme,
+) -> Paragraph<'static> {
+    if let Some(error) = error {
+        return Paragraph::new(theme.clean(error).to_string()).style(theme.warning());
+    }
+    if let Some(notice) = notice {
+        return Paragraph::new(theme.clean(notice).to_string()).style(theme.text());
+    }
+    if key == CODE_CHECKS {
+        let status = "no terminal: ended check agents are collected here · Ctrl+] return";
+        return Paragraph::new(theme.chrome(status).to_string()).style(theme.dim());
+    }
+    Paragraph::new(format!(
+        "{}{}",
+        theme.clean(absent.unwrap_or("native session has not started")),
+        theme.chrome(" · t terminal · T retry · i direction")
+    ))
+    .style(theme.dim())
+}
+
+fn terminal_footer(error: Option<&str>, notice: Option<&str>, theme: &Theme) -> Paragraph<'static> {
+    let (text, style) = match (error, notice) {
+        (Some(error), _) => (theme.clean(error).to_string(), theme.warning()),
+        (None, Some(notice)) => (theme.clean(notice).to_string(), theme.text()),
+        (None, None) => {
+            let keys = "  t focus terminal    PgUp scrollback    Ctrl+] return";
+            (theme.chrome(keys).to_string(), theme.dim())
+        }
+    };
+    Paragraph::new(text).style(style)
 }
 
 fn native_status(

@@ -34,6 +34,9 @@ mod result_documents;
 pub use result_documents::ResultDocument;
 #[path = "store/checkpoints.rs"]
 mod checkpoints;
+#[path = "store/code_reviews.rs"]
+mod code_reviews;
+pub use code_reviews::*;
 #[path = "store/continuations.rs"]
 mod continuations;
 #[path = "store/dependency_results.rs"]
@@ -388,6 +391,8 @@ use sessions_and_plans::turn_interrupted;
 pub(in crate::lean) use sessions_and_plans::{CommittedReply, RepairRecovery, TaskTurnResult};
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
+#[path = "store/turn_results.rs"]
+mod turn_results;
 #[path = "store/turn_status.rs"]
 mod turn_status;
 pub use turn_status::TurnStatus;

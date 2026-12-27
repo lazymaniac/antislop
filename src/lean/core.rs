@@ -1,6 +1,9 @@
 use super::*;
 
+mod code_review;
+pub(super) use code_review::Wanted;
 pub(super) mod execution;
+pub(in crate::lean) mod held;
 
 pub(in crate::lean) mod integration;
 mod messages;

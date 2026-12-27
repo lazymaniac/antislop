@@ -7,7 +7,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     pub(in crate::lean::tui) fn help_here(&self) -> Help {
-        if self.editor.is_some() {
+        if self.review_visible() {
+            Help::Review
+        } else if self.editor.is_some() {
             Help::Comment
         } else if self.plan_history.is_some() {
             Help::History
@@ -327,6 +329,9 @@ impl App {
     }
 
     fn picker_action(&mut self, action: Option<Action>) -> bool {
+        if let Some(action) = &action {
+            self.uncover_for(action);
+        }
         match action {
             Some(Action::Run(command)) => self.run(command),
             Some(Action::Select(key)) => {
@@ -350,6 +355,18 @@ impl App {
                 true
             }
             None => true,
+        }
+    }
+
+    /// An action that shows another surface takes the review screen off it.
+    fn uncover_for(&mut self, action: &Action) {
+        let stays = match action {
+            Action::SwitchConversation { .. } | Action::OpenProject(_) => true,
+            Action::Run(command) => draws_no_surface(*command),
+            _ => false,
+        };
+        if !stays && let Some(review) = self.review.as_mut() {
+            review.visible = false;
         }
     }
 
@@ -479,4 +496,31 @@ impl App {
             command => self.run_workflow(command),
         }
     }
+}
+
+/// Whether `command` leaves the view as it is, or opens something that draws
+/// over it.
+fn draws_no_surface(command: Command) -> bool {
+    matches!(
+        command,
+        Command::CodeReview
+            | Command::ApprovalsSupervised
+            | Command::ApprovalsAutonomous
+            | Command::ApprovalsAutomatic
+            | Command::TakeControl
+            | Command::SwitchConversation
+            | Command::NewConversation
+            | Command::Projects
+            | Command::ToggleOfficeView
+            | Command::Help
+            | Command::Attention
+            | Command::Pause
+            | Command::Continue
+            | Command::PauseOrContinue
+            | Command::Cancel
+            | Command::OpenRigorPicker
+            | Command::SelectTeam(_)
+            | Command::AcceptPlan
+            | Command::HoldTask
+    )
 }

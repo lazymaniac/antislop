@@ -5,6 +5,35 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- antislop now recognizes Claude Code's "Trust this repository?" dialog, which
+  Claude shows in a linked Git worktree, or a subfolder, of a repository it has
+  never trusted. Before, agents waited at it and nothing told you. It now
+  appears as an approval that names the repository's main folder and, when the
+  dialog shows it, the folder the agent was started in. A yes trusts the whole
+  repository.
+- A code review of the whole project, a path, a symbol, a commit, a range or
+  your uncommitted changes, with a screen of its own. antislop measures sizes
+  and runs your project's commands, agents judge the risks, the hygiene checks
+  and the quality gates, and a second agent confirms what they report. Every
+  check says whether it failed, passed, is not applicable, was not reached or is
+  switched off. Mark the findings you want fixed and antislop plans the fix from
+  `main`, in as many batches as you like, then checks each finding again. A
+  review can be stopped and continued, also after a daemon restart, and a review
+  of a change ends with a written summary. Agent findings can be wrong or
+  incomplete, and a full review of a large project starts many agent turns and
+  can take long. See "Code review" in the README.
+- `/code-review` opens the review screen; "Code review: choose the scope and
+  start" in the actions menu does the same. It no longer stands for only a
+  written report. The `code-review` rigor stays: in a session set to it, a
+  review you ask for in chat fills in that screen and starts nothing until you
+  confirm it there. A written report without the list of findings is still
+  available when you ask for one.
+- The first session of a repository with source code offers to review the whole
+  project. The offer takes no key until you focus it, nothing starts before you
+  confirm the scope, and it is made once.
+- Projects without Git can be reviewed: the whole project, a path or a symbol.
+  antislop works on a copy in its state directory and changes nothing in the
+  project. Commits, ranges, uncommitted changes and fixing need Git.
 - When an agent CLI prints an error and exits at once, the failure always shows
   that error. Before, the last lines could be missing, and a login prompt could
   be reported as a plain exit.

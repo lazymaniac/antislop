@@ -26,6 +26,8 @@ mod pickers;
 mod plan;
 #[path = "lean_tui_e2e/recovery.rs"]
 mod recovery;
+#[path = "lean_tui_e2e/review.rs"]
+mod review;
 #[path = "lean_tui_e2e/support/mod.rs"]
 mod support;
 #[path = "lean_tui_e2e/workbench.rs"]

@@ -2,7 +2,7 @@
 //! and configuration, as when antislop is started in it alone; the screen
 //! switches between them and shows what the others are doing.
 
-use super::super::daemon::{Client, Request};
+use super::super::daemon::{Client, ControlRequest, Request};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -86,9 +86,7 @@ pub fn latest_or_new(conn: &ProjectConn) -> Result<String, String> {
     let project = conn.path.to_string_lossy();
     let list = conn
         .client
-        .call(&Request::Control(
-            crate::lean::daemon::ControlRequest::Conversations,
-        ))
+        .call(&Request::Control(ControlRequest::Conversations))
         .map_err(|e| e.to_string())?;
     let latest = list
         .as_array()
@@ -99,16 +97,23 @@ pub fn latest_or_new(conn: &ProjectConn) -> Result<String, String> {
         .and_then(|c| c["id"].as_str().map(str::to_owned));
     match latest {
         Some(id) => Ok(id),
-        None => conn
-            .client
-            .call(&Request::Control(
-                crate::lean::daemon::ControlRequest::StartIn {
-                    project: conn.path.to_string_lossy().into_owned(),
-                },
-            ))
-            .map_err(|e| e.to_string())
-            .map(|c| c["id"].as_str().unwrap_or_default().to_owned()),
+        None => new_session(&conn.client, &conn.path),
     }
+}
+
+/// A new session of `project`, or of the daemon's own when it is empty.
+pub fn new_session(client: &Client, project: &Path) -> Result<String, String> {
+    let request = if project.as_os_str().is_empty() {
+        ControlRequest::Start
+    } else {
+        ControlRequest::StartIn {
+            project: project.to_string_lossy().into_owned(),
+        }
+    };
+    let reply = client.call(&Request::Control(request));
+    let session = reply.map_err(|error| error.to_string())?;
+    let id = session["id"].as_str().map(str::to_owned);
+    id.ok_or_else(|| "daemon returned a session without an id".to_owned())
 }
 
 #[cfg(test)]

@@ -1,5 +1,28 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+/// The part of a one-line text around the cursor that fits `width` columns,
+/// and the cursor's column in it. It never cuts a grapheme.
+pub(super) fn around_cursor(text: &str, cursor: usize, width: usize) -> (&str, usize) {
+    let (mut start, mut column) = (cursor, 0);
+    for (index, grapheme) in text[..cursor].grapheme_indices(true).rev() {
+        if column + grapheme.width() > width {
+            break;
+        }
+        column += grapheme.width();
+        start = index;
+    }
+    let (mut end, mut used) = (cursor, column);
+    for grapheme in text[cursor..].graphemes(true) {
+        if used + grapheme.width() > width {
+            break;
+        }
+        used += grapheme.width();
+        end += grapheme.len();
+    }
+    (&text[start..end], column)
+}
 
 /// An editable text buffer tracking content and cursor byte offset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

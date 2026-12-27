@@ -22,24 +22,20 @@ pub(super) fn handle(
         _ => false,
     };
     let follows = matches!(scope, Some((_, super::lease::Access::Follow)));
-    let mut reply = handle_request(core, project, config, request)?;
+    let context = Context {
+        core,
+        project,
+        config,
+        client: frontend.map(|(client, _)| client),
+    };
+    let mut reply = handle_request(&context, request)?;
     if follows && let Some(reply) = reply.as_object_mut() {
         reply.insert("observer".into(), json!(observer));
     }
     Ok(reply)
 }
 
-fn handle_request(
-    core: &Arc<Core>,
-    project: &Path,
-    config: &Path,
-    request: Request,
-) -> Result<Value> {
-    let context = Context {
-        core,
-        project,
-        config,
-    };
+fn handle_request(context: &Context<'_>, request: Request) -> Result<Value> {
     let operation = match &request {
         Request::Conversation(request) => request
             .operation()
@@ -47,10 +43,11 @@ fn handle_request(
         _ => None,
     };
     match operation {
-        Some((conversation, id, kind)) => core.store.idempotent(&conversation, &id, kind, || {
-            route_request(&context, request)
-        }),
-        None => route_request(&context, request),
+        Some((conversation, id, kind)) => {
+            let store = &context.core.store;
+            store.idempotent(&conversation, &id, kind, || route_request(context, request))
+        }
+        None => route_request(context, request),
     }
 }
 
@@ -62,18 +59,8 @@ fn route_request(context: &Context<'_>, request: Request) -> Result<Value> {
 }
 
 fn ensure_accepting(core: &Core, request: &Request) -> Result<()> {
-    use super::{ControlRequest as C, ConversationRequest as Q, SessionRequest as S};
-    let supervision = matches!(
-        request,
-        Request::Conversation(
-            Q::Cancel { .. }
-                | Q::Pause { .. }
-                | Q::AnswerApproval { .. }
-                | Q::SetApprovalMode { .. }
-                | Q::TakeControl { .. }
-        ) | Request::Terminal(super::TerminalRequest::TerminalInput { .. })
-    );
-    let changes_work = !supervision
+    use super::{ControlRequest as C, SessionRequest as S};
+    let changes_work = !is_supervision(request)
         && matches!(
             super::lease::scope(request),
             Some((_, super::lease::Access::Change | super::lease::Access::Take))
@@ -99,6 +86,22 @@ fn ensure_accepting(core: &Core, request: &Request) -> Result<()> {
     )
 }
 
+/// Requests that watch over running work, which a pending activation waits for.
+fn is_supervision(request: &Request) -> bool {
+    use super::ConversationRequest as Q;
+    matches!(
+        request,
+        Request::Conversation(
+            Q::Cancel { .. }
+                | Q::Pause { .. }
+                | Q::StopCodeReview { .. }
+                | Q::AnswerApproval { .. }
+                | Q::SetApprovalMode { .. }
+                | Q::TakeControl { .. }
+        ) | Request::Terminal(TerminalRequest::TerminalInput { .. })
+    )
+}
+
 type Router = for<'a> fn(&Context<'a>, Request) -> Result<Route>;
 
 fn route_all(context: &Context<'_>, request: Request) -> Result<Route> {
@@ -110,6 +113,7 @@ fn route_all(context: &Context<'_>, request: Request) -> Result<Route> {
             control::route,
             planning::route,
             conversation::route,
+            code_review::route,
             terminal::route,
             history::route,
         ],
@@ -331,8 +335,11 @@ pub(super) struct Context<'a> {
     pub(super) core: &'a Arc<Core>,
     pub(super) project: &'a Path,
     pub(super) config: &'a Path,
+    /// The name of the frontend that sent the request.
+    pub(super) client: Option<&'a str>,
 }
 
+mod code_review;
 mod config;
 mod control;
 mod conversation;

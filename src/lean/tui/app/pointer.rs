@@ -202,7 +202,11 @@ impl App {
                 | InputOwner::Interview
                 | InputOwner::Decision
         );
-        if (dock_uncovered || matches!(owner, InputOwner::Plan | InputOwner::History))
+        let badge_shown = matches!(
+            owner,
+            InputOwner::Plan | InputOwner::History | InputOwner::Review
+        );
+        if (dock_uncovered || badge_shown)
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && let Some((_, command)) = self
                 .brand_actions
@@ -262,6 +266,12 @@ impl App {
                 .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
                 .copied()
         {
+            if let render::direction::Action::Answer(index)
+            | render::direction::Action::Highlight(index) = action
+                && self.click_focuses_offer(index)
+            {
+                return true;
+            }
             match action {
                 render::direction::Action::Answer(index) if !highlight_only => {
                     self.click_head_option(index)
@@ -300,6 +310,17 @@ impl App {
             if let Some(form) = self.interview_forms.get_mut(&active) {
                 form.scroll_by(mouse.kind == MouseEventKind::ScrollDown, 3);
             }
+            return true;
+        }
+        // A click on the message field takes the keys back from the offer.
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && dock_uncovered
+            && self.offer_holds_keys()
+            && self
+                .composer_opener
+                .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            self.start_composer();
             return true;
         }
         if owner == InputOwner::Decision
@@ -669,15 +690,9 @@ impl App {
             InputOwner::Filters => self.click_graph_filters(mouse),
             InputOwner::AgentMenu => self.click_agent_menu(mouse),
             InputOwner::Recovery => self.click_unblock(mouse, highlight_only),
-            InputOwner::Help | InputOwner::Interview => {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);
-                }
-            }
+            InputOwner::Help | InputOwner::Interview => self.wheel_over_modal(mouse.kind),
             InputOwner::Picker => self.picker_mouse(mouse),
+            InputOwner::Review => self.review_mouse(mouse),
             InputOwner::Confirm
             | InputOwner::History
             | InputOwner::Config
@@ -691,6 +706,12 @@ impl App {
             | InputOwner::Navigation => return false,
         }
         true
+    }
+
+    fn wheel_over_modal(&mut self, kind: MouseEventKind) {
+        if matches!(kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+            self.mouse_scroll(kind == MouseEventKind::ScrollDown);
+        }
     }
 
     fn update_selection_context(&mut self) {

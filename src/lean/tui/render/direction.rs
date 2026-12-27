@@ -6,6 +6,8 @@ use super::super::*;
 use crate::lean::daemon::SessionActionResult;
 use unicode_width::UnicodeWidthStr;
 
+mod offer;
+
 /// What a click on one dock row does. The dock renders only the head of the
 /// decision queue, so an option row either raises an option as the one to
 /// confirm ([`Action::Highlight`], which posts nothing) or confirms the option
@@ -51,7 +53,10 @@ fn editing(app: &App) -> bool {
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
 /// [`keybar`] leave them to that surface.
 fn claimed(app: &App) -> bool {
-    app.editor.is_some() || app.flow_editor.is_some() || app.plan_view.is_some()
+    app.editor.is_some()
+        || app.flow_editor.is_some()
+        || app.plan_view.is_some()
+        || app.review_visible()
 }
 
 /// One run of the text the dock paints, tagged with who wrote it.
@@ -116,6 +121,42 @@ struct Row {
     action: Option<Action>,
     /// How the row reads.
     mark: Mark,
+}
+
+/// The standing prompt to review a proposed plan. It names its key only while
+/// that key reaches it.
+fn plan_prompt(keyed: bool) -> Row {
+    let label = if keyed {
+        "Review plan · p"
+    } else {
+        "Review plan"
+    };
+    Row {
+        label: vec![Text::chrome(label)],
+        action: Some(Action::Plan),
+        mark: Mark::Prompt,
+    }
+}
+
+/// Options are numbered like the ones of an open question, and the digit
+/// raises the option it names. A minimum terminal keeps the columns.
+fn option_number(index: usize, viewport: Rect) -> Option<String> {
+    (viewport.width >= NUMBERED_COLUMNS).then(|| format!("{}. ", index + 1))
+}
+
+/// A click on the raised option answers with it; on another one it raises it.
+fn option_row(index: usize, label: Vec<Text>, raised: usize, viewport: Rect) -> Row {
+    let number = option_number(index, viewport).map(Text::chrome);
+    let (mark, action) = if index == raised {
+        (Mark::Raised, Action::Answer(index))
+    } else {
+        (Mark::Option, Action::Highlight(index))
+    };
+    Row {
+        label: number.into_iter().chain(label).collect(),
+        action: Some(action),
+        mark,
+    }
 }
 
 /// What one queued decision offers the dock to paint.
@@ -270,6 +311,9 @@ pub(in crate::lean::tui) struct Head {
     /// The status line shows it ahead of the chat notice, so the reason a retry
     /// is needed is the daemon's own words; resolved with the head itself.
     failure: Option<String>,
+    /// The head is the review offer: it has no head line, and a click anywhere
+    /// on it reaches it.
+    offer: bool,
 }
 
 /// The row that offers a typed reply instead of one of the question's options.
@@ -289,6 +333,9 @@ impl Head {
     /// is queued.
     pub(in crate::lean::tui) fn docked(app: &App) -> Option<Self> {
         let (head, position, waiting) = app.selected_decision_slot()?;
+        if let Subject::Offer(offered) = head.subject {
+            return offer::head(app, offered, position);
+        }
         let head = &head;
         let failures: Vec<_> = app.completion_delivery_failures(&head.id).collect();
         if let Some(&(attempt, error)) = failures
@@ -316,6 +363,7 @@ impl Head {
                 keys: app.head_keys(true),
                 confirm_key: ("waiting for history", KeyCode::Enter, KeyModifiers::NONE),
                 failure: None,
+                offer: false,
             });
         }
         let retry_error = |action: &view::CompletionActionState| {
@@ -395,7 +443,7 @@ impl Head {
                         .collect(),
                 }
             }
-            Subject::Completion(_) => return None,
+            Subject::Completion(_) | Subject::Offer(_) => return None,
         };
         let question_body = match head.subject {
             Subject::Question(form) => app.question_body_is_shown(form),
@@ -411,31 +459,10 @@ impl Head {
                 || vec![Text::chrome(NO_OPTION)],
                 |(option, _)| option.clone(),
             );
-        // Options are numbered like the ones of an open question, and the digit
-        // raises the option it names. A minimum terminal keeps the columns.
-        let numbered = app.terminal_area.width >= NUMBERED_COLUMNS;
         let mut rows: Vec<_> = options
             .into_iter()
             .enumerate()
-            .map(|(index, (_, label))| Row {
-                label: if numbered {
-                    std::iter::once(Text::chrome(format!("{}. ", index + 1)))
-                        .chain(label)
-                        .collect()
-                } else {
-                    label
-                },
-                mark: if index == raised {
-                    Mark::Raised
-                } else {
-                    Mark::Option
-                },
-                action: Some(if index == raised {
-                    Action::Answer(index)
-                } else {
-                    Action::Highlight(index)
-                }),
-            })
+            .map(|(index, (_, label))| option_row(index, label, raised, app.terminal_area))
             .collect();
         let diagnostic = if let Some(attempt) = retry
             && let Some(SessionActionResult::Failed { details }) = &attempt.result
@@ -484,6 +511,7 @@ impl Head {
                 Subject::Completion(_) => None,
                 _ => app.submission(&head.id).error().map(str::to_owned),
             },
+            offer: false,
         })
     }
 }
@@ -632,7 +660,7 @@ fn extension_height(app: &App, viewport: Rect, head: Option<&Head>, theme: &Them
             .iter()
             .map(|row| wrapped_row(row, width, theme).len() as u16)
             .sum();
-        return (1 + content).max(HEAD_ROWS).min(cap);
+        return (u16::from(!head.offer) + content).max(HEAD_ROWS).min(cap);
     }
     // With nothing queued the only standing prompt is the one to review a
     // proposed plan, and it asks for a single row.
@@ -817,7 +845,7 @@ pub(super) fn keybar(
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
         ]
     } else {
-        vec![
+        let mut keys = vec![
             ("enter send", KeyCode::Enter, KeyModifiers::NONE),
             ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT),
             (
@@ -827,7 +855,11 @@ pub(super) fn keybar(
             ),
             ("ctrl t mode", KeyCode::Char('t'), KeyModifiers::CONTROL),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-        ]
+        ];
+        if app.offer_takes_tab() {
+            keys.insert(0, ("tab offer", KeyCode::Tab, KeyModifiers::NONE));
+        }
+        keys
     };
     hold_enter(app, claim, &mut keys, room);
     super::chrome::keybar(app, frame, area, &keys, theme);
@@ -1179,17 +1211,7 @@ fn draw_extension(
         // With nothing queued the dock keeps its one standing prompt. While a
         // decision waits, it yields: the head is the only inline surface.
         if app.view.plan_proposed() {
-            paint_row(
-                app,
-                frame,
-                head_row,
-                &Row {
-                    label: vec![Text::chrome("Review plan · p")],
-                    action: Some(Action::Plan),
-                    mark: Mark::Prompt,
-                },
-                theme,
-            );
+            paint_row(app, frame, head_row, &plan_prompt(true), theme);
         }
         return;
     };
@@ -1206,12 +1228,15 @@ fn draw_extension(
         }
         return;
     }
-    paint_head_line(frame, head_row, head, theme);
+    let head_line = u16::from(!head.offer);
+    if !head.offer {
+        paint_head_line(frame, head_row, head, theme);
+    }
     let body_area = Rect::new(
         area.x,
-        area.y.saturating_add(1),
+        area.y.saturating_add(head_line),
         area.width,
-        area.height.saturating_sub(1),
+        area.height.saturating_sub(head_line),
     );
     if head.question_body {
         let focused = app.interview_visible();
@@ -1313,6 +1338,11 @@ fn draw_extension(
                 .push((Rect::new(rows.x, y, rows.width, height), action));
         }
         y += height;
+    }
+    // Listed after the option rows, which a click reaches first.
+    if head.offer {
+        app.direction_choices
+            .push((area, Action::Highlight(head.raised)));
     }
 }
 

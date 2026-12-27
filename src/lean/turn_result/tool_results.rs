@@ -1,9 +1,11 @@
+use super::findings;
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
 use super::validation::REFRAMING_FIELDS;
 use crate::lean::tasks::PlannedTask;
-use crate::{Result, require};
+use crate::{Result, invalid, require};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// What a reviewer is shown of a completed turn: the prose report plus the
 /// selection the runtime recorded. The selection is the work product itself;
@@ -98,7 +100,10 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "finish_turn" => report_tool(args),
         "submit_plan" => plan_tool(args),
         "ask_user" => question_tool(args),
+        "report_findings" => findings::report_tool(args),
+        "confirm_findings" => findings::confirm_tool(args),
         "submit_reframing" => reframing_tool_result(args),
+        "open_code_review" => code_review_tool(args),
         "submit_requirements" => {
             let branch = required_text(args, "branch")?.trim().to_owned();
             super::validation::validate_session_branch_name(&branch)?;
@@ -110,6 +115,15 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         }
         _ => task_tool_result(tool, args),
     }
+}
+
+fn code_review_tool(args: &Value) -> Result<TurnResult> {
+    let scope = serde_json::from_value(args["scope"].clone())
+        .map_err(|error| invalid(format!("scope: {error}")))?;
+    Ok(TurnResult::CodeReviewRequest {
+        scope,
+        note: required_text(args, "note")?,
+    })
 }
 
 fn reframing_tool_result(args: &serde_json::Value) -> Result<TurnResult> {

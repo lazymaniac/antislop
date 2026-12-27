@@ -3,7 +3,8 @@
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, git, gone, open_writable, quit,
+        settle,
     },
 };
 use antislop::lean::{content::Content, store::Store, tui::diffview::DiffView, tui::view::View};
@@ -36,20 +37,6 @@ cases! {
 
 const HOME: &[u8] = b"\x1b[H";
 const END: &[u8] = b"\x1b[F";
-
-fn git(project: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
 
 fn commit_files(project: &Path, message: &str, files: &[(&str, Option<&str>)]) -> String {
     for (rel, contents) in files {
@@ -154,6 +141,16 @@ fn seed_code_task(
         )
         .unwrap();
     (plan, uuid)
+}
+
+/// The rows of the first-open offer would leave a 24-row canvas without the
+/// task card. The first click focuses the offer, the second declines it.
+fn decline_offer(tui: &mut Foreground) {
+    let (x, y) = tui.wait_text("2. No, do not offer this again");
+    tui.click(x, y);
+    tui.wait_text("> 2. No");
+    tui.click(x, y);
+    gone(tui, "Review the whole project?");
 }
 
 fn open_task_diff(tui: &mut Foreground, title: &str) {
@@ -400,6 +397,7 @@ fn states_and_long_unicode_wrap() {
         cmd.env("NO_COLOR", "1");
         cmd.env("ANTISLOP_ASCII", "1");
     });
+    decline_offer(&mut tui);
     open_task_diff(&mut tui, "Unicode diff task");
     tui.wait_text("UNICODE-TAIL-MARKER");
     // Continuation gutter marker in ASCII mode (`|`) and zero broken UTF-8.

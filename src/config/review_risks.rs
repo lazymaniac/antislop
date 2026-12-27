@@ -197,6 +197,18 @@ pub(crate) fn render_check(check: &RiskCheck) -> (String, String) {
     )
 }
 
+/// The problem a rendered check names, without how to check for it.
+pub(crate) fn problem_of(rendered: &str) -> &str {
+    let empty = RiskCheck {
+        id: String::new(),
+        problem: String::new(),
+        detect: String::new(),
+    };
+    let how = render_check(&empty).1;
+    let problem = rendered.split_once(&how);
+    problem.map_or(rendered, |(problem, _)| problem)
+}
+
 /// Derive the maximum rendered row size from the real rendering template,
 /// rather than maintaining a second hand-written separator length.
 pub(crate) fn rendered_risk_limit() -> usize {

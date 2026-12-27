@@ -1,5 +1,33 @@
 use super::*;
+use crate::lean::cli::summary_card;
+use crate::lean::tui::review::Requested;
 use serde_json::Value;
+use std::mem;
+
+pub(super) fn on_review_offered(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _key: String,
+    _turn: &str,
+) {
+    let size = |name: &str| payload[name].as_u64().unwrap_or_default();
+    view.review_offer = Some(ReviewOffer {
+        seq: arrival_seq(view, event),
+        files: size("files"),
+        lines: size("lines"),
+    });
+}
+
+pub(super) fn on_offer_answered(
+    view: &mut View,
+    _event: &Value,
+    _payload: &Value,
+    _key: String,
+    _turn: &str,
+) {
+    view.review_offer = None;
+}
 
 pub(super) fn on_paused(view: &mut View, event: &Value, payload: &Value, key: String, turn: &str) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
@@ -92,5 +120,39 @@ pub(super) fn on_code_review(
             crate::lean::tui::theme::Tone::Waiting,
         );
         view.reviews.insert(format!("worker:{task}"), lines);
+    }
+}
+
+/// The written summary of a code review stays in the conversation.
+pub(super) fn on_written_summary(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+    use crate::lean::tui::theme::Tone;
+    let Some((title, text)) = summary_card(payload) else {
+        return;
+    };
+    let tone = match payload["error"].is_null() {
+        true => Tone::Done,
+        false => Tone::Waiting,
+    };
+    view.system_card(&title, text, tone);
+}
+
+pub(super) fn on_review_requested(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _: String,
+    _: &str,
+) {
+    if let Ok(scope) = serde_json::from_value(payload["scope"].clone()) {
+        let seq = arrival_seq(view, event);
+        view.requested_review = Some(Requested { seq, scope });
+    }
+}
+
+/// A review that started since makes the prepared one stale. The session's one
+/// review is announced again as its findings are marked or fixed.
+pub(super) fn on_review_progress(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+    if payload["review"].is_string() && !mem::replace(&mut view.review_announced, true) {
+        view.requested_review = None;
     }
 }

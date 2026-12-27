@@ -1,0 +1,145 @@
+//! What the runner of a judged part reads of it.
+
+use super::*;
+use crate::lean::code_review::brief::Candidate;
+use crate::lean::code_review::{Part, finding_label};
+
+impl Store {
+    /// The part a check or confirm agent of `role` is to work on and, for a
+    /// gate, the reviewed commit. A recheck works on its one finding.
+    pub(in crate::lean) fn judged_part(
+        &self,
+        conversation: &str,
+        role: &str,
+    ) -> Result<Option<(Part, Option<String>)>> {
+        if let Some(number) = rechecked_finding(role) {
+            let part = rechecked_part(&self.db(), conversation, number)?;
+            return Ok(part.map(|part| (part, None)));
+        }
+        let Some(position) = role_position(role) else {
+            return Ok(None);
+        };
+        let db = self.db();
+        let Some(mut found) = part_row(&db, conversation, position)? else {
+            return Ok(None);
+        };
+        let candidates = candidate_rows(&db, &found.review, position)?;
+        found.part.candidates = candidates.into_iter().map(|(_, id)| id).collect();
+        Ok(Some((found.part, found.gate_commit)))
+    }
+
+    /// Why a gate said that it could not run.
+    pub(in crate::lean) fn judged_not_run(
+        &self,
+        review: &str,
+        position: u32,
+    ) -> Result<Option<String>> {
+        let found = self.db().query_row(
+            "SELECT note FROM code_review_results WHERE review=?1 AND part=?2 AND status=?3",
+            params![review, position, word(CheckStatus::NotReached)?],
+            |row| row.get(0),
+        );
+        Ok(found.optional()?)
+    }
+
+    /// Whether the check agent of a part has reported.
+    pub(in crate::lean) fn judged_reported(&self, review: &str, position: u32) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM code_review_results WHERE review=?1 AND part=?2)
+             OR EXISTS(SELECT 1 FROM code_review_findings WHERE review=?1 AND part=?2)",
+            params![review, position],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The findings of a part that wait for the confirm agent.
+    pub(in crate::lean) fn judged_candidates(
+        &self,
+        review: &str,
+        position: u32,
+    ) -> Result<Vec<Candidate>> {
+        let rows = candidate_rows(&self.db(), review, position)?;
+        let candidates = rows.into_iter();
+        candidates
+            .map(|(row, id)| self.candidate(review, &row, id))
+            .collect()
+    }
+
+    /// The finding in row `row` as a candidate a confirm agent decides on.
+    pub(in crate::lean) fn candidate(
+        &self,
+        review: &str,
+        row: &str,
+        id: String,
+    ) -> Result<Candidate> {
+        let FindingDetail { finding, text, .. } = self.code_review_finding(review, row)?;
+        let finding = NewFinding {
+            check: finding.check,
+            origin: finding.origin,
+            severity: finding.severity,
+            state: finding.state,
+            path: finding.path,
+            line: finding.line,
+            end_line: finding.end_line,
+            function: finding.function,
+            problem: text.problem,
+            evidence: text.evidence,
+            suggestion: text.suggestion,
+        };
+        Ok(Candidate { id, finding })
+    }
+}
+
+fn rechecked_part(db: &Connection, conversation: &str, number: u32) -> Result<Option<Part>> {
+    let check = db.query_row(
+        "SELECT f.check_id FROM code_review_findings f JOIN code_reviews r ON r.id=f.review
+         WHERE r.conversation_id=?1 AND f.number=?2",
+        params![conversation, number],
+        |row| row.get::<_, String>(0),
+    );
+    Ok(check.optional()?.map(|check| Part {
+        checks: vec![check],
+        candidates: vec![finding_label(number)],
+        ..Part::default()
+    }))
+}
+
+struct PartRow {
+    review: String,
+    part: Part,
+    gate_commit: Option<String>,
+}
+
+/// The review of a session and what one of its parts is about.
+fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option<PartRow>> {
+    let found = db.query_row(
+        "SELECT p.review,p.checks,p.files,p.kind,r.snapshot FROM code_review_parts p
+         JOIN code_reviews r ON r.id=p.review WHERE r.conversation_id=?1 AND p.position=?2",
+        params![conversation, position],
+        |row| {
+            let gate = named::<PartKind>(row, 3)? == PartKind::Gate;
+            Ok(PartRow {
+                review: row.get(0)?,
+                part: Part {
+                    checks: json(row, 1)?,
+                    files: json(row, 2)?,
+                    ..Part::default()
+                },
+                gate_commit: gate.then(|| row.get(4)).transpose()?,
+            })
+        },
+    );
+    Ok(found.optional()?)
+}
+
+/// The row id and candidate id of every undecided finding of a part.
+fn candidate_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<(String, String)>> {
+    let mut statement = db.prepare(
+        "SELECT id,number FROM code_review_findings
+         WHERE review=?1 AND part=?2 AND state='candidate' ORDER BY number",
+    )?;
+    let rows = statement.query_map(params![review, position], |row| {
+        Ok((row.get(0)?, finding_label(row.get(1)?)))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}

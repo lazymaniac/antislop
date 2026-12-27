@@ -388,16 +388,17 @@ fn all_registered_ids() -> Vec<&'static str> {
         super::modals::REGISTERED_IDS,
         super::faults::REGISTERED_IDS,
         super::delivery_faults::REGISTERED_IDS,
+        super::review::REGISTERED_IDS,
     ] {
         ids.extend(module_ids.iter().copied());
     }
     ids
 }
 
-/// The 12 valid surface prefixes for registered E2E case IDs.
-const VALID_SURFACE_PREFIXES: [&str; 12] = [
+/// The 13 valid surface prefixes for registered E2E case IDs.
+const VALID_SURFACE_PREFIXES: [&str; 13] = [
     "UI-SH-", "UI-CV-", "UI-WB-", "UI-DF-", "UI-ED-", "UI-DQ-", "UI-PL-", "UI-FL-", "UI-RC-",
-    "UI-PK-", "UI-CF-", "UI-MO-",
+    "UI-PK-", "UI-CF-", "UI-MO-", "UI-RV-",
 ];
 
 #[test]
@@ -416,7 +417,7 @@ fn all_original_cases_registered() {
         "baseline cases without a registered E2E test: {missing:?}"
     );
 
-    // Every registered `UI-*` ID must use one of the 12 valid surface
+    // Every registered `UI-*` ID must use one of the 13 valid surface
     // prefixes (non-`UI-` identities such as harness contract cases are
     // outside the surface ledger).
     let invalid_prefixes: Vec<&&str> = registered

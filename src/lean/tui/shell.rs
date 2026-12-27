@@ -126,6 +126,7 @@ fn run_loop(
         apply_pending(app, received);
         advance_frame(app);
         draw_frame(app, terminal, &rendering)?;
+        app.follow_review();
         copy_clipboard(app);
         if let Some(call) = app.call_user(now_ms()) {
             // A terminal that takes no more words fails with the next frame.

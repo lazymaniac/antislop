@@ -1716,6 +1716,66 @@ fn a_dialog_at_startup_is_answered_with_the_chosen_keys_and_the_turn_goes_on() {
     assert!(asked[0].summary.contains("touch"));
 }
 
+/// A session showing the repository trust dialog that was opened from the
+/// agent's folder, with the runtime's own approver set for its conversation.
+fn session_at_repository_trust(dir: &Path) -> (Arc<Core>, Arc<Session>, PathBuf) {
+    let project = dir.join("project");
+    let folder = project.to_str().unwrap();
+    let dialog = dialog_text(include_str!(
+        "../../../tests/fixtures/approvals/claude/trust_repository_live.txt"
+    ))
+    .replace("/private/tmp/claude358/lane", folder);
+    let (core, session, keys) = session_with_dialog(dir, "startup", &dialog);
+    let conversation = core.store.create_conversation(folder).unwrap().id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "worker:t1", "claude", 0, None)
+        .unwrap();
+    session
+        .set_approver(approver(
+            &core,
+            &conversation,
+            "worker:t1",
+            &turn.id,
+            &session.spec,
+        ))
+        .unwrap();
+    (core, session, keys)
+}
+
+/// Answers the first approval that is open for the user.
+fn answer_as_user(core: Arc<Core>, choice: &'static str) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let open = core.store.db().query_row(
+                "SELECT conversation_id,id FROM approvals WHERE state='open' AND decider='user'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            );
+            if let Ok((conversation, request)) = open {
+                core.answer_approval(&conversation, &request, choice)
+                    .unwrap();
+                return;
+            }
+            assert!(Instant::now() < until, "no approval was opened");
+            thread::sleep(Duration::from_millis(20));
+        }
+    })
+}
+
+#[test]
+fn a_repository_trust_dialog_waits_for_the_user_and_gets_their_keys() {
+    for (choice, pressed) in [("2", b"\x1b[B\r".as_slice()), ("1", b"\r")] {
+        let dir = test_tempdir();
+        let (core, session, keys) = session_at_repository_trust(dir.path());
+        let user = answer_as_user(core.clone(), choice);
+        run_turn(&core, &session).unwrap();
+        user.join().unwrap();
+        assert_eq!(fs::read(keys).unwrap(), pressed);
+    }
+}
+
 #[test]
 fn a_dialog_in_the_middle_of_a_turn_is_answered_too() {
     let dir = test_tempdir();

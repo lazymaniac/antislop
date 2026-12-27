@@ -193,6 +193,7 @@ impl TurnResult {
         match self {
             Self::Report { text, .. }
             | Self::Plan { document: text, .. }
+            | Self::CodeReviewRequest { note: text, .. }
             | Self::Requirements { markdown: text, .. } => text.clone(),
             Self::Reframing {
                 reframed_request, ..
@@ -204,6 +205,7 @@ impl TurnResult {
             } => format!("{report}\n\nResume when: {resume_condition}"),
             Self::NeedsInput { checkpoint, .. } => checkpoint.clone(),
             Self::Question { question } => question.transcript(),
+            Self::CheckReport { .. } | Self::Confirmation { .. } => self.judged_text(),
         }
     }
 }

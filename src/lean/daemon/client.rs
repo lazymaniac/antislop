@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::daemon::ControlRequest;
+use crate::lean::daemon::{ControlRequest, HistoryRequest, SessionRequest};
 mod launch;
 mod patience;
 use launch::{spawn_daemon, wait_for_daemon};
@@ -156,6 +156,16 @@ impl Client {
         }
     }
 
+    /// One request that acts. The flag says that its reply was lost, so the
+    /// daemon may have acted on it.
+    pub(in crate::lean) fn call_reporting_loss(
+        &self,
+        request: &Request,
+    ) -> std::result::Result<Value, (String, bool)> {
+        let reply = self.call_once(request);
+        reply.map_err(|failure| (failure.error.to_string(), failure.delivery_uncertain))
+    }
+
     /// Keep delivery certainty when the approval reply is lost.
     pub(in crate::lean) fn submit_approval_answer(
         &self,
@@ -164,17 +174,15 @@ impl Client {
         operation_id: String,
         choice: String,
     ) -> (std::result::Result<(), String>, bool) {
-        let reply = self.call_once(&Request::Conversation(
-            ConversationRequest::AnswerApproval {
-                conversation,
-                request,
-                operation_id: Some(operation_id),
-                choice,
-            },
-        ));
-        match reply {
+        let request = Request::Conversation(ConversationRequest::AnswerApproval {
+            conversation,
+            request,
+            operation_id: Some(operation_id),
+            choice,
+        });
+        match self.call_reporting_loss(&request) {
             Ok(_) => (Ok(()), false),
-            Err(failure) => (Err(failure.error.to_string()), failure.delivery_uncertain),
+            Err((reason, lost)) => (Err(reason), lost),
         }
     }
 
@@ -208,20 +216,7 @@ impl Client {
 
     fn call_once(&self, request: &Request) -> std::result::Result<Value, RequestFailure> {
         let mut stream = self.dial()?;
-        let timeout = match request {
-            // Accepting/resuming can prepare and revalidate retained Git inputs.
-            // A local read timeout cannot cancel that operation: it only loses
-            // its result and invites another acceptance while it is still running.
-            // Deleting a session removes its checkouts, which can be large.
-            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
-            | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. }) => None,
-            Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
-            | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged {
-                wait_ms, ..
-            }) => Some(Duration::from_millis(*wait_ms).min(LONGEST_WAIT) + Duration::from_secs(10)),
-            _ => Some(Duration::from_secs(10)),
-        };
-        stream.set_read_timeout(timeout)?;
+        stream.set_read_timeout(reply_timeout(request))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         crate::transport::write(
             &mut stream,
@@ -238,6 +233,29 @@ impl Client {
             }),
             None => Ok(response.data.unwrap_or_default()),
         }
+    }
+}
+
+/// How long to wait for the reply; `None` as long as the request takes.
+fn reply_timeout(request: &Request) -> Option<Duration> {
+    match request {
+        // Accepting/resuming can prepare and revalidate retained Git inputs,
+        // and a first start, resolving a review scope or previewing a fix reads
+        // the whole project. A local read timeout cannot cancel any of these:
+        // it only loses the result and invites a repeat while the first still
+        // runs. Deleting a session removes its checkouts, which can be large.
+        Request::Conversation(
+            ConversationRequest::Resume { .. }
+            | ConversationRequest::ResolveReviewScope { .. }
+            | ConversationRequest::PreviewFix { .. },
+        )
+        | Request::Session(SessionRequest::DeleteSession { .. })
+        | Request::Control(ControlRequest::Start | ControlRequest::StartIn { .. }) => None,
+        Request::History(HistoryRequest::Events { wait_ms, .. })
+        | Request::History(HistoryRequest::EventsPaged { wait_ms, .. }) => {
+            Some(Duration::from_millis(*wait_ms).min(LONGEST_WAIT) + Duration::from_secs(10))
+        }
+        _ => Some(Duration::from_secs(10)),
     }
 }
 
@@ -566,6 +584,7 @@ fn wait_unlocked_file(lock: &std::fs::File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::code_review::Scope;
     use crate::lean::daemon::SessionRequest;
     use serde_json::json;
     use std::os::unix::net::UnixListener;
@@ -769,6 +788,22 @@ mod tests {
         );
         assert_eq!(result.unwrap(), json!(20));
         delivered.unwrap();
+    }
+
+    #[test]
+    fn requests_that_read_the_whole_project_wait_for_their_reply() {
+        let conversation = || "conversation".to_owned();
+        let scope = ConversationRequest::ResolveReviewScope {
+            conversation: conversation(),
+            scope: Scope::Project,
+        };
+        let fix = ConversationRequest::PreviewFix {
+            conversation: conversation(),
+        };
+        for request in [scope, fix] {
+            let request = Request::Conversation(request);
+            assert_eq!(reply_timeout(&request), None, "{request:?}");
+        }
     }
 
     #[test]

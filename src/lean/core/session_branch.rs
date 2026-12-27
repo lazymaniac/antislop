@@ -249,6 +249,12 @@ impl Core {
         if self.session_worktree_path(conversation)?.exists() {
             return Ok(true);
         }
+        // A project without Git has no branch to recover, though its session
+        // may have named one. A repository that Git cannot read is reported.
+        let project = PathBuf::from(self.store.conversation(conversation)?.project);
+        if !git::is_repository(&project) && paths::project_identity(&project).is_ok() {
+            return Ok(false);
+        }
         if self.store.session_branch_name(conversation)?.is_some() {
             return Ok(true);
         }

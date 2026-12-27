@@ -1,3 +1,5 @@
+#[path = "lean_protocol/code_review.rs"]
+mod code_review;
 mod common;
 mod support;
 use antislop::lean::daemon::{Client, Request};
@@ -48,6 +50,15 @@ root = os.path.dirname(__file__)
 if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(root, 'hold-plan-review')):
     open(os.path.join(root, 'plan-review-started'), 'w').close()
     while not os.path.exists(os.path.join(root, 'release-plan-review')): time.sleep(0.01)
+if 'independent code checker' in prompt:
+    body = json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/list"}).encode()
+    headers = {"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"], "Content-Type": "application/json"}
+    from urllib.request import Request, urlopen
+    tools = json.load(urlopen(Request(os.environ["ANTISLOP_MCP_URL"], body, headers), timeout=30))["result"]["tools"]
+    schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "report_findings")
+    checks = schema["properties"]["checks"]["required"]
+    _fixture_tool("report_findings", checks={check: {"status": "passed"} for check in checks}, findings=[])
+    sys.exit()
 if 'independent plan reviewer' in prompt or 'independent Task Reviewer' in prompt or 'independent delivery auditor' in prompt:
     ids = re.findall(r'^- ([A-Za-z0-9_.-]+): ', prompt, re.M)
     answer = '```verdict\n'+json.dumps({'approved':True,'findings':[],'coverage':{i:{'status':'ok','note':'fixture checked'} for i in ids}})+'\n```'

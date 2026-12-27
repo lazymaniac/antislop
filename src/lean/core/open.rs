@@ -1,12 +1,14 @@
 use super::*;
-use crate::lean::daemon::activation;
 use daemon::lock_record::{self, StartPhase};
+use restart::restore_startup;
+#[cfg(test)]
+pub(in crate::lean::core) use restart::resume_unfinished_final_audits;
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 
 mod hold;
+mod restart;
 
 /// Work the previous process left in flight.
 struct InterruptedWork {
@@ -75,42 +77,9 @@ impl Core {
         let core = make_core(state, config, store, lock)?;
         core::migration::announce(&core, reports);
         restore_startup(&core, interrupted, startup)?;
+        // Not earlier: it would start rechecks that the start may have to hold.
+        spawn_native_reaper(&core);
         Ok(core)
-    }
-
-    /// Starts the work a paused conversation holds back: the interrupted
-    /// plan, unfinished automatic final audit, unanswered orchestration,
-    /// pending agent mail and delivered answers. Each step is a no-op when
-    /// its work already runs.
-    pub(in crate::lean) fn resume_held_work(self: &Arc<Self>, conversation: &str) -> Result<()> {
-        let _restarting = self.locks.restarting.lock().expect("restart mutex");
-        self.resume_interrupted_reviews(conversation)?;
-        if let Some(plan) = self.store.accepted_plan(conversation)?
-            && !self.continue_interrupted_plan(conversation, &plan, || {
-                self.has_continuable_work(conversation, &plan)
-            })?
-        {
-            // No runner will start to find the plan blocked.
-            self.drop_blocked_audit(conversation, &self.store.plan(&plan)?);
-        }
-        if self.pending_orchestration(conversation)?.is_some()
-            || self.store.committed_reply(conversation)?.is_some()
-        {
-            self.wake(conversation);
-        }
-        if self
-            .store
-            .pending_mail_conversations()?
-            .iter()
-            .any(|pending| pending == conversation)
-        {
-            self.wake(conversation);
-            self.resume_agent_reviews(conversation)?;
-        }
-        if self.delivered_answers_pending(conversation)? {
-            self.resume_delivered_answer(conversation);
-        }
-        Ok(())
     }
 }
 
@@ -198,9 +167,9 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         changes: Default::default(),
         worktrees: Default::default(),
         locks: Default::default(),
+        previews: Default::default(),
     });
     core.weak.set(Arc::downgrade(&core)).ok();
-    spawn_native_reaper(&core);
     Ok(core)
 }
 
@@ -225,190 +194,4 @@ fn spawn_native_reaper(core: &Arc<Core>) {
             core.finish_idle_sessions();
         }
     });
-}
-
-fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Startup) -> Result<()> {
-    activation::recover(core)?;
-    // Restoring session branches and releasing settled views wait for the
-    // worktree lock without a cancel signal: the socket is not bound yet, so no
-    // stop request can arrive and no work runs that could be cancelled. Only
-    // the clean-up thread can hold the lock then, for one git command.
-    core.restore_session_branches()?;
-    core.store.interrupt_revision_jobs()?;
-    if let Err(error) =
-        crate::lean::core::worktree::paths::release_settled_views(&core.store, &core.state)
-    {
-        eprintln!("antislop: settled task checkouts were not removed: {error}");
-    }
-    if let Err(error) = core.report_leftovers() {
-        eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
-    }
-    finish_interviews(core)?;
-    // Confirm a runtime handoff before registering any plan runner. Otherwise
-    // a runner can exit on the pending marker just as confirmation resumes it.
-    let accepting = !activation::pending(core) && !core.state.join("stopped").exists();
-    let runnable = if accepting {
-        requeue_interrupted(core, &interrupted.plans)
-    } else {
-        Vec::new()
-    };
-    if startup == Startup::Hold && !activation::pending(core) {
-        hold::hold_interrupted_work(core, &interrupted, &runnable)?;
-    }
-    if accepting {
-        core.restore_parks()?;
-    }
-    wake_where(core, awaits_planning)?;
-    if accepting {
-        let _restarting = core.locks.restarting.lock().expect("restart mutex");
-        resume_reviews(core)?;
-        resume_cut_off(core, &interrupted.cut_off)?;
-        resume_interrupted(core, &runnable)?;
-        resume_unfinished_final_audits(core)?;
-        // The fresh session a recorded reframing still waits for.
-        wake_where(core, |core, conversation| {
-            Ok(core.reframing_handoff_due(conversation)?.is_some())
-        })?;
-        answer_pending_mail(core)?;
-        core.replay_delivered_answers()?;
-    }
-    Ok(())
-}
-
-fn resume_reviews(core: &Arc<Core>) -> Result<()> {
-    for conversation in core.store.conversations()? {
-        core.resume_interrupted_reviews(&conversation.id)?;
-    }
-    Ok(())
-}
-
-fn finish_interviews(core: &Arc<Core>) -> Result<()> {
-    for conversation in core.store.conversations()? {
-        if let Err(error) = core.store.finish_interview(&conversation.id) {
-            core.notice(
-                &conversation.id,
-                &format!("could not restore conversation: {error}"),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn awaits_planning(core: &Arc<Core>, conversation: &str) -> Result<bool> {
-    Ok(core.store.workflow(conversation)?.planning() && core.unanswered(conversation)?.is_some())
-}
-
-/// Wakes every conversation `due` selects, unless the user paused it.
-fn wake_where(core: &Arc<Core>, due: impl Fn(&Arc<Core>, &str) -> Result<bool>) -> Result<()> {
-    for conversation in core.store.conversations()? {
-        let pending = due(core, &conversation.id)
-            .and_then(|pending| Ok(pending && !core.store.paused(&conversation.id)?));
-        match pending {
-            Ok(true) => core.wake(&conversation.id),
-            Ok(false) => {}
-            Err(error) => core.notice(
-                &conversation.id,
-                &format!("could not restore conversation: {error}"),
-            ),
-        }
-    }
-    Ok(())
-}
-
-fn resume_cut_off(core: &Arc<Core>, conversations: &[String]) -> Result<()> {
-    let mut wake: BTreeSet<String> = conversations.iter().cloned().collect();
-    for claim in core.store.pending_interruption_claims_all()? {
-        if claim.owner_kind == "turn"
-            && claim
-                .role
-                .as_deref()
-                .is_some_and(|role| ORCHESTRATION_ROLES.contains(&role))
-        {
-            wake.insert(claim.conversation_id);
-        }
-    }
-    for conversation in wake {
-        if !core.store.paused(&conversation)? {
-            core.wake(&conversation);
-        }
-    }
-    Ok(())
-}
-
-/// Requeues the plans whose work the restart interrupted and returns those
-/// that can continue. Only a conversation's current plan runs again, and only
-/// the work that was cut off: tasks waiting for an answer or handed to the
-/// orchestrator or the user stay as they were.
-fn requeue_interrupted(core: &Arc<Core>, plans: &[(String, String)]) -> Vec<(String, String)> {
-    let mut runnable = Vec::new();
-    for (conversation, plan) in plans {
-        let requeued = core.store.accepted_plan(conversation).and_then(|current| {
-            if current.as_deref() != Some(plan.as_str()) {
-                return Ok(false);
-            }
-            core.store.requeue_after_restart(conversation, plan)?;
-            // Queued work may be held by dependencies or explicit deferral.
-            // A restart alone must not re-announce those blockers or wake a
-            // coordinator when no worker can actually continue.
-            core.has_runnable_dependents(plan)
-        });
-        match requeued {
-            Ok(true) => runnable.push((conversation.clone(), plan.clone())),
-            Ok(false) => {}
-            Err(error) => core.notice(
-                conversation,
-                &format!("could not resume plan {plan}: {error}"),
-            ),
-        }
-    }
-    runnable
-}
-
-fn resume_interrupted(core: &Arc<Core>, plans: &[(String, String)]) -> Result<()> {
-    for (conversation, plan) in plans {
-        if core.store.paused(conversation)? {
-            continue;
-        }
-        if let Err(error) = core.continue_interrupted_plan(conversation, plan, || {
-            core.has_continuable_work(conversation, plan)
-        }) {
-            core.notice(
-                conversation,
-                &format!("could not resume plan {plan}: {error}"),
-            );
-        }
-    }
-    Ok(())
-}
-
-pub(in crate::lean::core) fn resume_unfinished_final_audits(core: &Arc<Core>) -> Result<()> {
-    for conversation in core.store.conversations()? {
-        if core.store.paused(&conversation.id)? {
-            continue;
-        }
-        if let Some(plan) = core.unfinished_final_audit_plan(&conversation.id)? {
-            if let Err(error) = core.continue_interrupted_plan(&conversation.id, &plan, || {
-                core.has_continuable_work(&conversation.id, &plan)
-            }) {
-                core.notice(
-                    &conversation.id,
-                    &format!("could not resume final audit for plan {plan}: {error}"),
-                );
-            }
-        } else if core.unfinished_plan_report_wake(&conversation.id)? {
-            core.wake(&conversation.id);
-        }
-    }
-    Ok(())
-}
-
-fn answer_pending_mail(core: &Arc<Core>) -> Result<()> {
-    for conversation in core.store.pending_mail_conversations()? {
-        if core.store.paused(&conversation)? {
-            continue;
-        }
-        core.wake(&conversation);
-        core.resume_agent_reviews(&conversation)?;
-    }
-    Ok(())
 }

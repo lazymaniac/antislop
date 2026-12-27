@@ -1,0 +1,171 @@
+//! Every check a review can run, collected from the sources that define them.
+
+use crate::config::review_risks::problem_of;
+use crate::config::{Config, WorkKind};
+use crate::lean::code_size::{Limits, Rule};
+use crate::lean::tasks::PREDEFINED_AGENT_POOL;
+use crate::lean::{prompts, risks, tasks};
+use crate::{Result, hash};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests;
+
+/// Where a check is defined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Size,
+    Command,
+    Risk(WorkKind),
+    Hygiene,
+    Gate(WorkKind),
+}
+
+impl Source {
+    pub const NAMES: [&str; 5] = ["size", "command", "risk", "hygiene", "gate"];
+
+    /// The source without the kind of work a risk or a gate belongs to.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Command => "command",
+            Self::Risk(_) => "risk",
+            Self::Hygiene => "hygiene",
+            Self::Gate(_) => "gate",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub id: String,
+    pub source: Source,
+    pub text: String,
+    /// False when the project configuration switched the check off.
+    pub enabled: bool,
+}
+
+impl Check {
+    fn new(id: String, source: Source, text: String) -> Self {
+        Self {
+            id,
+            source,
+            text,
+            enabled: true,
+        }
+    }
+}
+
+/// All defined checks, including the ones the configuration switched off.
+pub fn inventory(config: &Config) -> Result<Vec<Check>> {
+    let mut checks: Vec<Check> = size_checks(&config.code_size).collect();
+    checks.extend(command_checks(&config.verification.commands));
+    for kind in WorkKind::ALL {
+        checks.extend(risk_checks(config, kind)?);
+    }
+    checks.extend(hygiene_checks());
+    checks.extend(gate_checks());
+    Ok(checks)
+}
+
+fn size_checks(limits: &Limits) -> impl Iterator<Item = Check> {
+    Rule::ALL.into_iter().map(|rule| Check {
+        enabled: limits.enabled,
+        ..Check::new(size_id(rule), Source::Size, size_text(rule, limits))
+    })
+}
+
+/// The id of the check of a size rule.
+pub(super) fn size_id(rule: Rule) -> String {
+    format!("size:{}", rule.name())
+}
+
+fn size_text(rule: Rule, limits: &Limits) -> String {
+    match rule {
+        Rule::FunctionLines => format!(
+            prompts::template!(CHECK_FUNCTION_LINES),
+            limit = limits.max_function_lines
+        ),
+        Rule::FileLines => format!(
+            prompts::template!(CHECK_FILE_LINES),
+            limit = limits.max_file_lines
+        ),
+        Rule::Nesting => format!(
+            prompts::template!(CHECK_NESTING),
+            limit = limits.max_nesting
+        ),
+        Rule::Parameters => format!(
+            prompts::template!(CHECK_PARAMETERS),
+            limit = limits.max_parameters
+        ),
+        Rule::TrailingSpaces => prompts::CHECK_TRAILING_SPACES.to_owned(),
+    }
+}
+
+/// A command listed twice is one check, so that ids stay unique.
+fn command_checks(commands: &[String]) -> impl Iterator<Item = Check> {
+    let mut seen = HashSet::new();
+    let distinct = commands.iter().filter(move |command| seen.insert(*command));
+    distinct.map(|command| {
+        let id = format!("cmd:{}", &hash(command)[..16]);
+        Check::new(id, Source::Command, command.clone())
+    })
+}
+
+/// The effective risks of one kind, then the shipped ones the project dropped.
+fn risk_checks(config: &Config, kind: WorkKind) -> Result<Vec<Check>> {
+    let effective = risks::try_effective_for_kind(config, kind)?;
+    let kept: HashSet<String> = effective.iter().map(|(id, _)| id.clone()).collect();
+    let check = |(id, text)| Check::new(id, Source::Risk(kind), text);
+    let mut checks: Vec<Check> = effective.into_iter().map(check).collect();
+    let dropped = risks::default_for_kind(kind)
+        .into_iter()
+        .filter(|(id, _)| !kept.contains(id));
+    checks.extend(dropped.map(|risk| Check {
+        enabled: false,
+        ..check(risk)
+    }));
+    Ok(checks)
+}
+
+fn hygiene_checks() -> impl Iterator<Item = Check> {
+    let obligations = tasks::hygiene_obligations().into_iter();
+    obligations.map(|(id, text)| Check::new(id, Source::Hygiene, text))
+}
+
+fn gate_checks() -> impl Iterator<Item = Check> {
+    let agents = tasks::PREDEFINED_AGENT_POOL.iter();
+    let gates = agents.filter(|agent| tasks::GATE_KINDS.contains(&agent.kind));
+    gates.map(|agent| {
+        let id = format!("gate:{}", agent.id);
+        Check::new(id, Source::Gate(agent.kind), agent.focus.to_owned())
+    })
+}
+
+/// What a check is called where it is listed.
+pub fn check_title(id: &str, source: Option<Source>, text: &str) -> String {
+    match source {
+        Some(Source::Risk(_)) => format!("{id} {}", problem_of(text)),
+        Some(Source::Hygiene) => format!("{id} {text}"),
+        Some(Source::Command) => text.to_owned(),
+        Some(Source::Size) => size_title(id),
+        Some(Source::Gate(_)) => gate_title(id),
+        None => id.to_owned(),
+    }
+}
+
+/// `size:function_lines` reads as "Function lines".
+fn size_title(id: &str) -> String {
+    let name = id.trim_start_matches("size:").replace('_', " ");
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
+fn gate_title(id: &str) -> String {
+    let agent = id.trim_start_matches("gate:");
+    let known = PREDEFINED_AGENT_POOL.iter().find(|known| known.id == agent);
+    known.map_or_else(|| id.to_owned(), |known| known.title.to_owned())
+}

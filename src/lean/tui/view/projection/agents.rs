@@ -2,6 +2,8 @@ use super::*;
 use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, tui::theme::Tone};
 use serde_json::Value;
 
+mod checks;
+
 pub(super) fn on_agent_final(
     view: &mut View,
     event: &Value,
@@ -56,6 +58,9 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     let role = payload["role"].as_str().unwrap_or_default();
     let key = view.agent_key(role);
     view.roles.insert(turn.to_owned(), key.clone());
+    if is_check_role(&key) {
+        return;
+    }
     if is_planning_family(&key) {
         queue_planning_attempt(view, &key, role, payload, turn);
         return;
@@ -789,21 +794,29 @@ fn finish_planning_turn(
 }
 
 fn finish_agent_turn(view: &mut View, key: &str, event: &Value, payload: &Value, failed: bool) {
-    if !key.is_empty() {
-        let outcome = turn_outcome(payload, failed);
+    let role = payload["role"].as_str().unwrap_or(key);
+    if is_check_role(role) {
+        let mut ended = view.agents.remove(role).unwrap_or_default();
+        record_finished_turn(&mut ended, event, payload, failed);
+        checks::add_to_total(view, ended, failed);
+    } else if !key.is_empty() {
         let agent = view.agents.entry(key.to_owned()).or_default();
-        agent.running = false;
-        agent.parked = None;
-        agent.turns += 1;
-        record_usage_estimate(agent, payload);
-        let ended = event["created_ms"].as_i64().filter(|ms| *ms > 0);
-        if let (Some(start), Some(end)) = (agent.started_ms.take(), ended) {
-            let took = end.saturating_sub(start).max(0) as u64;
-            agent.busy_ms += took;
-            agent.last_ms = Some(took);
-        }
-        agent.activity = outcome.clone();
+        record_finished_turn(agent, event, payload, failed);
     }
+}
+
+fn record_finished_turn(agent: &mut Agent, event: &Value, payload: &Value, failed: bool) {
+    agent.running = false;
+    agent.parked = None;
+    agent.turns += 1;
+    record_usage_estimate(agent, payload);
+    let ended = event["created_ms"].as_i64().filter(|ms| *ms > 0);
+    if let (Some(start), Some(end)) = (agent.started_ms.take(), ended) {
+        let took = end.saturating_sub(start).max(0) as u64;
+        agent.busy_ms += took;
+        agent.last_ms = Some(took);
+    }
+    agent.activity = turn_outcome(payload, failed);
 }
 
 fn record_usage_estimate(agent: &mut Agent, payload: &Value) {

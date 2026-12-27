@@ -14,11 +14,14 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
     ))
 }
 
+/// The narrowest area that takes the badge's long form.
+pub(super) const LONG_BADGE_FROM: u16 = 60;
+
 /// The count of what needs the user, or that it is not known, always shown and
 /// always clickable.
-fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
+pub(super) fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
     let queue = app.attention_queue();
-    let label = if area.width >= 60 {
+    let label = if area.width >= LONG_BADGE_FROM {
         format!("[F9 Attention: {}]", queue.mark(true))
     } else {
         format!("F9 Attn:{}", queue.mark(false))
@@ -75,8 +78,7 @@ pub(super) fn settings_attention_badge(
         return;
     }
     let shared = shared.filter(|_| screen.width < 24);
-    let queue = app.attention_queue();
-    if shared.is_some() && queue.count() == 0 && !queue.uncertain() {
+    if shared.is_some() && app.attention_queue().quiet() {
         return;
     }
     let row = Rect::new(screen.x, shared.unwrap_or(screen.y), screen.width, 1);

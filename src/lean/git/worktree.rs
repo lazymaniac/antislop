@@ -1,4 +1,4 @@
-use super::*;
+use super::{stage::stage_source, *};
 use std::collections::BTreeMap;
 pub fn is_repository(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|output| output.status.success())
@@ -105,6 +105,15 @@ pub(crate) fn remove_clean_view(project: &Path, path: &Path, branch: &str) -> Re
     ok(project, &["update-ref", &snapshot, &commit])?;
     entries_ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
     delete_branch(project, branch)
+}
+
+/// Puts a detached checkout back to `commit`, without any hook. Ignored files,
+/// such as build output, stay.
+pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
+    let checkout = ["checkout", "--quiet", "--force", "--detach", commit];
+    ok(path, &[&NO_HOOKS[..], &checkout].concat())?;
+    let clean = ["clean", "--quiet", "--force", "-d"];
+    ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
 pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
@@ -258,12 +267,12 @@ pub fn remove_worktree_keep_branch(project: &Path, path: &Path) -> Result<()> {
 /// Commits everything the worker changed. Returns the new HEAD (unchanged if
 /// the worker changed nothing).
 pub fn commit_all(worktree: &Path, purpose: CommitPurpose) -> Result<String> {
-    super::snapshots::stage_source(worktree, None)?;
+    stage_source(worktree, None)?;
     commit_staged(worktree, commit_subject(purpose))
 }
 
 pub(crate) fn commit_all_with_message(worktree: &Path, message: &str) -> Result<String> {
-    super::snapshots::stage_source(worktree, None)?;
+    stage_source(worktree, None)?;
     commit_staged(worktree, message)
 }
 
@@ -381,7 +390,7 @@ fn apply_changes(
     for (base, change) in changes {
         apply_change(project, scratch, onto, base, change, outputs, file)?;
     }
-    super::snapshots::stage_source(scratch, None)?;
+    stage_source(scratch, None)?;
     // `stage_source` already staged an output this change removed, so git keeps
     // neither a file nor an index entry for it and would reject it as a
     // pathspec; `--force` is here for the outputs the worktree still holds.

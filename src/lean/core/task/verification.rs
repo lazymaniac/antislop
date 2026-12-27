@@ -23,11 +23,11 @@ pub(in crate::lean) struct Check {
 }
 
 impl Check {
-    fn passed(&self) -> bool {
+    pub(in crate::lean::core) fn passed(&self) -> bool {
         self.exit == Some(0)
     }
 
-    fn status(&self) -> String {
+    pub(in crate::lean::core) fn status(&self) -> String {
         self.exit
             .map_or_else(|| "signal".into(), |exit| format!("exit {exit}"))
     }
@@ -234,7 +234,11 @@ impl Core {
         Ok(Some(Report { tree, checks }))
     }
 
-    fn recorded_check(&self, tree: &str, command: &str) -> Result<Option<Check>> {
+    pub(in crate::lean::core) fn recorded_check(
+        &self,
+        tree: &str,
+        command: &str,
+    ) -> Result<Option<Check>> {
         Ok(self
             .store
             .db()
@@ -262,7 +266,7 @@ impl Core {
             .join(name)
     }
 
-    fn run_check(
+    pub(in crate::lean::core) fn run_check(
         &self,
         tree: &str,
         command: &str,

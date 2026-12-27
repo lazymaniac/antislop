@@ -26,6 +26,9 @@ impl Core {
                 }
             }
         }
+        if !cancel.load(Ordering::SeqCst) && !draining(self) {
+            self.note_stopped_fix(conversation, plan_id);
+        }
     }
 
     /// Decides on an audit this runner took under the lock a cancellation needs,

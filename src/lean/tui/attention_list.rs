@@ -286,6 +286,7 @@ impl App {
                 | InputOwner::Composer
                 | InputOwner::Decision
                 | InputOwner::Interview
+                | InputOwner::Review
                 | InputOwner::Plan
         )
     }

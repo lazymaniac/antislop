@@ -210,11 +210,7 @@ impl Core {
                 "plan is no longer the active or proposed plan of this conversation",
             )?;
         }
-        let specs = if is_direct_task_removal(&revision, &baseline) {
-            self.user_retired_specs(conversation, &revision, &baseline)?
-        } else {
-            self.revised_specs(&revision, &baseline)?
-        };
+        let specs = self.user_revised_specs(conversation, &revision, &baseline)?;
         self.store.revision_checkpoints(conversation, &revision)?;
         let registration = self.reserve_revision(
             conversation,
@@ -578,7 +574,7 @@ impl Core {
             [&revision.plan], |row| row.get(0),
         ).optional()?.flatten();
         let specs = if team == tasks::Team::Feature && version.unwrap_or(0) >= 4 {
-            self.checked_candidate_plan(
+            self.candidate_plan(
                 &self.store.plan_conversation(&revision.plan)?,
                 &merged,
                 team,
@@ -596,12 +592,29 @@ impl Core {
         };
         tasks::validate(&specs)?;
         let conversation = self.store.plan_conversation(&revision.plan)?;
+        self.check_fix_plan(&conversation, &specs, revision.scope.is_some())?;
         self.store
             .check_finding_actions(&conversation, revision, baseline, &specs)?;
         self.store.validate_result_inputs(&conversation, &specs)?;
         for task in &specs {
             self.check_planning_task_inputs(&conversation, PLANNER, "", task)?;
         }
+        Ok(specs)
+    }
+
+    /// A removal of tasks leaves the rest of the graph as it is; any other
+    /// change is rebuilt like a proposal.
+    fn user_revised_specs(
+        &self,
+        conversation: &str,
+        revision: &PlanRevision,
+        baseline: &[Task],
+    ) -> Result<Vec<TaskContract>> {
+        if !is_direct_task_removal(revision, baseline) {
+            return self.revised_specs(revision, baseline);
+        }
+        let specs = self.user_retired_specs(conversation, revision, baseline)?;
+        self.check_fix_plan(conversation, &specs, false)?;
         Ok(specs)
     }
 

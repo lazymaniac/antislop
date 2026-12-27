@@ -62,7 +62,7 @@ impl App {
     }
 
     /// The layers whose opening or closing counts as navigation too.
-    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, [bool; 6]) {
+    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, [bool; 7]) {
         (
             self.help,
             [
@@ -72,6 +72,7 @@ impl App {
                 self.editor.is_some(),
                 self.agent_menu.is_some(),
                 self.confirm.is_some(),
+                self.review_visible(),
             ],
         )
     }

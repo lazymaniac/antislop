@@ -315,6 +315,7 @@ impl Core {
                 &format!("could not cancel pending runtime activation: {error}"),
             );
         }
+        self.release_cancelled_fix(conversation);
     }
 
     /// Pauses the session too, so that the cleanup does not start again.

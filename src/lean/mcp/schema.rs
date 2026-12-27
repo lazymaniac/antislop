@@ -49,6 +49,20 @@ pub(super) fn question() -> Value {
     })
 }
 
+/// `open_code_review`: what to review, in the wire form of the review scope.
+pub(super) fn scope() -> Value {
+    let text = json!({"type":"string","minLength":1});
+    let one = |kind: &str, value: Value| object(json!({kind: value}), &[kind]);
+    let range = object(json!({"from":text,"to":text}), &["from", "to"]);
+    json!({"description":prompts::TOOL_OPEN_CODE_REVIEW_SCOPE,"anyOf":[
+        {"enum":["project","working_diff"]},
+        one("paths", json!({"type":"array","minItems":1,"items":text})),
+        one("symbol", text.clone()),
+        one("commit", text.clone()),
+        one("range", range),
+    ]})
+}
+
 /// `select`: the options an options task weighed and the one it chose.
 pub(super) fn selection() -> Value {
     let alternative = object(
@@ -102,6 +116,40 @@ pub(super) fn plain_review() -> Value {
         "report":{"type":"string","description":prompts::PLAIN_REVIEW_REPORT},
         "findings":{"type":"array","items":finding,"description":prompts::PLAIN_REVIEW_FINDINGS}
     })
+}
+
+/// `report_findings`: a status per check of the part and the problems found.
+pub(super) fn report_findings() -> Value {
+    let finding = object(
+        json!({"check":{"type":"string"},"severity":{"enum":["critical","high","medium","low"]},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"problem":{"type":"string"},"evidence":{"type":"string"},"suggestion":{"type":"string"}}),
+        &[
+            "check",
+            "severity",
+            "path",
+            "line",
+            "end_line",
+            "problem",
+            "evidence",
+            "suggestion",
+        ],
+    );
+    let status = object(
+        json!({"status":{"enum":["failed","passed","not_applicable"]},"note":{"type":"string","description":prompts::CHECK_STATUS_NOTE}}),
+        &["status"],
+    );
+    json!({
+        "checks":{"type":"object","additionalProperties":status},
+        "findings":{"type":"array","items":finding}
+    })
+}
+
+/// `confirm_findings`: whether each candidate finding holds.
+pub(super) fn confirm_findings() -> Value {
+    let decision = object(
+        json!({"finding":{"type":"string"},"holds":{"type":"boolean"},"reason":{"type":"string"}}),
+        &["finding", "holds", "reason"],
+    );
+    json!({"decisions":{"type":"array","items":decision}})
 }
 
 /// A task as the planner writes it; the runtime derives everything else.

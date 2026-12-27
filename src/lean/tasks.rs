@@ -54,7 +54,7 @@ use requirements::COVERAGE_FORMAT;
 pub use requirements::*;
 pub use review::*;
 pub use templates::*;
-use validation::obligations_text;
+pub(in crate::lean) use validation::obligations_text;
 pub use validation::*;
 #[cfg(test)]
 use worker::dependency_metadata;

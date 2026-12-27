@@ -23,6 +23,8 @@ pub(super) struct PromptContext<'a> {
     pub(super) interviewing: bool,
     /// Earlier work of this session is complete on its preserved branch.
     pub(super) finished_session: bool,
+    /// A review asked for in chat is prepared on the review screen.
+    pub(super) offers_review_screen: bool,
     pub(super) workflow: &'a Workflow,
     pub(super) scope_context: Option<&'a str>,
     pub(super) decision: Option<&'a ExecutionDecision>,
@@ -72,6 +74,10 @@ pub(super) fn orchestrator_prompt_text(
         .to_owned();
         if context.finished_session {
             instructions.push_str(prompts::FINISHED_SESSION_REQUESTS);
+        }
+        // The reframing turn only records the request.
+        if context.offers_review_screen && !context.reframing {
+            instructions.push_str(prompts::CODE_REVIEW_INTERVIEW_INSTRUCTIONS);
         }
         if let Some(record) = context.handoff {
             append_handoff(&mut instructions, record, inputs);
@@ -470,6 +476,7 @@ mod tests {
                     graph_json: "CURRENT CONTRACTS",
                     interviewing: false,
                     finished_session: false,
+                    offers_review_screen: false,
                     workflow: &workflow,
                     scope_context: None,
                     decision: Some(&decision),
@@ -599,6 +606,7 @@ mod tests {
                 graph_json: "",
                 interviewing: false,
                 finished_session: false,
+                offers_review_screen: false,
                 workflow: &workflow,
                 scope_context: None,
                 decision: None,
@@ -654,6 +662,7 @@ mod tests {
                             graph_json: "",
                             interviewing: workflow.interviewing(),
                             finished_session: false,
+                            offers_review_screen: false,
                             workflow: &workflow,
                             scope_context: None,
                             decision,
@@ -718,6 +727,7 @@ mod tests {
                     graph_json: "",
                     interviewing: true,
                     finished_session,
+                    offers_review_screen: false,
                     workflow: &workflow,
                     scope_context: None,
                     decision: None,

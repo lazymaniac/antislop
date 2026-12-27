@@ -57,6 +57,7 @@ impl App {
 
     fn should_autofocus_question(&self, event: u64) -> bool {
         if self.plan_view.is_some()
+            || self.review_visible()
             || self.native_focused()
             || !(self.view.workflow_phase.as_deref() == Some("interview")
                 || self.view.user_decision)
@@ -97,6 +98,7 @@ impl App {
 
     pub(in crate::lean::tui) fn interview_visible(&self) -> bool {
         self.plan_view.is_none()
+            && !self.review_visible()
             && self.live_question().is_some_and(|form| {
                 (form.summoned || !self.text_field_active())
                     && self.question_at_head(form.event)

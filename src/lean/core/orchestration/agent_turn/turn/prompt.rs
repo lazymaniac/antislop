@@ -128,7 +128,11 @@ fn review_only_role(role: &str) -> bool {
 /// they never receive the `Review only` section. Never covers `plan-reviewer`
 /// or `reviewer:<task>`: their only boundary carrier is the section above.
 fn assignment_states_read_only(role: &str) -> bool {
-    matches!(role, AUDITOR) || role.starts_with("code-review:")
+    use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE};
+    matches!(role, AUDITOR)
+        || ["code-review:", CHECK_ROLE, CONFIRM_ROLE]
+            .iter()
+            .any(|prefix| role.starts_with(prefix))
 }
 
 fn inbox_text(state: &TurnState<'_>) -> String {
@@ -607,6 +611,14 @@ mod tests {
             runtime: PathBuf::from("unused-runtime"),
             add_dirs: vec![],
             resume: None,
+        }
+    }
+
+    #[test]
+    fn check_and_confirm_roles_state_the_boundary_in_their_assignment() {
+        for role in ["code-check:p1", "code-confirm:p1"] {
+            assert!(assignment_states_read_only(role), "{role}");
+            assert!(!review_only_role(role), "{role}");
         }
     }
 
