@@ -4,7 +4,7 @@ use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, Row, ToSql, Transaction};
 
 #[path = "recovery/completed_assignments.rs"]
-mod completed_assignments;
+pub(in crate::lean::store) mod completed_assignments;
 use completed_assignments::record_completed_workflow_assignments;
 
 struct TurnDetails {

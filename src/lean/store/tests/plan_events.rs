@@ -7,6 +7,9 @@ use crate::test_resources::{TestDir, tempdir};
 use rusqlite::{params_from_iter, types::Null};
 use serde_json::json;
 
+#[path = "plan_events/open_assignments.rs"]
+mod open_assignments;
+
 fn fixture() -> (TestDir, Store, String, Task) {
     let dir = tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
@@ -126,12 +129,25 @@ fn complete_with_payload(
     store: &Store,
     conversation: &str,
     task: &Task,
-    (kind, owner): (&str, &str),
+    assignment: (&str, &str),
     payload: Option<&str>,
 ) {
+    let turn = start_assignment(store, conversation, task, assignment, payload);
+    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+}
+
+fn start_assignment(
+    store: &Store,
+    conversation: &str,
+    task: &Task,
+    (kind, owner): (&str, &str),
+    payload: Option<&str>,
+) -> Turn {
     let role = match kind {
         "proposal" => "planner".into(),
         "code_review" => format!("code-review:{}", task.id),
+        "manual_review" => format!("reviewer:{}", task.id),
+        "repair" => format!("worker:{}", task.id),
         _ => "auditor".into(),
     };
     let assignment = WorkflowAssignment {
@@ -141,7 +157,7 @@ fn complete_with_payload(
         request_key: None,
         binding: None,
     };
-    let turn = store
+    store
         .start_turn_with_assignment(
             conversation,
             &role,
@@ -151,8 +167,7 @@ fn complete_with_payload(
             Some(assignment),
             None,
         )
-        .unwrap();
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+        .unwrap()
 }
 
 fn retains_completed_assignment(kind: &str, event_in_scope: bool) -> bool {

@@ -5,7 +5,10 @@ use crate::lean::CODE_REVIEW;
 mod completion_actions;
 #[path = "setup_and_conversations/schema.rs"]
 mod schema;
-use schema::{initialize_base_tables, initialize_plan_tables};
+use schema::{
+    initialize_base_tables, initialize_plan_tables, initialize_recovery_tables,
+    widen_approval_modes,
+};
 use std::path::PathBuf;
 
 impl Store {
@@ -18,36 +21,13 @@ impl Store {
         }
         // Additive runtime tables; no existing session is repaired or resumed.
         connection.execute_batch(include_str!("runtime_policy.sql"))?;
-        connection.execute_batch(include_str!("interruption_schema.sql"))?;
-        let turns_have_origin: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='recovery_origin')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !turns_have_origin {
-            connection.execute("ALTER TABLE turns ADD COLUMN recovery_origin TEXT", [])?;
-        }
+        initialize_recovery_tables(&connection)?;
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
-        let approval_modes_schema: String = migration.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
-            [],
-            |row| row.get(0),
-        )?;
-        if !approval_modes_schema.contains("'automatic'") {
-            // SQLite cannot widen an existing CHECK constraint in place.
-            migration.execute_batch(
-                "ALTER TABLE approval_modes RENAME TO previous_approval_modes;
-                 CREATE TABLE approval_modes(
-                   conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
-                   mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous','automatic')));
-                 INSERT INTO approval_modes SELECT conversation_id,mode FROM previous_approval_modes;
-                 DROP TABLE previous_approval_modes;",
-            )?;
-        }
+        widen_approval_modes(&migration)?;
         migration.commit()?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
