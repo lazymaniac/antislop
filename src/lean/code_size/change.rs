@@ -35,28 +35,34 @@ fn raw_diff(dir: &Path, sides: [&str; 2], limits: &Limits) -> Result<String> {
     git::output_text(dir, &args)
 }
 
+/// Hands the changed files to `found` one at a time, so that only the two
+/// sides of one change are held.
 pub(super) fn read(
     dir: &Path,
     base: &str,
     result: &str,
     limits: &Limits,
-) -> Result<Vec<FileChange>> {
+    mut found: impl FnMut(FileChange),
+) -> Result<()> {
     let raw = raw_diff(dir, [base, result], limits)?;
-    let entries = entries(&raw)?;
-    let sides = entries.iter().flatten().filter(|side| side.is_file());
-    let ids: Vec<&str> = sides.map(|side| side.id).collect();
-    let mut texts = git::blob_texts(dir, &ids)?.into_iter();
-    let mut read = |side: Entry<'_>| {
-        side.is_file().then(|| Side {
-            path: side.path.to_owned(),
-            text: texts.next().flatten(),
-        })
-    };
-    let change = |[before, after]: [Entry<'_>; 2]| FileChange {
-        before: read(before),
-        after: read(after),
-    };
-    Ok(entries.into_iter().map(change).collect())
+    let mut blobs = git::Blobs::open(dir)?;
+    for [before, after] in entries(&raw)? {
+        found(FileChange {
+            before: side(&mut blobs, before)?,
+            after: side(&mut blobs, after)?,
+        });
+    }
+    blobs.close()
+}
+
+fn side(blobs: &mut git::Blobs, entry: Entry<'_>) -> Result<Option<Side>> {
+    if !entry.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(Side {
+        path: entry.path.to_owned(),
+        text: blobs.text(entry.id)?,
+    }))
 }
 
 /// One side of a line of `git diff --raw`.

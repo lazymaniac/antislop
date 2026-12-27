@@ -128,31 +128,38 @@ pub struct Report {
 pub fn measure(dir: &Path, base: &str, result: &str, limits: &Limits) -> Result<Report> {
     let mut report = Report::default();
     let mut measured = Vec::new();
-    for file in change::read(dir, base, result, limits)? {
-        let path = file.after.as_ref().or(file.before.as_ref());
-        let Some(path) = path.map(|side| side.path.clone()) else {
-            continue;
-        };
-        let after = file.after.as_ref().and_then(read);
-        let before = file.before.as_ref().and_then(read);
-        let reason = after.as_ref().and_then(|read| read.reason);
-        let reason = reason.or(before.as_ref().and_then(|read| read.reason));
-        let unread = after.is_some().then_some(reason).flatten();
-        report.unmeasured.extend(unread.map(|reason| Unmeasured {
-            path: path.clone(),
-            reason,
-        }));
-        measured.push(compare::Measured {
-            test: files::is_test(&path),
-            path,
-            before: before.map(|read| read.metrics(reason)),
-            after: after.map(|read| read.metrics(reason)),
-        });
-    }
+    change::read(dir, base, result, limits, |file| {
+        measured.extend(measure_file(file, &mut report.unmeasured));
+    })?;
     report.places = compare::places(&measured, limits);
     let spaces = change::trailing_spaces(dir, base, result, limits)?;
     report.places.extend(spaces.into_iter().map(space));
     Ok(report)
+}
+
+/// The values of both sides of `file`, adding it to `unmeasured` when its
+/// functions cannot be read.
+fn measure_file(
+    file: change::FileChange,
+    unmeasured: &mut Vec<Unmeasured>,
+) -> Option<compare::Measured> {
+    let side = file.after.as_ref().or(file.before.as_ref())?;
+    let path = side.path.clone();
+    let after = file.after.as_ref().and_then(read);
+    let before = file.before.as_ref().and_then(read);
+    let reason = after.as_ref().and_then(|read| read.reason);
+    let reason = reason.or(before.as_ref().and_then(|read| read.reason));
+    let unread = after.is_some().then_some(reason).flatten();
+    unmeasured.extend(unread.map(|reason| Unmeasured {
+        path: path.clone(),
+        reason,
+    }));
+    Some(compare::Measured {
+        test: files::is_test(&path),
+        path,
+        before: before.map(|read| read.metrics(reason)),
+        after: after.map(|read| read.metrics(reason)),
+    })
 }
 
 fn space((path, line): (String, usize)) -> Place {

@@ -1,7 +1,9 @@
-//! Raw reads for measurements: untrimmed output and many blobs at once.
+//! Raw reads for measurements: untrimmed output and blob contents.
 
 use super::*;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdout, Stdio};
+use std::string::FromUtf8Error;
 
 fn text(output: std::process::Output, what: &str) -> Result<String> {
     let reason = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -36,43 +38,96 @@ pub(in crate::lean) fn require_commit(dir: &Path, commit: &str) -> Result<()> {
     ok(dir, &["cat-file", "-e", &object]).map(drop)
 }
 
-/// Contents of blobs in the order asked; `None` for a binary one.
-pub(in crate::lean) fn blob_texts(dir: &Path, ids: &[&str]) -> Result<Vec<Option<String>>> {
-    let mut child = command(dir)
-        .args(["cat-file", "--batch"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-    let (Some(mut stdin), Some(mut stdout)) = (stdin, stdout) else {
-        return Err(Error::Invalid("git cat-file: no pipes".into()));
-    };
-    let request = ids.iter().map(|id| format!("{id}\n")).collect::<String>();
-    let mut bytes = Vec::new();
-    std::thread::scope(|scope| {
-        scope.spawn(move || stdin.write_all(request.as_bytes()));
-        stdout.read_to_end(&mut bytes)
-    })?;
-    crate::require(child.wait()?.success(), "git cat-file failed")?;
-    let mut rest = bytes.as_slice();
-    ids.iter().map(|id| next_blob(&mut rest, id)).collect()
+/// Blobs read one at a time from a running `git cat-file --batch`. Each id is
+/// sent only when its content is taken, so no writer can block. Dropping it
+/// stops Git.
+pub(in crate::lean) struct Blobs {
+    git: Child,
+    answers: BufReader<ChildStdout>,
 }
 
-fn next_blob(rest: &mut &[u8], id: &str) -> Result<Option<String>> {
-    let missing = || Error::Invalid(format!("git cat-file: cannot read {id}"));
-    let end = rest
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .ok_or_else(missing)?;
-    let header = String::from_utf8_lossy(&rest[..end]);
-    let size = header
-        .rsplit(' ')
-        .next()
-        .and_then(|size| size.parse::<usize>().ok());
-    let size = size.ok_or_else(missing)?;
-    let blob = rest.get(end + 1..end + 1 + size).ok_or_else(missing)?;
-    let text = (!blob.contains(&0)).then(|| String::from_utf8_lossy(blob).into_owned());
-    *rest = rest.get(end + size + 2..).unwrap_or_default();
-    Ok(text)
+impl Blobs {
+    pub(in crate::lean) fn open(dir: &Path) -> Result<Self> {
+        let mut git = command(dir)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let Some(stdout) = git.stdout.take() else {
+            return Err(Error::Invalid("git cat-file: no pipes".into()));
+        };
+        let answers = BufReader::new(stdout);
+        Ok(Self { git, answers })
+    }
+
+    /// The content of the blob `id`; `None` for a binary one.
+    pub(in crate::lean) fn text(&mut self, id: &str) -> Result<Option<String>> {
+        match self.content(id) {
+            Some(content) => Ok(as_text(content)),
+            None => Err(self.failure(id)),
+        }
+    }
+
+    /// Fails when Git did.
+    pub(in crate::lean) fn close(mut self) -> Result<()> {
+        self.exit()
+    }
+
+    fn content(&mut self, id: &str) -> Option<Vec<u8>> {
+        let request = format!("{id}\n");
+        self.git
+            .stdin
+            .as_mut()?
+            .write_all(request.as_bytes())
+            .ok()?;
+        let mut header = String::new();
+        self.answers.read_line(&mut header).ok()?;
+        let size: usize = header.trim_end().rsplit(' ').next()?.parse().ok()?;
+        // Git ends the content with a line break of its own.
+        let mut content = vec![0; size + 1];
+        self.answers.read_exact(&mut content).ok()?;
+        content.pop();
+        Some(content)
+    }
+
+    /// A failing Git explains a missing answer better than the id does.
+    fn failure(&mut self, id: &str) -> Error {
+        let missing = Error::Invalid(format!("git cat-file: cannot read {id}"));
+        self.exit().err().unwrap_or(missing)
+    }
+
+    /// Closes Git's input and waits for it to end.
+    fn exit(&mut self) -> Result<()> {
+        crate::require(self.git.wait()?.success(), "git cat-file failed")
+    }
 }
+
+impl Drop for Blobs {
+    fn drop(&mut self) {
+        // Errors only if Git is gone already, which is what is wanted.
+        let _ = self.git.kill();
+        let _ = self.git.wait();
+    }
+}
+
+fn as_text(content: Vec<u8>) -> Option<String> {
+    if content.contains(&0) {
+        return None;
+    }
+    // Valid UTF-8 is taken over, so a large file is not held twice.
+    let lossy = |error: FromUtf8Error| String::from_utf8_lossy(error.as_bytes()).into_owned();
+    Some(String::from_utf8(content).unwrap_or_else(lossy))
+}
+
+/// Contents of blobs in the order asked, all held at once; `None` for a binary
+/// one.
+pub(in crate::lean) fn blob_texts(dir: &Path, ids: &[&str]) -> Result<Vec<Option<String>>> {
+    let mut blobs = Blobs::open(dir)?;
+    let texts = ids.iter().map(|id| blobs.text(id)).collect::<Result<_>>()?;
+    blobs.close()?;
+    Ok(texts)
+}
+
+#[cfg(test)]
+mod tests;

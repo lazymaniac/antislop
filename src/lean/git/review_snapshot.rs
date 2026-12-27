@@ -11,8 +11,6 @@ use std::fs::File;
 use std::io::ErrorKind;
 
 const NOT_STAGED: &str = "its current content was not staged";
-/// Files whose text is held at once while their lines are counted.
-const COUNTED: usize = 200;
 
 pub(in crate::lean) struct ReviewSnapshot {
     pub commit: String,
@@ -171,13 +169,14 @@ pub(in crate::lean) fn tree_line_counts(
 ) -> Result<HashMap<String, usize>> {
     let mut files = tree_files(dir, commit)?;
     files.retain(TreeFile::is_file);
+    let mut blobs = Blobs::open(dir)?;
     let mut counts = HashMap::new();
-    for batch in files.chunks(COUNTED) {
-        let ids: Vec<&str> = batch.iter().map(|file| file.id.as_str()).collect();
-        let texts = blob_texts(dir, &ids)?.into_iter();
-        let lines = texts.map(|text| text.map_or(1, |text| text.lines().count().max(1)));
-        counts.extend(batch.iter().map(|file| file.path.clone()).zip(lines));
+    for file in files {
+        let text = blobs.text(&file.id)?;
+        let lines = text.map_or(1, |text| text.lines().count().max(1));
+        counts.insert(file.path, lines);
     }
+    blobs.close()?;
     Ok(counts)
 }
 

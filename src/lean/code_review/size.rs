@@ -92,12 +92,15 @@ pub(super) fn holds_source(dir: &Path, resolved: &Resolved) -> Result<bool> {
     }
     let mut entries = git::tree_files(dir, &resolved.commit)?;
     entries.retain(|entry| paths.contains(entry.path.as_str()));
-    let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
-    let texts = git::blob_texts(dir, &ids)?;
-    let mut files = entries.iter().zip(texts);
-    Ok(files.any(|(entry, text)| {
-        text.is_some_and(|text| code_size::counts_as_code(&entry.path, &text))
-    }))
+    let mut blobs = git::Blobs::open(dir)?;
+    for entry in &entries {
+        let text = blobs.text(&entry.id)?;
+        if text.is_some_and(|text| code_size::counts_as_code(&entry.path, &text)) {
+            return Ok(true);
+        }
+    }
+    blobs.close()?;
+    Ok(false)
 }
 
 fn finding(place: &Place) -> NewFinding {

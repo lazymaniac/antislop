@@ -7,9 +7,6 @@ use crate::{Result, invalid, require};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path};
 
-/// Blobs read from Git at once, to bound the memory of a large project.
-const BATCH: usize = 200;
-
 struct Taken {
     commit: String,
     base: Option<String>,
@@ -241,26 +238,23 @@ fn classify(
     entries: &[&TreeFile],
     mut found: impl FnMut(std::result::Result<(ScopeFile, &str), Skipped>),
 ) -> Result<()> {
-    for batch in entries.chunks(BATCH) {
-        let files = batch.iter().filter(|entry| entry.is_file());
-        let ids: Vec<&str> = files.map(|entry| entry.id.as_str()).collect();
-        let mut texts = git::blob_texts(project, &ids)?.into_iter();
-        for entry in batch {
-            let text = entry.is_file().then(|| texts.next().flatten()).flatten();
-            match text_or_reason(entry, text.as_deref()) {
-                Ok(text) => {
-                    let file = ScopeFile::new(&entry.path, entry.bytes, text);
-                    found(Ok((file, text)));
-                }
-                Err(reason) => found(Err(Skipped {
-                    path: entry.path.clone(),
-                    reason: reason.into(),
-                    unreadable: false,
-                })),
+    let mut blobs = git::Blobs::open(project)?;
+    for entry in entries {
+        let text = entry.is_file().then(|| blobs.text(&entry.id));
+        let text = text.transpose()?.flatten();
+        match text_or_reason(entry, text.as_deref()) {
+            Ok(text) => {
+                let file = ScopeFile::new(&entry.path, entry.bytes, text);
+                found(Ok((file, text)));
             }
+            Err(reason) => found(Err(Skipped {
+                path: entry.path.clone(),
+                reason: reason.into(),
+                unreadable: false,
+            })),
         }
     }
-    Ok(())
+    blobs.close()
 }
 
 fn text_or_reason<'a>(
