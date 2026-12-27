@@ -367,12 +367,14 @@ starts fresh if a daemon restart cut off its turn. A session is never handed to
 another profile or provider.
 
 The block lasts until the reset time that the CLI's own limit message names, when
-antislop can read it (a clock time in your local zone, up to about a day away),
-otherwise 5 minutes. A time in a server's or proxy's text does not count.
-Restarting the daemon keeps the block. When every profile is blocked, each is
-tried again; if all are refused, the turn fails with `[all_profiles_blocked]`
-and each profile's reason, and a task waits for you. Retrying tries the
-providers again.
+that message ends the CLI's output and antislop can read the time (a clock time
+in your local zone, up to about a day away), otherwise 5 minutes. Claude's
+weekly, 5-hour and usage limit messages also keep their time when its open limit
+menu stands below them before a prompt. A time in a server's or proxy's text does
+not count. Restarting the daemon keeps the block. When every profile is blocked,
+each is tried again; if all are refused, the turn fails with
+`[all_profiles_blocked]` and each profile's reason, and a task waits for you.
+Retrying tries the providers again.
 
 To use a blocked profile's provider sooner, for example after buying more usage,
 do one of these in the configuration editor and save with `Ctrl+S`:
@@ -407,12 +409,16 @@ in or have quota left.
   renders an error, not what a provider sends. The rest are taken from CLI
   documentation, source or binaries, or are synthetic, and may look different on
   screen.
-- An unrecognised message never switches. With a fallback, a Claude or Codex turn
-  ends with the raw error when the CLI is idle and an error it marks as its own
-  is its last output.
-- Without a fallback nothing changes, so such a turn can stay running until you
-  cancel it. For Agy, Gemini, OpenCode and Pi it can stay running even with a
-  fallback.
+- An unrecognised message is not a reason to switch, but a CLI that fails before
+  it takes its first prompt can still switch as a failed start, whatever it
+  printed. With a fallback, a Claude or Codex turn ends with the raw error when
+  the CLI is idle and an error it marks as its own is its last output.
+- Without a fallback nothing changes, so a turn with such an error can stay
+  running until you cancel it. For Agy, Gemini, OpenCode and Pi it can stay
+  running even with a fallback.
+- With a fallback, a line that only starts like a limit message can end a turn
+  of any CLI but Pi with `[provider_limit]`, when the CLI then prints nothing for
+  10 seconds. It does not switch.
 - Codex has no recognised message for a server it cannot reach: it keeps waiting
   for the network. For Agy, Gemini and OpenCode only a refused and a dropped
   connection were recorded, so other network failures may not be recognised.
@@ -420,13 +426,18 @@ in or have quota left.
   `Usage credits required for 1M context`; see
   [Known limits](docs/provider-blocks.md#known-limits).
 - OpenCode's login errors are not recognised.
-- Output that repeats a whole message can be mistaken for the CLI's own: with its
-  leading mark (such as `⎿` or `■`), or alone on its line for messages that have
-  none.
-- So a complete limit message quoted in tool output right before the CLI exits
-  can still be taken for a real one. The profile is then passed over until the
-  quoted time, or for 5 minutes if antislop cannot read one. See **To use a
-  blocked profile's provider sooner** above.
+- A whole limit message quoted as the very last output, with its leading mark
+  (such as `⎿` or `■`) where it has one, cannot be told from a real one. The turn
+  moves to the fallback, and the profile is passed over for the whole project
+  until the quoted time (up to about a day away), or for 5 minutes when antislop
+  cannot read one. There is no command to clear a block; see **To use a blocked
+  profile's provider sooner** above.
+- A quoted limit message with other output below it can still switch, for
+  5 minutes, when the CLI exits. A few wordings, such as a weekly or 5-hour
+  limit, can also switch when the CLI prints nothing for 10 seconds while it
+  shows no sign of work.
+- Other quoted messages, such as a login message, can be mistaken for the CLI's
+  own too: with their leading mark, or alone on their line when they have none.
 - Older antislop versions reject a configuration file that uses `fallback`.
 
 [docs/provider-blocks.md](docs/provider-blocks.md) lists every recognised message
@@ -564,8 +575,7 @@ which autonomous mode also does with `policy.single_agent = true`. Other dialogs
 follow the existing approval flow, including trust of runtime-allocated directories.
 
 Older configurations are never rewritten automatically; the launcher tells you
-what to change. A short guide for running antislop through Pi, optionally with
-local models via Unsloth, lives in [docs/pi-and-local-models.md](docs/pi-and-local-models.md).
+what to change.
 
 ### Useful commands
 

@@ -5,8 +5,10 @@ The README section [Provider fallback](../README.md#provider-fallback) says how
 to configure it and what a switch does. The classifier is
 `src/lean/native/blocks.rs` and the message shapes are in
 `src/lean/native/blocks/shapes.rs`; a running session calls it from
-`src/lean/native/session/detection.rs`. A message that no shape matches in full
-is not a block, so no switch.
+`src/lean/native/session/detection.rs`, and which limit line counts is decided in
+`src/lean/native/session/detection/heeded.rs`. A message that no shape matches in
+full is not a block. Only `cli_missing`, `start_failed` and Claude's open limit
+menu before a prompt need no such message.
 
 A message longer than 2,000 characters (`MESSAGE_LIMIT`) is not matched, so it
 is not a block. It is measured with repeated spacing collapsed: a screen message
@@ -21,8 +23,11 @@ Detection is off unless the turn's profile has a fallback chain
 chain, the last one included. While on:
 
 - A stop that `stops.rs` reports, or a CLI that exits, is a block only if a shape
-  matches output printed since the prompt and the CLI is no longer working. The
-  session watches for at most 2 s. Before the prompt only a login screen counts.
+  matches output printed since the prompt and the CLI has exited or is not
+  working. The session watches for at most 2 s. A `quota` or `login` message
+  counts wherever it stands in that output. For a run that failed before its
+  prompt only a login screen counts here. Which limit line stops a CLI at all is
+  under [Limit messages with a fallback](#limit-messages-with-a-fallback).
 - A running turn also ends when a matching message is the last output of a CLI
   that is not working, before a reminder would be typed. A login screen shown
   before the CLI connected to the gateway ends it too. A message behind `⎿`,
@@ -49,18 +54,80 @@ chain, the last one included. While on:
   Wrapped messages and tool output that mention a retry therefore do not count.
   OpenCode's overload line is itself a retry line, so it records no block.
 - `start_failed` is a CLI that exited, or never connected, before it took the
-  prompt. It is restarted once before the turn switches. It is also an
-  Agy or Gemini launch that antislop refused because the CLI's one-time setup
-  (`antislop setup agy`, `sudo antislop setup gemini`) is missing. No CLI runs
-  then, so there is no startup restart. The setup is checked on every turn and
-  the block is not remembered. A CLI whose executable is also missing is
-  `cli_missing`.
-- Pi's screen is never read. Its adapter error counts once Pi reports
+  prompt. It is restarted once before the turn switches. A CLI that fails before
+  it takes its first prompt can switch like this whatever limit text it printed.
+  It is also an Agy or Gemini launch that antislop refused because the CLI's
+  one-time setup (`antislop setup agy`, `sudo antislop setup gemini`) is
+  missing. No CLI runs then, so there is no startup restart. The setup is checked
+  on every turn and the block is not remembered. A CLI whose executable is also
+  missing is `cli_missing`.
+- Pi's screen never makes a block. Its adapter error counts once Pi reports
   `agent_settled` without an abort and nothing followed the error; a Pi without
   that event counts once it is confirmed idle with the error as its last
   activity.
 - Approval dialogs, cancellation, a stopped daemon and Pi's gateway connection
   never record a block.
+
+### Limit messages with a fallback
+
+A line **starts like a limit** when, after any spaces, box borders and `❯`, `⎿`
+or `■` marks, it begins with one of these, in any letter case:
+
+- Claude: `You've hit your 5-hour limit` (also with `’`),
+  `You've hit your usage limit` or `You've hit your weekly limit`;
+- Codex: `You've hit your usage limit` or `You have hit your usage limit`;
+- Agy, Gemini, OpenCode and Pi: `Error: quota exceeded`,
+  `Error: rate limit exceeded` or `Error: 429`.
+
+No other line does: not a session, plain, Opus, Sonnet or spend limit, a credit
+balance message, a `∷` or `⚠` row, or the quota message of Agy, Gemini or
+OpenCode. A line that starts like a limit may be text of an answer or of a tool,
+so it does not count by itself.
+
+- **Before the next prompt of a kept CLI** the session looks only while the limit
+  menu, or a line that starts like a limit and was printed since the last prompt,
+  is among the last 12 rows. The limit then counts when the menu is open, or when
+  the CLI is not working and a recognised limit message is its last output. This
+  way a limit printed after a finished result can be noticed. Otherwise the
+  prompt is typed, and a real limit then refuses it.
+- **Before the first prompt** of a newly started or resumed CLI only an open
+  limit menu counts, as any other limit line may be replayed history. A CLI that
+  was not resumed also needs a line that starts like a limit among the last 12
+  rows; without one the prompt is typed.
+- **During a turn** a limit ends the turn when a recognised limit message is the
+  last output of a CLI that is not working. Except with Pi, it also ends the turn
+  when a line that starts like a limit is among the last 12 rows and either the
+  limit menu is open, or the CLI has printed nothing for 10 s with no approval
+  dialog open. Until then, other output below the line lets the turn go on.
+  Without such a line neither the menu nor silence ends the turn.
+- With a CLI other than Pi, a line that only starts like a limit, but is no
+  complete recognised message, can so end a turn after 10 silent seconds with
+  `[provider_limit]`. It stores no block and there is no switch.
+- **Pi's** screen never makes a block. A limit line on it ends a turn only once
+  Pi's adapter reports a final error.
+
+A stored `quota` block takes a reset time only from the limit messages that end
+the output, and in a turn only from those printed since the prompt. The open menu
+before a prompt, below, is the exception. Of several messages that stand at the
+end together, with only blank rows between them, the last one that gives a time
+counts. A message that ends the footer below the input box counts as later than
+those above the box. So a Claude weekly limit keeps its time when the
+`∷ Usage limit reached · …` row follows it, as that row gives a time only for a
+reset at most 5 h 10 min away.
+
+A recognised limit message with other output below it switches and blocks for
+5 minutes when the CLI exits. On a silent CLI it does so only while a line that
+starts like a limit is among the last 12 rows; if the CLI still shows a work
+mark, the turn then fails without a switch. Without such a line silence does not
+end the turn: a session or spend limit with output below it, for example,
+switches only when the run fails, such as when the CLI exits.
+
+Claude's open limit menu stands below the message. In a running turn the menu
+ends the turn only below a weekly, 5-hour or usage limit line; a recognised
+message then switches, and the block lasts 5 minutes. Below other messages it
+does not end a running turn. Before a prompt the block takes its time from a line
+that starts like a limit. Without such a line, or when its time cannot be read,
+the block lasts 5 minutes.
 
 ## An error no rule recognises
 
@@ -82,7 +149,9 @@ The rows the error wraps onto are joined as for a recognised message, with no
 limit on their number. Agent text (`⏺`, `●`, `•`), other `⎿` tool output, `∷`
 notices without `API Error`, `⚠` lines and unmarked text never count. Agy,
 Gemini and OpenCode have no such mark and Pi reports through its adapter, so for
-them such a failure ends no turn.
+them such a failure ends no turn. The exception is a line that starts like a
+limit, as described under
+[Limit messages with a fallback](#limit-messages-with-a-fallback).
 
 The turn ends when all of this holds, and still holds about 2 s later:
 
@@ -209,7 +278,7 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 | Codex waiting for a network | No shape matches `Reconnecting... waiting for network`; recorded against a closed local port in `codex/none-real-waiting-for-network-screen.txt` |
 | User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
 | Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
-| Agent text or code mentioning quota or login | Only complete messages match, with their mark where they have one (see [Known limits](#known-limits)); for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
+| Agent text or code mentioning quota or login | Only complete messages make a block, with their mark where they have one; for example `pi/none-real-screen-prose.txt`. A quoted limit message counts only as [Limit messages with a fallback](#limit-messages-with-a-fallback) says; a whole one can still switch (see [Known limits](#known-limits)). Pi's screen never makes a block |
 | Old limit message replayed by a resumed session | The caller passes only lines printed since the prompt, as `stops.rs` counts them |
 | Pi MCP `needs sign-in` | It reports the antislop gateway, not a provider login; no shape matches it |
 
@@ -217,11 +286,13 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 
 Only a limit message the CLI wrote itself gives a reset time: these are the
 `quota` messages. Any other block has none, so it lasts 5 minutes, even when its
-text names a time. A server's, gateway's or proxy's text, as in Claude's `429` or
-`5xx` answer or Codex's `unexpected status 503`, therefore cannot make a block
-longer. In Codex's `Upgrade to`, `Visit` and `To get more access now` sentences
-the words in the middle may come from the server too, so only the closing
-`try again at …` is read.
+text names a time. Which `quota` message gives the time is under
+[Limit messages with a fallback](#limit-messages-with-a-fallback). A server's,
+gateway's or proxy's text, as in Claude's `429` or `5xx` answer or Codex's
+`unexpected status 503`, therefore cannot make a block longer. In Codex's
+`Upgrade to`, `Visit` and `To get more access now` sentences the words in the
+middle may come from the server too, so only the closing `try again at …` is
+read.
 
 In a limit message, `resets …`, `… automatically at …` and `try again at …` are
 read when they are a clock time (`2:30am`, `3:45 PM`), with no zone or with this
@@ -239,6 +310,9 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - A single profile's turn that shows an unrecognised error can keep running
   until you cancel it.
 - An unrecognised error of Agy, Gemini, OpenCode or Pi ends no turn by itself.
+  The exception is a line that starts like a limit: it ends a turn of Agy, Gemini
+  or OpenCode after 10 s of silence, and of Pi once its adapter reports a final
+  error.
 - An unrecognised error that holds a blank line, or in Claude Code wraps to an
   unindented row, does not end the turn: the rows after it count as more output.
 - Tool output and agent text that show a line exactly as the CLI marks its own
@@ -247,13 +321,22 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   the CLI's own: for example a tool that prints
   `Not logged in · Please run /login` behind `⎿`. A bare `Not logged in` behind
   `⎿` does not match.
-- A complete limit message in tool output right before the CLI exits, such as
-  `⎿  You've hit your weekly limit · resets 11:59pm` in a file an agent printed,
-  can be taken for a real limit. The profile is then passed over until the quoted
-  time. Claude marks tool output with the same `⎿`, and no recording shows which
-  rows a CLI prints when it exits after a real limit, so requiring the message to
-  be the last output could lose real switches. To use the profile sooner, see the
-  ways under [Provider fallback](../README.md#provider-fallback).
+- A whole limit message quoted as the very last output, with its leading mark
+  where it has one, cannot be told from a real one: for example
+  `⎿  You've hit your weekly limit · resets 11:59pm` at the end of a file an
+  agent printed. The turn moves to the fallback, and the profile is passed over
+  for the whole project until the quoted time (up to about a day away), or for
+  5 minutes when no time can be read. There is no command to clear a block. To
+  use the profile sooner, see the paragraph "To use a blocked profile's provider
+  sooner" under [Provider fallback](../README.md#provider-fallback).
+- A quoted limit message with other output below it can still switch, and blocks
+  the profile for 5 minutes, when the CLI exits. With a line that starts like a
+  limit it can also do so when the CLI goes silent for 10 s with no work mark. No
+  recording shows which rows a CLI prints when it exits after a real limit, so
+  requiring the message to be the last output could lose real switches. That is
+  why an exit still switches.
+- There is no recording of Claude's open limit menu, of a weekly limit with the
+  automatic-continue rows, or of a note below a weekly or 5-hour limit.
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
 - The screen layouts of Agy's and Gemini's quota and overload messages were not
