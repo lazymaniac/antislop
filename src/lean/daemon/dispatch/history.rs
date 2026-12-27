@@ -366,10 +366,12 @@ fn events_result(
     let has_more = next_after.is_some_and(|last_seq| last_seq < latest_seq);
     let history_unavailable = total > 0
         && (after > latest_seq || (oldest_seq > 1 && after < oldest_seq.saturating_sub(1)));
+    let activity = core.native.activity(conversation);
     Ok(json!({
         "events": events,
         "execution_queue": core.execution.queued_role_ranks(conversation),
-        "doing": core.native.doing(conversation),
+        "doing": activity.doing,
+        "quiet_since": activity.quiet_since,
         "changes": core.change_stats(conversation),
         "idle": core.frontend_idle(conversation)?,
         "has_more": has_more,

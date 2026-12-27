@@ -5,6 +5,7 @@ use serde_json::json;
 mod building;
 mod closed;
 mod pictures;
+mod queue;
 
 fn office() -> Theme {
     Theme::new(true, false).with_office(true)
@@ -128,8 +129,8 @@ fn judge(view: &mut View, check: &str, status: &str) {
     );
 }
 
-/// The task `office` in round 3: `fine` holds, `broken` came back.
-fn repair(view: &mut View) {
+/// What the plan asks of the task `office`.
+fn asked(view: &mut View) {
     let meta = view.task_meta.entry("office".into()).or_default();
     meta.acceptance_criteria = [("fine", "The door opens"), ("broken", "The lamp is lit")]
         .map(|(id, text)| crate::lean::tasks::AcceptanceCriterion {
@@ -137,6 +138,11 @@ fn repair(view: &mut View) {
             text: text.into(),
         })
         .into();
+}
+
+/// The task `office` in round 3: `fine` holds, `broken` came back.
+fn repair(view: &mut View) {
+    asked(view);
     view.apply(
         &json!({"seq": 50, "kind": "task", "plan_id": "p", "payload": {
         "id": "office", "task": "uuid", "status": "reviewing", "round": 2}}),
@@ -207,16 +213,24 @@ fn people_talk_about_the_checks_the_round_and_what_holds_them_up() {
     repair(&mut view);
     let said = says(&view, "worker:office");
     assert!(
-        said.contains("I am fixing / broken: The lamp is lit"),
+        said.contains("This does not hold yet. I am on it: / The lamp is lit"),
         "{said}"
     );
-    assert!(!said.contains("fine:"), "{said}");
+    assert!(!said.contains("The door opens"), "{said}");
     let said = says(&view, "worker:docs");
-    assert!(said.contains("I wait for office / and checks."), "{said}");
+    assert_eq!(
+        said,
+        "I wait for these: / - Draw the office / - Test the kitchen"
+    );
     let failed = view.tasks.iter_mut().find(|task| task.id == "checks");
     failed.unwrap().reason = Some("529 overloaded".into());
     assert_eq!(says(&view, "worker:checks"), "529 overloaded");
-    assert!(says(&view, ORCHESTRATOR).contains("checks is stuck."));
+    let said = says(&view, ORCHESTRATOR);
+    assert!(
+        said.contains("This is stuck, and I work out how to go on: / Test the kitchen"),
+        "{said}"
+    );
+    assert!(!said.contains("checks"), "nobody knows the ids: {said}");
     ask(&mut view);
     let said = says(&view, "worker:office");
     assert!(
@@ -239,7 +253,7 @@ fn a_room_says_when_the_limit_that_parked_its_agent_resets() {
     let mut view = team();
     let shown = |view: &View| {
         with_brief(view, "worker:office", |brief| {
-            brief.standing(&office()).1.to_owned()
+            brief.standing(&office()).1.into_owned()
         })
     };
     for (role, status, seq) in [
@@ -397,12 +411,15 @@ fn what_an_agent_does_reaches_its_room_only_in_its_own_conversation() {
         conversation: app.conversation_key(conversation),
         generation: app.generation,
         roles: [(ORCHESTRATOR.to_owned(), doing)].into(),
+        quiet_since: [(ORCHESTRATOR.to_owned(), doing as i64)].into(),
     };
     let own = update(&app, &app.conversation, Doing::Browsing);
     let other = update(&app, "other", Doing::Running);
     app.apply_update(own);
     app.apply_update(other);
     assert_eq!(app.view.doing.get(ORCHESTRATOR), Some(&Doing::Browsing));
+    let since = app.view.quiet_since.get(ORCHESTRATOR);
+    assert_eq!(since, Some(&(Doing::Browsing as i64)));
 }
 
 /// The writer of the task `office` changed this much.

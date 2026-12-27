@@ -16,6 +16,9 @@ pub(super) const FOCUS: Rgb = 0xf4f7ff;
 pub(super) const ADDED: Rgb = 0x86f0a8;
 pub(super) const REMOVED: Rgb = 0xff9c8c;
 
+/// What is out of the ordinary, but asks nothing of the user.
+pub(super) const UNUSUAL: Rgb = 0xffd28a;
+
 /// The front of a room's floor and what is written on it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Front {

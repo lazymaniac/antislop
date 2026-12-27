@@ -116,6 +116,8 @@ pub(super) struct Person<'a> {
     pub(super) seed: i32,
     /// Looks to the left.
     pub(super) flip: bool,
+    /// Nodded off in the middle of it.
+    pub(super) asleep: bool,
     pub(super) mug: Option<Rgb>,
     /// The color of the book, box or folder in their hands.
     pub(super) item: Option<Rgb>,
@@ -129,6 +131,7 @@ impl<'a> Person<'a> {
             tick,
             seed: 0,
             flip: false,
+            asleep: false,
             mug: None,
             item: None,
         }
@@ -216,11 +219,12 @@ impl<'a> Sketch<'a> {
             _ => 0,
         };
         let chest = hip - 10 - bounces;
-        let asleep = pose == Pose::Sleep;
-        let head = (
-            SHOULDER - lean + if asleep { 4 } else { 0 },
-            chest - if asleep { 9 } else { 13 },
-        );
+        let drop = match (person.asleep, pose) {
+            (_, Pose::Sleep) => (4, 4),
+            (true, _) => (2, 2),
+            _ => (0, 0),
+        };
+        let head = (SHOULDER - lean + drop.0, chest - 13 + drop.1);
         Self {
             art: Art::new(72, 56),
             hues: Hues::new(person.look),
@@ -534,7 +538,8 @@ impl<'a> Sketch<'a> {
         };
         let eyes: Vec<(i32, i32)> = letters(b'e').collect();
         let upper = |eye: &(i32, i32)| eyes.contains(&(eye.0, eye.1 + 1));
-        let blinks = pose == Pose::Sleep || (self.tick + self.person.seed * 11) % 47 < 2;
+        let asleep = self.person.asleep || pose == Pose::Sleep;
+        let blinks = asleep || (self.tick + self.person.seed * 11) % 47 < 2;
         if blinks {
             for eye in &eyes {
                 let color = if upper(eye) {

@@ -127,6 +127,7 @@ impl Session {
             started_ms: store::now_ms(),
             stop: AtomicBool::new(false),
             executing: AtomicBool::new(false),
+            pulse: Arc::default(),
             primed: AtomicBool::new(false),
             finished_pi_turn: Mutex::new(None),
             startup_failed: AtomicBool::new(false),
@@ -528,6 +529,9 @@ impl Session {
                         .is_ok(),
                     "the agent session already has an executing turn",
                 )?;
+                if let Ok(mut pulse) = self.pulse.lock() {
+                    *pulse = doing::Pulse::default();
+                }
                 self.execute(registry, turn, prompt, cancel)
             }
             Err(error) => return Err(error),

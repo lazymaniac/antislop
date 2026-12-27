@@ -11,6 +11,30 @@ mod events;
 #[path = "update_records.rs"]
 mod records;
 
+/// What is known of each role, by the card that shows it. Of the attempts of
+/// one planning specialist the newest that started is meant.
+fn by_card<T>(view: &View, roles: HashMap<String, T>) -> HashMap<String, T> {
+    let mut cards = HashMap::new();
+    for (role, known) in roles {
+        let key = view.agent_key(&role);
+        let started =
+            planning_family(&role).map(|family| view.newest_started_planning_role(family));
+        match started {
+            None => {
+                cards.insert(key, known);
+            }
+            Some(Some(active)) if role == active => {
+                cards.insert(key, known);
+            }
+            Some(Some(_)) => {}
+            Some(None) => {
+                cards.entry(key).or_insert(known);
+            }
+        }
+    }
+    cards
+}
+
 impl App {
     pub(in crate::lean::tui) fn apply_update_inner(&mut self, update: Update) {
         match update {
@@ -105,24 +129,11 @@ impl App {
                 conversation,
                 generation,
                 roles,
+                quiet_since,
             } => {
                 if conversation == self.active_conversation_key() && generation == self.generation {
-                    let mut doing_map = HashMap::new();
-                    for (role, doing) in roles {
-                        let key = self.view.agent_key(&role);
-                        if let Some(family) = planning_family(&role) {
-                            if let Some(active) = self.view.newest_started_planning_role(family) {
-                                if role == active {
-                                    doing_map.insert(key, doing);
-                                }
-                            } else {
-                                doing_map.entry(key).or_insert(doing);
-                            }
-                        } else {
-                            doing_map.insert(key, doing);
-                        }
-                    }
-                    self.view.doing = doing_map;
+                    self.view.doing = by_card(&self.view, roles);
+                    self.view.quiet_since = by_card(&self.view, quiet_since);
                 }
             }
             Update::Changes {

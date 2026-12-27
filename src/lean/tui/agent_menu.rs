@@ -149,24 +149,19 @@ fn checks(view: &View, unit: &WorkUnit, theme: &Theme) -> Vec<(String, String, &
         return Vec::new();
     };
     let known = view.review_checks.get(id);
-    let mut texts: Vec<(String, String)> = Vec::new();
-    if let Some(meta) = view.task_meta.get(id) {
-        texts.extend(meta.acceptance_criteria.iter().map(|entry| {
-            let text = format!("{} {}", entry.id, clean_line(&entry.text));
-            (entry.id.clone(), text)
-        }));
-    }
-    for id in known.iter().flat_map(|checks| checks.states.keys()) {
-        if id == crate::lean::tasks::GOAL_CHECK {
-            texts.push((id.clone(), "The goal is met".into()));
-        } else if !texts.iter().any(|(known, _)| known == id) {
-            texts.push((id.clone(), format!("{} from the review", clean_line(id))));
+    let meta = view.task_meta.get(id);
+    let criteria = meta.iter().flat_map(|meta| &meta.acceptance_criteria);
+    let mut codes: Vec<&str> = criteria.map(|entry| entry.id.as_str()).collect();
+    for code in known.iter().flat_map(|checks| checks.states.keys()) {
+        if !codes.contains(&code.as_str()) {
+            codes.push(code);
         }
     }
-    let mut checks: Vec<_> = texts
+    let mut checks: Vec<_> = codes
         .into_iter()
-        .map(|(id, text)| {
-            let status = known.and_then(|checks| checks.states.get(&id));
+        .map(|code| {
+            let text = view.check_words(id, code).beside(code);
+            let status = known.and_then(|checks| checks.states.get(code));
             let (rank, state) = match status.map(Option::as_deref) {
                 Some(Some("ok" | "n/a")) => (3, "done"),
                 Some(Some("issue" | "blocked")) => (0, "failed"),
@@ -181,19 +176,19 @@ fn checks(view: &View, unit: &WorkUnit, theme: &Theme) -> Vec<(String, String, &
 }
 
 /// How the menu is colored: as the office around it, or as the other forms.
-struct Ink {
-    paper: Style,
-    text: Style,
-    dim: Style,
-    key: Style,
-    heading: Style,
-    chosen: Style,
-    frame: Style,
-    said: Style,
+pub(super) struct Ink {
+    pub(super) paper: Style,
+    pub(super) text: Style,
+    pub(super) dim: Style,
+    pub(super) key: Style,
+    pub(super) heading: Style,
+    pub(super) chosen: Style,
+    pub(super) frame: Style,
+    pub(super) said: Style,
 }
 
 impl Ink {
-    fn new(theme: &Theme, signal: Color) -> Self {
+    pub(super) fn new(theme: &Theme, signal: Color) -> Self {
         let bold = Style::default().add_modifier(Modifier::BOLD);
         if !theme.office_cards() {
             let paper = theme.overlay();

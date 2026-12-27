@@ -112,6 +112,27 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - The side panel of the agent graph tells what became of a task round by round:
   which checks came back and why, what the next round fixed and which check
   keeps coming back. The checks of the task are marked as met, not met or open.
+- Nobody has to know the checks of a review by their codes. In the office view
+  people say what a check is about, for example "I am looking for errors that
+  nobody gets to see" instead of "check R027"; the side panel and the menu of a
+  card name it beside its code. A check your project adds is told in the words
+  the reviewer wrote about it.
+- Whoever comes back after a quarter of an hour or more is told what happened
+  meanwhile: what needs them, what stopped, what a review sent back and what is
+  done. It stands on a card over the lower edge of the graph, in the office view
+  at the reception. The card takes no key and leaves by itself; a click closes
+  it, and "While you were away" in the palette shows it again. It also works
+  after antislop was closed.
+- The terminal notifies you when something waits for you and you are not there:
+  another window is in front, or no key was pressed for two minutes. It waits 20
+  seconds first, because most requests settle on their own, and calls once for
+  each. "Notifications" in the palette turns this off.
+- An agent that shows nothing new for ten minutes stands out: its state says
+  "quiet for 14 min", and in the office view it dozes off and asks you to look
+  at its terminal.
+- The task that holds back the most others has a queue in front of its room, and
+  the side panel says "7 tasks wait for this" instead of "Critical path".
+- Tasks that wait for others name them by their titles instead of their ids.
 - The look of the agent graph is remembered for the next start, in
   `preferences.json` beside the list of projects.
 - The agent graph shows how much every writer changed: the files, new ones

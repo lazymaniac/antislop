@@ -176,6 +176,10 @@ pub(super) struct Scene {
     pub(super) sign: i32,
     /// Nothing happens here, so the room steps back behind the others.
     pub(super) quiet: bool,
+    /// Nothing has come from the agent for long, and no command runs either.
+    pub(super) drowsy: bool,
+    /// How many people wait in front of the room.
+    pub(super) queue: i32,
     /// The whole plan is done, and everybody knows.
     pub(super) festive: bool,
     /// What just happened here, and how many ticks ago.
@@ -226,6 +230,7 @@ impl Scene {
             seed: self.seed,
             live: self.state.is_live() || self.cheers(),
             act: match self.state {
+                _ if self.drowsy => Act::Idle,
                 State::Working | State::Shared => self.act,
                 State::Reviewing => Act::Diff,
                 State::Asking => Act::Think,
@@ -235,6 +240,7 @@ impl Scene {
             },
             state: self.state,
             agent: self.agent,
+            drowsy: self.drowsy,
             spot: 40,
             hot: (70, self.height - 19),
             front: INK,
@@ -256,6 +262,7 @@ impl Scene {
         {
             room.hand_back(agent, since, cut);
         }
+        room.line_up(self.queue, (cut, self.width), agent);
         let art = if self.state == State::Planned {
             room.art.blueprint()
         } else {
@@ -313,6 +320,33 @@ impl Set<'_> {
         }
     }
 
+    /// Whoever waits for the work here stands in line at the wall far from
+    /// the agent, in the `width` columns from `cut` on that are to be seen.
+    fn line_up(&mut self, waiting: i32, (cut, width): (i32, i32), agent: i32) {
+        const MOST: i32 = 3;
+        const STEP: i32 = 13;
+        const KILL_TIME: [Pose; 3] = [Pose::Stand, Pose::Phone, Pose::Sip];
+        let to_the_left = agent - cut < width / 2;
+        for place in (0..waiting.min(MOST)).rev() {
+            let from_wall = 4 + (waiting.min(MOST) - 1 - place) * STEP;
+            let x = if to_the_left {
+                cut + width - from_wall - 14
+            } else {
+                cut + from_wall
+            };
+            let who = (self.seed + place * 3) as usize;
+            let person = Person {
+                flip: to_the_left,
+                ..someone(
+                    &ENGINEERS[who % ENGINEERS.len()],
+                    KILL_TIME[who % KILL_TIME.len()],
+                    place + 5,
+                )
+            };
+            self.extra((x, self.floor + 4), person);
+        }
+    }
+
     /// Seats the agent; what is furnished later stands in front of it.
     fn place(&mut self, x: i32, home: Pose) {
         self.spot = x;
@@ -323,6 +357,15 @@ impl Set<'_> {
             ..Person::new(self.agent, home, self.tick)
         };
         match self.state {
+            _ if self.drowsy => {
+                Person {
+                    pose: if seated { Pose::Sleep } else { home },
+                    asleep: true,
+                    ..agent
+                }
+                .stand(&mut self.art, x, y);
+                self.snore(x + 18, y - 30);
+            }
             State::Working => {
                 let pose = match (self.act, home) {
                     (Act::Read, Pose::Sofa) => Pose::Read,

@@ -108,6 +108,15 @@ impl App {
         if mouse.kind != MouseEventKind::Moved {
             self.graph_follow.rest();
         }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self
+                .presence
+                .area
+                .contains((mouse.column, mouse.row).into())
+        {
+            self.close_report();
+            return true;
+        }
         let press = match mouse.kind {
             MouseEventKind::Down(_) => self.guard_press((mouse.column, mouse.row).into()),
             _ => Press::Normal,

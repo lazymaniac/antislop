@@ -1,10 +1,12 @@
 //! What people say. Every line comes from the work itself: the check they
 //! repair, what they wait for, why they stopped. What stands below the room
 //! (the task, the state, the round, the count of checks) they do not repeat.
+//! Nobody has to know a check by its code: they say what it is about.
 
 use super::brief::Brief;
 use super::jobs::Job;
 use super::*;
+use crate::lean::tui::view::CheckWords;
 
 pub(super) mod ci;
 
@@ -17,15 +19,15 @@ pub(super) const TALL: usize = 14;
 /// Ticks until somebody at work says something else.
 const TICKS_PER_LINE: u64 = 400;
 
-/// Two sentences, each on rows of its own; the second may be empty.
-type Speech = [String; 2];
+/// Sentences, each on rows of its own. Empty ones are not said.
+type Speech = Vec<String>;
 
 fn say(first: impl Into<String>, second: impl Into<String>) -> Speech {
-    [first.into(), second.into()]
+    vec![first.into(), second.into()]
 }
 
 fn tell(sentence: impl Into<String>) -> Speech {
-    say(sentence, "")
+    vec![sentence.into()]
 }
 
 /// Everything the person in the room has to say, each time sentence by
@@ -84,6 +86,9 @@ pub(super) fn rows(speech: &[String], columns: usize, most: usize) -> Vec<String
 }
 
 fn topics(brief: &Brief<'_>) -> Vec<Speech> {
+    if brief.quiet_minutes().is_some() {
+        return vec![quiet(brief)];
+    }
     let task = brief.task.filter(|_| !brief.is_held());
     let check = task.and_then(|task| Some(&task.check.as_ref()?.step));
     match brief.state {
@@ -118,6 +123,15 @@ fn asking(brief: &Brief<'_>) -> Vec<Speech> {
     }]
 }
 
+/// For how long nothing has come stands below the room; what to do about it
+/// is said here.
+fn quiet(brief: &Brief<'_>) -> Speech {
+    tell(match brief.view.doing.get(brief.stage) {
+        Some(Doing::Running) => "My command takes its time. Press t to see what it does.",
+        _ => "Am I stuck? Press t and look at my terminal.",
+    })
+}
+
 /// Why the work stopped; who can move it on stands below the room.
 fn stopped(brief: &Brief<'_>) -> Speech {
     let reason = brief
@@ -132,12 +146,66 @@ fn stopped(brief: &Brief<'_>) -> Speech {
     })
 }
 
-/// `C3: what it asks for`, or only its name.
-fn named(brief: &Brief<'_>, check: &str) -> String {
-    match brief.check_text(check) {
-        Some(text) => format!("{check}: {text}"),
-        None => format!("check {check}"),
+/// The author repairs what the review did not accept.
+fn repairing(check: CheckWords<'_>) -> Speech {
+    match check {
+        CheckWords::Goal => tell("The goal is not met yet. I keep at it."),
+        CheckWords::Holds(text) => say("This does not hold yet. I am on it:", text),
+        CheckWords::Flaw(name) => tell(format!("I am fixing {name}.")),
+        CheckWords::Own(Some(issue)) => say("The review found this. I am on it:", issue),
+        CheckWords::Own(None) => tell("I am fixing what the review found."),
     }
+}
+
+/// The reviewer looks at one of the checks.
+fn looking(check: CheckWords<'_>) -> Speech {
+    match check {
+        CheckWords::Goal => tell("Does it do what the task asks for?"),
+        CheckWords::Holds(text) => say("Does this hold?", text),
+        CheckWords::Flaw(name) => tell(format!("I am looking for {name}.")),
+        CheckWords::Own(_) => tell("I go through my list, point by point."),
+    }
+}
+
+/// The reviewer does not accept one of them.
+fn objecting(check: CheckWords<'_>) -> Speech {
+    match check {
+        CheckWords::Goal => tell("It does not do yet what the task asks for."),
+        CheckWords::Holds(text) => say("This does not hold yet:", text),
+        CheckWords::Flaw(name) => tell(format!("I found {name}.")),
+        CheckWords::Own(Some(issue)) => say("I found this:", issue),
+        CheckWords::Own(None) => tell("I found something that has to change."),
+    }
+}
+
+/// After `headline` one thing, or the first few of a list.
+fn listed<'a>(
+    headline: impl Into<String>,
+    things: impl ExactSizeIterator<Item = &'a str>,
+) -> Speech {
+    const MOST: usize = 3;
+    let all = things.len();
+    let mark = if all > 1 { "- " } else { "" };
+    let mut speech = tell(headline);
+    speech.extend(things.take(MOST).map(|thing| format!("{mark}{thing}")));
+    if all > MOST {
+        speech.push(format!("and {} more", all - MOST));
+    }
+    speech
+}
+
+/// What came back, after `headline`.
+fn returned<'a>(
+    headline: impl Into<String>,
+    checks: impl ExactSizeIterator<Item = CheckWords<'a>>,
+) -> Speech {
+    let about = checks.map(|check| match check {
+        CheckWords::Goal => "The goal is not met yet.",
+        CheckWords::Holds(text) => text,
+        CheckWords::Flaw(name) => name,
+        CheckWords::Own(issue) => issue.unwrap_or("Something the review found."),
+    });
+    listed(headline, about)
 }
 
 fn working(brief: &Brief<'_>) -> Vec<Speech> {
@@ -158,14 +226,16 @@ fn working(brief: &Brief<'_>) -> Vec<Speech> {
     let mut lines: Vec<Speech> = rejected
         .iter()
         .take(3)
-        .map(|check| say("I am fixing", named(brief, check)))
+        .map(|check| repairing(brief.check(check)))
         .collect();
     if let [_, _, ..] = rejected[..] {
-        lines.push(say("These came back to me:", rejected.join(", ")));
+        let checks = rejected.iter().map(|check| brief.check(check));
+        lines.push(returned("These came back to me:", checks));
     }
     lines.push(by_activity(brief));
-    if let Some(ready) = brief.task.and_then(|task| task.depends_on.last()) {
-        lines.push(tell(format!("{ready} is ready. I am building on it.")));
+    let ready = brief.task.and_then(|task| task.depends_on.last());
+    if let Some(ready) = ready.and_then(|id| brief.view.tasks.iter().find(|task| task.id == *id)) {
+        lines.push(say("This is ready, and I build on it:", ready.name()));
     }
     lines
 }
@@ -207,13 +277,13 @@ fn leading(brief: &Brief<'_>) -> Vec<Speech> {
     };
     let mut lines = Vec::new();
     if let Some(task) = with(&[status::NEEDS_USER]) {
-        lines.push(tell(format!("Look at {} first. It needs you.", task.id)));
+        lines.push(say("Look at this first. It needs you:", task.name()));
     }
     if let Some(task) = with(&[status::COORDINATING, status::FAILED]) {
-        lines.push(tell(format!(
-            "{} is stuck. I work out how to go on.",
-            task.id
-        )));
+        lines.push(say(
+            "This is stuck, and I work out how to go on:",
+            task.name(),
+        ));
     }
     if view.tasks.is_empty() {
         lines.push(tell("Tell me what we are building."));
@@ -223,16 +293,12 @@ fn leading(brief: &Brief<'_>) -> Vec<Speech> {
         .tasks
         .iter()
         .filter(|task| [status::WORKING, status::REVIEWING].contains(&task.status.as_str()))
-        .map(|task| task.id.as_str())
+        .map(TaskRow::name)
         .collect();
     lines.push(match busy[..] {
         [] => tell("I pick what comes next."),
-        [only] => tell(format!("All eyes on {only}.")),
-        [first, second] => say("In work now:", format!("{first} and {second}")),
-        [first, second, ref more @ ..] => say(
-            format!("In work now: {first},"),
-            format!("{second} and {} more", more.len()),
-        ),
+        [_] => listed("All eyes on this:", busy.into_iter()),
+        _ => listed("In work now:", busy.into_iter()),
     });
     lines
 }
@@ -263,10 +329,10 @@ fn reviewing(brief: &Brief<'_>) -> Vec<Speech> {
     let mut lines = Vec::new();
     if let Some(checks) = brief.checks() {
         if let Some(current) = checks.current() {
-            lines.push(say("I am looking at", named(brief, current)));
+            lines.push(looking(brief.check(current)));
         }
         for check in checks.rejected().take(2) {
-            lines.push(say("This does not hold yet:", named(brief, check)));
+            lines.push(objecting(brief.check(check)));
         }
     }
     let headline = match brief.round() {
@@ -293,15 +359,12 @@ fn waiting(brief: &Brief<'_>) -> Speech {
     if brief.view.queued_position(brief.stage).is_some() {
         return tell("I start when it is my turn.");
     }
-    match brief.waiting_on()[..] {
+    let awaited = brief.waiting_on();
+    match awaited[..] {
         _ if brief.is_off() => tell("Nobody needs this any more."),
         [] => tell("Ready when you are."),
-        [only] => tell(format!("I wait for {only}.")),
-        [first, second] => say(format!("I wait for {first}"), format!("and {second}.")),
-        [first, second, ref others @ ..] => say(
-            format!("I wait for {first},"),
-            format!("{second} and {} more.", others.len()),
-        ),
+        [_] => listed("I wait for this:", awaited.into_iter()),
+        _ => listed("I wait for these:", awaited.into_iter()),
     }
 }
 
@@ -314,7 +377,7 @@ fn done(brief: &Brief<'_>) -> Speech {
     }
 }
 
-/// The review just sent the work back: which checks, and how often by now.
+/// The review just sent the work back: over what, and how often by now.
 fn came_back(brief: &Brief<'_>) -> Option<Speech> {
     brief
         .moment
@@ -326,16 +389,16 @@ fn came_back(brief: &Brief<'_>) -> Option<Speech> {
         .iter()
         .find(|(check, _)| rejected.contains_key(*check));
     Some(match again {
-        Some((check, times)) => say(
+        Some((check, times)) => returned(
             format!("Back again, for the {} time:", ordinal(*times)),
-            named(brief, check),
+            std::iter::once(brief.check(check)),
         ),
         None => {
-            let checks: Vec<&str> = rejected.keys().map(String::as_str).collect();
-            match checks[..] {
-                [only] => say("This came back to me:", named(brief, only)),
-                _ => say("These came back to me:", checks.join(", ")),
-            }
+            let headline = match rejected.len() {
+                1 => "This came back to me:",
+                _ => "These came back to me:",
+            };
+            returned(headline, rejected.keys().map(|check| brief.check(check)))
         }
     })
 }

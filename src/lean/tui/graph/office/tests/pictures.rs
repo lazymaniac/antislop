@@ -7,6 +7,8 @@ use crate::lean::tui::graph::office::art::Art;
 
 fn scene(suite: Suite, state: State, act: Act) -> Scene {
     Scene {
+        drowsy: false,
+        queue: 0,
         suite,
         state,
         act,
@@ -52,6 +54,46 @@ fn no_two_rooms_look_alike_and_every_one_is_alive() {
         let moves = (1..12).filter(|frame| pixels(&scene.paint(frame * 4).art) != still);
         assert!(moves.count() > 5, "{suite:?} stands still");
         assert!(seen.insert(still), "{suite:?} looks like another room");
+    }
+}
+
+#[test]
+fn a_queue_and_somebody_asleep_change_the_picture_but_hide_nobody() {
+    // The rooms that belong to nobody have no agent.
+    const SHARED: [Suite; 5] = [
+        Suite::Canteen,
+        Suite::PingPong,
+        Suite::Standup,
+        Suite::Copy,
+        Suite::Reception,
+    ];
+    let offices = Suite::ALL
+        .into_iter()
+        .filter(|suite| !SHARED.contains(suite));
+    for suite in offices {
+        let awake = scene(suite, State::Working, Act::Edit);
+        let picture = awake.paint(0);
+        let usual = pixels(&picture.art);
+        let drowsy = scene(suite, State::Working, Act::Edit);
+        let drowsy = Scene {
+            drowsy: true,
+            ..drowsy
+        };
+        assert_ne!(pixels(&drowsy.paint(0).art), usual, "{suite:?}");
+        for width in [100, 120] {
+            let line = |queue| Scene {
+                queue,
+                width,
+                ..scene(suite, State::Working, Act::Edit)
+            };
+            let (alone, awaited) = (line(0).paint(0), line(5).paint(0));
+            assert_ne!(pixels(&alone.art), pixels(&awaited.art), "{suite:?}");
+            // The head of the agent stays as it was.
+            let changed = (alone.agent..alone.agent + 14)
+                .flat_map(|x| (0..awake.height / 2).map(move |y| (x, y)))
+                .filter(|&(x, y)| alone.art.get(x, y) != awaited.art.get(x, y));
+            assert!(changed.count() < 30, "{suite:?} {width}");
+        }
     }
 }
 

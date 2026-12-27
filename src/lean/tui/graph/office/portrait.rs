@@ -52,6 +52,48 @@ pub(in crate::lean::tui) fn resident(
     }
 }
 
+/// The size of the picture of the reception in cells.
+pub(in crate::lean::tui) const RECEPTIONIST: (u16, u16) = (15, 7);
+
+/// Whoever sits at the reception, turned to the user.
+pub(in crate::lean::tui) fn receptionist(area: Rect, buffer: &mut Buffer, tick: u64) {
+    let (width, height) = (i32::from(RECEPTIONIST.0) * 2, i32::from(RECEPTIONIST.1) * 4);
+    let tick = (tick % 10_000_000) as i32;
+    let mut picture = Art::new(width, height);
+    for y in 0..height {
+        for x in 0..width {
+            let far = ((x - 12) as f32 / 22.0).hypot((y - 8) as f32 / 20.0);
+            let step = ((1.0 - far) * 4.0 + dither(x, y) * 0.5).floor().max(0.0) / 4.0;
+            picture.set(x, y, mix(0x2c4a5a, 0xa4dfcc, step * 0.4));
+        }
+    }
+    let pose = if tick % 90 < 50 {
+        Pose::Talk
+    } else {
+        Pose::Stand
+    };
+    Person::new(&cast::PROJECT_MANAGER, pose, tick).stand(&mut picture, 7, 36);
+    picture.rect(0, height - 5, width, 2, 0xffe4c0);
+    picture.rect(0, height - 3, width, 3, 0xc8845c);
+    show(&picture, area, RECEPTIONIST, buffer);
+}
+
+/// Puts `picture`, `size` cells large, into `area`.
+fn show(picture: &Art, area: Rect, size: (u16, u16), buffer: &mut Buffer) {
+    let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
+    for y in 0..area.height.min(size.1) {
+        for x in 0..area.width.min(size.0) {
+            let cell = (usize::from(x), usize::from(y));
+            let dot = dot(cell, pixels, |x, y| {
+                picture.get(x as i32, y as i32).unwrap_or(colors::NIGHT)
+            });
+            if let Some(cell) = buffer.cell_mut((area.x + x, area.y + y)) {
+                cell.set_char(dot.glyph).set_style(style(dot.fg, dot.bg));
+            }
+        }
+    }
+}
+
 impl Resident {
     /// The size of the picture in cells.
     pub(in crate::lean::tui) const SIZE: (u16, u16) = (30, 14);
@@ -93,17 +135,6 @@ impl Resident {
                 }
             }
         }
-        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
-        for y in 0..area.height.min(Self::SIZE.1) {
-            for x in 0..area.width.min(Self::SIZE.0) {
-                let cell = (usize::from(x), usize::from(y));
-                let dot = dot(cell, pixels, |x, y| {
-                    picture.get(x as i32, y as i32).unwrap_or(colors::NIGHT)
-                });
-                if let Some(cell) = buffer.cell_mut((area.x + x, area.y + y)) {
-                    cell.set_char(dot.glyph).set_style(style(dot.fg, dot.bg));
-                }
-            }
-        }
+        show(&picture, area, Self::SIZE, buffer);
     }
 }

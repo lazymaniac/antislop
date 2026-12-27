@@ -1,4 +1,4 @@
-//! What the user chose for the look of the screen, kept for the next start.
+//! What the user chose for the screen, kept for the next start.
 //! It belongs to the user, not to a project, and lives beside the list of
 //! projects; `antislop.toml` is not touched.
 
@@ -6,11 +6,22 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     /// The graph is drawn as an office building.
     pub office_view: bool,
+    /// The terminal tells when something waits for a user who is not there.
+    pub notifications: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            office_view: false,
+            notifications: true,
+        }
+    }
 }
 
 /// The file that keeps them.
@@ -52,7 +63,10 @@ mod tests {
         let config = tempfile::tempdir().unwrap();
         let kept = Kept::at(&config.path().join("antislop"));
         assert_eq!(kept.read(), Preferences::default());
-        let office = Preferences { office_view: true };
+        let office = Preferences {
+            office_view: true,
+            ..Preferences::default()
+        };
         kept.write(office).unwrap();
         assert_eq!(Kept::at(&config.path().join("antislop")).read(), office);
         for text in ["garbage", "{}", r#"{"office_view": "yes"}"#] {

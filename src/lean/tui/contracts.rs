@@ -92,6 +92,8 @@ pub enum Update {
         conversation: ConversationKey,
         generation: u64,
         roles: std::collections::HashMap<String, crate::lean::native::Doing>,
+        /// Since when a role shows nothing new, once that takes longer.
+        quiet_since: std::collections::HashMap<String, i64>,
     },
     /// How much each writer changed so far, by the id of its task.
     Changes {

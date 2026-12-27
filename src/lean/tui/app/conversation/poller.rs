@@ -10,12 +10,18 @@ pub(super) struct Poller {
     pub(super) history_bound: Arc<AtomicU64>,
 }
 
+/// What each role does, and since when it shows nothing new.
+type Activity = (
+    HashMap<String, crate::lean::native::Doing>,
+    HashMap<String, i64>,
+);
+
 #[derive(Default)]
 struct HistoryCursor {
     after: u64,
     wait_ms: u64,
     queue: HashMap<String, usize>,
-    doing: HashMap<String, crate::lean::native::Doing>,
+    activity: Activity,
     changes: HashMap<String, crate::lean::git::ChangeStat>,
 }
 
@@ -44,10 +50,12 @@ impl Poller {
         let queue: Option<HashMap<String, usize>> = result.as_ref().ok().map(|reply| {
             serde_json::from_value(reply["execution_queue"].clone()).unwrap_or_default()
         });
-        let doing: Option<HashMap<_, _>> = result
-            .as_ref()
-            .ok()
-            .map(|reply| serde_json::from_value(reply["doing"].clone()).unwrap_or_default());
+        let activity: Option<Activity> = result.as_ref().ok().map(|reply| {
+            (
+                serde_json::from_value(reply["doing"].clone()).unwrap_or_default(),
+                serde_json::from_value(reply["quiet_since"].clone()).unwrap_or_default(),
+            )
+        });
         let changes: Option<HashMap<_, _>> = result
             .as_ref()
             .ok()
@@ -58,14 +66,16 @@ impl Poller {
             return false;
         }
         // Events may bring the task a role belongs to: resolve it again.
-        if let Some(roles) = doing.filter(|roles| {
-            *roles != cursor.doing || (!roles.is_empty() && cursor.after != previous_after)
+        if let Some((roles, quiet_since)) = activity.filter(|activity| {
+            let known = !activity.0.is_empty() || !activity.1.is_empty();
+            *activity != cursor.activity || (known && cursor.after != previous_after)
         }) {
-            cursor.doing = roles.clone();
+            cursor.activity = (roles.clone(), quiet_since.clone());
             if !self.publish(Update::Doing {
                 conversation: self.conversation.clone(),
                 generation: self.generation,
                 roles,
+                quiet_since,
             }) {
                 return false;
             }

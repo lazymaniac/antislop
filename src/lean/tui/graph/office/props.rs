@@ -51,6 +51,8 @@ pub(super) struct Set<'a> {
     pub(super) act: Act,
     pub(super) state: State,
     pub(super) agent: &'static Look,
+    /// Nothing has come from the agent for long.
+    pub(super) drowsy: bool,
     /// Where the agent sits.
     pub(super) spot: i32,
     /// The thing that burns when the work fails.

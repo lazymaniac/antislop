@@ -50,6 +50,8 @@ impl App {
             Command::DirectExecute => self.trigger_direct_execute(),
             Command::LinkTask => self.toggle_flow_link(),
             Command::ToggleOfficeView => self.toggle_office_view(),
+            Command::WhileAway => self.repeat_report(),
+            Command::ToggleNotifications => self.toggle_notifications(),
             Command::FocusNext(kind) => self.focus_next(kind),
             Command::Attention => self.toggle_attention(),
             _ => {}
@@ -66,22 +68,36 @@ impl App {
 
     /// Starts with the look the user chose last, and remembers the next one.
     pub(in crate::lean::tui) fn keep_preferences(&mut self, kept: Kept) {
-        self.office_view = kept.read().office_view;
+        let chosen = kept.read();
+        self.office_view = chosen.office_view;
+        self.set_notifications(chosen.notifications);
         self.preferences = Some(kept);
     }
 
     /// Switches the graph cards between the classic look and the office look.
     pub fn toggle_office_view(&mut self) {
         self.office_view = !self.office_view;
-        let mut notice = match (self.office_view, self.office_layout()) {
+        let notice = match (self.office_view, self.office_layout()) {
             (false, _) => "Graph style: classic".to_owned(),
             (true, true) => "Graph style: office".into(),
             (true, false) => {
                 "Graph style: office (needs color and Unicode; cards stay classic here)".into()
             }
         };
+        self.keep_choice(notice);
+    }
+
+    fn toggle_notifications(&mut self) {
+        self.set_notifications(!self.notifications());
+        let state = if self.notifications() { "on" } else { "off" };
+        self.keep_choice(format!("Notifications: {state}"));
+    }
+
+    /// Remembers what the user just chose, and says so in `notice`.
+    fn keep_choice(&mut self, mut notice: String) {
         let chosen = Preferences {
             office_view: self.office_view,
+            notifications: self.notifications(),
         };
         let kept = self.preferences.as_ref().map(|kept| kept.write(chosen));
         if let Some(Err(error)) = kept {

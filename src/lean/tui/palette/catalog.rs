@@ -42,6 +42,9 @@ pub enum Command {
     DirectExecute,
     LinkTask,
     ToggleOfficeView,
+    /// Tells what happened while the user was away once more.
+    WhileAway,
+    ToggleNotifications,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
     Palette,
@@ -51,7 +54,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 10] = [
+pub(super) const COMMANDS: [(Command, &str); 12] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -78,6 +81,14 @@ pub(super) const COMMANDS: [(Command, &str); 10] = [
     (
         Command::ToggleOfficeView,
         "Graph style: switch classic / office (pixel-art agents)",
+    ),
+    (
+        Command::WhileAway,
+        "While you were away: what happened in this session",
+    ),
+    (
+        Command::ToggleNotifications,
+        "Notifications: switch on / off (when something waits for you)",
     ),
     (
         Command::Attention,

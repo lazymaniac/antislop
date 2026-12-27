@@ -46,6 +46,16 @@ pub(crate) const SCREEN_LINES: usize = 12;
 pub(crate) const APPROVAL_LINES: usize = 40;
 /// How far up the screen the last tool line is looked for.
 const DOING_LINES: usize = 40;
+/// For how long nothing new has to come from an agent before it is reported.
+const QUIET_MS: i64 = 60_000;
+
+/// What the screens of the executing roles of a conversation tell.
+#[derive(Debug, Default)]
+pub(crate) struct Activity {
+    pub(crate) doing: HashMap<String, Doing>,
+    /// Since when a role shows nothing new, in milliseconds of the epoch.
+    pub(crate) quiet_since: HashMap<String, i64>,
+}
 
 #[derive(Default)]
 pub struct Registry {
@@ -124,6 +134,8 @@ pub struct Session {
     started_ms: i64,
     stop: AtomicBool,
     executing: AtomicBool,
+    /// When its screen last showed something new in the current turn.
+    pulse: Arc<Mutex<doing::Pulse>>,
     primed: AtomicBool,
     /// Completed Pi turn whose idle state must be confirmed before another prompt.
     finished_pi_turn: Mutex<Option<String>>,

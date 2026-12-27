@@ -2062,7 +2062,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 10);
+    assert_eq!(items_len, 12);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -5714,7 +5714,7 @@ fn rich_cards_show_round_cause_effect_coverage_and_integration_within_budget() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        queued_full.contains("next: waits for t1"),
+        queued_full.contains("next: waits for Store"),
         "details name the concrete dependency: {queued_full}"
     );
     let (failed, _) = card(&view, "worker:t1");

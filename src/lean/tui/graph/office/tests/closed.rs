@@ -106,24 +106,104 @@ fn an_approval_keeps_the_room_open_until_the_cheers_are_over() {
     assert_eq!(later.moment_ends_in(), None);
 }
 
+/// Every sentence the person at the task `office` has in store.
+fn all_said(view: &View) -> String {
+    let lines = with_brief(view, "worker:office", |brief| talk::lines(brief).concat());
+    lines.join("\n")
+}
+
+#[test]
+fn nobody_has_to_know_the_codes_of_the_checks() {
+    let shipped = crate::config::shipped_review_risks().values().flatten();
+    let mut codes: Vec<&str> = shipped.map(|risk| risk.id.as_str()).collect();
+    codes.extend(crate::lean::tasks::HYGIENE_OBLIGATION_IDS);
+    // Two from the plan, one from the project, and one of nobody knows where.
+    codes.extend(["goal", "broken", "R900", "X1"]);
+    for code in codes {
+        let mut view = team();
+        asked(&mut view);
+        let mut reviewer = view.agents["worker:office"].clone();
+        reviewer.activity.clear();
+        view.agents.insert("reviewer:office".into(), reviewer);
+        view.doing.clear();
+        goes(&mut view, "office", ("reviewing", 2), 30_000);
+        let review = json!({"type": "review", "report": "r", "verdict": {"approved": false,
+            "findings": [{"id": "f", "check": "R900", "severity": "high", "where": "a.rs:1",
+                "issue": "The logo is blue."}]}});
+        for (kind, payload) in [
+            (
+                "turn_started",
+                json!({"role": "reviewer:office", "provider": "claude"}),
+            ),
+            ("agent_final", json!({"text": review.to_string()})),
+        ] {
+            view.apply(
+                &json!({"seq": 9, "kind": kind, "plan_id": "p", "turn_id": "t",
+                "payload": payload}),
+            );
+        }
+        view.apply(
+            &json!({"seq": 9, "kind": "check", "plan_id": "p", "payload": {
+            "id": "office", "task": "uuid-office", "round": 2, "check": code}}),
+        );
+        let works = |view: &mut View, reviews: bool| {
+            view.agents.get_mut("worker:office").unwrap().running = !reviews;
+            view.agents.get_mut("reviewer:office").unwrap().running = reviews;
+        };
+        works(&mut view, true);
+        let looks = all_said(&view);
+        judges(&mut view, "office", 2, code, "issue");
+        let objects = all_said(&view);
+        works(&mut view, false);
+        goes(&mut view, "office", ("working", 3), 20_000);
+        let repairs = all_said(&view);
+        goes(&mut view, "office", ("reviewing", 3), 10_000);
+        judges(&mut view, "office", 3, code, "issue");
+        goes(&mut view, "office", ("working", 4), 100);
+        let again = all_said(&view);
+        let told = [looks, objects, repairs, again];
+        for said in &told {
+            let mut words = said.split(|c: char| !c.is_alphanumeric());
+            let named = code != "goal" && words.any(|word| word == code);
+            assert!(!named && !said.is_empty(), "{code}: {said}");
+        }
+        let different: std::collections::HashSet<_> = told.iter().collect();
+        assert_eq!(different.len(), 4, "{code}: {told:?}");
+        if code == "R900" {
+            assert!(told[3].ends_with("The logo is blue."), "{told:?}");
+        }
+    }
+}
+
+#[test]
+fn a_long_list_of_what_came_back_is_cut_short() {
+    let mut view = team();
+    goes(&mut view, "office", ("reviewing", 2), 20_000);
+    for code in ["H001", "H004", "R027", "R271", "R274"] {
+        judges(&mut view, "office", 2, code, "issue");
+    }
+    goes(&mut view, "office", ("working", 3), 100);
+    let said = all_said(&view);
+    assert_eq!(said.lines().count(), 5, "{said}");
+    assert!(said.ends_with("and 2 more"), "{said}");
+}
+
 #[test]
 fn whoever_gets_the_work_back_says_what_it_is_about() {
     let mut view = team();
-    let said = |view: &View| {
-        let units = crate::lean::tui::work_units::WorkUnits::new(view);
-        let unit = units.for_stage("worker:office").unwrap();
-        talk::lines(&Brief::new(view, unit)).concat().join(" ")
-    };
+    asked(&mut view);
     goes(&mut view, "office", ("reviewing", 2), 20_000);
-    judges(&mut view, "office", 2, "C1", "issue");
-    judges(&mut view, "office", 2, "C2", "issue");
+    judges(&mut view, "office", 2, "broken", "issue");
+    judges(&mut view, "office", 2, "R027", "issue");
     goes(&mut view, "office", ("working", 3), 100);
-    assert_eq!(said(&view), "These came back to me: C1, C2");
+    let several = "These came back to me:\n- errors that nobody gets to see\n- The lamp is lit";
+    assert_eq!(all_said(&view), several);
     goes(&mut view, "office", ("reviewing", 3), 90);
-    judges(&mut view, "office", 3, "C1", "ok");
-    judges(&mut view, "office", 3, "C2", "issue");
+    judges(&mut view, "office", 3, "broken", "ok");
+    judges(&mut view, "office", 3, "R027", "issue");
     goes(&mut view, "office", ("working", 4), 80);
-    assert_eq!(said(&view), "Back again, for the 2nd time: check C2");
+    let again = "Back again, for the 2nd time:\nerrors that nobody gets to see";
+    assert_eq!(all_said(&view), again);
     let ordinals = [1, 2, 3, 4, 11, 12, 13, 21, 112].map(talk::ordinal);
     let expected = [
         "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "112th",
@@ -152,9 +232,13 @@ fn a_closed_room_says_in_one_row_what_became_of_it_or_what_comes_first() {
     };
     let docs = row(&view, "worker:docs");
     assert!(docs.contains("Describe the look"), "{docs}");
-    assert!(docs.trim_end().ends_with("after office +1"), "{docs}");
+    assert!(docs.trim_end().ends_with("after 2 tasks"), "{docs}");
     let map = row(&view, "worker:map");
     assert!(map.contains("✓ Map the module"), "{map}");
+    // The only one left is named by its title.
+    view.tasks[2].status = "approved".into();
+    let docs = row(&view, "worker:docs");
+    assert!(docs.contains(" after Draw the off"), "{docs}");
     // Nothing waits any more where the user said no.
     view.tasks[3].status = "cancelled".into();
     let docs = row(&view, "worker:docs");
