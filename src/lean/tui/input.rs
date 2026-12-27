@@ -252,6 +252,7 @@ impl App {
             }
         };
         self.history_path = Some(path);
+        self.load_places(state);
     }
 
     pub fn record_history(&mut self, text: &str) {

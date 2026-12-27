@@ -27,12 +27,21 @@ fn one_line(text: &str) -> String {
 /// the daemon reports a real reason when it has one and the frontend never
 /// guesses a parallel limit or a write conflict.
 pub fn waiting_on<'a>(view: &'a View, row: &TaskRow) -> Vec<&'a str> {
+    awaited(view, row)
+        .map(|parent| parent.id.as_str())
+        .collect()
+}
+
+/// The same tasks by what people call them.
+pub fn waiting_on_names<'a>(view: &'a View, row: &TaskRow) -> Vec<&'a str> {
+    awaited(view, row).map(TaskRow::name).collect()
+}
+
+fn awaited<'a>(view: &'a View, row: &TaskRow) -> impl Iterator<Item = &'a TaskRow> {
     view.tasks
         .iter()
         .filter(|parent| row.depends_on.iter().any(|dep| dep == &parent.id))
         .filter(|parent| parent.status != status::APPROVED)
-        .map(|parent| parent.id.as_str())
-        .collect()
 }
 
 /// Why the task stopped short of approval; `None` while it still runs.
@@ -126,8 +135,8 @@ pub fn worker_activity(view: &View, row: &TaskRow) -> Option<String> {
     }
     match row.status.as_str() {
         status::QUEUED => {
-            let waiting = waiting_on(view, row);
-            (!waiting.is_empty()).then(|| format!("waits for {}", waiting.join(", ")))
+            let waiting = waiting_on_names(view, row);
+            (!waiting.is_empty()).then(|| format!("waits for {}", waiting.join("; ")))
         }
         status::FAILED | status::NEEDS_USER | status::WAITING | status::SKIPPED => cause(row),
         _ => None,
@@ -220,11 +229,11 @@ pub fn next_step(view: &View, row: &TaskRow) -> String {
     match row.status.as_str() {
         status::PROPOSED => "next: accept the reviewed plan to start execution".to_owned(),
         status::QUEUED => {
-            let waiting = waiting_on(view, row);
+            let waiting = waiting_on_names(view, row);
             if waiting.is_empty() {
                 "next: starts when its place in the queue comes; no reason reported".to_owned()
             } else {
-                format!("next: waits for {}", waiting.join(", "))
+                format!("next: waits for {}", waiting.join("; "))
             }
         }
         status::WORKING if row.check.is_some() => {

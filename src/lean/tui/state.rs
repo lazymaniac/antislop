@@ -244,6 +244,8 @@ pub struct App {
     /// Where the look is kept for the next start. Without it a choice holds
     /// only until the end.
     pub(super) preferences: Option<crate::lean::preferences::Kept>,
+    /// Whether the user is here, and what they missed.
+    pub(super) presence: app::presence::Presence,
     /// The theme the graph was last painted with.
     pub(in crate::lean::tui) graph_theme: Option<super::theme::Theme>,
     /// When the event loop started; unset while nothing animates.
@@ -454,6 +456,7 @@ macro_rules! initial_app {
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
             preferences: None,
+            presence: Default::default(),
             graph_theme: None,
             scene_clock: None,
             graph_expanded: None,

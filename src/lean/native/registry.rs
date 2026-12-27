@@ -309,26 +309,38 @@ impl Registry {
             .cloned())
     }
 
-    /// What each executing role of `conversation` is busy with, where its
-    /// screen tells.
-    pub(crate) fn doing(&self, conversation: &str) -> HashMap<String, Doing> {
+    /// What each executing role of `conversation` is busy with, and since when
+    /// nothing new has come from it, as far as its screen tells.
+    pub(crate) fn activity(&self, conversation: &str) -> Activity {
         let screens: Vec<_> = match self.sessions.lock() {
             Ok(sessions) => sessions
                 .iter()
                 .filter(|((owner, _), session)| {
                     owner == conversation && session.executing.load(Ordering::SeqCst)
                 })
-                .map(|((_, role), session)| (role.clone(), Arc::clone(&session.screen)))
+                .map(|((_, role), session)| {
+                    let screen = Arc::clone(&session.screen);
+                    (role.clone(), screen, Arc::clone(&session.pulse))
+                })
                 .collect(),
-            Err(_) => return HashMap::new(),
+            Err(_) => return Activity::default(),
         };
-        screens
-            .into_iter()
-            .filter_map(|(role, screen)| {
-                let doing = doing::detect(&terminal::tail(&screen, DOING_LINES))?;
-                Some((role, doing))
-            })
-            .collect()
+        let mut activity = Activity::default();
+        let now = store::now_ms();
+        for (role, screen, pulse) in screens {
+            let screen = terminal::tail(&screen, DOING_LINES);
+            if let Ok(mut pulse) = pulse.lock() {
+                let since = pulse.feel(&screen, now);
+                // Short pauses are part of every work.
+                if now - since >= QUIET_MS {
+                    activity.quiet_since.insert(role.clone(), since);
+                }
+            }
+            if let Some(doing) = doing::detect(&screen) {
+                activity.doing.insert(role, doing);
+            }
+        }
+        activity
     }
 
     /// Identifiers other live sessions already own.

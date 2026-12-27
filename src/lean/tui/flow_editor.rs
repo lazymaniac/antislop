@@ -1696,10 +1696,7 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(
-            rendered.contains("Critical path · 1 downstream"),
-            "{rendered}"
-        );
+        assert!(rendered.contains("1 task waits for this"), "{rendered}");
         assert!(rendered.contains("01:"), "{rendered}");
     }
 }

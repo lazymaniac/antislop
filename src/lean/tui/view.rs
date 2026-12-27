@@ -12,18 +12,22 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
+mod check_words;
 mod comments;
 mod conversation;
 mod goals;
 mod header;
 mod model;
+mod news;
 mod presentation;
 mod projection;
 mod rounds;
 mod session_time;
+pub use check_words::CheckWords;
 pub(super) use goals::task_goal;
 pub use header::main_footer_hint;
 pub use model::*;
+pub use news::News;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
     change_words, is_planning_family, planning_family, planning_specialist, role_belongs_to,
@@ -295,6 +299,14 @@ pub struct TaskRow {
     pub integration: Option<Value>,
 }
 
+impl TaskRow {
+    /// What people call it: its title, for nobody has to know its id.
+    pub fn name(&self) -> &str {
+        let title = self.title.trim();
+        if title.is_empty() { &self.id } else { title }
+    }
+}
+
 /// The checks of a task's latest reviewed round, as they are settled. They
 /// stay while the next round repairs what was found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -483,6 +495,8 @@ pub struct View {
     pub stories: HashMap<String, Story>,
     /// The last thing worth a scene that happened to each task, and when.
     moments: HashMap<String, (Moment, i64)>,
+    /// The last outcome of each task and the event that brought it.
+    outcomes: HashMap<String, (u64, news::Outcome)>,
     /// The words the worker handed its latest result in with, by plan-local
     /// task id. [`View::handed_in`] tells whether they still hold.
     handovers: HashMap<String, String>,
@@ -536,6 +550,8 @@ pub struct View {
     pub(super) execution_queue: HashMap<String, usize>,
     /// What each running agent is busy with, as its CLI's screen shows it.
     pub(super) doing: HashMap<String, crate::lean::native::Doing>,
+    /// Since when nothing new has come from an agent, once that takes longer.
+    pub(super) quiet_since: HashMap<String, i64>,
     comment_turns: HashMap<String, Vec<u64>>,
     /// Recipient of each shown message to an agent, by mail id.
     mail: HashMap<u64, String>,
@@ -807,6 +823,36 @@ impl View {
 
     pub fn task_bottleneck_count(&self, task_id: &str) -> usize {
         self.task_downstream_dependents(task_id).len()
+    }
+
+    /// For how many minutes nothing new has come from the agent `key`, once it
+    /// is so long that it may be stuck. A model thinks for minutes as a rule.
+    pub(super) fn quiet_minutes(&self, key: &str) -> Option<u64> {
+        const UNUSUAL: i64 = 10;
+        let runs = !self.paused && self.agents.get(key)?.running;
+        let since = self.quiet_since.get(key)?;
+        let minutes = (crate::lean::store::now_ms() - since) / 60_000;
+        (runs && minutes >= UNUSUAL).then_some(minutes as u64)
+    }
+
+    /// The one task that holds back the most others, and how many. Where
+    /// several hold back as many, none of them stands out.
+    pub fn most_awaited(&self) -> Option<(&str, usize)> {
+        let mut most: Option<(&str, usize)> = None;
+        let mut alone = false;
+        for task in &self.tasks {
+            // Whoever waits holds nobody back: the one before does.
+            if !super::taskinfo::waiting_on(self, task).is_empty() {
+                continue;
+            }
+            let waiting = self.task_bottleneck_count(&task.id);
+            match most {
+                Some((_, known)) if waiting < known => {}
+                Some((_, known)) if waiting == known => alone = false,
+                _ => (most, alone) = (Some((task.id.as_str(), waiting)), true),
+            }
+        }
+        most.filter(|(_, waiting)| alone && *waiting > 1)
     }
 
     pub fn critical_path_chain(&self) -> Vec<String> {

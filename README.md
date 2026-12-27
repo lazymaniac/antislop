@@ -63,6 +63,10 @@ on to the next one who needs you or works. `m` or a right click opens the menu o
 a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
 office building, and antislop starts with that look from then on.
 
+When you come back after a longer break, a card tells what happened meanwhile. While
+you are away the terminal notifies you when something waits for you; "Notifications"
+in the palette turns that off.
+
 ![Canvas](docs/images/tui-canvas.png)
 
 When the team needs a product decision, it asks — with options you can pick or

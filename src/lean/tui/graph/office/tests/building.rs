@@ -681,7 +681,7 @@ fn a_card_comes_into_view_with_what_is_said_above_it() {
     let shown = |node: &Node, rows| graph.shown_around(&view, node, rows);
     let below = lead.y + lead.height + 1;
     assert_eq!(shown(lead, 44), (0, below), "the roof as well");
-    assert_eq!(shown(lead, 24), (lead.y - 3, lead.height + 4));
+    assert_eq!(shown(lead, 24), (lead.y - 4, lead.height + 5));
     let node = graph.node("worker:office").unwrap();
     assert_eq!(shown(node, 44), (node.y - 3, node.height + 4));
     assert_eq!(shown(node, node.height), (node.y, node.height));

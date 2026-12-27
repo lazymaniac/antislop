@@ -24,6 +24,53 @@ const BULLETS: &[char] = &[
 /// Marks of a line that belongs to the call above it.
 const NESTED: &[char] = &['└', '⎿', '├'];
 
+/// When the screen of an agent last showed something new. A CLI keeps a clock
+/// and a spinner moving while nothing comes, so those do not count.
+#[derive(Debug, Default)]
+pub(super) struct Pulse {
+    seen: Option<(u64, i64)>,
+}
+
+impl Pulse {
+    /// Looks at `screen` and returns since when it has been the same. What
+    /// changed while nobody looked counts as new just now.
+    pub(super) fn feel(&mut self, screen: &str, now_ms: i64) -> i64 {
+        let trace = trace(screen);
+        match self.seen {
+            Some((known, since)) if known == trace => since,
+            _ => {
+                self.seen = Some((trace, now_ms));
+                now_ms
+            }
+        }
+    }
+}
+
+/// The words of `screen` without how long something already takes. What a CLI
+/// entertains the user with beside the way to cancel is no news either.
+fn trace(screen: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    let lines = screen.lines().filter(|line| !line.contains("to cancel"));
+    for word in lines.flat_map(str::split_whitespace) {
+        let word = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+        if !word.is_empty() && !is_duration(word) {
+            word.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// `12s`, `3m`, `1.5h`, `2m04s` or `03:12`.
+fn is_duration(word: &str) -> bool {
+    let unit = |ch: char| matches!(ch, 'h' | 'm' | 's' | ':');
+    word.starts_with(|ch: char| ch.is_ascii_digit())
+        && word.contains(unit)
+        && word
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch == '.' || unit(ch))
+}
+
 /// The activity shown by the last recognizable line of `screen`.
 pub(super) fn detect(screen: &str) -> Option<Doing> {
     screen.lines().rev().find_map(line_activity)
@@ -112,6 +159,23 @@ mod tests {
         ] {
             assert_eq!(detect(screen), Some(expected), "{screen}");
         }
+    }
+
+    #[test]
+    fn only_what_is_new_on_the_screen_is_a_sign_of_life() {
+        let mut pulse = Pulse::default();
+        let mut feel = |screen: &str, now| pulse.feel(screen, now);
+        let start = "⏺ Bash(cargo test)\n  ⎿  Running… (3s)\n✻ Pondering… (12s · ↓ 1.2k tokens · esc to interrupt)";
+        assert_eq!(feel(start, 1_000), 1_000);
+        // The clock and the spinner go on, nothing else does.
+        let later = "⏺ Bash(cargo test)\n  ⎿  Running… (14m 3s)\n✶ Pondering… (14m 12s · ↓ 1.2k tokens · esc to interrupt)";
+        assert_eq!(feel(later, 900_000), 1_000);
+        // The model writes: that is life, although no line is new.
+        assert_eq!(feel(&later.replace("1.2k", "1.3k"), 901_000), 901_000);
+        // A joke beside the way to cancel is not.
+        let joke = |text: &str| format!("✦ Reading\n⠏ {text} (esc to cancel, 03:12)");
+        assert_eq!(feel(&joke("Counting electrons…"), 902_000), 902_000);
+        assert_eq!(feel(&joke("Herding cats…"), 999_000), 902_000);
     }
 
     #[test]

@@ -232,6 +232,7 @@ impl App {
         }
         match result {
             Ok(reply) => {
+                self.forget_place(&conversation);
                 let kept = reply["kept_branch"]
                     .as_str()
                     .map_or(String::new(), |branch| {

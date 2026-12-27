@@ -211,10 +211,12 @@ impl Preview<'_> {
         let criteria = criteria.map_or(&[][..], |meta| &meta.acceptance_criteria);
         if let Some(story) = story.filter(|story| story.is_worth_telling()) {
             for (check, times) in story.stubborn() {
-                let headline = format!("{check} keeps coming back · {times} times");
-                self.text(&self.theme.chrome(&headline), self.theme.caution(), 2);
+                let headline = format!("Keeps coming back · {times} times");
+                self.text(&self.theme.chrome(&headline), self.theme.caution(), 1);
+                let about = view.check_words(&task.id, check).beside(check);
+                self.text(&about, self.theme.text(), 2);
             }
-            self.rounds(task, story);
+            self.rounds(task, story, view);
             self.gap();
         }
         let goal = view::task_goal(&task.kind, &task.title, &task.goal, None);
@@ -246,7 +248,7 @@ impl Preview<'_> {
     }
 
     /// The newest round first, and the last verdict at more length.
-    fn rounds(&mut self, task: &TaskRow, story: &Story) {
+    fn rounds(&mut self, task: &TaskRow, story: &Story, view: &View) {
         /// Rows of a finding in the last review and in those before.
         const ROWS: (usize, usize) = (6, 2);
         let theme = self.theme;
@@ -277,10 +279,10 @@ impl Preview<'_> {
             if !round.rejected.is_empty() {
                 rows = ROWS.1;
             }
-            let repaired = story.repaired(round);
-            if !repaired.is_empty() {
-                let fixed = format!("✓ fixed {}", repaired.join(", "));
-                self.text(&theme.chrome(&fixed), theme.dim(), 2);
+            for check in story.repaired(round) {
+                let about = view.check_words(&task.id, check).beside(check);
+                let fixed = theme.chrome("✓ fixed · ");
+                self.fragments([fixed.as_str(), about.as_str()], theme.dim(), 2);
             }
         }
     }
@@ -328,12 +330,13 @@ mod tests {
     fn the_panel_tells_the_rounds_and_then_what_holds_by_now() {
         let color = Theme::new(true, false);
         let expected = [
-            "C2 keeps coming back · 2 times",
+            "Keeps coming back · 2 times",
+            "C2 It is right",
             "Rounds",
             "Round 3 · working",
             "Round 2 · sent back",
             "✗ C2 ",
-            "✓ fixed C1",
+            "✓ fixed · C1 It is fast",
             "Round 1 · sent back",
             "✗ C1 ",
             "✗ C2 ",
@@ -346,12 +349,12 @@ mod tests {
         // The title says it all: the goal is not told twice.
         assert_eq!(told("Part", &color, 40), expected);
         let long = told("Do the part and nothing else.", &color, 40);
-        assert_eq!(long[10..12], ["Goal", "Do the part and nothing else."]);
+        assert_eq!(long[11..13], ["Goal", "Do the part and nothing else."]);
         // Signs, not only colors, and plain ones where there are no others.
         let plain = told("Part", &Theme::new(false, true), 40);
         assert!(plain.iter().all(|line| line.is_ascii()), "{plain:?}");
-        assert_eq!(plain[11..13], ["+ C1 It is fast", "x C2 It is right"]);
-        for height in 0..14 {
+        assert_eq!(plain[12..14], ["+ C1 It is fast", "x C2 It is right"]);
+        for height in 0..15 {
             let shown = told("Part", &color, height);
             assert_eq!(shown, expected[..height], "{height}");
         }

@@ -89,6 +89,7 @@ impl App {
         }
         self.draw_progress(frame, now_area, &progress, theme);
         self.draw_agent_menu(frame, inner, theme);
+        self.draw_absence(frame, inner, theme);
         told
     }
 
@@ -467,6 +468,12 @@ impl App {
                 let glyph = graph::stage_glyph(&self.view, &stage.id.0, theme);
                 (glyph, health.name())
             };
+            let quiet = self.view.quiet_minutes(&stage.id.0);
+            let quiet = quiet.filter(|_| health == graph::Health::Working);
+            let state = quiet.map_or_else(
+                || state.to_owned(),
+                |minutes| format!("quiet for {minutes} min"),
+            );
             let style = if stage.id.0 == selected {
                 theme.selected()
             } else {
@@ -479,16 +486,12 @@ impl App {
             ));
         }
         if let Some(task) = task {
-            let downstream = self.view.task_bottleneck_count(&task.id);
-            if downstream > 0 {
-                lines.push(Line::styled(
-                    format!(
-                        "Critical path {} {downstream} downstream",
-                        theme.glyphs().dot
-                    ),
-                    theme.dim(),
-                ));
-            }
+            let waiting = match self.view.task_bottleneck_count(&task.id) {
+                0 => None,
+                1 => Some("1 task waits for this".to_owned()),
+                more => Some(format!("{more} tasks wait for this")),
+            };
+            lines.extend(waiting.map(|waiting| Line::styled(waiting, theme.dim())));
             if let Some(reason) = &task.reason {
                 lines.extend(
                     wrap(reason, width)

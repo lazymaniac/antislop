@@ -47,7 +47,7 @@ use rooms::{Picture, Scene, State, Suite};
 use screens::Act;
 use stage::{Bubble, Stage};
 
-pub(in crate::lean::tui) use portrait::{Resident, resident};
+pub(in crate::lean::tui) use portrait::{RECEPTIONIST, Resident, receptionist, resident};
 
 /// The column of a room where the tubes of its dependencies meet it, clear of
 /// the people below and of what they say.
@@ -107,8 +107,13 @@ impl Caption {
         let width = usize::from(node.width) - 2;
         let action = brief.action();
         let actionable = action.is_some();
-        // What to do stays whole, at the title's expense.
-        let share = if actionable { width * 2 / 3 } else { width / 3 };
+        // What to do stays whole, at the title's expense. A closed room may
+        // name another task here.
+        let share = match actionable {
+            true => width * 2 / 3,
+            false if is_closed(node.height) => width * 2 / 5,
+            false => width / 3,
+        };
         let aside = action.unwrap_or_else(|| {
             if is_closed(node.height) {
                 brief.outcome(theme)
@@ -174,6 +179,28 @@ fn shown(width: u16) -> i32 {
 
 fn style(ink: Rgb, paper: Rgb) -> Style {
     Style::default().fg(color(ink)).bg(color(paper))
+}
+
+/// A sign on two wires from the ceiling, with a space around every word.
+fn hang_sign<'w>(
+    stage: &mut Stage,
+    sign: Rect,
+    words: impl Iterator<Item = (&'w str, Rgb)>,
+    frame: Rgb,
+) {
+    let (x, y) = (i32::from(sign.x) * 2, i32::from(sign.y) * 4);
+    let wide = i32::from(sign.width) * 2;
+    for wire in [x + 4, x + wide - 5] {
+        stage.art.rect(wire, y - 4, 1, 3, frame);
+    }
+    stage.art.rect(x - 1, y - 1, wide + 2, 6, frame);
+    stage.art.rect(x, y, wide, 4, colors::NIGHT);
+    let mut at = sign.x;
+    for (word, ink) in words {
+        stage.write((at, sign.y), format!(" {word}"), style(ink, colors::NIGHT));
+        at += word.width() as u16 + 1;
+    }
+    stage.write((at, sign.y), " ", style(colors::PAPER, colors::NIGHT));
 }
 
 /// What the building of a session looks like: the same in every frame,
@@ -308,6 +335,7 @@ impl<'a> Room<'a> {
             busy && rests && node.key != self.selected
         };
         let tenants = jobs::tenants(self.view, &self.graph.work.units, seed as usize % 10);
+        let most_awaited = self.view.most_awaited();
         let mut states = HashMap::new();
         let mut speakers = Vec::new();
         for (node, brief) in &briefs {
@@ -333,6 +361,8 @@ impl<'a> Room<'a> {
                     _ => 0,
                 },
                 quiet,
+                drowsy: brief.dozes(),
+                queue: brief.queue(most_awaited) as i32,
                 festive: party,
                 moment: brief
                     .moment
@@ -373,6 +403,7 @@ impl<'a> Room<'a> {
         for (node, brief, _) in &speakers {
             let quiet = steps_back(node, brief);
             self.changes(&mut stage, node, brief, quiet);
+            self.queue(&mut stage, node, brief.queue(most_awaited));
         }
         forget_unseen_rooms();
         stage
@@ -435,6 +466,8 @@ impl<'a> Room<'a> {
             height: i32::from(floor.height) * 4,
             sign: 0,
             quiet,
+            drowsy: false,
+            queue: 0,
             festive: false,
             moment: None,
         };
@@ -487,23 +520,22 @@ impl<'a> Room<'a> {
                 color
             }
         };
-        let (x, y) = (i32::from(sign.x) * 2, i32::from(sign.y) * 4);
-        let (wide, frame) = (i32::from(width) * 2, dimmed(props::DARK_STEEL));
-        for wire in [x + 4, x + wide - 5] {
-            stage.art.rect(wire, y - 4, 1, 3, frame);
+        let inks = [colors::PAPER, colors::ADDED, colors::REMOVED].map(dimmed);
+        let words = words.iter().map(String::as_str).zip(inks);
+        hang_sign(stage, sign, words, dimmed(props::DARK_STEEL));
+    }
+
+    /// The sign over the people who wait in front of a room.
+    fn queue(&self, stage: &mut Stage, node: &Node, waiting: usize) {
+        if waiting == 0 || is_closed(node.height) {
+            return;
         }
-        stage.art.rect(x - 1, y - 1, wide + 2, 6, frame);
-        stage.art.rect(x, y, wide, 4, colors::NIGHT);
-        let mut at = sign.x;
-        for (word, ink) in words
-            .iter()
-            .zip([colors::PAPER, colors::ADDED, colors::REMOVED])
-        {
-            let ink = style(dimmed(ink), colors::NIGHT);
-            stage.write((at, sign.y), format!(" {word}"), ink);
-            at += word.width() as u16 + 1;
+        let words = format!("{waiting} wait for this");
+        let sign = Rect::new(node.x + 2, node.y + 1, words.width() as u16 + 2, 1);
+        if !stage.is_said_over(sign) {
+            let words = [(words.as_str(), colors::UNUSUAL)];
+            hang_sign(stage, sign, words.into_iter(), props::DARK_STEEL);
         }
-        stage.write((at, sign.y), " ", style(colors::PAPER, colors::NIGHT));
     }
 
     /// The upper row on the front of the floor: how the task stands, its title
@@ -571,7 +603,9 @@ impl<'a> Room<'a> {
         let state = self.theme.fit(&format!(" · {state}"), width - role.width());
         let after = left + role.width() as u16;
         stage.write((left, row), role, ink(front.dim));
-        stage.write((after, row), state, ink(front.state));
+        let quiet = brief.quiet_minutes().is_some();
+        let color = if quiet { colors::UNUSUAL } else { front.state };
+        stage.write((after, row), state, ink(color));
         let at = left + width.saturating_sub(history.width()) as u16;
         stage.write((at, row), history, ink(front.dim));
     }

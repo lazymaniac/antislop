@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::view::news::Outcome;
 use serde_json::Value;
 
 pub(super) fn on_task(view: &mut View, payload: &Value) {
@@ -54,8 +55,21 @@ fn record_story(view: &mut View, id: &str, progress: &TaskProgress) {
     let moment = match (approved, came_back) {
         (true, _) => Moment::Approved,
         (_, true) => Moment::SentBack,
-        _ => return,
+        _ => {
+            let stops = [status::NEEDS_USER, status::FAILED, status::COORDINATING];
+            if progress.status != progress.previous_status
+                && stops.contains(&progress.status.as_str())
+            {
+                view.note_outcome(id, Outcome::Stopped);
+            }
+            return;
+        }
     };
+    let outcome = match moment {
+        Moment::Approved => Outcome::Approved,
+        Moment::SentBack => Outcome::SentBack,
+    };
+    view.note_outcome(id, outcome);
     if let Some(at) = view.event_created_ms {
         view.moments.insert(id.to_owned(), (moment, at));
     }

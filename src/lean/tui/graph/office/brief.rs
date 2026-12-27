@@ -4,8 +4,9 @@
 use super::jobs::Job;
 use super::props::{Board, Note};
 use super::*;
-use crate::lean::tui::view::{ReviewChecks, Story};
+use crate::lean::tui::view::{CheckWords, ReviewChecks, Story};
 use crate::lean::tui::{taskinfo, unblock};
+use std::borrow::Cow;
 
 /// Why a unit in trouble stopped, the most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -153,11 +154,10 @@ impl<'a> Brief<'a> {
             return self.result();
         }
         match self.waiting_on()[..] {
-            [first, ref others @ ..] if !self.is_held() && !self.is_off() => match others.len() {
-                0 => format!("after {first}"),
-                more => format!("after {first} +{more}"),
-            },
-            _ => self.standing(theme).1.to_owned(),
+            [] => self.standing(theme).1.into_owned(),
+            _ if self.is_held() || self.is_off() => self.standing(theme).1.into_owned(),
+            [only] => format!("after {only}"),
+            ref several => format!("after {} tasks", several.len()),
         }
     }
 
@@ -216,13 +216,10 @@ impl<'a> Brief<'a> {
         Some(&meta.acceptance_criteria)
     }
 
-    /// What the check `id` asks for, if the plan says so.
-    pub(super) fn check_text(&self, id: &str) -> Option<&'a str> {
-        if id == crate::lean::tasks::GOAL_CHECK {
-            return Some("The goal is met.");
-        }
-        let criterion = self.criteria()?.iter().find(|entry| entry.id == id)?;
-        Some(&criterion.text)
+    /// What the check `code` is about.
+    pub(super) fn check(&self, code: &str) -> CheckWords<'a> {
+        let task = self.subject().map_or("", |task| task.id.as_str());
+        self.view.check_words(task, code)
     }
 
     /// The board in the room. It holds eight notes: every kind of result has
@@ -287,7 +284,15 @@ impl<'a> Brief<'a> {
     /// The state as a sign and in words, so it never depends on color alone.
     /// What the user has to act on comes first, then what holds the work back.
     /// Why it is so is what the people say, and stands nowhere else.
-    pub(super) fn standing(&self, theme: &Theme) -> (String, &'a str) {
+    pub(super) fn standing(&self, theme: &Theme) -> (String, Cow<'a, str>) {
+        let (sign, state) = self.stands(theme);
+        match self.quiet_minutes() {
+            Some(minutes) => (sign, format!("quiet for {minutes} min").into()),
+            None => (sign, state.into()),
+        }
+    }
+
+    fn stands(&self, theme: &Theme) -> (String, &'a str) {
         let view = self.view;
         let health = self.unit.health(view);
         let status = self.task.map_or("", |task| task.status.as_str());
@@ -330,10 +335,34 @@ impl<'a> Brief<'a> {
         }
     }
 
-    /// The tasks a queued one still waits for.
+    /// The tasks a queued one still waits for, by their titles.
     pub(super) fn waiting_on(&self) -> Vec<&'a str> {
         self.task
-            .map_or_else(Vec::new, |task| taskinfo::waiting_on(self.view, task))
+            .map_or_else(Vec::new, |task| taskinfo::waiting_on_names(self.view, task))
+    }
+
+    /// How many tasks wait for this one, if it is the `most` awaited of all
+    /// and somebody has begun it.
+    pub(super) fn queue(&self, most: Option<(&str, usize)>) -> usize {
+        if matches!(self.state, State::Waiting | State::Done | State::Planned) {
+            return 0;
+        }
+        let own = self.unit.task.as_deref();
+        most.filter(|(task, _)| own == Some(*task))
+            .map_or(0, |(_, waiting)| waiting)
+    }
+
+    /// For how many minutes nothing has come from whoever works here, once
+    /// that is unusual.
+    pub(super) fn quiet_minutes(&self) -> Option<u64> {
+        let works = matches!(self.state, State::Working | State::Reviewing);
+        let checked = self.task.is_some_and(|task| task.check.is_some());
+        (works && !checked).then(|| self.view.quiet_minutes(self.stage))?
+    }
+
+    /// Whoever only waits for a command is awake.
+    pub(super) fn dozes(&self) -> bool {
+        self.act != Act::Run && self.quiet_minutes().is_some()
     }
 
     /// What the agent says it does, in its own words, once it has any.

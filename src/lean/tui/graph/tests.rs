@@ -2078,6 +2078,7 @@ fn queued_retry_does_not_mask_running_specialist_attempt() {
         conversation: app.active_conversation_key(),
         generation: app.generation,
         roles: doing,
+        quiet_since: HashMap::new(),
     });
     assert_eq!(app.view.doing.get(family), Some(&Doing::Reading));
 

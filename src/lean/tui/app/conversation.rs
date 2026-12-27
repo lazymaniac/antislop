@@ -64,6 +64,7 @@ impl App {
         if self.conversation.is_empty() {
             return;
         }
+        self.save_place();
         let key = self.active_conversation_key();
         if let Some(project) = self.projects.get(self.active_project) {
             self.conversation_projects

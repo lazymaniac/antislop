@@ -1,10 +1,11 @@
 use super::super::{cli::Options, daemon::Client};
 use super::{App, InputBuffer, clipboard, theme, to_indexed_colors, truecolor_terminal, workspace};
 use crate::Result;
+use crate::lean::store::now_ms;
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::{layout::Rect, style::Style};
 use std::io::IsTerminal;
@@ -19,6 +20,7 @@ pub fn run(options: &Options, client: Client) -> Result<()> {
     app.enhanced_keyboard = enhanced_keyboard();
     let result = run_loop(&mut app, &mut terminal, &received, rendering);
     app.shutdown_discovery();
+    app.save_place();
     app.stop_poller.store(true, Ordering::SeqCst);
     disable_capture();
     ratatui::restore();
@@ -99,6 +101,7 @@ fn enable_capture() {
         std::io::stdout(),
         EnableBracketedPaste,
         EnableMouseCapture,
+        EnableFocusChange,
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     );
 }
@@ -108,6 +111,7 @@ fn disable_capture() {
         std::io::stdout(),
         DisableBracketedPaste,
         DisableMouseCapture,
+        DisableFocusChange,
         PopKeyboardEnhancementFlags
     );
 }
@@ -123,6 +127,10 @@ fn run_loop(
         advance_frame(app);
         draw_frame(app, terminal, &rendering)?;
         copy_clipboard(app);
+        if let Some(call) = app.call_user(now_ms()) {
+            // A terminal that takes no more words fails with the next frame.
+            let _ = super::notify::notify(&mut std::io::stdout().lock(), &call);
+        }
         if !handle_events(app)? {
             return Ok(());
         }
@@ -231,6 +239,14 @@ fn handle_events(app: &mut App) -> Result<bool> {
 }
 
 fn dispatch_event(app: &mut App, event: Event) -> bool {
+    match event {
+        Event::FocusGained | Event::FocusLost => {
+            app.window_in_front(event == Event::FocusGained, now_ms());
+            return true;
+        }
+        Event::Resize(..) => {}
+        _ => app.user_acts(now_ms()),
+    }
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release || app.native_focused() => {
             if !app.holds_back(&key) {
