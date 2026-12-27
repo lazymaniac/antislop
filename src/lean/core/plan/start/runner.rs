@@ -430,7 +430,9 @@ fn dependencies_approved(task: &Task, tasks: &[Task]) -> bool {
 #[cfg(test)]
 mod deferred_tests {
     use super::*;
+    use crate::lean::Startup;
     use rusqlite::params;
+    use serde_json::Value;
     use std::time::{Duration, Instant};
     use tempfile::tempdir;
 
@@ -503,6 +505,33 @@ mod deferred_tests {
         start_audit_turn(&core, &conversation, &plan);
         core.store.interrupt_running_turns().unwrap();
         assert!(core.unfinished_final_audit_plan(&conversation).is_err());
+    }
+
+    #[test]
+    fn an_audit_recorded_by_the_previous_release_is_not_continued_at_start() {
+        let dir = tempdir().unwrap();
+        let (core, conversation, plan) = approved_plan(dir.path());
+        // The previous release wrote neither `automatic` nor `cancelled`.
+        let mut audit = json!({"approved":true,"findings":[],"report":"Done",
+            "code_review":false,"plan":plan,"binding":"before-upgrade"});
+        let record = |core: &Core, audit: &Value| {
+            core.store
+                .append_event(&conversation, None, Some(&plan), "audit", audit)
+                .unwrap();
+        };
+        record(&core, &audit);
+        drop(core);
+
+        let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
+        let state = dir.path().join("state");
+        let core = Core::open_with(&state, config.unwrap(), Startup::Hold).unwrap();
+
+        let unfinished = || core.unfinished_final_audit_plan(&conversation).unwrap();
+        assert_eq!(unfinished(), None);
+        assert!(!core.store.paused(&conversation).unwrap());
+        audit["automatic"] = json!(true);
+        record(&core, &audit);
+        assert_eq!(unfinished().as_ref(), Some(&plan), "the plan qualifies");
     }
 
     #[test]

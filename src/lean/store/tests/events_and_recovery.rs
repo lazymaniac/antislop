@@ -650,33 +650,51 @@ fn interrupted_steering_and_successors_stay_recoverable_once() {
     store.delete_session(&conversation.id).unwrap();
 }
 
-#[test]
-fn an_existing_database_gains_claims_without_reviving_history() {
-    let dir = test_tempdir();
-    let path = dir.path().join("core.db");
-    let store = Store::open(&path).unwrap();
-    let conversation = store.create_conversation("/p").unwrap();
-    for status in [TurnStatus::Done, TurnStatus::Cancelled] {
-        let turn = store
-            .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
-            .unwrap();
-        store.finish_turn(&turn.id, status, None).unwrap();
-    }
+fn assigned_turn(store: &Store, conversation: &str, task: &str) -> String {
+    let assignment = Some(WorkflowAssignment::for_task("task", task));
+    let role = format!("worker:{task}");
     store
-        .db()
-        .execute_batch(
-            "DROP TABLE interruption_claims; DROP TABLE turn_assignments;
-             DROP TABLE workflow_cancellations;
-             ALTER TABLE turns DROP COLUMN recovery_origin;",
-        )
-        .unwrap();
-    drop(store);
+        .start_turn_with_assignment(conversation, &role, "fixture", 0, None, assignment, None)
+        .unwrap()
+        .id
+}
 
-    let store = Store::open(&path).unwrap();
-    assert!(store.interrupt_running_turns().unwrap().is_empty());
-    assert!(store.pending_interruption_claims_all().unwrap().is_empty());
-    let last = store.last_turn(&conversation.id, "orchestrator").unwrap();
-    assert_eq!(last.unwrap().status, TurnStatus::Cancelled);
+fn recovery_rows(store: &Store) -> [i64; 3] {
+    [
+        "turn_assignments",
+        "interruption_claims",
+        "workflow_cancellations",
+    ]
+    .map(|table| {
+        let count = format!("SELECT COUNT(*) FROM {table}");
+        store.db().query_row(&count, [], |row| row.get(0)).unwrap()
+    })
+}
+
+fn session_with_recovery_rows(store: &Store, project: &str) -> String {
+    let conversation = store.create_conversation(project).unwrap().id;
+    assigned_turn(store, &conversation, &format!("{project}-interrupted"));
+    store.interrupt_running_turns().unwrap();
+    let cancelled = assigned_turn(store, &conversation, &format!("{project}-cancelled"));
+    store.record_explicit_cancellation(&conversation).unwrap();
+    store
+        .finish_turn(&cancelled, TurnStatus::Cancelled, None)
+        .unwrap();
+    conversation
+}
+
+#[test]
+fn deleting_a_session_removes_only_its_assignments_claims_and_cancellations() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    session_with_recovery_rows(&store, "/kept");
+    let kept = recovery_rows(&store);
+    assert!(kept.iter().all(|rows| *rows > 0));
+    let deleted = session_with_recovery_rows(&store, "/deleted");
+
+    store.delete_session(&deleted).unwrap();
+
+    assert_eq!(recovery_rows(&store), kept);
 }
 
 #[test]

@@ -18,12 +18,6 @@ fn fixture() -> (TestDir, Store, String, Task) {
     (dir, store, conversation, task)
 }
 
-fn planned_task(store: &Store, conversation: &str) -> Task {
-    let spec = json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"Done"}],
-        "goal":"Do work","change_kind":"none","kind":"analysis"});
-    store.add_plan(conversation, &[spec]).unwrap().remove(0)
-}
-
 fn record(store: &Store, conversation: &str, plan: &str, kind: &str, payload: &Value) -> u64 {
     store
         .append_event(conversation, None, Some(plan), kind, payload)

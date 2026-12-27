@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[path = "tests/agent_exchange.rs"]
 mod agent_exchange;
@@ -16,6 +17,8 @@ mod result_documents;
 mod rows_and_feedback;
 #[path = "tests/schema_and_comments.rs"]
 mod schema_and_comments;
+#[path = "tests/upgrade.rs"]
+mod upgrade;
 
 #[path = "tests/plan_history.rs"]
 mod plan_history;
@@ -25,6 +28,12 @@ mod plan_revision;
 mod restart_hold;
 #[path = "tests/review_risks.rs"]
 mod review_risks;
+
+fn planned_task(store: &Store, conversation: &str) -> Task {
+    let spec = json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"Done"}],
+        "goal":"Do work","change_kind":"none","kind":"analysis"});
+    store.add_plan(conversation, &[spec]).unwrap().remove(0)
+}
 
 impl Store {
     pub(in crate::lean) fn test_completion(&self, task: &Task, report: &str) {
