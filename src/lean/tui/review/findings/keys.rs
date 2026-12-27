@@ -29,15 +29,23 @@ impl ReviewScreen {
         }
     }
 
-    fn mark(&mut self, change: fn(&mut Findings) -> Result<Act, String>) -> Act {
+    pub(in crate::lean::tui::review) fn mark(
+        &mut self,
+        change: impl FnOnce(&mut Findings) -> Result<Act, String>,
+    ) -> Act {
         if self.observer {
             self.hint = Some(OBSERVER.into());
             return Act::None;
         }
-        change(&mut self.findings).unwrap_or_else(|reason| {
+        let act = change(&mut self.findings).unwrap_or_else(|reason| {
             self.hint = Some(reason);
             Act::None
-        })
+        });
+        if matches!(act, Act::Mark { .. }) {
+            self.fix.preview.forget();
+            self.fix.forget_refusal();
+        }
+        act
     }
 }
 

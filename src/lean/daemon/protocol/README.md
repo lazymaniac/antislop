@@ -123,7 +123,10 @@ the text, and the files that have one.
 `review_findings` returns `{"findings":[…],"more"}` in the order of
 `(revision, number)`. Start with `(0, 0)` and pass the pair of the last row;
 a changed finding comes again. Both lists hold at most 500 entries per reply.
-`review_finding` returns one finding with its whole texts.
+A finding names its newest fix as `fix` (`conversation`, the session, and
+`order`, higher for a later fix), null without one. `outcome_note` is cut short,
+and `unchecked` is true where its recheck failed or was stopped and continue
+repeats it. `review_finding` returns one finding with its whole texts.
 
 `stop_code_review`, `continue_code_review` and `mark_findings` (`ids`,
 `marked`) return null. A list with one finding that is not of this review, or

@@ -160,7 +160,19 @@ pub struct ReviewFinding {
     /// What a fix reported, or why the finding was rejected. Cut to a short
     /// length; [`FindingDetail::outcome_note`] is whole.
     pub outcome_note: String,
+    /// The newest fix that took the finding, unless its session was deleted.
+    pub fix: Option<FixRef>,
+    /// Its recheck gave no answer and may be repeated.
+    pub unchecked: bool,
     pub revision: u64,
+}
+
+/// The session of a fix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixRef {
+    pub conversation: String,
+    /// Higher for a later fix.
+    pub order: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

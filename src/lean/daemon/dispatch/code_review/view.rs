@@ -122,6 +122,9 @@ pub(super) fn row(finding: &ReviewFinding) -> Value {
         "problem": finding.problem,
         "marked": finding.marked,
         "outcome": finding.outcome,
+        "outcome_note": finding.outcome_note,
+        "fix": finding.fix,
+        "unchecked": finding.unchecked,
         "revision": finding.revision,
     })
 }

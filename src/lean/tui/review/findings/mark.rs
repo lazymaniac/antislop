@@ -27,8 +27,17 @@ impl Findings {
             return Err(refusal(finding));
         }
         let id = finding.id.clone();
+        Ok(self.toggle(id))
+    }
+
+    /// Marks or unmarks one finding that may be marked; any other is left.
+    pub(in crate::lean::tui::review) fn toggle(&mut self, id: String) -> Act {
+        let row = self.listing.position(&id).map(|at| &self.listing.rows[at]);
+        let Some(finding) = row.filter(|finding| finding.markable()) else {
+            return Act::None;
+        };
         let marked = !self.marks.shown(finding);
-        Ok(self.send(vec![id], marked))
+        self.send(vec![id], marked)
     }
 
     /// Everything listed, folded or not.

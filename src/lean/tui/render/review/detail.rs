@@ -1,6 +1,6 @@
 //! Everything about the finding under the cursor, wrapped and scrolled.
 
-use super::super::super::review::{Finding, FindingText, Findings};
+use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen};
 use super::super::super::theme::{Paragraphs, Theme, wrapped_rows};
 use super::super::super::*;
 use super::text::outcome_word;
@@ -12,8 +12,21 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &mut Findings, theme
         frame.render_widget(Paragraph::new(hint).style(theme.dim()), area);
         return;
     };
-    let paragraphs = paragraphs(findings, finding, theme);
+    let paragraphs = paragraphs(findings, &findings.detail, finding, theme);
     draw_paragraphs(frame, area, &paragraphs, &mut findings.detail.scroll);
+}
+
+/// The finding opened on the Fix tab, with what was read of it there.
+pub(super) fn draw_opened(
+    frame: &mut Frame,
+    area: Rect,
+    screen: &mut ReviewScreen,
+    finding: &Finding,
+    theme: &Theme,
+) {
+    let detail = &mut screen.fix.detail;
+    let paragraphs = paragraphs(&screen.findings, detail, finding, theme);
+    draw_paragraphs(frame, area, &paragraphs, &mut detail.scroll);
 }
 
 /// Wrapped from `scroll`, which stops at the last full view.
@@ -36,10 +49,15 @@ pub(super) fn draw_paragraphs(
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn paragraphs(findings: &Findings, finding: &Finding, theme: &Theme) -> Vec<(String, Style)> {
+fn paragraphs(
+    findings: &Findings,
+    detail: &Detail,
+    finding: &Finding,
+    theme: &Theme,
+) -> Vec<(String, Style)> {
     let check = findings.checks.get(&finding.check);
     let check = check.map_or(finding.check.as_str(), |check| &check.title);
-    let marker = if findings.detail.focus {
+    let marker = if detail.focus {
         theme.chrome("▸ ")
     } else {
         String::new()
@@ -50,7 +68,7 @@ fn paragraphs(findings: &Findings, finding: &Finding, theme: &Theme) -> Vec<(Str
         (origin(finding.origin).to_owned(), theme.dim()),
         (finding.location(), theme.text()),
     ];
-    paragraphs.extend(texts(findings, finding, theme));
+    paragraphs.extend(texts(detail, finding, theme));
     paragraphs
 }
 
@@ -76,8 +94,7 @@ fn origin(origin: Origin) -> &'static str {
 }
 
 /// The long texts, or what stands in for them while they are not here.
-fn texts(findings: &Findings, finding: &Finding, theme: &Theme) -> Vec<(String, Style)> {
-    let detail = &findings.detail;
+fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Vec<(String, Style)> {
     let held = detail.text.as_ref().filter(|text| text.id == finding.id);
     if let Some(text) = held {
         return sections(text, theme);
@@ -98,10 +115,14 @@ fn sections(text: &FindingText, theme: &Theme) -> Vec<(String, Style)> {
             (body.to_owned(), theme.text()),
         ]
     };
-    [
+    let mut sections = [
         section("Problem", &text.problem),
         section("Evidence", &text.evidence),
         section("Suggested fix", &text.suggestion),
     ]
-    .concat()
+    .concat();
+    if !text.outcome_note.is_empty() {
+        sections.extend(section("Fix", &text.outcome_note));
+    }
+    sections
 }

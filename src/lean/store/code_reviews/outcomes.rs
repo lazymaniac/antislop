@@ -168,11 +168,26 @@ pub(in crate::lean::store) fn advance_fix_in(
     let Some(review) = fixed else {
         return Ok(None);
     };
-    if take_step(tx, (session, &review), step.rule())? == 0 {
+    let mut changed = take_step(tx, (session, &review), step.rule())?;
+    if matches!(step, FixStep::Deleted) {
+        changed += list_again(tx, (session, &review))?;
+    }
+    if changed == 0 {
         return Ok(None);
     }
     bump(tx, &review)?;
     Ok(Some(review))
+}
+
+/// Stamps every finding of the session with the revision [`advance_fix_in`]
+/// then raises the review to, so that those that keep their outcome are listed
+/// again without the session. Returns how many.
+fn list_again(tx: &Transaction<'_>, (session, review): (&str, &str)) -> Result<usize> {
+    let sql = format!(
+        "UPDATE code_review_findings SET revision=(SELECT revision+1 FROM code_reviews WHERE id=?2)
+         WHERE id IN (SELECT x.finding FROM code_review_fixes x WHERE x.conversation_id=?1 AND {NEWEST})"
+    );
+    Ok(tx.execute(&sql, params![session, review])?)
 }
 
 /// Moves the findings and stamps them with the revision [`advance_fix_in`] then

@@ -1,15 +1,16 @@
 //! The review screen in the app: opening it, handing it input and replies, and
 //! asking the daemon what it needs.
 
-use super::super::input_owner::{InputKind, InputOwner, Mode};
+use super::super::input_owner::Mode;
 use super::super::keymap;
-use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
+use super::super::review::{Act, FixReply, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crossterm::event::{KeyEvent, MouseEvent};
 use std::path::Path;
 use std::time::Instant;
 
-const PREPARED: &str = "✓ a code review is prepared; /code-review opens it";
+mod fix;
+mod requested;
 
 impl App {
     /// Opens the session's review screen as it was left.
@@ -24,6 +25,7 @@ impl App {
         }
         let screen = self.review.get_or_insert_default();
         screen.visible = true;
+        screen.reopen_fix();
         let requested = self.view.requested_review.as_ref();
         let act = requested.map_or(Act::None, |found| screen.adopt(found, self.view.paused));
         self.read_code_review();
@@ -57,15 +59,22 @@ impl App {
             Some(command) => return self.run_global(command),
             None if keymap::copy_chord(key) => self.copy_on_review(),
             None => {
-                if let Some(review) = self.review.as_mut() {
-                    review.observer = self.observer;
-                    let act = review.key(key, Instant::now(), self.view.paused);
+                let paused = self.view.paused;
+                if let Some(review) = self.review_for_input() {
+                    let act = review.key(key, Instant::now(), paused);
                     self.perform_review(act);
                     self.follow_review();
                 }
             }
         }
         true
+    }
+
+    /// The screen about to take input, told who controls the session now.
+    fn review_for_input(&mut self) -> Option<&mut ReviewScreen> {
+        let review = self.review.as_mut()?;
+        review.observer = self.observer;
+        Some(review)
     }
 
     /// The text selected with the pointer, else the finding under the cursor.
@@ -110,7 +119,7 @@ impl App {
     /// The pointer on the review screen; nothing below it is reached.
     pub(in crate::lean::tui) fn review_mouse(&mut self, mouse: MouseEvent) {
         self.text_selection.mouse(mouse);
-        let Some(review) = self.review.as_mut() else {
+        let Some(review) = self.review_for_input() else {
             return;
         };
         let mut act = Act::None;
@@ -148,6 +157,8 @@ impl App {
             } => self.send_marks(request, ids, marked),
             Act::Stop => self.ask_review(stop),
             Act::Continue => self.ask_review(resume),
+            Act::PreviewFix { .. } | Act::Fix { .. } => self.send_fix_request(act),
+            Act::OpenFix(session) => self.open_fix_session(session),
         }
     }
 
@@ -216,57 +227,12 @@ impl App {
         });
     }
 
-    /// Reads the review again when the daemon says that it changed, and tells
-    /// of one that an agent prepared.
-    pub(in crate::lean::tui) fn follow_code_review(&mut self, events: &[Value]) {
-        let changed = |event: &Value| event["kind"] == "code_review_progress";
-        if events.iter().any(changed) {
-            self.read_code_review();
-        }
-        self.follow_requested_review(events);
-    }
-
-    /// A request replayed from the history of an opened session is only
-    /// announced; one made since may also open the screen.
-    fn follow_requested_review(&mut self, events: &[Value]) {
-        let Some(requested) = self.view.requested_review.as_ref() else {
-            // A later page of the history can supersede what was announced.
-            self.notice.take_if(|notice| *notice == PREPARED);
-            return;
-        };
-        let screen = self.review.as_ref();
-        let taken = screen.is_some_and(|screen| screen.has_taken(requested));
-        let asked = |event: &&Value| event["kind"] == "code_review_requested";
-        let mut asks = events.iter().filter(asked).peekable();
-        if taken || asks.peek().is_none() {
-            return;
-        }
-        if asks.any(|event| event["created_ms"].as_i64() >= Some(self.opened_ms)) {
-            self.offer_requested_review();
-        } else {
-            self.notice = Some(PREPARED.into());
-        }
-    }
-
-    /// Opens the screen unless that would cover something or take the keys
-    /// meant for a draft.
-    fn offer_requested_review(&mut self) {
-        // A prompt waiting in the decision dock counts: its keys are the user's.
-        let owner = self.input_owner(InputKind::Key);
-        let free = matches!(owner, InputOwner::Navigation | InputOwner::Composer)
-            && !self.native_focused()
-            && self.input.text.is_empty()
-            && !self.has_pending_images();
-        if free {
-            self.open_code_review();
-        } else {
-            self.notice = Some(PREPARED.into());
-        }
-    }
-
     pub(in crate::lean::tui) fn apply_review(&mut self, origin: ConversationKey, reply: Reply) {
         if let Reply::Started(Ok(started)) = reply {
             return self.review_started(origin, started);
+        }
+        if let Reply::Fix(FixReply::Started(Ok(session))) = &reply {
+            self.list_fix_session(&origin, session);
         }
         let Some(review) = self.review_of(&origin) else {
             return;

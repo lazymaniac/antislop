@@ -1,10 +1,26 @@
+use super::outcomes::NEWEST;
 use super::*;
 use crate::lean::code_review::{Outcome, markable};
 use crate::lean::content::Reference;
 use crate::lean::tasks::{DETAIL_LIMIT, bound};
 
 /// The columns [`decode_finding`] reads, then the references of the long texts.
-const COLUMNS: &str = "id,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,marked,outcome,outcome_note,revision,content_ref,outcome_note_ref";
+/// The newest fix of the finding and whether its recheck may be repeated are
+/// read with them.
+fn columns() -> String {
+    let newest = "FROM code_review_fixes x WHERE x.finding=code_review_findings.id
+         ORDER BY x.rowid DESC LIMIT 1";
+    let unchecked = format!(
+        "outcome='left' AND EXISTS(SELECT 1 FROM code_review_unchecked u
+         JOIN code_review_fixes x ON x.finding=u.finding AND x.conversation_id=u.conversation_id
+         WHERE u.finding=code_review_findings.id AND {NEWEST})"
+    );
+    format!(
+        "id,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,
+         marked,outcome,outcome_note,revision,content_ref,outcome_note_ref,
+         (SELECT x.conversation_id {newest}),(SELECT x.rowid {newest}),({unchecked})"
+    )
+}
 
 /// A finding row and where its long texts are.
 struct StoredFinding {
@@ -25,9 +41,10 @@ impl Store {
     ) -> Result<Vec<ReviewFinding>> {
         let db = self.db();
         let mut statement = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM code_review_findings
+            "SELECT {} FROM code_review_findings
              WHERE review=?1 AND (revision,number)>(?2,?3) AND state NOT IN ('candidate','rejected')
-             ORDER BY revision,number LIMIT ?4"
+             ORDER BY revision,number LIMIT ?4",
+            columns()
         ))?;
         let page = params![review, after.0 as i64, after.1, limit as i64];
         let rows = statement.query_map(page, decode_finding)?;
@@ -38,8 +55,9 @@ impl Store {
     pub fn fix_candidates(&self, review: &str) -> Result<Vec<ReviewFinding>> {
         let db = self.db();
         let mut statement = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM code_review_findings
-             WHERE review=?1 AND marked=1 ORDER BY number"
+            "SELECT {} FROM code_review_findings
+             WHERE review=?1 AND marked=1 ORDER BY number",
+            columns()
         ))?;
         let rows = statement.query_map([review], decode_finding)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -155,7 +173,10 @@ impl Store {
 }
 
 fn stored_finding(db: &Connection, review: &str, id: &str) -> Result<Option<StoredFinding>> {
-    let sql = format!("SELECT {COLUMNS} FROM code_review_findings WHERE review=?1 AND id=?2");
+    let sql = format!(
+        "SELECT {} FROM code_review_findings WHERE review=?1 AND id=?2",
+        columns()
+    );
     let row = db.query_row(&sql, params![review, id], |row| {
         Ok(StoredFinding {
             finding: decode_finding(row)?,
@@ -218,6 +239,18 @@ fn decode_finding(row: &Row<'_>) -> rusqlite::Result<ReviewFinding> {
         marked: row.get(12)?,
         outcome: named(row, 13)?,
         outcome_note: row.get(14)?,
+        fix: fix_ref(row)?,
+        unchecked: row.get::<_, Option<bool>>(20)?.unwrap_or(false),
         revision: row.get::<_, i64>(15)? as u64,
     })
+}
+
+fn fix_ref(row: &Row<'_>) -> rusqlite::Result<Option<FixRef>> {
+    let conversation: Option<String> = row.get(18)?;
+    let order: Option<i64> = row.get(19)?;
+    let found = conversation.zip(order);
+    Ok(found.map(|(conversation, order)| FixRef {
+        conversation,
+        order,
+    }))
 }

@@ -30,6 +30,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+#[path = "review/fix.rs"]
+mod fix;
+
 /// Longer than the pause the screen takes for a held key.
 const RELEASED: Duration = Duration::from_millis(2300);
 
@@ -52,6 +55,7 @@ cases! {
     ui_rv_040_stop_continue => ("UI-RV-040", "stop_and_continue_a_held_command", ui_rv_040);
     ui_rv_041_restart => ("UI-RV-041", "continue_after_a_daemon_restart", ui_rv_041);
     ui_rv_042_by_file => ("UI-RV-042", "a_file_is_opened_in_the_view_by_file", ui_rv_042);
+    ui_rv_060_fix => ("UI-RV-060", "two_of_three_while_an_agent_works", fix::ui_rv_060);
     ui_rv_080_summary => ("UI-RV-080", "summary_is_shown_printed_and_kept", ui_rv_080);
     ui_rv_081_no_summary => ("UI-RV-081", "failed_summary_and_continue", ui_rv_081);
     ui_rv_090_offer_accepted => ("UI-RV-090", "tab_then_accept_opens_the_scope", ui_rv_090);

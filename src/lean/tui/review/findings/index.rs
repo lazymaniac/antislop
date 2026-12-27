@@ -74,7 +74,10 @@ pub struct Index {
     pub hidden: u64,
 }
 
-fn order(finding: &Finding) -> (Severity, Option<&str>, Option<u64>, u32) {
+/// The order in which findings are listed.
+pub(in crate::lean::tui::review) fn listed_order(
+    finding: &Finding,
+) -> (Severity, Option<&str>, Option<u64>, u32) {
     let path = finding.path.as_deref();
     (finding.severity, path, finding.line, finding.number)
 }
@@ -83,7 +86,7 @@ impl Index {
     pub fn build(view: View<'_>, grouping: Grouping, folded: &BTreeSet<GroupKey>) -> Self {
         let mut index = Self::default();
         let mut shown = index.sift(view);
-        shown.sort_by(|&a, &b| order(&view.rows[a]).cmp(&order(&view.rows[b])));
+        shown.sort_by(|&a, &b| listed_order(&view.rows[a]).cmp(&listed_order(&view.rows[b])));
         index.group(view, &shown, grouping);
         index.unfold(folded);
         index

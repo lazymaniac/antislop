@@ -13,6 +13,7 @@ mod titles;
 
 pub use detail::{Detail, FindingText};
 pub use filter::Filter;
+pub(super) use index::listed_order;
 pub use index::{Group, GroupKey, Grouping, Index, Line};
 pub use marks::Marks;
 pub use menu::{Choice, Menu};

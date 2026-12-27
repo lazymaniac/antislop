@@ -1,6 +1,7 @@
 //! The findings as the daemon listed them, and how far they are read.
 
 use crate::lean::code_review::{FindingState, Origin, Outcome, Severity, markable};
+use crate::lean::store::FixRef;
 use crate::lean::tui::sanitize::{sanitize, sanitize_line};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
@@ -19,6 +20,15 @@ pub struct Finding {
     /// As the daemon last said; [`super::Marks`] says what the screen shows.
     pub marked: bool,
     pub outcome: Option<Outcome>,
+    /// What became of the fix; cut to a short length by the daemon.
+    #[serde(default)]
+    pub outcome_note: String,
+    /// The newest fix that took the finding.
+    #[serde(default)]
+    pub fix: Option<FixRef>,
+    /// Its recheck gave no answer and may be repeated.
+    #[serde(default)]
+    pub unchecked: bool,
     pub revision: u64,
 }
 
@@ -49,6 +59,7 @@ impl Finding {
     fn cleaned(mut self) -> Self {
         self.check = sanitize_line(&self.check);
         self.path = self.path.map(|path| sanitize(&path).replace('\n', " "));
+        self.outcome_note = sanitize_line(&self.outcome_note);
         self
     }
 }

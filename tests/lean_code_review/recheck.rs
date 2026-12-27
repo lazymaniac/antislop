@@ -198,6 +198,26 @@ fn a_deleted_fix_session_leaves_its_findings() {
 }
 
 #[test]
+fn a_deleted_fix_session_lists_its_settled_findings_again() {
+    let fixture = Fixture::new(solved());
+    let session = fixed(&fixture, Team::SmallChange);
+    let core = &fixture.project.core;
+    let listed = fixture.project.findings(&fixture.review).into_iter();
+    let last = listed.map(|row| (row.revision, row.number)).max().unwrap();
+
+    core.delete_session(&session, false).unwrap();
+
+    let again = core.store.code_review_findings(&fixture.review, last, 100);
+    let again = again.unwrap();
+    let ids: Vec<&str> = again.iter().map(|row| row.id.as_str()).collect();
+    for finding in &fixture.findings {
+        assert!(ids.contains(&finding.id.as_str()), "{again:?}");
+    }
+    assert!(again.iter().all(|row| row.fix.is_none()), "{again:?}");
+    assert!(fixture.all(Outcome::Fixed));
+}
+
+#[test]
 fn a_file_that_was_gone_before_the_fix_leaves_its_finding() {
     let fixture = Fixture::new(solved());
     run(&fixture.project.root, &["rm", "-q", "src/judged.rs"]);
@@ -212,13 +232,25 @@ fn a_file_that_was_gone_before_the_fix_leaves_its_finding() {
     assert_eq!(command.0, Some(Outcome::Fixed));
 }
 
+/// Only the finding whose recheck failed may be checked again.
+fn assert_listed_as_unchecked(fixture: &Fixture, session: &str) {
+    let store = &fixture.project.core.store;
+    let page = store.code_review_findings(&fixture.review, (0, 0), 100);
+    for row in page.unwrap() {
+        let judged = row.id == fixture.findings[2].id;
+        assert_eq!(row.unchecked, judged, "{row:?}");
+        assert_eq!(row.fix.unwrap().conversation, session);
+    }
+}
+
 #[test]
 fn a_failing_recheck_leaves_its_finding_with_the_raw_error() {
     let fixture = Fixture::new(solved());
     fixture.set(".fail-recheck", "");
 
-    fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, Team::SmallChange);
 
+    assert_listed_as_unchecked(&fixture, &session);
     let [size, command, judged] = fixture.outcomes();
     assert_eq!(judged.0, Some(Outcome::Left));
     assert!(

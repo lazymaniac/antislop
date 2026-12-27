@@ -2,6 +2,7 @@
 
 use super::{Asked, Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::Scope;
+use crate::lean::tasks::Team;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::{Duration, Instant};
 
@@ -52,19 +53,22 @@ pub enum Act {
     /// Stops this review, not the session's other work.
     Stop,
     Continue,
+    /// What a fix of the marked findings would take.
+    PreviewFix {
+        request: u64,
+    },
+    Fix {
+        token: String,
+        team: Team,
+    },
+    /// Shows the session of a fix in place of the screen.
+    OpenFix(String),
 }
 
 impl ReviewScreen {
     pub fn key(&mut self, key: KeyEvent, now: Instant, paused: bool) -> Act {
         self.hint = None;
-        if self.on_findings()
-            && let Some(act) = self.findings_key(key)
-        {
-            return act;
-        }
-        if self.on_coverage()
-            && let Some(act) = self.coverage_key(key)
-        {
+        if let Some(act) = self.tab_key(key) {
             return act;
         }
         if !self.on_scope_step()
@@ -80,6 +84,19 @@ impl ReviewScreen {
             self.tabs_key(key, paused);
         }
         Act::None
+    }
+
+    /// The keys of the shown tab; `None` leaves the key to the screen.
+    fn tab_key(&mut self, key: KeyEvent) -> Option<Act> {
+        if self.on_findings() {
+            self.findings_key(key)
+        } else if self.on_coverage() {
+            self.coverage_key(key)
+        } else if self.on_fix() {
+            self.fix_key(key)
+        } else {
+            None
+        }
     }
 
     /// Ctrl+X and Ctrl+R of a held review. The daemon decides what it allows.
@@ -278,6 +295,7 @@ impl ReviewScreen {
         self.coverage.menu = None;
         self.coverage.searching = false;
         self.coverage.open = None;
+        self.reopen_fix();
     }
 
     fn renew(&mut self, paused: bool) {
@@ -308,6 +326,10 @@ impl ReviewScreen {
             }
             return;
         }
+        if self.on_fix() {
+            self.fix_vertical(if down { 1 } else { -1 });
+            return;
+        }
         self.follow_focus = false;
         self.scroll = if down {
             self.scroll.saturating_add(1)
@@ -324,6 +346,7 @@ impl ReviewScreen {
             Hit::Field(field) => self.edit(|form| form.focus = field),
             Hit::Turn { back } => self.edit(|form| form.turn(back)),
             Hit::Start => return self.confirm(),
+            Hit::CreateFix => return self.click_fix(),
         }
         Act::None
     }

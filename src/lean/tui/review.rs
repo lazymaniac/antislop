@@ -4,6 +4,7 @@
 mod coverage;
 pub mod daemon;
 mod findings;
+mod fix;
 mod keys;
 mod reply;
 mod scope;
@@ -14,12 +15,14 @@ use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope};
 pub use coverage::{Asked, Coverage, Item, STATES, Skipped};
 pub use coverage::{Group as CoverageGroup, GroupKey as CoverageKey, Line as CoverageLine};
 pub use findings::{
-    CheckMeta, Choice, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line, Page,
+    CheckMeta, Choice, Detail, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line,
+    Page,
 };
+pub use fix::{Confirm, Counts, FixButton, FixLine, FixTab, Totals};
 pub use keys::Act;
 pub use reply::{
-    CheckInfo, Failure, FileCheck, FileRow, PartInfo, Preview, Read, Reply, ReviewInfo,
-    SkippedFile, Started,
+    Advice, CheckInfo, Failure, FileCheck, FileRow, FixCheck, FixReply, FixShown, Fresh, PartInfo,
+    Preview, Read, Reply, ReviewInfo, SkippedFile, Started,
 };
 pub use scope::{Field, Kind, ScopeForm};
 
@@ -92,6 +95,8 @@ pub enum Hit {
     },
     Start,
     Tab(Tab),
+    /// The button of the Fix tab.
+    CreateFix,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -113,6 +118,7 @@ pub struct ReviewScreen {
     pub hits: Vec<(Rect, Hit)>,
     pub findings: Findings,
     pub coverage: Coverage,
+    pub fix: FixTab,
     /// A stop or a continue is not answered yet.
     pub controlling: bool,
     /// Another frontend controls the session.
@@ -185,7 +191,8 @@ impl ReviewScreen {
                 }
             }
             Reply::Findings(result) => return self.listed(result),
-            Reply::Finding { id, result } => self.findings.detail.answered(id, result),
+            Reply::Finding { id, result } => self.opened(id, result),
+            Reply::Fix(reply) => return self.fix_replied(reply),
             Reply::Skipped(result) => self.skipped(result),
             Reply::Files(result) => self.files_listed(result),
             Reply::FileChecks { path, result } => self.file_checked(path, result),
@@ -216,6 +223,7 @@ impl ReviewScreen {
             Ok(page) => {
                 let more = page.more;
                 self.findings.merge(page);
+                self.release_started_fix();
                 more
             }
             Err(reason) => {
@@ -233,7 +241,7 @@ impl ReviewScreen {
 
     /// What the screen asks on its own: the check of a prepared scope once a
     /// read was answered, else what the shown tab still has to read: the texts
-    /// of its finding, or the files of the coverage.
+    /// of its finding, the files of the coverage or the preview of a fix.
     pub fn follow(&mut self) -> Act {
         if self.held != Held::Unread
             && let Some(paused) = self.unshown.take()
@@ -244,6 +252,9 @@ impl ReviewScreen {
             && self.on_coverage()
         {
             return self.coverage.next_read(review.revision);
+        }
+        if self.on_fix() {
+            return self.fix_next_request();
         }
         if !self.on_findings() {
             return Act::None;
@@ -296,6 +307,7 @@ impl ReviewScreen {
     pub fn started(&mut self, review: Read) {
         self.held = Held::Unread;
         self.coverage = Coverage::default();
+        self.fix = FixTab::default();
         match review {
             Err(reason) => {
                 let unread = format!("The review started but cannot be read: {reason}");
@@ -342,11 +354,16 @@ impl ReviewScreen {
             Act::Load { .. } => {
                 self.findings.listing.answered();
             }
-            Act::Open { .. } => self.findings.detail.abandon(),
+            Act::Open { .. } => {
+                self.findings.detail.abandon();
+                self.fix.detail.abandon();
+            }
+            Act::PreviewFix { .. } => self.fix.preview.forget(),
+            Act::Fix { .. } => self.fix.confirm = Confirm::Idle,
             Act::Skipped => self.coverage.skipped = Skipped::Unread,
             Act::Files(_) | Act::FileChecks { .. } => self.coverage.files.abandon(),
             Act::Stop | Act::Continue => self.controlling = false,
-            Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } => {}
+            Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } | Act::OpenFix(_) => {}
         }
     }
 

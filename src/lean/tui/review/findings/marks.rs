@@ -38,6 +38,11 @@ impl Marks {
         self.sent
     }
 
+    /// Whether every request was answered.
+    pub fn all_answered(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     pub fn take(&mut self, request: u64) -> Option<MarkRequest> {
         let at = self.pending.iter().position(|it| it.request == request)?;
         Some(self.pending.remove(at))

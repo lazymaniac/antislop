@@ -11,11 +11,20 @@ pub struct FindingText {
     pub problem: String,
     pub evidence: String,
     pub suggestion: String,
+    /// What became of its fix, in full.
+    #[serde(default)]
+    pub outcome_note: String,
 }
 
 impl FindingText {
     fn cleaned(mut self) -> Self {
-        for text in [&mut self.problem, &mut self.evidence, &mut self.suggestion] {
+        let texts = [
+            &mut self.problem,
+            &mut self.evidence,
+            &mut self.suggestion,
+            &mut self.outcome_note,
+        ];
+        for text in texts {
             *text = sanitize(text);
         }
         self
@@ -63,6 +72,11 @@ impl Detail {
 
     pub fn abandon(&mut self) {
         self.asked = None;
+    }
+
+    /// Whether the texts of the finding `id` were asked for here.
+    pub fn asked_for(&self, id: &str) -> bool {
+        self.asked.as_deref() == Some(id)
     }
 
     /// Another finding is shown.

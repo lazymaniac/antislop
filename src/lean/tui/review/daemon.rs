@@ -3,9 +3,10 @@
 
 use super::reply::{FileChecks, FilesPage, SkippedPage};
 use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile, Started};
-use super::{FileCheck, FileRow};
+use super::{FileCheck, FileRow, FixCheck};
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope, another_session_can};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request, SessionRequest};
+use crate::lean::tasks::Team;
 use crate::lean::tui::workspace::new_session;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -67,6 +68,36 @@ pub fn mark(
         marked,
     };
     call(client, request).map(drop)
+}
+
+/// What a fix of the marked findings would take.
+pub fn preview_fix(client: &Client, conversation: &str) -> Result<FixCheck, String> {
+    let request = ConversationRequest::PreviewFix {
+        conversation: conversation.into(),
+    };
+    parsed(call(client, request)?)
+}
+
+/// Starts the fix previewed under `token` and returns its session.
+pub fn start_fix(
+    client: &Client,
+    conversation: &str,
+    token: String,
+    team: Team,
+) -> Result<String, Failure> {
+    let request = ConversationRequest::FixFindings {
+        conversation: conversation.into(),
+        operation_id: Some(crate::id()),
+        token,
+        team: team.name().into(),
+    };
+    let reply = client.call_reporting_loss(&Request::Conversation(request));
+    let reply = reply.map_err(|(reason, uncertain)| Failure { reason, uncertain })?;
+    let session = reply["conversation"].as_str().map(str::to_owned);
+    session.ok_or_else(|| Failure {
+        reason: "the daemon did not name the fix session".into(),
+        uncertain: true,
+    })
 }
 
 /// Every skipped and unreadable file of the session's review.

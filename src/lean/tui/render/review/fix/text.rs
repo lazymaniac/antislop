@@ -1,0 +1,165 @@
+//! The lines of the Fix tab that are no finding.
+
+use super::super::super::super::review::{Confirm, Counts, FixButton, FixLine, Fresh};
+use super::super::super::super::review::{ReviewScreen, Totals};
+use super::super::super::super::theme::Theme;
+use super::super::super::super::*;
+use super::super::row::NARROW;
+use super::super::rows::{count, grouped};
+use unicode_width::UnicodeWidthStr;
+
+/// From this many findings a smaller batch is suggested.
+const LARGE: u64 = 50;
+const APPROVE: &str = "You approve the plan before any agent changes code.";
+const SMALLER: &str =
+    "50 findings or more make a large plan; smaller batches are easier to review.";
+const NONE_ON_MAIN: &str =
+    "None of the marked findings is on `main`, so there is nothing to fix yet.";
+
+pub(super) type Texts = Vec<(String, Style)>;
+
+pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &Theme) -> Texts {
+    let narrow = width < NARROW;
+    let one = |text: &str, style: Style| vec![(text.to_owned(), style)];
+    match line {
+        FixLine::Reading => reading(screen, theme),
+        FixLine::NothingMarked => one("Nothing marked", theme.dim()),
+        FixLine::Summary(counts) => summary(screen, counts, narrow, theme),
+        FixLine::Rigor => one(&rigor(screen, narrow), theme.text()),
+        FixLine::Heading(group, found) => one(&heading(group, found, narrow), theme.dim()),
+        FixLine::Refused => refused(screen, theme),
+        FixLine::Button => button(screen, width, theme),
+        FixLine::Blank => one("", theme.text()),
+        FixLine::Totals(totals) => fixes(totals, narrow, theme),
+        FixLine::Marked(_) | FixLine::Started(_) => Vec::new(),
+    }
+}
+
+fn reading(screen: &ReviewScreen, theme: &Theme) -> Texts {
+    match &screen.findings.listing.failed {
+        Some(reason) => vec![(
+            format!("✗ {}\nr reads the findings again.", theme.clean(reason)),
+            theme.err(),
+        )],
+        None => vec![("Reading the findings…".into(), theme.dim())],
+    }
+}
+
+/// "14 marked: 11 ready, 2 outdated, 1 not on main"; a narrow terminal gives
+/// each group its own row.
+fn summary(screen: &ReviewScreen, counts: Counts, narrow: bool, theme: &Theme) -> Texts {
+    let marked = format!("{} marked", grouped(counts.marked));
+    let Some([not_on_main, outdated, ready]) = counts.groups else {
+        let checking = screen.fix_button() == FixButton::Checking;
+        let text = match (checking, narrow) {
+            (true, true) => "checking…".into(),
+            (true, false) => format!("{marked}: checking against main…"),
+            (false, _) => marked,
+        };
+        return vec![(text, theme.title())];
+    };
+    let away = if narrow { "not main" } else { "not on main" };
+    let parts = [
+        (ready, "ready"),
+        (outdated, "outdated"),
+        (not_on_main, away),
+    ];
+    listed(&parts, &format!("{marked}: "), narrow, theme)
+}
+
+/// The non-zero counts in one row behind `head`, or in a narrow terminal each
+/// in its own.
+fn listed(parts: &[(u64, &str)], head: &str, narrow: bool, theme: &Theme) -> Texts {
+    let parts = parts.iter().filter(|(found, _)| *found > 0);
+    let parts = parts.map(|(found, word)| format!("{} {word}", grouped(*found)));
+    let style = theme.title();
+    if narrow {
+        return parts.map(|part| (part, style)).collect();
+    }
+    let row = parts.collect::<Vec<_>>().join(", ");
+    vec![(format!("{head}{row}"), style)]
+}
+
+fn fixes(totals: Totals, narrow: bool, theme: &Theme) -> Texts {
+    let failing = if narrow { "failing" } else { "still failing" };
+    let running = if narrow { "in fix" } else { "in progress" };
+    let parts = [
+        (totals.fixed, "fixed"),
+        (totals.failing, failing),
+        (totals.left, "left"),
+        (totals.running, running),
+    ];
+    listed(&parts, "", narrow, theme)
+}
+
+fn rigor(screen: &ReviewScreen, narrow: bool) -> String {
+    let Some(team) = screen.rigor() else {
+        return String::new();
+    };
+    if narrow {
+        return team.name().into();
+    }
+    let advised = screen.advice().map_or_else(String::new, |advice| {
+        let other = if advice.team == team {
+            String::new()
+        } else {
+            format!(" {}", advice.team.name())
+        };
+        format!("   recommended{other}: {}", advice.reason)
+    });
+    format!("Rigor   {}{advised}   t change", team.name())
+}
+
+fn heading(group: Fresh, found: u64, narrow: bool) -> String {
+    let name = match (group, narrow) {
+        (Fresh::NotOnMain, false) => "Not on main, cannot be fixed yet",
+        (Fresh::NotOnMain, true) => "not main",
+        (Fresh::Outdated, false) => "Outdated, code changed since the review",
+        (Fresh::Outdated, true) => "outdated",
+        (Fresh::Ready, false) => "Ready",
+        (Fresh::Ready, true) => "ready",
+    };
+    format!("  {name} ({})", grouped(found))
+}
+
+fn refused(screen: &ReviewScreen, theme: &Theme) -> Texts {
+    let Confirm::Refused(reason) = &screen.fix.confirm else {
+        return Vec::new();
+    };
+    vec![(format!("✗ {}", theme.clean(reason)), theme.warning())]
+}
+
+fn button(screen: &ReviewScreen, width: usize, theme: &Theme) -> Texts {
+    let one = |text: String, style: Style| vec![(text, style)];
+    match screen.fix_button() {
+        FixButton::Checking => Vec::new(),
+        FixButton::Offer(shown) => offer(shown.fixes, width, theme),
+        FixButton::Sending => one("Creating the fix plan…".into(), theme.dim()),
+        FixButton::Started => one("The fix started.".into(), theme.dim()),
+        FixButton::NoneOnMain => one(NONE_ON_MAIN.into(), theme.warning()),
+        FixButton::Blocked(reason) => one(theme.clean(reason), theme.warning()),
+        FixButton::Failed(reason) => one(
+            format!("✗ {}\nr asks again.", theme.clean(reason)),
+            theme.err(),
+        ),
+    }
+}
+
+fn offer(fixes: u64, width: usize, theme: &Theme) -> Texts {
+    let long = format!("[ Create fix plan for {} ]", count(fixes, "finding"));
+    // A wrapped button would take a click on its first row only. The cursor
+    // has a column of its own.
+    let button = if long.width() < width {
+        long
+    } else {
+        format!("[Fix {}]", grouped(fixes))
+    };
+    let mut texts = vec![(button, theme.button())];
+    if width >= NARROW {
+        texts.push((APPROVE.into(), theme.dim()));
+        if fixes >= LARGE {
+            texts.push((SMALLER.into(), theme.warning()));
+        }
+    }
+    texts
+}

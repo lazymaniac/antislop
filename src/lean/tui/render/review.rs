@@ -5,6 +5,7 @@ mod coverage;
 mod detail;
 mod empty;
 mod findings;
+mod fix;
 mod footer;
 mod header;
 mod list;
@@ -16,7 +17,7 @@ mod scope;
 mod text;
 
 use super::super::input_owner::{InputKind, InputOwner};
-use super::super::review::{Held, ReviewInfo, ReviewScreen, Tab};
+use super::super::review::{Held, ReviewScreen, Tab};
 use super::super::view::wrap;
 use super::super::*;
 use super::chrome::{LONG_BADGE_FROM, attention_badge};
@@ -24,6 +25,7 @@ use super::direction::{Head, paint_head_line};
 use crate::lean::tui::theme::Theme;
 use coverage::draw_coverage;
 use findings::draw_findings;
+use fix::draw_fix;
 use footer::draw_footer;
 use header::{draw_header, tab_row};
 use rows::Rows;
@@ -68,6 +70,7 @@ pub(super) fn draw_review(
     ])
     .areas(frame.area());
     let top = beside_badge(app, frame, top, theme);
+    app.note_waiting_fixes();
     let Some(screen) = app.review.as_mut() else {
         return false;
     };
@@ -142,17 +145,17 @@ fn draw_content(
 ) {
     screen.hits.clear();
     let rows = top_rows(screen, frame.area(), area.width, theme);
-    if !screen.on_findings() && !screen.on_coverage() {
+    if screen.on_scope_step() {
         return rows.show(frame, area, screen, keys);
     }
     let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
     let [top, rest] =
         Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
     rows.show(frame, top, screen, keys);
-    if screen.on_findings() {
-        draw_findings(frame, rest, screen, theme, keys);
-    } else {
-        draw_coverage(frame, rest, screen, theme, keys);
+    match screen.tab {
+        Tab::Findings => draw_findings(frame, rest, screen, theme, keys),
+        Tab::Coverage => draw_coverage(frame, rest, screen, theme, keys),
+        Tab::Fix => draw_fix(frame, rest, screen, theme),
     }
 }
 
@@ -164,7 +167,6 @@ fn top_rows(screen: &ReviewScreen, size: Rect, width: u16, theme: &Theme) -> Row
             if size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1 {
                 rows.push(tab_row(screen, review, theme));
             }
-            tab_rows(&mut rows, screen, review, theme);
         }
         _ => scope::rows(&mut rows, screen, theme),
     }
@@ -185,17 +187,4 @@ fn draw_hint(frame: &mut Frame, area: Rect, reasons: [Option<&str>; 2], theme: &
     let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(Paragraph::new(lines).style(theme.warning()), bottom);
     rest
-}
-
-/// The content of the tabs that list nothing yet.
-fn tab_rows(rows: &mut Rows, screen: &ReviewScreen, review: &ReviewInfo, theme: &Theme) {
-    if screen.tab != Tab::Fix {
-        return;
-    }
-    let marked = screen.marked().unwrap_or_default();
-    let state = format!("{} marked; no fix yet.", count(marked, "finding"));
-    rows.text(1, &theme.chrome(&state), theme.text());
-    if let Some(reason) = &review.reason {
-        rows.text(1, &theme.clean(reason), theme.warning());
-    }
 }
