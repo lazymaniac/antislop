@@ -6,12 +6,6 @@ use serde_json::{Value, json};
 const HOLDER: Option<&str> = Some("first");
 const OBSERVER: Option<&str> = Some("second");
 
-/// Following events keeps the holder's control alive.
-fn follow(screen: &Screen, conversation: &str) {
-    let events = json!({"op":"events","conversation":conversation,"after":0,"wait_ms":0});
-    screen.call_as(HOLDER, events).unwrap();
-}
-
 fn assert_observer_reads(screen: &Screen, conversation: &str) -> Value {
     let read = |request| screen.call_as(OBSERVER, request).unwrap();
     let review = read(json!({"op":"code_review","conversation":conversation}));
@@ -28,7 +22,14 @@ fn assert_observer_reads(screen: &Screen, conversation: &str) -> Value {
     finding
 }
 
-fn assert_observer_changes_nothing(screen: &Screen, conversation: &str, finding: &Value) {
+/// The holder's repeated start changes nothing but takes its lease again, which
+/// a slow machine may have let lapse.
+fn assert_observer_changes_nothing(
+    screen: &Screen,
+    conversation: &str,
+    finding: &Value,
+    started: &Value,
+) {
     let preview = resolve(screen, OBSERVER, conversation, json!("project"));
     let changes = [
         start_of(conversation, &preview),
@@ -38,7 +39,7 @@ fn assert_observer_changes_nothing(screen: &Screen, conversation: &str, finding:
         json!({"op":"fix_findings","conversation":conversation,"token":"t","team":"feature"}),
     ];
     for change in changes {
-        follow(screen, conversation);
+        screen.call_as(HOLDER, started.clone()).unwrap();
         let refused = screen.call_as(OBSERVER, change).unwrap_err();
         assert!(refused.starts_with("observer:"), "{refused}");
     }
@@ -47,22 +48,24 @@ fn assert_observer_changes_nothing(screen: &Screen, conversation: &str, finding:
     assert_eq!(screen.review(conversation)["state"], "running");
 }
 
-/// Starts once, however often the same operation arrives.
-fn start_once(screen: &Screen, conversation: &str) {
+/// Starts once, however often the same operation arrives, and returns the
+/// request that did.
+fn start_once(screen: &Screen, conversation: &str) -> Value {
     let preview = resolve(screen, HOLDER, conversation, json!("project"));
-    let mut request = start_of(conversation, &preview);
+    let request = start_of(conversation, &preview);
     let first = screen.call_as(HOLDER, request.clone()).unwrap();
     let retried = screen.call_as(HOLDER, request.clone()).unwrap();
     assert_eq!(first, retried);
-    request["operation_id"] = json!(antislop::id());
-    let second = screen.call_as(HOLDER, request).unwrap_err();
+    let mut other = request.clone();
+    other["operation_id"] = json!(antislop::id());
+    let second = screen.call_as(HOLDER, other).unwrap_err();
     assert_eq!(second, "a code review is already running");
+    request
 }
 
 fn stop_and_continue(screen: &Screen, conversation: &str) {
     let change = |op: &str| {
         let request = json!({"op":op,"conversation":conversation,"operation_id":antislop::id()});
-        follow(screen, conversation);
         screen.call_as(HOLDER, request).unwrap()
     };
     change("stop_code_review");
@@ -95,11 +98,11 @@ fn assert_foreign_finding_is_refused(screen: &Screen, finding: &Value) {
 fn only_the_controlling_frontend_changes_a_code_review() {
     let screen = Screen::held();
     let conversation = screen.session();
-    start_once(&screen, &conversation);
+    let started = start_once(&screen, &conversation);
     screen.wait_for_the_command();
 
     let finding = assert_observer_reads(&screen, &conversation);
-    assert_observer_changes_nothing(&screen, &conversation, &finding);
+    assert_observer_changes_nothing(&screen, &conversation, &finding, &started);
     stop_and_continue(&screen, &conversation);
     assert_foreign_finding_is_refused(&screen, &finding);
 }

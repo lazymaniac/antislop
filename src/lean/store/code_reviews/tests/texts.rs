@@ -92,7 +92,7 @@ fn a_finished_part_puts_all_its_long_texts_in_one_file() {
     };
     let store = &fixture.store;
     store.finish_code_review_part(&review, 0, &done).unwrap();
-    assert!(files(&fixture).len() <= 2);
+    assert_eq!(files(&fixture).len(), 1);
     assert_eq!(cells_holding(store, MARKER), 0);
 
     let fixture = fixture.reopen();
@@ -113,11 +113,11 @@ fn a_report_and_its_rejections_each_write_one_file() {
     let reported = report(findings.clone());
     store.save_judged_result(&check, &reported).unwrap();
     let after_report = files(&fixture).len();
-    assert!(after_report <= 2);
+    assert_eq!(after_report, 1);
     let confirm = turn(&fixture, "code-confirm:0");
     let rejected = rejection(1..=MANY);
     store.save_judged_result(&confirm, &rejected).unwrap();
-    assert!(files(&fixture).len() <= after_report + 2);
+    assert_eq!(files(&fixture).len(), after_report + 1);
 
     let fixture = fixture.reopen();
 

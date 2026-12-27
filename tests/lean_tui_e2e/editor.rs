@@ -133,11 +133,14 @@ fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
 /// keys would then route through the workbench instead of the composer (a
 /// Ctrl+R there does not open the recipient picker).
 /// A short settle window before accepting the dock absorbs that transition.
+/// Each look waits until the frontend has drawn every key sent to it, so a
+/// slow machine does not use up the tries.
 fn return_to_dock(tui: &mut Foreground) {
     let workbench_visible = |tui: &Foreground| {
         tui.display.find("focus terminal").is_some() || tui.display.find("tab panes").is_some()
     };
     for _ in 0..4 {
+        tui.settle();
         if !workbench_visible(tui) {
             tui.pump_for(std::time::Duration::from_millis(300));
             if !workbench_visible(tui) {
@@ -146,8 +149,8 @@ fn return_to_dock(tui: &mut Foreground) {
         }
         tui.key(b"\x1d"); // Ctrl+] leaves a focused native CLI input
         tui.key(b"\x1b"); // Esc returns from the workbench
-        tui.pump_for(std::time::Duration::from_millis(200));
     }
+    tui.settle();
     assert!(
         !workbench_visible(tui),
         "workbench did not return to the dock; screen:\n{}",
