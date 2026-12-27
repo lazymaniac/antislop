@@ -3,6 +3,7 @@ use crate::config::ProviderKind;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use std::cell::LazyCell;
 mod detection;
+pub(super) mod kept;
 
 pub(crate) mod fallback {
     use super::*;
@@ -215,6 +216,7 @@ impl Session {
             fallback_available: AtomicBool::new(false),
             block: Mutex::new(None),
             prompted: Mutex::new(None),
+            kept_rows: Mutex::default(),
             startup: Mutex::new(startup::StartupTracker::new(resumed)),
             limit_block: Mutex::new(None),
             limit_reported: AtomicBool::new(false),
@@ -242,7 +244,7 @@ impl Session {
             return Err(StopCause::Cancelled.diagnostic("the agent session was stopped"));
         }
         let screen = self.redacted_tail();
-        let buffer = LazyCell::new(|| terminal::buffer(&self.screen));
+        let buffer = LazyCell::new(|| self.scrollback_buffer());
         if let Some(pi) = &self.pi {
             pi.poll()?;
             pi.check_transport(&screen)?;

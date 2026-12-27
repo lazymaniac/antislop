@@ -34,7 +34,7 @@ fn steering_keeps_the_runtime_directive_outside_the_untrusted_block() {
     assert!(!directive.contains("also check the README"), "{rendered}");
 }
 
-fn test_tempdir() -> crate::test_resources::TestDir {
+pub(super) fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
 }
 
@@ -70,7 +70,7 @@ print(json.dumps({"type": "text", "part": {"text": "opencode answer"}}))
     script.canonicalize().unwrap()
 }
 
-fn core(dir: &Path) -> Arc<Core> {
+pub(super) fn core(dir: &Path) -> Arc<Core> {
     let config =
         crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
     Core::open(&dir.join("state"), config).unwrap()
@@ -855,7 +855,7 @@ fn claude_double(
     binary.canonicalize().unwrap()
 }
 
-fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
+pub(super) fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
     agent::Spec {
         provider: crate::config::ProviderKind::Claude,
         binary,
@@ -3040,7 +3040,12 @@ fn end_turn(core: &Arc<Core>, session: &Arc<Session>, prompt: &str) -> Result<ag
         })
 }
 
-fn double_session(core: &Arc<Core>, name: &str, spec: &agent::Spec, detect: bool) -> Arc<Session> {
+pub(super) fn double_session(
+    core: &Arc<Core>,
+    name: &str,
+    spec: &agent::Spec,
+    detect: bool,
+) -> Arc<Session> {
     let session = core
         .native
         .prepare_scoped(core, name, "orchestrator", spec, "")
@@ -3399,11 +3404,11 @@ fn assert_no_blocks(cases: &[(&str, Shown)]) {
     core.native.shutdown().unwrap();
 }
 
-const RULE: &str = "────────────────────────────────────────";
-const FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+pub(super) const RULE: &str = "────────────────────────────────────────";
+pub(super) const FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const WRAPPED_GATEWAY_ERROR: &str = "∷ API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.\n  If it persists, check https://status.claude.com.";
 
-fn boxed(output: &str, prompt: &str, footer: &str) -> String {
+pub(super) fn boxed(output: &str, prompt: &str, footer: &str) -> String {
     format!("{output}\n{RULE}\n{prompt}\n{RULE}\n{footer}")
 }
 

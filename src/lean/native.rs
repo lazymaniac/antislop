@@ -27,6 +27,7 @@ pub(in crate::lean) mod transport;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
 pub(crate) mod session;
+use session::kept::Kept;
 
 /// Adapts fixture scripts to the interactive CLI protocol in tests.
 #[cfg(test)]
@@ -111,6 +112,8 @@ struct Prompted {
     lines: HashMap<String, usize>,
     /// The unrecognised error that ends the output, and since when.
     unrecognised: Option<(String, Instant)>,
+    /// The last look for that error.
+    looked: Kept<Option<String>>,
 }
 
 pub struct Session {
@@ -160,6 +163,8 @@ pub struct Session {
     /// What is known since the current run typed its prompt; kept only while
     /// block detection is on.
     prompted: Mutex<Option<Prompted>>,
+    /// The terminal's rows as last read.
+    kept_rows: Mutex<Kept<String>>,
     /// Startup history/refusal classification, used until the first prompt.
     startup: Mutex<startup::StartupTracker>,
     /// The limit that parked the current turn.

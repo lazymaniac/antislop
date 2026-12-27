@@ -29,7 +29,7 @@ impl Session {
             Some(limit) => (stop, limit),
             None => {
                 let rest = without_limit_rows(self.spec.provider, screen);
-                let buffer = || terminal::buffer(&self.screen);
+                let buffer = || self.scrollback_buffer();
                 let other = stops::fresh_stop(self.spec.provider, &rest, baseline, buffer);
                 (other, None)
             }

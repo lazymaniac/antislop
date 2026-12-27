@@ -91,7 +91,24 @@ impl Core {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SCROLLBACK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Session {
+    /// A mark of what the terminal holds: it moves with every output and
+    /// resize.
+    pub(crate) fn rows_stamp(state: &Arc<Mutex<State>>) -> u64 {
+        state.lock().map_or(0, |state| state.revision)
+    }
+
+    /// How often this thread has read a whole scrollback.
+    #[cfg(test)]
+    pub(crate) fn scrollback_read_count() -> usize {
+        SCROLLBACK_READS.get()
+    }
+
     /// Adds a view handle and fits the terminal to the view.
     fn attach(&mut self, columns: u16, rows: u16, provider: ProviderKind) -> Result<Screen> {
         self.resize(columns, rows, provider)?;
@@ -292,6 +309,8 @@ pub(crate) fn buffer(state: &Arc<Mutex<State>>) -> String {
 }
 
 pub(crate) fn scrollback_rows_text(state: &Arc<Mutex<State>>) -> String {
+    #[cfg(test)]
+    SCROLLBACK_READS.set(SCROLLBACK_READS.get() + 1);
     let Ok(state) = state.lock() else {
         return String::new();
     };

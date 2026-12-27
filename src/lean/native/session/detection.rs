@@ -10,6 +10,8 @@ use layout::{judge, last_messages, server_text_at_end};
 use std::thread;
 
 mod heeded;
+#[cfg(test)]
+mod idle_polls;
 mod layout;
 mod unrecognised;
 
@@ -59,6 +61,7 @@ impl Session {
             *self.prompted.lock().map_err(invalid)? = Some(Prompted {
                 lines,
                 unrecognised: None,
+                looked: Default::default(),
             });
         }
         Ok(())
@@ -80,8 +83,14 @@ impl Session {
     /// terminal already held then is left blank, so that it still ends a
     /// message; `None` before a prompt.
     fn fresh_output(&self) -> Option<String> {
-        let mut earlier = self.prompted.lock().ok()?.as_ref()?.lines.clone();
-        let buffer = terminal::scrollback_rows_text(&self.screen);
+        let earlier = self.prompted.lock().ok()?.as_ref()?.lines.clone();
+        Some(self.rows_beyond(earlier))
+    }
+
+    /// The terminal's rows, with those left blank that `earlier` still counts a
+    /// copy of.
+    fn rows_beyond(&self, mut earlier: HashMap<String, usize>) -> String {
+        let buffer = self.scrollback_rows();
         let fresh: Vec<&str> = buffer
             .lines()
             .map(|line| match earlier.get_mut(line) {
@@ -92,7 +101,7 @@ impl Session {
                 _ => line,
             })
             .collect();
-        Some(self.redacted(fresh.join("\n")))
+        self.redacted(fresh.join("\n"))
     }
 
     fn last_shown(&self, output: &str, screen_end: &str) -> Vec<String> {

@@ -15,7 +15,7 @@ use reset::{machine_iana_zone, reset_in_zone};
 use shapes::Rule;
 use std::iter;
 use std::ops::RangeInclusive;
-pub(super) use unrecognised::unrecognised_error;
+pub(super) use unrecognised::{error_mark, unrecognised_error};
 
 /// The longest message that is matched, in characters after spacing is
 /// collapsed. The longest sample is under 400 and a documented message under

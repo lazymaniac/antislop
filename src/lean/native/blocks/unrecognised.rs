@@ -16,10 +16,9 @@ pub(in crate::lean::native) fn unrecognised_error(
     provider: ProviderKind,
     rows: &str,
 ) -> Option<UnrecognisedError> {
+    let is_marked = error_mark(provider)?;
     let rows: Vec<&str> = rows.lines().collect();
-    let start = rows
-        .iter()
-        .rposition(|row| is_marked_error(provider, row))?;
+    let start = rows.iter().rposition(|row| is_marked(row))?;
     let parts: Vec<String> = message_rows(provider, &rows[start..]).collect();
     let ends_the_output = start + parts.len() == rows.len();
     (ends_the_output && !is_recognised(provider, &rows[start..])).then(|| UnrecognisedError {
@@ -36,13 +35,15 @@ fn is_recognised(provider: ProviderKind, rows: &[&str]) -> bool {
         .any(|(_, end)| end + 1 == rows.len())
 }
 
-fn is_marked_error(provider: ProviderKind, row: &str) -> bool {
+/// How `provider`'s CLI marks a row as an error of its own. Without such a mark
+/// none of its errors is unrecognised.
+pub(in crate::lean::native) fn error_mark(provider: ProviderKind) -> Option<fn(&str) -> bool> {
     match provider {
-        ProviderKind::Claude => after_claude_mark(row).is_some_and(names_api_error),
+        ProviderKind::Claude => Some(|row| after_claude_mark(row).is_some_and(names_api_error)),
         ProviderKind::Codex => {
-            row.starts_with("■ ") && !row.starts_with("■ Conversation interrupted")
+            Some(|row| row.starts_with("■ ") && !row.starts_with("■ Conversation interrupted"))
         }
-        _ => false,
+        _ => None,
     }
 }
 
