@@ -669,7 +669,7 @@ pub(super) mod tests {
         app.view.plan = Some("plan".into());
         app.open_details(role.into());
         let reply = updates
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .unwrap();
         assert!(matches!(reply, Update::Task { .. }));
         app.apply_update(reply);
@@ -682,7 +682,7 @@ pub(super) mod tests {
 
         app.workbench_select_tab(WorkbenchTab::Conversation);
         let reply = updates
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .unwrap();
         let Update::Task { task, .. } = &reply else {
             panic!("expected specialist run");

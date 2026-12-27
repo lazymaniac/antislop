@@ -24,6 +24,7 @@ use crate::common::{interactive, wait_until};
 use crate::faults::{
     Phase, Relay, SEND_KEY, attach, is_request, is_upstream, send_from, send_from_composer,
 };
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{Fixture, Foreground, Keyboard, cases};
 use antislop::lean::daemon::{self, Client, ControlRequest, Request};
 use serde_json::{Value, json};
@@ -684,7 +685,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     // Turn 1 completes normally on the selected conversation so E2E-S1 is saved
     // and retained history exists.
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
-    tui.wait_text("i type");
+    leave_autofocused_composer(&mut tui);
     focus_composer(&mut tui);
     send_from_composer(&mut tui, "first-retained-e2e");
     wait_until("first turn did not complete", || {
