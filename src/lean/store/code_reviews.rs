@@ -32,6 +32,8 @@ mod summary;
 #[cfg(test)]
 #[path = "code_reviews/tests.rs"]
 mod tests;
+#[path = "code_reviews/texts.rs"]
+mod texts;
 
 pub(in crate::lean) use fixes::NewFix;
 pub use model::*;

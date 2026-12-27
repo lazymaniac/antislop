@@ -1,5 +1,7 @@
+use super::texts::Written;
 use super::*;
 use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
+use crate::lean::content::{Bundle, Slice};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 
 #[path = "parts/judged.rs"]
@@ -8,11 +10,20 @@ mod judged;
 const INSERT_FINDING: &str = "INSERT INTO code_review_findings(id,review,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,content_ref,revision)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)";
 
-/// The part being finished and the revision its rows are stamped with.
+/// The part being finished, the revision its rows are stamped with and where
+/// their long texts were written.
 struct Finished<'a> {
     review: &'a str,
     position: u32,
     revision: i64,
+    texts: Written<'a>,
+}
+
+/// A finding as its row holds it, with its long text set aside.
+struct FindingRow<'a> {
+    finding: &'a NewFinding,
+    problem: String,
+    long: Option<Slice>,
 }
 
 impl Store {
@@ -23,22 +34,24 @@ impl Store {
         position: u32,
         done: &PartDone,
     ) -> Result<()> {
-        // Keeps cleanup away from new content until its references commit.
-        let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let part = Finished {
-            review,
-            position,
-            revision: bump(&tx, review)?,
-        };
-        self.close_part(&tx, &part, done.text.as_deref())?;
-        for result in &done.results {
-            insert_result(&tx, &part, result)?;
-        }
-        self.insert_findings(&tx, &part, &done.findings)?;
-        tx.commit()?;
-        Ok(())
+        let mut bundle = Bundle::default();
+        let text = done.text.as_ref().map(|text| bundle.add(text));
+        let text = text.transpose()?;
+        let findings = finding_rows(&done.findings, &mut bundle)?;
+        self.save_with_texts(&bundle, |tx, texts| {
+            let part = Finished {
+                review,
+                position,
+                revision: bump(tx, review)?,
+                texts,
+            };
+            close_part(tx, &part, text)?;
+            for result in &done.results {
+                insert_result(tx, &part, result)?;
+            }
+            insert_findings(tx, &part, &findings)?;
+            Ok(true)
+        })
     }
 
     /// Moves an unfinished part to another state, with the raw reason.
@@ -112,82 +125,89 @@ impl Store {
         }
         Ok(())
     }
+}
 
-    fn close_part(
-        &self,
-        tx: &Transaction<'_>,
-        part: &Finished<'_>,
-        text: Option<&str>,
-    ) -> Result<()> {
-        require_unfinished(tx, part.review, part.position)?;
-        let reference = text.map(|text| self.write_reference(text)).transpose()?;
-        tx.execute(
-            "UPDATE code_review_parts SET state='done',reason=NULL,content_ref=?3,revision=?4
-             WHERE review=?1 AND position=?2",
-            params![part.review, part.position, reference, part.revision],
-        )?;
-        Ok(())
-    }
+fn close_part(tx: &Transaction<'_>, part: &Finished<'_>, text: Option<Slice>) -> Result<()> {
+    require_unfinished(tx, part.review, part.position)?;
+    let reference = part.texts.column(text)?;
+    tx.execute(
+        "UPDATE code_review_parts SET state='done',reason=NULL,content_ref=?3,revision=?4
+         WHERE review=?1 AND position=?2",
+        params![part.review, part.position, reference, part.revision],
+    )?;
+    Ok(())
+}
 
-    fn insert_findings(
-        &self,
-        tx: &Transaction<'_>,
-        part: &Finished<'_>,
-        findings: &[NewFinding],
-    ) -> Result<()> {
-        let last: u32 = tx.query_row(
-            "SELECT COALESCE(MAX(number),0) FROM code_review_findings WHERE review=?1",
-            [part.review],
-            |row| row.get(0),
-        )?;
-        for (number, finding) in (last + 1..).zip(findings) {
-            self.insert_finding(tx, part, number, finding)?;
-        }
-        Ok(())
-    }
+fn finding_rows<'a>(
+    findings: &'a [NewFinding],
+    bundle: &mut Bundle,
+) -> Result<Vec<FindingRow<'a>>> {
+    let findings = findings.iter();
+    findings
+        .map(|finding| finding_row(finding, bundle))
+        .collect()
+}
 
-    fn insert_finding(
-        &self,
-        tx: &Transaction<'_>,
-        part: &Finished<'_>,
-        number: u32,
-        finding: &NewFinding,
-    ) -> Result<()> {
-        let problem = bound(&finding.problem, EFFECT_LIMIT);
-        let reference = self.finding_reference(finding, &problem)?;
-        tx.prepare_cached(INSERT_FINDING)?.execute(params![
-            crate::id(),
-            part.review,
-            number,
-            part.position,
-            finding.check,
-            word(finding.origin)?,
-            word(finding.severity)?,
-            word(finding.state)?,
-            finding.path,
-            finding.line.map(|line| line as i64),
-            finding.end_line.map(|line| line as i64),
-            finding.function,
-            problem,
-            reference,
-            part.revision
-        ])?;
-        Ok(())
-    }
-
-    /// Stores the long text of a finding; none when `problem` already says all.
-    fn finding_reference(&self, finding: &NewFinding, problem: &str) -> Result<Option<String>> {
-        let short = problem == finding.problem;
-        if short && finding.evidence.is_empty() && finding.suggestion.is_empty() {
-            return Ok(None);
-        }
-        let text = serde_json::to_string(&FindingText {
+/// Sets the long text of a finding aside; none when `problem` already says all.
+fn finding_row<'a>(finding: &'a NewFinding, bundle: &mut Bundle) -> Result<FindingRow<'a>> {
+    let problem = bound(&finding.problem, EFFECT_LIMIT);
+    let short = problem == finding.problem;
+    let all_said = short && finding.evidence.is_empty() && finding.suggestion.is_empty();
+    let long = (!all_said).then(|| {
+        bundle.add(&FindingText {
             problem: finding.problem.clone(),
             evidence: finding.evidence.clone(),
             suggestion: finding.suggestion.clone(),
-        })?;
-        Ok(Some(self.write_reference(&text)?))
+        })
+    });
+    Ok(FindingRow {
+        finding,
+        problem,
+        long: long.transpose()?,
+    })
+}
+
+fn insert_findings(
+    tx: &Transaction<'_>,
+    part: &Finished<'_>,
+    findings: &[FindingRow<'_>],
+) -> Result<()> {
+    let last: u32 = tx.query_row(
+        "SELECT COALESCE(MAX(number),0) FROM code_review_findings WHERE review=?1",
+        [part.review],
+        |row| row.get(0),
+    )?;
+    for (number, row) in (last + 1..).zip(findings) {
+        insert_finding(tx, part, number, row)?;
     }
+    Ok(())
+}
+
+fn insert_finding(
+    tx: &Transaction<'_>,
+    part: &Finished<'_>,
+    number: u32,
+    row: &FindingRow<'_>,
+) -> Result<()> {
+    let finding = row.finding;
+    tx.prepare_cached(INSERT_FINDING)?.execute(params![
+        crate::id(),
+        part.review,
+        number,
+        part.position,
+        finding.check,
+        word(finding.origin)?,
+        word(finding.severity)?,
+        word(finding.state)?,
+        finding.path,
+        finding.line.map(|line| line as i64),
+        finding.end_line.map(|line| line as i64),
+        finding.function,
+        row.problem,
+        part.texts.column(row.long)?,
+        part.revision
+    ])?;
+    Ok(())
 }
 
 /// A part that runs again drops what its agent said it could not run.

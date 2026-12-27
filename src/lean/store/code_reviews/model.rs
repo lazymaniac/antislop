@@ -6,7 +6,7 @@ use crate::lean::code_review::{
     Skipped,
 };
 use crate::lean::code_size::Limits;
-use crate::lean::content::Reference;
+use crate::lean::content::TextReference;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,7 +117,7 @@ pub struct ReviewPart {
     pub turn: Option<String>,
     pub reason: Option<String>,
     /// The text result, used by the summary.
-    pub text: Option<Reference>,
+    pub text: Option<TextReference>,
     pub revision: u64,
 }
 

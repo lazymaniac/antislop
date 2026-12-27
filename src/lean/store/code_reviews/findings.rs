@@ -1,7 +1,7 @@
 use super::outcomes::NEWEST;
 use super::*;
 use crate::lean::code_review::{Outcome, markable};
-use crate::lean::content::Reference;
+use crate::lean::content::TextReference;
 use crate::lean::tasks::{DETAIL_LIMIT, bound};
 
 /// The columns [`decode_finding`] reads, then the references of the long texts.
@@ -25,8 +25,8 @@ fn columns() -> String {
 /// A finding row and where its long texts are.
 struct StoredFinding {
     finding: ReviewFinding,
-    text: Option<Reference>,
-    note: Option<Reference>,
+    text: Option<TextReference>,
+    note: Option<TextReference>,
 }
 
 impl Store {
@@ -122,7 +122,7 @@ impl Store {
 
     fn finding_text(&self, stored: &StoredFinding) -> Result<FindingText> {
         match &stored.text {
-            Some(reference) => Ok(serde_json::from_str(&self.content.read(reference)?)?),
+            Some(reference) => self.content.read_value(reference),
             None => Ok(FindingText {
                 problem: stored.finding.problem.clone(),
                 evidence: String::new(),
@@ -133,7 +133,7 @@ impl Store {
 
     fn outcome_note(&self, stored: &StoredFinding) -> Result<String> {
         match &stored.note {
-            Some(reference) => self.content.read(reference),
+            Some(reference) => self.content.read_plain(reference),
             None => Ok(stored.finding.outcome_note.clone()),
         }
     }

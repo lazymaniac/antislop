@@ -7,10 +7,14 @@ use crate::lean::code_size::Limits;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+#[path = "tests/locks.rs"]
+mod locks;
 #[path = "tests/marks.rs"]
 mod marks;
 #[path = "tests/storage.rs"]
 mod storage;
+#[path = "tests/texts.rs"]
+mod texts;
 
 /// A store with one conversation in a directory that outlives reopening.
 struct Fixture {

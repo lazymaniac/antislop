@@ -3,7 +3,7 @@ use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT};
 use rusqlite::types::ValueRef;
 use std::fs;
 
-const MARKER: &str = "EVIDENCE-MARKER";
+pub(super) const MARKER: &str = "EVIDENCE-MARKER";
 
 #[test]
 fn code_review_tables_install_on_reopen() {
@@ -127,7 +127,7 @@ fn a_review_reads_with_its_parts_folded_results_and_skipped_pages() {
     assert_eq!(read.parts[2].files, new.parts[2].files);
     assert_eq!(read.parts[2].state, PartState::Done);
     let text = read.parts[2].text.as_ref().unwrap();
-    assert_eq!(fixture.store.content.read(text).unwrap(), "All read.");
+    assert_eq!(fixture.store.content.read_plain(text).unwrap(), "All read.");
     let first = fixture.store.code_review_skipped(&review, "", 2).unwrap();
     assert_eq!(first, [skipped("a.lock"), skipped("b.bin")]);
     let rest = fixture.store.code_review_skipped(&review, "b.bin", 2);
@@ -243,7 +243,7 @@ fn deleting_the_conversation_removes_every_review_row() {
 }
 
 /// How many values in any column of any table contain `text`.
-fn cells_holding(store: &Store, text: &str) -> usize {
+pub(super) fn cells_holding(store: &Store, text: &str) -> usize {
     let db = store.db();
     let mut tables = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table'")

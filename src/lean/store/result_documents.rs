@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::content::PublishedContent;
 
 /// Metadata for one immutable, landed text output of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,11 +99,7 @@ impl Store {
             Err(error) => return self.discard_after_error(published, &mut db, error),
         };
         if !inserted {
-            drop(published);
-            self.content.remove_unreferenced(&mut db)?;
-            drop(db);
-            drop(guard);
-            return Ok(());
+            return self.discard(published, &mut db);
         }
         drop(published);
         drop(guard);
@@ -119,15 +116,21 @@ impl Store {
         self.discard_after_error(published, &mut db, error)
     }
 
-    fn discard_after_error<T>(
+    /// Removes published content that no row names.
+    pub(super) fn discard(&self, published: PublishedContent, db: &mut Connection) -> Result<()> {
+        drop(published);
+        self.content.remove_unreferenced(db)?;
+        Ok(())
+    }
+
+    pub(super) fn discard_after_error<T>(
         &self,
-        published: crate::lean::content::PublishedContent,
-        db: &mut rusqlite::Connection,
+        published: PublishedContent,
+        db: &mut Connection,
         error: crate::Error,
     ) -> Result<T> {
-        drop(published);
-        match self.content.remove_unreferenced(db) {
-            Ok(_) => Err(error),
+        match self.discard(published, db) {
+            Ok(()) => Err(error),
             Err(cleanup_error) => Err(crate::Error::Invalid(format!(
                 "{error}; unreferenced content cleanup also failed: {cleanup_error}"
             ))),

@@ -2,9 +2,13 @@
 //! authorize access through the event that owns the reference.
 use crate::{Result, require};
 use serde::{Deserialize, Serialize};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+mod bundle;
+pub use bundle::TextReference;
+pub(in crate::lean) use bundle::{Bundle, Slice};
 mod staging;
 pub(in crate::lean) use staging::PreparedContent;
 pub(in crate::lean) use staging::PublishedContent;
@@ -264,13 +268,19 @@ impl Content {
         Ok(reference)
     }
 
-    pub fn chunk(&self, reference: &Reference, offset: u64) -> Result<Chunk> {
-        require(offset <= reference.bytes, "content offset is out of range")?;
-        let mut file = std::fs::File::open(self.path(reference)?)?;
+    /// The file of `reference`, while it still has its recorded size.
+    fn open(&self, reference: &Reference) -> Result<File> {
+        let file = File::open(self.path(reference)?)?;
         require(
             file.metadata()?.len() == reference.bytes,
             "session content size changed",
         )?;
+        Ok(file)
+    }
+
+    pub fn chunk(&self, reference: &Reference, offset: u64) -> Result<Chunk> {
+        require(offset <= reference.bytes, "content offset is out of range")?;
+        let mut file = self.open(reference)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::with_capacity(CHUNK_BYTES);
         file.take(CHUNK_BYTES as u64).read_to_end(&mut bytes)?;
