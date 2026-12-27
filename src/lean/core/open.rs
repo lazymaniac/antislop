@@ -40,6 +40,8 @@ impl Core {
         let interrupted = recover_agents_and_turns(&store, state)?;
         let core = make_core(state, config, store, lock)?;
         restore_startup(&core, interrupted, startup)?;
+        // Not earlier: it would start rechecks that the start may have to hold.
+        spawn_native_reaper(&core);
         Ok(core)
     }
 }
@@ -145,7 +147,6 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         previews: Default::default(),
     });
     core.weak.set(Arc::downgrade(&core)).ok();
-    spawn_native_reaper(&core);
     Ok(core)
 }
 

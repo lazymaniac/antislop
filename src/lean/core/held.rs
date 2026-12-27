@@ -9,6 +9,8 @@ use crate::lean::*;
 pub(in crate::lean) enum HeldWork {
     /// A code review the runtime had to interrupt.
     Review(String),
+    /// Fixed findings of a review that did not end interrupted, still to check.
+    Rechecks,
     /// The accepted plan, interrupted or waiting in its runner.
     Plan(String),
     /// Messages the orchestrator has not answered.
@@ -24,6 +26,7 @@ impl std::fmt::Display for HeldWork {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Review(_) => f.write_str("an interrupted code review"),
+            Self::Rechecks => f.write_str("fixed findings to check again"),
             Self::Plan(plan) => write!(f, "the unfinished plan {plan}"),
             Self::Messages => f.write_str("unanswered messages"),
             Self::Mail => f.write_str("undelivered agent mail"),
@@ -61,10 +64,16 @@ impl Core {
         Ok(held)
     }
 
+    /// Continuing an interrupted review runs its waiting rechecks as well.
     fn held_review(&self, conversation: &str) -> Result<Option<HeldWork>> {
-        let review = self.store.code_review(conversation)?;
-        let interrupted = review.filter(|review| review.state == ReviewState::Interrupted);
-        Ok(interrupted.map(|review| HeldWork::Review(review.id)))
+        let Some(review) = self.store.code_review(conversation)? else {
+            return Ok(None);
+        };
+        if review.state == ReviewState::Interrupted {
+            return Ok(Some(HeldWork::Review(review.id)));
+        }
+        let waiting = self.store.waiting_rechecks(&review.id)?;
+        Ok((!waiting.is_empty()).then_some(HeldWork::Rechecks))
     }
 
     fn held_plan(&self, conversation: &str) -> Result<Option<HeldWork>> {
@@ -101,6 +110,7 @@ impl Core {
     fn resume_work(self: &Arc<Self>, conversation: &str, work: HeldWork) -> Result<()> {
         match work {
             HeldWork::Review(review) => self.resume_code_review(conversation, &review),
+            HeldWork::Rechecks => self.recheck_ended_fixes(),
             HeldWork::Plan(plan) => self.maybe_continue_plan(conversation, &plan)?,
             HeldWork::Messages => self.wake(conversation),
             HeldWork::Mail => {
@@ -126,7 +136,7 @@ impl Core {
     /// start with it.
     pub(in crate::lean) fn require_only_review_held(&self, conversation: &str) -> Result<()> {
         let held = self.held_work(conversation)?.into_iter();
-        let other = held.filter(|work| !matches!(work, HeldWork::Review(_)));
+        let other = held.filter(|work| !matches!(work, HeldWork::Review(_) | HeldWork::Rechecks));
         let other: Vec<String> = other.map(|work| work.to_string()).collect();
         require(
             other.is_empty(),

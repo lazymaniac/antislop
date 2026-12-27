@@ -96,3 +96,8 @@ BEGIN
     SET state='declined',updated_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
     WHERE conversation_id=OLD.id AND state='open';
 END;
+-- A recheck of a finding that failed or was stopped, by the fix session it
+-- checked; continuing the review repeats it.
+CREATE TABLE IF NOT EXISTS code_review_unchecked(
+    finding TEXT PRIMARY KEY REFERENCES code_review_findings(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE);

@@ -4,8 +4,10 @@ A problem of a judged check is a line with the word PLANTED.
 
 Files next to it steer it. `.fix` holds the files that the writer of the fix
 leaves, by path. `.hold` makes that writer wait until the file is gone, `.fail`
-makes it fail, `.fail-recheck` fails the agent that checks a finding again and
-`.reject` makes the delivery auditor refuse the result."""
+makes it fail, `.fail-recheck` fails the agent that checks a finding again,
+`.hold-recheck` makes that agent wait, `.hold-gate` does so for the check agent
+of a gate and `.reject` makes the delivery auditor refuse the result.
+`.rechecks` lists the agents that checked a finding again."""
 import json
 import os
 import re
@@ -42,7 +44,18 @@ def fail_turn():
     sys.exit("the fixture fails this turn")
 
 
+def recheck():
+    with open(here + ".rechecks", "a") as log:
+        log.write(role + "\n")
+    while os.path.exists(here + ".hold-recheck"):
+        time.sleep(0.01)
+    if os.path.exists(here + ".fail-recheck"):
+        fail_turn()
+
+
 def check():
+    while "gate:" in prompt and os.path.exists(here + ".hold-gate"):
+        time.sleep(0.01)
     checks = schemas()["report_findings"]["checks"]["required"]
     # The risk lane alone reports, so each problem is one finding.
     paths = listed_files() if "R900" in prompt and "gate:" not in prompt else []
@@ -60,8 +73,8 @@ def check():
 
 def confirm():
     rechecking = role.startswith("code-confirm:F")
-    if rechecking and os.path.exists(here + ".fail-recheck"):
-        fail_turn()
+    if rechecking:
+        recheck()
     holds = not rechecking or any(planted(path) for path in listed_files())
     candidates = schemas()["confirm_findings"]["decisions"]["items"]["properties"]["finding"]["enum"]
     decisions = [{"finding": key, "holds": holds, "reason": "read the file"} for key in candidates]

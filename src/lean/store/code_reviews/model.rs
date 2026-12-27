@@ -80,6 +80,9 @@ pub struct CodeReview {
     pub parts: Vec<ReviewPart>,
     /// One result per check, joined over every part that lists it.
     pub results: Vec<CheckResult>,
+    /// The findings whose recheck after a fix gave no answer and that
+    /// continuing the review checks again.
+    pub unanswered: Vec<String>,
 }
 
 /// The files of the scope, each as a whole; the size part lists them all.

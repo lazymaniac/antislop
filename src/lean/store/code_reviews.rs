@@ -23,6 +23,8 @@ mod outcomes;
 mod parts;
 #[path = "code_reviews/read.rs"]
 mod read;
+#[path = "code_reviews/rechecks.rs"]
+mod rechecks;
 #[path = "code_reviews/restart.rs"]
 mod restart;
 #[path = "code_reviews/summary.rs"]
@@ -35,6 +37,7 @@ pub(in crate::lean) use fixes::NewFix;
 pub use model::*;
 pub(in crate::lean::store) use outcomes::advance_fix_in;
 pub(in crate::lean) use outcomes::{FixEnd, FixStep};
+pub(in crate::lean) use rechecks::Rechecked;
 pub use summary::FindingCounts;
 
 /// Raises the revision of a review and returns it. Dropping the transaction

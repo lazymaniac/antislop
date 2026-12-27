@@ -52,15 +52,26 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new(writes: Value) -> Self {
-        let mut cli = PathBuf::new();
-        let project = Project::holding(&FILES, |directory| {
-            cli = directory.join("codex");
-            common::install_probe_cli(&cli, include_str!("agents.py"));
-            config(&cli)
-        });
-        let review = marked(&project, |finding| {
-            wanted(finding).is_some() || finding.check.starts_with("cmd:")
-        });
+        let (project, cli) = installed();
+        let review = marked(&project, to_mark);
+        Self::of(project, cli, review, writes)
+    }
+
+    /// Like [`Fixture::new`], with a review that still runs: its gate agent
+    /// waits until `.hold-gate` is gone.
+    pub fn running(writes: Value) -> Self {
+        let (project, cli) = installed();
+        fs::write(control_file(&cli, ".hold-gate"), "").unwrap();
+        let review = project.start(&project.resolved()).unwrap();
+        let found = || project.findings(&review).into_iter().filter(to_mark);
+        common::wait_until("the other parts report", || found().count() == 4);
+        let ids: Vec<String> = found().map(|finding| finding.id).collect();
+        let marking = project.core.mark_review_findings(&review, &ids, true);
+        marking.unwrap();
+        Self::of(project, cli, review, writes)
+    }
+
+    fn of(project: Project, cli: PathBuf, review: String, writes: Value) -> Self {
         let mut found = project.findings(&review);
         found.retain(|finding| wanted(finding).is_some());
         found.sort_by_key(wanted);
@@ -78,9 +89,13 @@ impl Fixture {
     }
 
     fn file(&self, suffix: &str) -> PathBuf {
-        let mut path = self.cli.clone().into_os_string();
-        path.push(suffix);
-        path.into()
+        control_file(&self.cli, suffix)
+    }
+
+    /// How many agents have started to check a finding again.
+    pub fn rechecks(&self) -> usize {
+        let log = fs::read_to_string(self.file(".rechecks"));
+        log.unwrap_or_default().lines().count()
     }
 
     /// Steers the fixture CLI; see its source.
@@ -166,6 +181,27 @@ impl Fixture {
         let state = self.project.directory.path().join("state");
         state.join("code-reviews").join(&self.review)
     }
+}
+
+fn installed() -> (Project, PathBuf) {
+    let mut cli = PathBuf::new();
+    let project = Project::holding(&FILES, |directory| {
+        cli = directory.join("codex");
+        common::install_probe_cli(&cli, include_str!("agents.py"));
+        config(&cli)
+    });
+    (project, cli)
+}
+
+fn control_file(cli: &Path, suffix: &str) -> PathBuf {
+    let mut path = cli.to_path_buf().into_os_string();
+    path.push(suffix);
+    path.into()
+}
+
+/// The three findings and the second one of the command.
+fn to_mark(finding: &ReviewFinding) -> bool {
+    wanted(finding).is_some() || finding.check.starts_with("cmd:")
 }
 
 /// The place of a finding the tests follow among [`Fixture::findings`].

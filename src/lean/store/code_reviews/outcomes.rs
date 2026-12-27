@@ -7,7 +7,7 @@ use crate::lean::prompts;
 use crate::lean::tasks::status;
 
 /// Whether the fix row `x` is the newest of its finding.
-const NEWEST: &str =
+pub(super) const NEWEST: &str =
     "x.rowid=(SELECT MAX(n.rowid) FROM code_review_fixes n WHERE n.finding=x.finding)";
 
 /// A step that the findings of a fix session take at once.
@@ -79,41 +79,9 @@ impl Store {
         Ok(changed)
     }
 
-    /// Stores what checking a finding again showed, unless a newer fix took
-    /// the finding or it no longer waits for the check.
-    pub(in crate::lean) fn conclude_recheck(
-        &self,
-        session: &str,
-        id: &str,
-        outcome: (Outcome, &str),
-    ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let sql = format!(
-            "SELECT x.review FROM code_review_fixes x
-             JOIN code_review_findings f ON f.id=x.finding
-             WHERE x.conversation_id=?1 AND x.finding=?2 AND {NEWEST} AND f.outcome=?3"
-        );
-        let checking = params![session, id, word(Outcome::Checking)?];
-        let review: Option<String> = tx.query_row(&sql, checking, |row| row.get(0)).optional()?;
-        if let Some(review) = review {
-            self.write_outcome(&tx, &review, id, outcome)?;
-            tx.commit()?;
-        }
-        Ok(())
-    }
-
     /// Each fix session with a finding that may still get another outcome,
     /// with the review of that finding.
     pub(in crate::lean) fn fixes_awaiting_outcome(&self) -> Result<Vec<(String, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(&format!(
-            "SELECT DISTINCT x.conversation_id,x.review FROM code_review_fixes x
-             JOIN code_review_findings f ON f.id=x.finding
-             WHERE x.conversation_id IS NOT NULL AND {NEWEST}
-             AND (f.outcome IN (?1,?2,?3) OR (f.outcome=?4 AND f.outcome_note=?5))"
-        ))?;
         use Outcome::{Checking, Fixing, Left, Waiting};
         let open = params![
             word(Waiting)?,
@@ -122,21 +90,15 @@ impl Store {
             word(Left)?,
             prompts::FIX_CANCELLED
         ];
-        let rows = statement.query_map(open, |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
-    }
-
-    /// The findings of a fix session that wait to be checked again.
-    pub(in crate::lean) fn awaiting_recheck(&self, session: &str) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare(&format!(
-            "SELECT x.finding FROM code_review_fixes x
-             JOIN code_review_findings f ON f.id=x.finding
-             WHERE x.conversation_id=?1 AND {NEWEST} AND f.outcome=?2 ORDER BY f.number"
-        ))?;
-        let checking = params![session, word(Outcome::Checking)?];
-        let rows = statement.query_map(checking, |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.pairs(
+            &format!(
+                "SELECT DISTINCT x.conversation_id,x.review FROM code_review_fixes x
+                 JOIN code_review_findings f ON f.id=x.finding
+                 WHERE x.conversation_id IS NOT NULL AND {NEWEST}
+                 AND (f.outcome IN (?1,?2,?3) OR (f.outcome=?4 AND f.outcome_note=?5))"
+            ),
+            open,
+        )
     }
 
     /// The last completion of a session or, for a plan without final audit,

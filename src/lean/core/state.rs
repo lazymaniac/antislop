@@ -2,9 +2,10 @@
 //! a restart rebuilds it from the store.
 
 use super::super::*;
+use super::code_review::Slot;
 use std::collections::{BTreeSet, HashSet};
-use std::sync::MutexGuard;
 use std::sync::atomic::AtomicU64;
+use std::sync::{MutexGuard, Weak};
 
 /// The live configuration and how it is replaced.
 pub(in crate::lean) struct ConfigState {
@@ -63,8 +64,8 @@ pub(in crate::lean) struct Activity {
     pub(in crate::lean::core) plans: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Conversations with a code review the user asked for, and its flag.
     pub(in crate::lean::core) reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// The review jobs that hold such a slot, by review id, and their flags.
-    pub(in crate::lean::core) code_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The review jobs that hold such a slot, by review id.
+    pub(in crate::lean::core) code_reviews: Mutex<HashMap<String, Weak<Slot>>>,
     pub(in crate::lean::core) agent_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Tasks whose manual snapshot review runs in this process, by the
     /// operation that reviews them.

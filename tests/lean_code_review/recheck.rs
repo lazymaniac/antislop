@@ -1,7 +1,7 @@
 //! Checking the findings of a fix session again after it ended.
 
 #[path = "recheck/fixture.rs"]
-mod fixture;
+pub mod fixture;
 
 use crate::common;
 use crate::project::{commit, run};
@@ -15,7 +15,7 @@ const STOPPED: &str = "the plan stopped before it was done; \
                        cancel or delete the fix session to release the finding";
 
 /// Runs the fix to the end and returns its session.
-fn fixed(fixture: &Fixture, team: Team) -> String {
+pub fn fixed(fixture: &Fixture, team: Team) -> String {
     let session = fixture.planned(team);
     fixture.start(&session);
     fixture.settled();

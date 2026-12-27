@@ -6,9 +6,10 @@ use crate::lean::store::CodeReview;
 use crate::lean::*;
 
 impl Core {
-    /// How many parts continuing this review would run.
+    /// How many parts and rechecks continuing this review would run.
     pub fn missing_review_work(&self, review: &CodeReview) -> usize {
-        missing_work(review).len()
+        let missing = missing_work(review);
+        missing.parts.len() + missing.rechecks.len()
     }
 
     /// Marks or unmarks findings and tells the other frontends to read again.

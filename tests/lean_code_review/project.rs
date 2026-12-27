@@ -3,9 +3,9 @@
 
 use crate::common::{self, TestDir};
 use antislop::config::Config;
-use antislop::lean::Core;
 use antislop::lean::code_review::{Resolved, Scope};
 use antislop::lean::store::{CodeReview, ReviewFinding};
+use antislop::lean::{Core, Startup};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -76,11 +76,16 @@ impl Project {
     /// [`Project::restart`], with `meanwhile` changing the state directory
     /// while the daemon is down.
     pub fn restart_after(self, meanwhile: impl FnOnce(&Path)) -> Self {
+        self.restart_with(Startup::Resume, meanwhile)
+    }
+
+    /// [`Project::restart_after`], starting again as `startup` says.
+    pub fn restart_with(self, startup: Startup, meanwhile: impl FnOnce(&Path)) -> Self {
         common::wait_until("the core is let go", || Arc::strong_count(&self.core) == 1);
         drop(self.core);
         let state = self.directory.path().join("state");
         meanwhile(&state);
-        let core = Core::open(&state, self.config.clone()).unwrap();
+        let core = Core::open_with(&state, self.config.clone(), startup).unwrap();
         Self { core, ..self }
     }
 

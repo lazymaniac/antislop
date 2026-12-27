@@ -47,6 +47,8 @@ fn restore_records(core: &Arc<Core>) -> Result<()> {
         eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
     }
     note_cut_off_fixes(core)?;
+    // Before the hold, which keeps back the rechecks of a fix that had ended.
+    core.note_ended_fixes();
     finish_interviews(core)
 }
 

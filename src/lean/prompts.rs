@@ -733,6 +733,7 @@ pub(crate) const SIZES_NOT_MEASURED: &str =
 pub(crate) const RECHECK_AGENT_NOTE: &str = "A fix changed the code after this finding was reported, so its lines may have moved. Judge the code as it is now: `holds` is true only when the problem is still there.";
 pub(crate) const RECHECK_GONE: &str = "the file was already gone before the fix";
 pub(crate) const RECHECK_UNPLANNED: &str = "the plan finished without a task for this finding";
+pub(crate) const RECHECK_STOPPED: &str = "recheck stopped by you";
 
 // store/code_reviews/outcomes.rs
 pub(crate) const FIX_CANCELLED: &str = "the fix session was cancelled";

@@ -67,6 +67,21 @@ impl Pin<'_> {
         self.unregister("")
     }
 
+    /// Removes every checkout but `kept`, which another still uses.
+    pub(crate) fn discard_checkouts_except(&self, kept: &str) -> Result<()> {
+        let directory = self.directory()?;
+        if !directory.join(kept).exists() {
+            return self.discard_checkouts();
+        }
+        for entry in fs::read_dir(directory)? {
+            let name = entry?.file_name().into_string().ok();
+            if let Some(name) = name.filter(|name| name != kept) {
+                self.remove_named_checkout(&name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the checkout `name` alone.
     pub fn remove_named_checkout(&self, name: &str) -> Result<()> {
         let name = checked(name)?;

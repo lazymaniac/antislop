@@ -42,7 +42,8 @@ fn held_conversations(
 ) -> Result<BTreeSet<String>> {
     let mut held: BTreeSet<String> = interrupted.cut_off.iter().cloned().collect();
     held.extend(interrupted.running.iter().cloned());
-    let keyed = runnable.iter().chain(reviews);
+    let rechecks = core.store.reviews_awaiting_recheck()?;
+    let keyed = runnable.iter().chain(reviews).chain(&rechecks);
     held.extend(keyed.map(|(conversation, _)| conversation.clone()));
     held.extend(core.store.conversations_with_unparked_mail()?);
     held.extend(conversations_of(core, core.unapplied_parks()?)?);

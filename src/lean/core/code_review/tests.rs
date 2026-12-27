@@ -2,6 +2,7 @@
 
 mod refusals;
 mod saving;
+mod slot;
 
 use super::job::{Dispatch, Job};
 use crate::lean::code_review::{CheckResult, CheckStatus, Scope, resolve};
@@ -111,7 +112,7 @@ fn holding() -> (Dispatch, mpsc::Receiver<PathBuf>) {
         }
         // Every lane sends; the test reads the first only.
         let _ = entered.send(job.snapshot_checkout("head")?);
-        wait_until(|| job.stopped());
+        wait_until(|| job.slot.was_stopped());
         Err(Error::Invalid("interrupted".into()))
     };
     (Arc::new(dispatch), held)

@@ -97,10 +97,10 @@ repository, so only the session that previewed can start.
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
-state; a fixed one counts as `fixed` instead), `missing` (parts a continue
-would run), the number of `skipped` and of `unreadable` files, the number of
-`marked` findings and `revision`. Read it again after each
-`code_review_progress` event.
+state; a fixed one counts as `fixed` instead), `missing` (parts and failed or
+stopped rechecks a continue would run), the number of `skipped` and of
+`unreadable` files, the number of `marked` findings and `revision`. Read it
+again after each `code_review_progress` event.
 
 `review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
 after `after_path` (start with `""`). The list is fixed when the review starts.
@@ -114,6 +114,13 @@ a changed finding comes again. Both lists hold at most 500 entries per reply.
 `marked`) return null. A list with one finding that is not of this review, or
 that may not be marked, changes nothing. Stop is also accepted while a runtime
 activation is pending.
+
+Findings of a fix that ended are `checking` until they are checked again, next
+to the running parts or, for a `complete` or `stopped` review, without changing
+its state. A review is `complete` once its parts are, also while a recheck
+still runs. Stop ends such a recheck as well and leaves its findings `left`.
+Continue repeats a failed or stopped recheck of a finding that was neither
+marked again nor taken by a newer fix.
 
 `preview_fix` says what a fix of the marked findings would do; a fix starts from
 the local branch `main`. It returns `findings` (`id`, `number` and `group`:

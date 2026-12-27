@@ -24,5 +24,7 @@ mod offer;
 mod project;
 #[path = "lean_code_review/recheck.rs"]
 mod recheck;
+#[path = "lean_code_review/recheck_run.rs"]
+mod recheck_run;
 #[path = "lean_code_review/runner.rs"]
 mod runner;

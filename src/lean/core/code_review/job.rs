@@ -1,8 +1,9 @@
-//! The running job: the size part first, then the tracks side by side: one of
-//! command and gate parts and one for each lane of judged parts. Each part is
-//! saved as it finishes.
+//! The parts of a running job: the size part first, then the tracks side by
+//! side: one of command and gate parts and one for each lane of judged parts.
+//! Each part is saved as it finishes.
 
-use super::slot::Slot;
+use super::recheck::CHECKOUT as RECHECK_CHECKOUT;
+use super::slot::PartsSlot;
 use super::{command, judged, size};
 use crate::lean::code_review::{Pin, measure_sizes};
 use crate::lean::code_size::Report;
@@ -10,12 +11,9 @@ use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 const STOPPED: &str = "stopped by you";
 const GATES_CHECKOUT: &str = "gates";
-/// How often a job that a pause holds looks for its end.
-const PAUSED: Duration = Duration::from_millis(200);
 
 /// Runs one command, gate or judged part. `Ok` finishes the part for good;
 /// `Err` says why it could not run and leaves it to be continued.
@@ -35,14 +33,12 @@ pub(super) fn runners() -> Dispatch {
 
 pub(super) struct Job {
     /// The core, and the flag that a stop sets, for what a runner waits on.
-    pub slot: Slot,
+    pub slot: PartsSlot,
     /// The review as the job found it: what to check and how.
     pub review: CodeReview,
     /// Holds the snapshot.
     pub repository: PathBuf,
     dispatch: Dispatch,
-    /// Parts of different tracks share one checkout.
-    checkouts: Mutex<()>,
     /// Measuring reads the whole snapshot, so the parts share one measurement.
     sizes: OnceLock<Option<Report>>,
     /// The first failure to save a part, as it was raised.
@@ -50,13 +46,17 @@ pub(super) struct Job {
 }
 
 impl Job {
-    pub fn new(slot: Slot, review: CodeReview, repository: PathBuf, dispatch: Dispatch) -> Self {
+    pub fn new(
+        slot: PartsSlot,
+        review: CodeReview,
+        repository: PathBuf,
+        dispatch: Dispatch,
+    ) -> Self {
         Self {
             slot,
             review,
             repository,
             dispatch,
-            checkouts: Mutex::new(()),
             sizes: OnceLock::new(),
             unsaved: OnceLock::new(),
         }
@@ -64,6 +64,12 @@ impl Job {
 
     pub fn run(self, parts: Vec<ReviewPart>) {
         self.report(announce_progress(&self.slot.core, &self.review.id));
+        self.parts(&parts);
+        self.conclude();
+    }
+
+    /// Runs the parts of the review and returns when each track has ended.
+    fn parts(&self, parts: &[ReviewPart]) {
         let size = |part: &&ReviewPart| part.kind == PartKind::Size;
         self.track(parts.iter().filter(size));
         let others = parts.iter().filter(|part| !size(part));
@@ -72,12 +78,6 @@ impl Job {
                 scope.spawn(|| self.track(track.into_iter()));
             }
         });
-        self.conclude();
-    }
-
-    /// Whether the review was stopped; a runner returns as soon as it can.
-    pub fn stopped(&self) -> bool {
-        self.slot.cancel.load(Ordering::SeqCst)
     }
 
     /// The measured sizes of the whole scope; `None` when they are not
@@ -94,14 +94,14 @@ impl Job {
     /// The checkout `name` of the reviewed commit, unchanged: one that an
     /// agent changed is made again. It is removed when the job ends.
     pub fn snapshot_checkout(&self, name: &str) -> Result<PathBuf> {
-        let _one = self.checkouts.lock().expect("review checkout mutex");
+        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
         self.pin().checkout(name, &self.review.snapshot)
     }
 
     /// The checkout that gates build and test in: put back to the reviewed
     /// commit, while what git ignores stays.
     pub fn gates_checkout(&self) -> Result<PathBuf> {
-        let _one = self.checkouts.lock().expect("review checkout mutex");
+        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
         self.pin()
             .checkout_keeping_ignored(GATES_CHECKOUT, &self.review.snapshot)
     }
@@ -123,21 +123,12 @@ impl Job {
 
     fn track<'a>(&self, parts: impl Iterator<Item = &'a ReviewPart>) {
         for part in parts {
-            let resumed = self.wait_while_paused();
-            if self.stopped() {
+            let resumed = self.slot.wait_while_paused();
+            if self.slot.was_stopped() {
                 return;
             }
             self.keep_failure(resumed.and_then(|()| self.part(part)));
         }
-    }
-
-    /// No part starts while the session is paused; stopping ends the wait.
-    fn wait_while_paused(&self) -> Result<()> {
-        let store = &self.slot.core.store;
-        while !self.stopped() && store.paused(&self.slot.conversation)? {
-            std::thread::sleep(PAUSED);
-        }
-        Ok(())
     }
 
     fn keep_failure(&self, saved: Result<()>) {
@@ -156,7 +147,7 @@ impl Job {
         let store = &self.slot.core.store;
         let saved = outcome
             .and_then(|done| store.finish_code_review_part(&self.review.id, part.position, &done));
-        let cut_off_by_stop = saved.is_err() && self.stopped();
+        let cut_off_by_stop = saved.is_err() && self.slot.was_stopped();
         if cut_off_by_stop {
             return Ok(());
         }
@@ -182,7 +173,7 @@ impl Job {
 
     /// The checkouts go first, so that whoever sees the final state finds none.
     fn close_without_checkout(&self) -> Result<()> {
-        self.report(self.pin().discard_checkouts());
+        self.report(self.discard_part_checkouts());
         let unfinished = self.unfinished_parts()?;
         let (state, reason) = self.ending(&unfinished);
         for position in unfinished {
@@ -193,6 +184,12 @@ impl Job {
         core.store
             .set_code_review_state(&self.review.id, state, reason.as_deref())?;
         announce_progress(core, &self.review.id)
+    }
+
+    /// The checkout of the rechecks stays: their track may be using it.
+    fn discard_part_checkouts(&self) -> Result<()> {
+        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
+        self.pin().discard_checkouts_except(RECHECK_CHECKOUT)
     }
 
     fn unfinished_parts(&self) -> Result<Vec<u32>> {
@@ -207,7 +204,7 @@ impl Job {
     /// The final state and its reason. `complete` means that every part was
     /// tried, so a part left over by a failed save interrupts the review.
     fn ending(&self, unfinished: &[u32]) -> (ReviewState, Option<String>) {
-        if self.stopped() {
+        if self.slot.was_stopped() {
             (ReviewState::Stopped, Some(STOPPED.into()))
         } else if unfinished.is_empty() {
             (ReviewState::Complete, None)
@@ -216,12 +213,8 @@ impl Job {
         }
     }
 
-    /// Shows a failure of the job's own bookkeeping as it is.
     fn report(&self, outcome: Result<()>) {
-        if let Err(error) = outcome {
-            let text = format!("code review: {error}");
-            self.slot.core.notice(&self.slot.conversation, &text);
-        }
+        self.slot.report(outcome);
     }
 }
 

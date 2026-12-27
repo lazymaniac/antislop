@@ -1,5 +1,6 @@
 //! The review the user asks for: a job the runtime owns. It adds no message,
 //! wakes no orchestrator and holds the session's review slot while it runs.
+//! The same job checks fixed findings again; it may run nothing else.
 
 mod command;
 mod fix;
@@ -23,8 +24,9 @@ mod tests;
 use crate::lean::code_review::{HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
 use crate::lean::store::{CodeReview, PartChange, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
-use job::{Dispatch, Job, runners};
-use slot::Slot;
+use job::{Dispatch, Job, announce_progress, runners};
+use slot::PartsSlot;
+pub(in crate::lean::core) use slot::Slot;
 
 impl Core {
     /// Starts a review of what the user was shown and returns its id. The
@@ -39,19 +41,17 @@ impl Core {
     }
 
     /// Stops a running review; it is `stopped` once its parts have returned.
+    /// Its rechecks end too, also those of a job that runs nothing else.
     pub fn stop_code_review(&self, review: &str) -> Result<()> {
-        let jobs = self.activity.code_reviews.lock();
-        let jobs = jobs.expect("code reviews mutex");
         let idle = || Error::Invalid("this code review is not running".into());
-        jobs.get(review)
-            .ok_or_else(idle)?
-            .store(true, Ordering::SeqCst);
+        let job = self.code_review_job(review).ok_or_else(idle)?;
+        job.cancel.store(true, Ordering::SeqCst);
         Ok(())
     }
 
-    /// Runs what a review is missing; finished parts are not run again. In a
-    /// paused session it lifts the pause, unless that would start more than
-    /// this review.
+    /// Runs what a review is missing; finished parts are not run again, and a
+    /// recheck that gave no answer is repeated. In a paused session it lifts
+    /// the pause, unless that would start more than this review.
     pub fn continue_code_review(self: &Arc<Self>, review: &str) -> Result<()> {
         self.continue_code_review_with(review, runners())
     }
@@ -64,7 +64,7 @@ impl Core {
         dispatch: Dispatch,
     ) -> Result<String> {
         let review = layout::new_review(&self.config_snapshot(), scope, resolved)?;
-        let slot = self.reserve_code_review(conversation, &review.id)?;
+        let slot = self.claim_code_review(conversation, &review.id)?;
         self.require_room_for_a_review(conversation)?;
         let repository = self.snapshot_repository(conversation, &review.snapshot)?;
         let pin = Pin {
@@ -86,24 +86,53 @@ impl Core {
         let paused = self.store.paused(&conversation)?;
         if paused {
             self.require_only_review_held(&conversation)?;
-            // A job that waits for the pause goes on by itself once it is lifted.
-            if self.has_live_code_review_job(review) {
+            // Parts that wait for the pause go on by themselves once it is lifted.
+            let job = self.code_review_job(review);
+            if job.is_some_and(|job| !job.was_stopped() && job.runs_parts()) {
+                self.repeat_rechecks(review)?;
                 return self.store.set_paused(&conversation, false);
             }
         }
-        let slot = self.reserve_code_review(&conversation, review)?;
-        let found = self.stored_code_review(&conversation)?;
-        let missing = missing_work(&found);
-        // With no part left, a review that was cut off before its end was
-        // saved still has to be concluded.
-        let unfinished = !missing.is_empty() || found.state != ReviewState::Complete;
-        require(unfinished, "nothing is missing")?;
-        let repository = self.pin_reviewed_commit(&conversation, &found)?;
+        let slot = self.claim_code_review(&conversation, review)?;
+        let parts_left = self.require_missing_work(&conversation)?;
         if paused {
             self.store.set_paused(&conversation, false)?;
         }
+        self.repeat_rechecks(review)?;
+        let Some((repository, missing)) = parts_left else {
+            slot.track_rechecks();
+            return Ok(());
+        };
         self.reopen_code_review(review, &missing)?;
         self.launch_code_review(slot, repository, dispatch)
+    }
+
+    /// Refuses a review with nothing left to do. `None` when only rechecks are
+    /// left; otherwise the repository that holds the reviewed commit and the
+    /// parts to run.
+    fn require_missing_work(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<(PathBuf, Vec<ReviewPart>)>> {
+        let found = self.stored_code_review(conversation)?;
+        let missing = missing_work(&found);
+        // With no part left, a review that was cut off before its end was
+        // saved still has to be concluded.
+        if !missing.parts.is_empty() || found.state != ReviewState::Complete {
+            let repository = self.pin_reviewed_commit(conversation, &found)?;
+            return Ok(Some((repository, missing.parts)));
+        }
+        let rechecks =
+            !missing.rechecks.is_empty() || !self.store.waiting_rechecks(&found.id)?.is_empty();
+        require(rechecks, "nothing is missing")?;
+        Ok(None)
+    }
+
+    fn repeat_rechecks(&self, review: &str) -> Result<()> {
+        if self.store.repeat_rechecks(review)? {
+            announce_progress(self, review)?;
+        }
+        Ok(())
     }
 
     /// Returns the repository in which the reviewed commit is now held.
@@ -143,15 +172,17 @@ impl Core {
 
     fn launch_code_review(
         self: &Arc<Self>,
-        slot: Slot,
+        slot: PartsSlot,
         repository: PathBuf,
         dispatch: Dispatch,
     ) -> Result<()> {
         let found = self.stored_code_review(&slot.conversation);
         let found = found.inspect_err(|error| self.abandon_code_review(&slot, error))?;
-        let missing = missing_work(&found);
+        let missing = missing_work(&found).parts;
+        let shared = Arc::clone(&slot);
         let job = Job::new(slot, found, repository, dispatch);
         std::thread::spawn(move || job.run(missing));
+        shared.track_rechecks();
         Ok(())
     }
 
@@ -202,13 +233,23 @@ impl Core {
     }
 }
 
-/// What continuing a review runs: every part that has no result, because it
-/// has not run or was stopped, failed or could not run. Nothing else decides
-/// what is missing.
-fn missing_work(review: &CodeReview) -> Vec<ReviewPart> {
+/// What continuing a review runs.
+struct Missing<'a> {
+    /// Every part that has no result, because it has not run or was stopped,
+    /// failed or could not run.
+    parts: Vec<ReviewPart>,
+    /// The findings whose recheck failed or was stopped.
+    rechecks: &'a [String],
+}
+
+/// Nothing else decides what is missing.
+fn missing_work(review: &CodeReview) -> Missing<'_> {
     let parts = review.parts.iter();
     let missing = parts.filter(|part| part.state != PartState::Done);
-    missing.cloned().collect()
+    Missing {
+        parts: missing.cloned().collect(),
+        rechecks: &review.unanswered,
+    }
 }
 
 /// Pins the reviewed commit, which may have been collected since it was shown.

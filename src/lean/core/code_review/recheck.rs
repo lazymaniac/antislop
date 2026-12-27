@@ -1,21 +1,24 @@
 //! Checks the findings of a fix session that ended, each again with the check
 //! that found it. What waits is read from the stored state, so a restart loses
-//! nothing. A recheck holds the review slot of the original review.
+//! nothing. A recheck holds the review slot of the original review: as a track
+//! of its running job, or else in a job of its own.
 
 mod confirm;
 mod outcome;
+mod track;
 
 use super::job::announce_progress;
 use super::slot::Slot;
 use crate::lean::code_review::{Outcome, Pin};
-use crate::lean::store::{CodeReview, FixEnd, FixStep};
+use crate::lean::store::{CodeReview, FixEnd, FixStep, Rechecked};
 use crate::lean::*;
 use outcome::Shared;
+use std::collections::HashSet;
 
-const CHECKOUT: &str = "recheck";
+pub(super) const CHECKOUT: &str = "recheck";
 
-struct Recheck {
-    slot: Slot,
+struct Recheck<'a> {
+    slot: &'a Slot,
     session: String,
     end: FixEnd,
     /// The review as the recheck found it: what to check and how.
@@ -34,17 +37,24 @@ struct Fix {
 impl Core {
     /// Starts every recheck that waits and can run now.
     pub(in crate::lean) fn recheck_ended_fixes(self: &Arc<Self>) {
-        let failed = |error: Error| {
-            eprintln!("antislop: could not check fixed findings again: {error}");
-        };
-        match self.store.fixes_awaiting_outcome() {
-            Ok(waiting) => {
-                for (session, review) in waiting {
-                    let _ = self.start_recheck(&session, &review).map_err(failed);
-                }
+        self.note_ended_fixes();
+        let started = self.store.reviews_awaiting_recheck().map(|waiting| {
+            for (conversation, review) in waiting {
+                log_unchecked(self.start_rechecks(&conversation, &review));
             }
-            Err(error) => failed(error),
-        }
+        });
+        log_unchecked(started);
+    }
+
+    /// Lets the findings of every fix session that has ended wait to be checked
+    /// again.
+    pub(in crate::lean) fn note_ended_fixes(&self) {
+        let noted = self.store.fixes_awaiting_outcome().map(|fixes| {
+            for (session, _) in fixes {
+                log_unchecked(self.note_ended_fix(&session));
+            }
+        });
+        log_unchecked(noted);
     }
 
     /// Takes a step with the findings of `session`, if it is a fix session, and
@@ -58,9 +68,13 @@ impl Core {
     /// Releases the findings of a cancelled fix session. A forced shutdown
     /// cancels every session, which is no cancel of the user.
     pub(in crate::lean) fn release_cancelled_fix(&self, session: &str) {
-        if !self.state.join("stopped").exists() {
+        if !self.shutting_down() {
             self.note_fix_step(session, FixStep::Cancelled);
         }
+    }
+
+    fn shutting_down(&self) -> bool {
+        self.state.join("stopped").exists()
     }
 
     /// Says on a review that a deletion released findings of it. The session is
@@ -78,7 +92,7 @@ impl Core {
         Ok(())
     }
 
-    fn start_recheck(self: &Arc<Self>, session: &str, review: &str) -> Result<()> {
+    fn note_ended_fix(&self, session: &str) -> Result<()> {
         let Some(end) = self.fix_end(session)? else {
             return Ok(());
         };
@@ -87,17 +101,18 @@ impl Core {
         if newest.first().is_some_and(|task| task.plan_id == end.plan) {
             self.advance_fix_session(session, FixStep::Ended)?;
         }
-        let findings = self.store.awaiting_recheck(session)?;
-        if findings.is_empty() {
+        Ok(())
+    }
+
+    /// Starts a job for the waiting rechecks of a review. While its session is
+    /// paused or its slot is taken, the findings stay `checking`.
+    fn start_rechecks(self: &Arc<Self>, conversation: &str, review: &str) -> Result<()> {
+        if self.store.paused(conversation)? || self.next_batch(review, &HashSet::new())?.is_none() {
             return Ok(());
         }
-        let conversation = self.store.review_head(review)?.conversation;
-        // While the slot is taken the findings stay `checking`.
-        let Ok(slot) = self.reserve_code_review(&conversation, review) else {
-            return Ok(());
-        };
-        let recheck = Recheck::new(slot, session, end)?;
-        std::thread::spawn(move || recheck.run(&findings));
+        if let Ok(slot) = self.reserve_code_review(conversation, review) {
+            slot.track_rechecks();
+        }
         Ok(())
     }
 
@@ -112,12 +127,18 @@ impl Core {
     }
 }
 
-impl Recheck {
-    fn new(slot: Slot, session: &str, end: FixEnd) -> Result<Self> {
+fn log_unchecked(outcome: Result<()>) {
+    if let Err(error) = outcome {
+        eprintln!("antislop: could not check fixed findings again: {error}");
+    }
+}
+
+impl<'a> Recheck<'a> {
+    fn new(slot: &'a Slot, session: String, end: FixEnd) -> Result<Self> {
         let review = slot.core.stored_code_review(&slot.conversation)?;
         let project = slot.core.code_review_project(&slot.conversation)?;
         Ok(Self {
-            session: session.to_owned(),
+            session,
             slot,
             end,
             review,
@@ -125,19 +146,27 @@ impl Recheck {
         })
     }
 
-    fn run(self, findings: &[String]) {
+    /// Returns the findings whose recheck could not be saved.
+    fn run(self, findings: &[String]) -> Vec<String> {
         let fix = self.fix().map_err(|error| error.to_string());
         let mut shared = Shared::of(findings);
+        let mut unsaved = Vec::new();
         for id in findings {
-            let outcome = kept(&fix).and_then(|fix| self.outcome(fix, &mut shared, id));
-            // A stop is no failure of the recheck: the rest stays `checking`.
-            if self.slot.cancel.load(Ordering::SeqCst) {
+            if !self.slot.report(self.slot.wait_while_paused()) || self.slot.was_stopped() {
                 break;
             }
-            let failed = |error: Error| (Outcome::Left, error.to_string());
-            self.report(self.settle(id, outcome.unwrap_or_else(failed)));
+            let checked = kept(&fix).and_then(|fix| self.outcome(fix, &mut shared, id));
+            // A stop is no failure of the recheck: the track says what becomes
+            // of the finding.
+            if self.slot.was_stopped() {
+                break;
+            }
+            if !self.slot.report(self.settle(id, checked)) {
+                unsaved.push(id.clone());
+            }
         }
-        self.report(self.pin().remove_named_checkout(CHECKOUT));
+        self.slot.report(self.remove_checkout());
+        unsaved
     }
 
     fn fix(&self) -> Result<Fix> {
@@ -166,11 +195,19 @@ impl Recheck {
         Ok((branch, commit))
     }
 
-    fn settle(&self, id: &str, (outcome, note): (Outcome, String)) -> Result<()> {
+    fn settle(&self, id: &str, checked: Result<(Outcome, String)>) -> Result<()> {
         let core = &self.slot.core;
-        core.store
-            .conclude_recheck(&self.session, id, (outcome, &note))?;
+        let conclude = |end| core.store.conclude_recheck(&self.session, id, end);
+        match checked {
+            Ok((outcome, note)) => conclude(Rechecked::Answered(outcome, &note))?,
+            Err(error) => conclude(Rechecked::Unanswered(&error.to_string()))?,
+        }
         announce_progress(core, &self.review.id)
+    }
+
+    fn remove_checkout(&self) -> Result<()> {
+        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
+        self.pin().remove_named_checkout(CHECKOUT)
     }
 
     fn pin(&self) -> Pin<'_> {
@@ -178,13 +215,6 @@ impl Recheck {
             repository: &self.project,
             state: &self.slot.core.state,
             review: &self.review.id,
-        }
-    }
-
-    fn report(&self, outcome: Result<()>) {
-        if let Err(error) = outcome {
-            let text = format!("code review: {error}");
-            self.slot.core.notice(&self.slot.conversation, &text);
         }
     }
 }

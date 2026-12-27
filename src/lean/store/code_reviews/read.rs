@@ -12,6 +12,7 @@ impl Store {
         };
         review.parts = part_rows(&db, &review.id)?;
         review.results = folded_results(&db, &review.id, &review.parts)?;
+        review.unanswered = rechecks::repeatable_rechecks(&db, &review.id)?;
         Ok(Some(review))
     }
 
@@ -99,6 +100,7 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
         paused: row.get(12)?,
         parts: Vec::new(),
         results: Vec::new(),
+        unanswered: Vec::new(),
     })
 }
 

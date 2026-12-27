@@ -9,7 +9,7 @@ use crate::lean::store::ReviewFinding;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
-impl Recheck {
+impl Recheck<'_> {
     /// Whether the problem still holds.
     pub(super) fn confirm(&self, fix: &Fix, finding: &ReviewFinding) -> Result<bool> {
         let core = &self.slot.core;
@@ -40,7 +40,10 @@ impl Recheck {
 
     /// The project's directory in the checkout of the recheck.
     fn directory(&self, commit: &str) -> Result<PathBuf> {
-        let checkout = self.pin().checkout(CHECKOUT, commit)?;
+        let checkout = {
+            let _one = self.slot.checkouts.lock().expect("review checkout mutex");
+            self.pin().checkout(CHECKOUT, commit)?
+        };
         let prefix = git::ok(&self.project, &["rev-parse", "--show-prefix"])?;
         Ok(checkout.join(prefix))
     }

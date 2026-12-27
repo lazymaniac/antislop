@@ -37,7 +37,7 @@ enum Found {
     ProblemAt(String),
 }
 
-impl Recheck {
+impl Recheck<'_> {
     pub(super) fn outcome<'a>(
         &'a self,
         fix: &Fix,
@@ -124,7 +124,7 @@ impl Recheck {
         let missing = || Error::Invalid("the review no longer names this command".into());
         let command = &check.ok_or_else(missing)?.text;
         let ran = shared.runs.entry(command).or_insert_with(|| {
-            let ran = command::ran(&self.slot, &self.project, &fix.commit, command);
+            let ran = command::ran(self.slot, &self.project, &fix.commit, command);
             ran.map_err(|error| error.to_string())
         });
         let ran = kept(ran)?;
@@ -138,7 +138,7 @@ impl Recheck {
             path,
             text: &detail.text,
         };
-        let line = line_still_reported(&self.slot, &self.project, &fix.commit, &reported, ran)?;
+        let line = line_still_reported(self.slot, &self.project, &fix.commit, &reported, ran)?;
         Ok(at(path, line))
     }
 
