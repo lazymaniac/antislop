@@ -129,6 +129,24 @@ impl Harness {
             .unwrap();
     }
 
+    /// Parks the worker of `task`, as `base` otherwise describes it.
+    pub(super) fn park_worker(&self, task: &store::Task, base: Parked) -> (Parked, String) {
+        let mut working = task.clone();
+        working.status = "working".into();
+        self.core.store.update_task(&working).unwrap();
+        let record = Parked {
+            role: format!("worker:{}", task.id),
+            continuation: Continuation::TaskWorker {
+                task: task.id.clone(),
+                round: 0,
+            },
+            ..base
+        };
+        let turn = self.running(&record, Some(&task.plan_id));
+        self.park_record(&record, &turn, None);
+        (record, turn)
+    }
+
     pub(super) fn fabricate(&self, record: &Parked) -> String {
         let turn = self.running(record, None);
         self.park_record(record, &turn, None);
@@ -462,25 +480,12 @@ fn parked_recovery_identity_recovers_only_an_unambiguous_recorded_session() {
         };
         let turn = harness.running(&record, None);
         for (index, candidate) in candidates.iter().enumerate() {
-            harness
-                .core
-                .store
-                .db()
-                .execute(
-                    "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,0)",
-                    [
-                        &turn,
-                        &serde_json::to_string(&LaunchEvidence {
-                            invocation: index.to_string(),
-                            resume: None,
-                            pid: None,
-                            started_ms: 0,
-                            metadata: vec![format!("session:{candidate}")],
-                        })
-                        .unwrap(),
-                    ],
-                )
-                .unwrap();
+            let found = LaunchEvidence {
+                invocation: index.to_string(),
+                metadata: vec![format!("session:{candidate}")],
+                ..LaunchEvidence::default()
+            };
+            insert_launch(&harness, &turn, &found);
         }
         harness.park_record(&record, &turn, None);
         harness.reopen(Startup::Resume);
@@ -682,20 +687,22 @@ fn record_earlier_launch(harness: &Harness, turn: &str) {
         .store
         .record_launch(turn, &LaunchEvidence::default())
         .unwrap_err();
+    let earlier = LaunchEvidence {
+        invocation: "earlier".into(),
+        ..LaunchEvidence::default()
+    };
+    insert_launch(harness, turn, &earlier);
+}
+
+/// Writes a launch as an earlier daemon recorded it.
+fn insert_launch(harness: &Harness, turn: &str, evidence: &LaunchEvidence) {
     harness
         .core
         .store
         .db()
         .execute(
             "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,0)",
-            [
-                turn,
-                &serde_json::to_string(&LaunchEvidence {
-                    invocation: "earlier".into(),
-                    ..LaunchEvidence::default()
-                })
-                .unwrap(),
-            ],
+            [turn, &serde_json::to_string(evidence).unwrap()],
         )
         .unwrap();
 }
@@ -1594,6 +1601,8 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/refused.rs"]
+mod refused;
 #[path = "recovery/renamed.rs"]
 mod renamed;
 #[path = "recovery/restart.rs"]

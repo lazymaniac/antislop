@@ -472,7 +472,10 @@ fn drive(
                     return Err(error);
                 }
             },
-            Err(error) => Err(error),
+            Err(error) => match turn.refused_after_move(prepared, &error)? {
+                Some(refusal) => return Err(refusal),
+                None => Err(error),
+            },
         };
         let parked_before = events.park_claim.borrow().is_some();
         if let Err(error) = &result

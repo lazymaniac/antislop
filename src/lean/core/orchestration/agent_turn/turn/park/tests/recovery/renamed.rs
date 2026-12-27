@@ -45,22 +45,13 @@ fn parked_below_state(harness: &Harness) -> (Parked, String) {
     std::fs::create_dir_all(&cwd).unwrap();
     let session = state.join("pi/sessions/original.jsonl");
     pi_session(&session);
-    let mut task = harness.task("held").remove(0);
-    task.status = "working".into();
-    harness.core.store.update_task(&task).unwrap();
-    let record = Parked {
+    let base = Parked {
         provider: ProviderKind::Pi,
         session: Some(session.to_str().unwrap().into()),
         cwd: Some(cwd),
-        continuation: Continuation::TaskWorker {
-            task: task.id.clone(),
-            round: 0,
-        },
-        ..parked(&format!("worker:{}", task.id))
+        ..parked("")
     };
-    let turn = harness.running(&record, Some(&task.plan_id));
-    harness.park_record(&record, &turn, None);
-    (record, turn)
+    harness.park_worker(&harness.task("held")[0], base)
 }
 
 /// Earlier versions stored the state directory with the launch settings.

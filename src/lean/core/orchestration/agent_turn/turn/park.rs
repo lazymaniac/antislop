@@ -346,21 +346,6 @@ impl ParkedRun<'_> {
             )),
         }
     }
-
-    /// `text`, preceded by where the working directory is now if it moved.
-    fn after_move(&self, text: &str) -> Result<String> {
-        let current = &self.state.cwd;
-        let turn = &self.state.turn.id;
-        Ok(match self.core.store.cwd_moved_from(turn, current)? {
-            Some(former) => format!(
-                prompts::template!(MOVED_DIRECTORY_TEXT),
-                former = former.display(),
-                current = current.display(),
-                text = text
-            ),
-            None => text.to_owned(),
-        })
-    }
 }
 
 /// When a park may wake: its reset plus grace, or one poll after `since`
@@ -373,6 +358,9 @@ pub(super) fn wake_due(registry: &native::Registry, reset_at_ms: Option<i64>, si
         |reset| reset + millis(timing.grace),
     )
 }
+
+#[path = "park/moved.rs"]
+mod moved;
 
 #[cfg(test)]
 #[path = "park/tests.rs"]
