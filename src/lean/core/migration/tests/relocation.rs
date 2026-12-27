@@ -12,6 +12,7 @@ use std::time::{Instant, UNIX_EPOCH};
 mod batched;
 mod checks;
 mod citations;
+mod path_columns;
 
 const STARTS: usize = 20;
 

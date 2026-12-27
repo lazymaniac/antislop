@@ -65,6 +65,10 @@ impl Store {
         rewrite_stored_paths(&tx, former, current)?;
         rewrite_column(&tx, "runtime_activations", "log", former, current)?;
         rewrite_column(&tx, "runtime_moves", "current", former, current)?;
+        rewrite_column(&tx, "verification_checks", "log", former, current)?;
+        for column in ["claimed_session", "completed_session"] {
+            rewrite_column(&tx, "interview_reframings", column, former, current)?;
+        }
         let was = |path: &Path| {
             relocate(path, current, former)
                 .ok_or_else(|| Error::Invalid(format!("{} did not move", path.display())))

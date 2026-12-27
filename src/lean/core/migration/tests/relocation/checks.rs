@@ -12,6 +12,17 @@ fn commit(worker: &Path, data: &str) -> String {
     git::commit_all(worker, git::CommitPurpose::TestFixture).unwrap()
 }
 
+fn verify(core: &Core, command: &str, subject: Subject<'_>) -> Checked {
+    core.verify_result(
+        &[command.to_owned()],
+        subject,
+        &AtomicBool::new(false),
+        &|_| (),
+    )
+    .unwrap()
+    .unwrap()
+}
+
 /// Runs one failing check, so that the base is checked too.
 fn failing_check(core: &Core, fixture: &Fixture, worker: &Path) -> Checked {
     let base = git::head(worker).unwrap();
@@ -22,14 +33,51 @@ fn failing_check(core: &Core, fixture: &Fixture, worker: &Path) -> Checked {
         base: &base,
         result: &result,
     };
-    core.verify_result(
-        &["cat data; false".to_owned()],
-        subject,
-        &AtomicBool::new(false),
-        &|_| (),
-    )
-    .unwrap()
-    .unwrap()
+    verify(core, "cat data; false", subject)
+}
+
+/// Verifies `subject` in a Core opened for it.
+fn verify_after_start(fixture: &Fixture, command: &str, subject: Subject<'_>) -> Checked {
+    let core = Core::open(&fixture.state, config()).unwrap();
+    verify(&core, command, subject)
+}
+
+/// The reviewer is pointed only at logs that are now below the state directory.
+fn assert_logs_moved(report: &Checked, state: &Path, former: &Path) {
+    let at_base = report.checks[0].base_failure.as_ref().unwrap();
+    assert_eq!(fs::read_to_string(at_base).unwrap(), "original");
+    let text = report.for_reviewer();
+    for log in [&report.checks[0].log, at_base] {
+        assert!(log.starts_with(state) && log.is_file(), "{log:?}");
+        assert!(text.contains(&log.display().to_string()), "{text}");
+    }
+    assert!(!text.contains(former.to_str().unwrap()), "{text}");
+}
+
+#[test]
+fn recorded_check_logs_follow_the_renamed_state_directory() {
+    let mut fixture = Fixture::new(1);
+    let worker = worker(&fixture, "worker");
+    let base = git::head(&worker).unwrap();
+    let result = commit(&worker, "broken");
+    let project = fixture.project.clone();
+    let subject = Subject {
+        project: &project,
+        worktree: &worker,
+        base: &base,
+        result: &result,
+    };
+    let runs = fixture.root.join("runs");
+    let command = format!("echo run >> '{}'; cat data; false", runs.display());
+    let run_count = || fs::read_to_string(&runs).unwrap().lines().count();
+    verify_after_start(&fixture, &command, subject);
+    assert_eq!(run_count(), 2, "the result and its base");
+    let former = rename_state(&mut fixture);
+
+    let report = verify_after_start(&fixture, &command, subject);
+
+    assert_eq!(run_count(), 3, "the base ran again");
+    assert_logs_moved(&report, &fixture.state, &former);
 }
 
 #[test]
