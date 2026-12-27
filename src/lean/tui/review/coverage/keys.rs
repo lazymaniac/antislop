@@ -76,7 +76,7 @@ impl ReviewScreen {
         let (check, status) = match &self.coverage.index.groups[group].rows[row].item {
             Item::Check { at } => (&review.results[*at].check, review.results[*at].status),
             Item::InFile(found) => (&found.check, found.status),
-            Item::Skipped(_) => return None,
+            Item::Skipped(_) | Item::Summary => return None,
         };
         (status == CheckStatus::Failed).then(|| check.clone())
     }

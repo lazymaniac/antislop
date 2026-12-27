@@ -26,7 +26,8 @@ use antislop::lean::daemon::{ConversationRequest, Request};
 use antislop::lean::store::{NewCodeReview, NewReviewPart, PartDone, PartKind, ReviewState, Store};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 /// Longer than the pause the screen takes for a held key.
@@ -51,6 +52,8 @@ cases! {
     ui_rv_040_stop_continue => ("UI-RV-040", "stop_and_continue_a_held_command", ui_rv_040);
     ui_rv_041_restart => ("UI-RV-041", "continue_after_a_daemon_restart", ui_rv_041);
     ui_rv_042_by_file => ("UI-RV-042", "a_file_is_opened_in_the_view_by_file", ui_rv_042);
+    ui_rv_080_summary => ("UI-RV-080", "summary_is_shown_printed_and_kept", ui_rv_080);
+    ui_rv_081_no_summary => ("UI-RV-081", "failed_summary_and_continue", ui_rv_081);
     ui_rv_090_offer_accepted => ("UI-RV-090", "tab_then_accept_opens_the_scope", ui_rv_090);
     ui_rv_091_offer_declined => ("UI-RV-091", "declined_is_not_back", ui_rv_091);
     ui_rv_092_offer_and_typing => ("UI-RV-092", "typing_is_sent_not_answered", ui_rv_092);
@@ -100,10 +103,14 @@ fn open(fixture: &mut Fixture) -> Foreground {
 
 /// Typed into the composer, which keeps the focus behind the screen.
 fn slash_code_review(tui: &mut Foreground) {
+    slash_command(tui);
+    tui.wait_text("Code review / scope");
+}
+
+fn slash_command(tui: &mut Foreground) {
     tui.key(b"/code-review");
     tui.wait_text("/code-review");
     tui.key(ENTER);
-    tui.wait_text("Code review / scope");
 }
 
 /// The first Enter; waits for what the daemon found.
@@ -687,9 +694,7 @@ fn reopen_covered(fixture: &mut Fixture) -> Foreground {
     let mut tui = fixture.foreground(120, 40, Keyboard::Degraded);
     tui.assert_active();
     tui.wait_text("TXT");
-    tui.key(b"/code-review");
-    tui.wait_text("/code-review");
-    tui.key(ENTER);
+    slash_command(&mut tui);
     tui.wait_text("1 Findings");
     tui.key(b"2");
     tui.wait_text("Project commands");
@@ -754,6 +759,128 @@ fn ui_rv_042() {
         let mut rows = text.lines();
         rows.any(|row| row.contains("passed") && row.contains("Function lines"))
     });
+    quit(tui, &mut fixture);
+}
+
+/// What the fixture agent writes.
+const SUMMARY: &str = "The change fixes nothing yet.";
+const SUMMARY_CARD: &str = "Code review summary: working diff";
+const LEFT: &[u8] = b"\x1b[D";
+
+/// A project with uncommitted changes whose agents are played by the fixture
+/// of the recheck tests, steered by the file `provider.<control>`.
+fn summarising(control: &str) -> Fixture {
+    let setup = |root: &Path, project: &Path| {
+        prepare_sources(project);
+        let agents = include_str!("../lean_code_review/recheck/agents.py");
+        common::install_probe_cli(&root.join("provider"), agents);
+        std::fs::write(root.join(format!("provider.{control}")), "").unwrap();
+    };
+    Fixture::configured(setup, |_, _| {})
+}
+
+fn release(fixture: &Fixture, control: &str) {
+    let file = fixture
+        .project
+        .with_file_name(format!("provider.{control}"));
+    std::fs::remove_file(file).unwrap();
+}
+
+fn start_uncommitted(tui: &mut Foreground) {
+    tui.key(LEFT);
+    tui.wait_text("< Uncommitted changes >");
+    check(tui);
+    tui.key(ENTER);
+    tui.wait_text("1 Findings");
+}
+
+/// The conversation of the session, on its tab of the workbench.
+fn open_conversation(tui: &mut Foreground) {
+    // Out of the composer, where one holds the focus.
+    escape(tui);
+    tui.wait_text("NAV");
+    tui.key(b"w");
+    tui.wait_text("Conversation");
+    tui.key(b"3");
+}
+
+/// Waits for the summary row of the coverage tab.
+fn summary_row(tui: &mut Foreground, state: &str, note: &str) {
+    tui.wait_for("the summary row", |display| {
+        let text = display.text();
+        let mut rows = text.lines();
+        rows.any(|row| row.contains("Written summary") && row.contains(state) && row.contains(note))
+    });
+}
+
+/// `antislop chat` on a pipe, attached before the summary is written; returns
+/// it with the file it prints to.
+fn piped_chat(fixture: &Fixture, directory: &Path) -> (common::ChildGuard, PathBuf) {
+    let printed = directory.join("chat.out");
+    let mut command = fixture.piped_chat("hello");
+    command.stdin(Stdio::piped());
+    command.stdout(std::fs::File::create(&printed).unwrap());
+    let child = common::ChildGuard::new(command.spawn().unwrap());
+    // The message is sent once chat has read what happened before.
+    common::wait_until("chat sent its message", || fixture.sent_count("hello") == 1);
+    (child, printed)
+}
+
+fn ui_rv_080() {
+    let mut fixture = summarising("hold-summary");
+    let mut tui = open(&mut fixture);
+    start_uncommitted(&mut tui);
+    let output = common::tempdir();
+    let (mut chat, printed) = piped_chat(&fixture, output.path());
+    release(&fixture, "hold-summary");
+    common::wait_until("chat prints the summary", || {
+        let text = std::fs::read_to_string(&printed).unwrap();
+        text.contains(&format!("{SUMMARY_CARD}\n{SUMMARY}"))
+    });
+    chat.stop();
+    tui.key(b"2");
+    summary_row(&mut tui, "written", "shown in the conversation");
+    escape(&mut tui);
+    open_conversation(&mut tui);
+    tui.wait_text(SUMMARY_CARD);
+    tui.wait_text(SUMMARY);
+    quit(tui, &mut fixture);
+    restart(&mut fixture);
+    let mut tui = fixture.foreground(120, 40, Keyboard::Degraded);
+    tui.assert_active();
+    open_conversation(&mut tui);
+    tui.wait_text(SUMMARY_CARD);
+    tui.wait_text(SUMMARY);
+    quit(tui, &mut fixture);
+}
+
+fn ui_rv_081() {
+    let mut fixture = summarising("fail-summary");
+    let mut tui = open(&mut fixture);
+    start_uncommitted(&mut tui);
+    tui.key(b"2");
+    summary_row(&mut tui, "not written", "native backend");
+    escape(&mut tui);
+    open_conversation(&mut tui);
+    tui.wait_text("Summary not written");
+    tui.wait_text("native backend");
+    // A new frontend, for a composer that takes the command again.
+    quit(tui, &mut fixture);
+    restart(&mut fixture);
+    release(&fixture, "fail-summary");
+    let mut tui = fixture.foreground(120, 40, Keyboard::Degraded);
+    tui.assert_active();
+    tui.wait_text("TXT");
+    slash_command(&mut tui);
+    tui.wait_text("1 Findings");
+    tui.key(b"2");
+    summary_row(&mut tui, "not written", "native backend");
+    tui.key(CTRL_R);
+    summary_row(&mut tui, "written", "shown in the conversation");
+    escape(&mut tui);
+    open_conversation(&mut tui);
+    tui.wait_text(SUMMARY_CARD);
+    tui.wait_text(SUMMARY);
     quit(tui, &mut fixture);
 }
 

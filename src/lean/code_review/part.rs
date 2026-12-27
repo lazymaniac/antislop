@@ -10,6 +10,9 @@ pub const CHECK_ROLE: &str = "code-check:";
 /// Role prefix of the agent that tests the findings of a part on its own.
 pub const CONFIRM_ROLE: &str = "code-confirm:";
 
+/// Role of the agent that writes the summary of a review of a change.
+pub const SUMMARY_ROLE: &str = "code-review-summary";
+
 /// The position of the part that a check or confirm agent of `role` works on.
 pub fn role_position(role: &str) -> Option<u32> {
     let check = role.strip_prefix(CHECK_ROLE);
@@ -26,9 +29,9 @@ pub fn rechecked_finding(role: &str) -> Option<u32> {
         .ok()
 }
 
-/// Whether `role` is a check or confirm agent of a review.
-pub fn is_check_or_confirm(role: &str) -> bool {
-    role_position(role).is_some() || rechecked_finding(role).is_some()
+/// Whether `role` is an agent of a review, which has one turn only.
+pub fn works_one_turn(role: &str) -> bool {
+    role == SUMMARY_ROLE || role_position(role).is_some() || rechecked_finding(role).is_some()
 }
 
 /// The id under which the confirm agent decides on finding `number`.

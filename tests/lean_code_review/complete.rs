@@ -2,7 +2,7 @@
 //! checks are collected here from their definitions, not from the inventory.
 
 use crate::judged::fixture::Agents;
-use crate::project::{Project, run, write};
+use crate::project::{run, write};
 use antislop::config::{Config, WorkKind};
 use antislop::hash;
 use antislop::lean::code_review::{CheckStatus, Scope};
@@ -63,13 +63,6 @@ fn assert_every_check_has_a_status(config: &Config, review: &CodeReview) {
     }
 }
 
-/// Gives the next review a session of its own.
-fn new_session(project: &mut Project) {
-    let root = project.root.to_str().unwrap().to_owned();
-    let conversation = project.core.store.create_conversation(&root).unwrap();
-    project.conversation = conversation.id;
-}
-
 #[test]
 fn every_defined_check_has_a_result() {
     let files = [
@@ -89,7 +82,7 @@ fn every_defined_check_has_a_result() {
         Scope::WorkingDiff,
     ];
     for scope in scopes {
-        new_session(&mut agents.project);
+        agents.project.new_session();
         let review = agents.reviewed(&scope);
         assert_every_check_has_a_status(&config, &review);
     }

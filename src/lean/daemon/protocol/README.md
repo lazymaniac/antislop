@@ -103,6 +103,10 @@ stopped rechecks a continue would run), the number of reviewed `files`, of
 `skipped` and of `unreadable` files, the number of `marked` findings and
 `revision`. Read it again after each `code_review_progress` event.
 
+A review of a commit, a range or uncommitted changes ends with a part of kind
+`summary`. Once it was tried, a `code_review_summary` event carries the
+`review`, its `scope` and the `report`, or the `error` that left none.
+
 `review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
 after `after_path` (start with `""`). The list is fixed when the review starts.
 

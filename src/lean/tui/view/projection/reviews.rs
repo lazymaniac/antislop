@@ -121,6 +121,19 @@ pub(super) fn on_code_review(
     }
 }
 
+/// The written summary of a code review stays in the conversation.
+pub(super) fn on_written_summary(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+    use crate::lean::tui::theme::Tone;
+    let Some((title, text)) = crate::lean::cli::summary_card(payload) else {
+        return;
+    };
+    let tone = match payload["error"].is_null() {
+        true => Tone::Done,
+        false => Tone::Waiting,
+    };
+    view.system_card(&title, text, tone);
+}
+
 pub(super) fn on_review_requested(
     view: &mut View,
     event: &Value,

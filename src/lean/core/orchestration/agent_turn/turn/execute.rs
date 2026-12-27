@@ -1,7 +1,7 @@
 use super::retry::{announce_startup_retry, is_rejected_session, should_retry};
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::code_review::is_check_or_confirm;
+use crate::lean::code_review::works_one_turn;
 use crate::lean::core::held::is_held_by_pause;
 
 #[path = "park.rs"]
@@ -26,10 +26,10 @@ pub(super) fn execute(
 ) -> Result<agent::Outcome> {
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
     let _execution = enter_execution(core, &state, cancel)?;
-    // A part has a role of its own, so no later turn uses its CLI. Ending it
+    // No later turn of a review agent uses its CLI. Ending it
     // while this turn holds its slot keeps one-agent mode to one CLI.
     let conversation = state.conversation;
-    let part = is_check_or_confirm(&state.role).then(|| state.role.clone());
+    let part = works_one_turn(&state.role).then(|| state.role.clone());
     let outcome = execute_profile(core, state, profile, cancel, prompt, events, caller);
     if let Some(role) = part {
         let retired = core.native.retire_role(conversation, &role);

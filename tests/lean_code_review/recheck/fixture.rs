@@ -2,10 +2,10 @@
 //! and the fixture CLI that fixes them.
 
 use crate::common;
-use crate::freshness::{marked, preview};
+use crate::freshness::{marked, marked_of, preview};
 use crate::project::{LONG, Project};
 use antislop::config::{Config, WorkKind};
-use antislop::lean::code_review::Outcome;
+use antislop::lean::code_review::{Outcome, Scope};
 use antislop::lean::store::ReviewFinding;
 use antislop::lean::tasks::Team;
 use serde_json::{Value, json};
@@ -57,6 +57,16 @@ impl Fixture {
         Self::of(project, cli, review, writes)
     }
 
+    /// Like [`Fixture::new`], with a review of the commit, which gets a
+    /// summary; `control` steers it from the start.
+    pub fn of_commit(writes: Value, control: &str) -> Self {
+        let (project, cli) = installed();
+        fs::write(control_file(&cli, control), "").unwrap();
+        let commit = Scope::Commit("HEAD".into());
+        let review = marked_of(&project, &commit, to_mark);
+        Self::of(project, cli, review, writes)
+    }
+
     /// Like [`Fixture::new`], with a review that still runs: its gate agent
     /// waits until `.hold-gate` is gone.
     pub fn running(writes: Value) -> Self {
@@ -94,7 +104,16 @@ impl Fixture {
 
     /// How many agents have started to check a finding again.
     pub fn rechecks(&self) -> usize {
-        let log = fs::read_to_string(self.file(".rechecks"));
+        self.logged(".rechecks")
+    }
+
+    /// How many agents have started to write a summary.
+    pub fn summaries(&self) -> usize {
+        self.logged(".summaries")
+    }
+
+    fn logged(&self, suffix: &str) -> usize {
+        let log = fs::read_to_string(self.file(suffix));
         log.unwrap_or_default().lines().count()
     }
 

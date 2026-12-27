@@ -3,6 +3,7 @@
 mod refusals;
 mod saving;
 mod slot;
+mod summary;
 
 use super::job::{Dispatch, Job};
 use crate::lean::code_review::{CheckResult, CheckStatus, Scope, resolve};

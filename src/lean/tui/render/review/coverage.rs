@@ -3,6 +3,7 @@
 
 mod detail;
 mod row;
+mod written;
 
 use super::super::super::review::{Coverage, Findings, Grouping, Held, ReviewInfo};
 use super::super::super::review::{ReviewScreen, STATES, Skipped};

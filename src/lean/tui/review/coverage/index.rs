@@ -4,6 +4,7 @@
 
 use super::{Coverage, Key, Skipped};
 use crate::lean::code_review::{CheckStatus, FindingState, Source};
+use crate::lean::store::PartState;
 use crate::lean::tasks::work_kind_name;
 use crate::lean::tui::review::findings::{CheckMeta, Finding, Grouping};
 use crate::lean::tui::review::reply::{CheckInfo, FileCheck, FileRow, ReviewInfo};
@@ -13,6 +14,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GroupKey {
     Skipped,
+    Summary,
     Size,
     Commands,
     Risks(&'static str),
@@ -45,6 +47,8 @@ pub enum Item {
     InFile(FileCheck),
     /// A skipped file.
     Skipped(usize),
+    /// The written summary of the review.
+    Summary,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +96,7 @@ impl Index {
     pub(super) fn build(view: View<'_>, tab: &Coverage) -> Self {
         let mut groups = Groups::new();
         skipped_rows(&mut groups, view.review, tab);
+        summary_row(&mut groups, view.review, tab);
         match tab.grouping {
             Grouping::Check => check_rows(&mut groups, view, tab),
             Grouping::File => file_rows(&mut groups, view, tab),
@@ -192,6 +197,25 @@ fn skipped_rows(groups: &mut Groups, review: &ReviewInfo, tab: &Coverage) {
         .collect();
     if !rows.is_empty() {
         groups.insert(GroupKey::Skipped, rows);
+    }
+}
+
+/// A written summary counts as passed, a missing one as not reached.
+fn summary_row(groups: &mut Groups, review: &ReviewInfo, tab: &Coverage) {
+    let Some(part) = review.written_summary() else {
+        return;
+    };
+    let status = match part.state {
+        PartState::Done => CheckStatus::Passed,
+        _ => CheckStatus::NotReached,
+    };
+    let reason = part.reason.as_deref().unwrap_or_default();
+    if tab.filter.admits(status) && tab.filter.matches(&["summary", reason]) {
+        let row = Row {
+            name: "summary".into(),
+            item: Item::Summary,
+        };
+        groups.insert(GroupKey::Summary, vec![row]);
     }
 }
 

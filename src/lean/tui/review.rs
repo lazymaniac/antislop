@@ -18,7 +18,8 @@ pub use findings::{
 };
 pub use keys::Act;
 pub use reply::{
-    CheckInfo, Failure, FileCheck, FileRow, Preview, Read, Reply, ReviewInfo, SkippedFile, Started,
+    CheckInfo, Failure, FileCheck, FileRow, PartInfo, Preview, Read, Reply, ReviewInfo,
+    SkippedFile, Started,
 };
 pub use scope::{Field, Kind, ScopeForm};
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE};
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, SUMMARY_ROLE};
 use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
@@ -118,6 +118,7 @@ pub fn agent_name(key: &str) -> String {
             AUDITOR => "auditor".into(),
             CODE_CHECKS => "code checks".into(),
             "conversation" => "conversation".into(),
+            SUMMARY_ROLE => "review summary".into(),
             other => other.into(),
         },
     }

@@ -1,10 +1,10 @@
 //! The parts of a running job: the size part first, then the tracks side by
-//! side: one of command and gate parts and one for each lane of judged parts.
-//! Each part is saved as it finishes.
+//! side: one of command and gate parts and one for each lane of judged parts,
+//! and at last the summary. Each part is saved as it finishes.
 
 use super::recheck::CHECKOUT as RECHECK_CHECKOUT;
 use super::slot::PartsSlot;
-use super::{command, judged, size};
+use super::{command, judged, size, summary};
 use crate::lean::code_review::{Pin, measure_sizes};
 use crate::lean::code_size::Report;
 use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
@@ -15,19 +15,17 @@ use std::sync::OnceLock;
 const STOPPED: &str = "stopped by you";
 const GATES_CHECKOUT: &str = "gates";
 
-/// Runs one command, gate or judged part. `Ok` finishes the part for good;
+/// Runs one command, gate, judged or summary part. `Ok` finishes the part for good;
 /// `Err` says why it could not run and leaves it to be continued.
 pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart) -> Result<PartDone> + Send + Sync>;
 
-/// The job runs the size part itself, and no review has a summary part.
+/// The job runs the size part itself.
 pub(super) fn runners() -> Dispatch {
     Arc::new(|job, part| match part.kind {
         PartKind::Command => command::run(job, part),
         PartKind::Gate | PartKind::Judged => judged::run(job, part),
-        PartKind::Size | PartKind::Summary => Err(Error::Invalid(format!(
-            "no runner for a {:?} part",
-            part.kind
-        ))),
+        PartKind::Summary => summary::run(job, part),
+        PartKind::Size => Err(Error::Invalid("no runner for a size part".into())),
     })
 }
 
@@ -71,13 +69,16 @@ impl Job {
     /// Runs the parts of the review and returns when each track has ended.
     fn parts(&self, parts: &[ReviewPart]) {
         let size = |part: &&ReviewPart| part.kind == PartKind::Size;
+        let summary = |part: &&ReviewPart| part.kind == PartKind::Summary;
         self.track(parts.iter().filter(size));
-        let others = parts.iter().filter(|part| !size(part));
+        let others = parts.iter().filter(|part| !size(part) && !summary(part));
         std::thread::scope(|scope| {
             for track in tracks(others) {
                 scope.spawn(|| self.track(track.into_iter()));
             }
         });
+        // It tells what all the other parts found.
+        self.track(parts.iter().filter(summary));
     }
 
     /// The measured sizes of the whole scope; `None` when they are not
@@ -113,6 +114,29 @@ impl Job {
         format!("lane-{}", first.unwrap_or(part).position)
     }
 
+    /// The project's directory in `checkout`.
+    pub fn at_project_prefix(&self, checkout: &Path) -> Result<PathBuf> {
+        let prefix = git::ok(&self.repository, &["rev-parse", "--show-prefix"])?;
+        Ok(checkout.join(prefix))
+    }
+
+    /// Notes on the part which turn of `role` worked on it last and returns why
+    /// that gave no result, for a caller that finds none.
+    pub fn record_turn(&self, position: u32, role: &str) -> Result<String> {
+        let store = &self.slot.core.store;
+        let turn = store.last_turn(&self.slot.conversation, role)?;
+        let Some(turn) = turn else {
+            return Ok(silent_turn_reason(None));
+        };
+        let change = PartChange {
+            state: PartState::Running,
+            turn: Some(turn.id),
+            reason: None,
+        };
+        store.set_code_review_part(&self.review.id, position, &change)?;
+        Ok(silent_turn_reason(turn.error))
+    }
+
     fn pin(&self) -> Pin<'_> {
         Pin {
             repository: &self.repository,
@@ -144,17 +168,26 @@ impl Job {
             PartKind::Size => size::run(self, part),
             _ => (self.dispatch)(self, part),
         };
-        let store = &self.slot.core.store;
-        let saved = outcome
-            .and_then(|done| store.finish_code_review_part(&self.review.id, part.position, &done));
+        let saved = outcome.and_then(|done| self.finish(part, done));
         let cut_off_by_stop = saved.is_err() && self.slot.was_stopped();
         if cut_off_by_stop {
             return Ok(());
         }
-        if let Err(error) = saved {
-            self.set_part(part.position, PartState::Failed, Some(error.to_string()))?;
+        let saved = saved.map_err(|error| error.to_string());
+        if let Err(reason) = &saved {
+            self.set_part(part.position, PartState::Failed, Some(reason.clone()))?;
+        }
+        if part.kind == PartKind::Summary {
+            summary::publish(self, &saved)?;
         }
         announce_progress(&self.slot.core, &self.review.id)
+    }
+
+    /// Returns the text of the finished part.
+    fn finish(&self, part: &ReviewPart, done: PartDone) -> Result<Option<String>> {
+        let store = &self.slot.core.store;
+        store.finish_code_review_part(&self.review.id, part.position, &done)?;
+        Ok(done.text)
     }
 
     fn set_part(&self, position: u32, state: PartState, reason: Option<String>) -> Result<()> {
@@ -216,6 +249,31 @@ impl Job {
     fn report(&self, outcome: Result<()>) {
         self.slot.report(outcome);
     }
+}
+
+/// A turn in a session of its own for an agent of the review.
+pub(super) fn independent_turn(
+    conversation: &str,
+    role: String,
+    cwd: PathBuf,
+    reviewer: ResolvedProfile,
+) -> TurnSetup<'_> {
+    TurnSetup {
+        session_policy: SessionPolicy::Independent,
+        conversation,
+        plan_id: None,
+        role,
+        profile: Ok(reviewer),
+        cwd,
+        add_dirs: Vec::new(),
+        upto_message: 0,
+        review_generation: None,
+    }
+}
+
+/// Why an agent whose turn recorded `error` gave no result.
+pub(super) fn silent_turn_reason(error: Option<String>) -> String {
+    error.unwrap_or_else(|| "the agent ended its turn without a result".into())
 }
 
 /// The parts in tracks that run side by side, each in its stored order.

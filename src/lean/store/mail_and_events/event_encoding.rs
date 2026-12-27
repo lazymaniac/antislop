@@ -7,7 +7,7 @@ impl Store {
         payload: &Value,
     ) -> Result<Value> {
         let mut payload = payload.clone();
-        if kind == "audit"
+        if matches!(kind, "audit" | "code_review_summary")
             && let Some(report) = payload["report"].as_str()
         {
             payload["report"] = self.content.encode(report)?.into();

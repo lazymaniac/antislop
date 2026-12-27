@@ -7,6 +7,9 @@ or waits until the file is gone. `.meet` makes each lane wait for the other
 one, `.mutate` makes an agent change its checkout. Each run leaves a start and an end mark in
 `.marks`.
 
+The agent that writes the summary leaves its prompt in `.summary`; `.fail` and
+`.hold` steer it like the others.
+
 A gate always writes into its checkout, looks for planted problems in every
 file and says it could not run when `.notrun` matches."""
 import json
@@ -127,14 +130,21 @@ def confirm():
     _fixture_tool("confirm_findings", decisions=decisions)
 
 
+def summarise():
+    with open(here + ".summary", "w") as told:
+        told.write(prompt)
+    _fixture_tool("finish_turn", text="The change adds code. See F1.")
+
+
 role = _fixture_tool("current_turn")["role"]
 kind = role.split(":")[0]
 schemas = tool_schemas()
-gate = "gate:" in prompt
-lane = "gate" if gate else "risk" if "R900" in prompt else "hygiene"
+summary = kind == "code-review-summary"
+gate = not summary and "gate:" in prompt
+lane = "summary" if summary else "gate" if gate else "risk" if "R900" in prompt else "hygiene"
 files = re.findall(r"^- (\S+) lines (\d+)-(\d+)$", prompt, re.M)
 mark("start")
-if not gate:
+if not gate and not summary:
     meet()
 while not gate and matches(".hold." + kind):
     time.sleep(0.01)
@@ -149,6 +159,8 @@ if not gate and matches(".fail." + kind):
         screen.write(f"\r\nNot logged in: the fixture fails this {kind} turn\r\n")
 elif kind == "code-check":
     report()
+elif summary:
+    summarise()
 else:
     confirm()
 # Like a CLI that goes on after its turn: the runtime ends it.

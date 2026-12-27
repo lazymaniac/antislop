@@ -94,6 +94,20 @@ impl Project {
             .start_code_review(&self.conversation, &Scope::Project, resolved)
     }
 
+    /// Starts a review of `scope` as the project holds it now.
+    pub fn review(&self, scope: &Scope) -> antislop::Result<String> {
+        let core = &self.core;
+        let resolved = core.resolve_review_scope(&self.conversation, scope)?;
+        core.start_code_review(&self.conversation, scope, &resolved)
+    }
+
+    /// Gives the next review a session of its own.
+    pub fn new_session(&mut self) {
+        let root = self.root.to_str().unwrap();
+        let conversation = self.core.store.create_conversation(root);
+        self.conversation = conversation.unwrap().id;
+    }
+
     /// Waits for the session to be idle and returns its review.
     pub fn finished(&self) -> CodeReview {
         common::wait_until("the review ends", || self.core.is_idle(&self.conversation));

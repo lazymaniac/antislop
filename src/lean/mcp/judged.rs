@@ -1,10 +1,11 @@
-//! The tools of the check and confirm agents of a code review.
+//! The tools of the agents of a code review.
 
-use super::gateway::{CONFIRM_FINDINGS, Gateway, ProtocolObserver, REPORT_FINDINGS, Shared, State};
+use super::gateway::{CONFIRM_FINDINGS, Gateway, ProtocolObserver, REPORT_FINDINGS, Shared};
+use super::gateway::{State, TOOL};
 use super::schema;
 use super::tools::ToolSpec;
 use crate::lean::agent::persisted_error;
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part};
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part, SUMMARY_ROLE};
 use crate::lean::prompts;
 use crate::lean::turn_result::{NOT_RUN, tool_result};
 use crate::{Error, Result, invalid};
@@ -19,6 +20,8 @@ pub(super) fn role_tools(role: &str) -> Option<Vec<&'static str>> {
         REPORT_FINDINGS
     } else if role.starts_with(CONFIRM_ROLE) {
         CONFIRM_FINDINGS
+    } else if role == SUMMARY_ROLE {
+        TOOL
     } else {
         return None;
     };

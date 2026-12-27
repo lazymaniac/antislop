@@ -8,6 +8,7 @@ use super::super::super::super::*;
 use super::super::row::NARROW;
 use super::super::rows::count;
 use super::super::text::fit_end;
+use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
 use crate::lean::code_review::{CheckStatus, Source};
 use unicode_width::UnicodeWidthStr;
 
@@ -61,7 +62,7 @@ fn places(inside: u64, outside: u64, fixed: u64) -> String {
 
 /// The last line of a reason says what happened: a command's output ends with
 /// its error.
-fn short_reason(note: &str) -> &str {
+pub(super) fn short_reason(note: &str) -> &str {
     let mut lines = note.lines().rev();
     let last = lines.find(|line| !line.trim().is_empty());
     last.unwrap_or_default().trim()
@@ -171,6 +172,7 @@ impl<'a> Rows<'a> {
                 Item::Check { at } => self.check(&self.review.results[*at]),
                 Item::InFile(found) => self.in_file(found),
                 Item::Skipped(at) => self.skipped(*at),
+                Item::Summary => self.summary(),
             },
         };
         let marker = if current {
@@ -266,6 +268,15 @@ impl<'a> Rows<'a> {
         self.state_row(look, &path, &reason)
     }
 
+    fn summary(&self) -> Vec<Span<'static>> {
+        let Some(part) = self.review.written_summary() else {
+            return Vec::new();
+        };
+        let look = summary_look(part, self.theme);
+        let said = self.theme.clean(said_of_summary(part)).replace('\n', " ");
+        self.state_row(look, SUMMARY_TITLE, &said)
+    }
+
     /// A file with what its checks came to, in the columns of the rows.
     fn file(&self, fold: &str, file: &FileRow) -> Vec<Span<'static>> {
         let (said, status) = summary(file);
@@ -311,6 +322,7 @@ impl<'a> Rows<'a> {
     fn group_title(&self, key: &CoverageKey, room: usize) -> String {
         match key {
             CoverageKey::Skipped => self.skipped_title(),
+            CoverageKey::Summary => "Summary".into(),
             CoverageKey::Size => "Size".into(),
             CoverageKey::Commands => "Project commands".into(),
             CoverageKey::Risks(kind) => format!("Risks: {kind}"),

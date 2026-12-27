@@ -1,7 +1,7 @@
 //! Where the code of each marked finding is when a fix is previewed.
 
 use crate::project::{LONG, Project, commit, commit_index, run, write};
-use antislop::lean::code_review::{FixCheck, FixPreview, Freshness};
+use antislop::lean::code_review::{FixCheck, FixPreview, Freshness, Scope};
 use antislop::lean::store::ReviewFinding;
 use antislop::lean::tasks::Team;
 use std::collections::BTreeMap;
@@ -30,7 +30,16 @@ pub fn naming(places: &[&str]) -> Project {
 
 /// Reviews the whole project and marks the findings `wanted` picks.
 pub fn marked(project: &Project, wanted: impl Fn(&ReviewFinding) -> bool) -> String {
-    let review = project.start(&project.resolved()).unwrap();
+    marked_of(project, &Scope::Project, wanted)
+}
+
+/// [`marked`], with a review of `scope`.
+pub fn marked_of(
+    project: &Project,
+    scope: &Scope,
+    wanted: impl Fn(&ReviewFinding) -> bool,
+) -> String {
+    let review = project.review(scope).unwrap();
     project.finished();
     let findings = project.findings(&review).into_iter().filter(wanted);
     let ids: Vec<String> = findings.map(|finding| finding.id).collect();

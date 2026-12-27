@@ -1,6 +1,6 @@
 //! What a paused session holds back, and starting it again.
 
-use crate::lean::code_review::is_check_or_confirm;
+use crate::lean::code_review::works_one_turn;
 use crate::lean::store::ReviewState;
 use crate::lean::*;
 
@@ -92,9 +92,9 @@ impl Core {
         )?;
         let roles = statement.query_map([conversation], |row| row.get::<_, String>(0))?;
         let roles = roles.collect::<std::result::Result<Vec<_>, _>>()?;
-        // A review's own check and confirm turns are part of its job, not work
+        // A review's own agent turns are part of its job, not work
         // that continuing it would start beside it.
-        let mut others = roles.iter().filter(|role| !is_check_or_confirm(role));
+        let mut others = roles.iter().filter(|role| !works_one_turn(role));
         Ok(others.any(|role| is_held_by_pause(role)))
     }
 

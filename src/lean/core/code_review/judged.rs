@@ -5,13 +5,13 @@
 //! what is missing runs again.
 
 use super::gate::commands_run;
-use super::job::Job;
+use super::job::{Job, independent_turn};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
 use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Check, PartFile};
 use crate::lean::code_size::Report;
-use crate::lean::store::{PartChange, PartDone, PartKind, PartState, ReviewPart};
+use crate::lean::store::{PartDone, PartKind, ReviewPart};
 use crate::lean::*;
 
 /// What both agents of a part are given.
@@ -103,12 +103,15 @@ impl<'a> Judged<'a> {
         let directory = self.directory()?;
         let dir = directory.to_string_lossy().into_owned();
         let brief = self.brief(&dir);
-        let setup = self.setup(&role, directory.clone())?;
+        let missing = || Error::Invalid("this part names no reviewer".into());
+        let reviewer = self.part.reviewer.clone().ok_or_else(missing)?;
+        let conversation = &self.job.slot.conversation;
+        let setup = independent_turn(conversation, role.clone(), directory.clone(), reviewer);
         let ran = core.turn(setup, &self.job.slot.cancel, |_, inputs| {
             prompt(&brief, inputs)
         });
         ran?;
-        self.record_turn(&role)
+        self.job.record_turn(self.part.position, &role)
     }
 
     /// The project's directory in the checkout of the gates or of this lane.
@@ -117,8 +120,7 @@ impl<'a> Judged<'a> {
             PartKind::Gate => self.job.gates_checkout()?,
             _ => self.job.snapshot_checkout(&self.job.lane(self.part))?,
         };
-        let prefix = git::ok(&self.job.repository, &["rev-parse", "--show-prefix"])?;
-        Ok(checkout.join(prefix))
+        self.job.at_project_prefix(&checkout)
     }
 
     fn brief<'b>(&'b self, dir: &'b str) -> Brief<'b> {
@@ -138,43 +140,6 @@ impl<'a> Judged<'a> {
             sizes: self.sizes,
         }
     }
-
-    fn setup<'b>(&'b self, role: &str, cwd: PathBuf) -> Result<TurnSetup<'b>> {
-        let missing = || Error::Invalid("this part names no reviewer".into());
-        let reviewer = self.part.reviewer.clone().ok_or_else(missing)?;
-        Ok(TurnSetup {
-            session_policy: SessionPolicy::Independent,
-            conversation: &self.job.slot.conversation,
-            plan_id: None,
-            role: role.to_owned(),
-            profile: Ok(reviewer),
-            cwd,
-            add_dirs: Vec::new(),
-            upto_message: 0,
-            review_generation: None,
-        })
-    }
-
-    /// Notes on the part which turn worked on it last and returns its error.
-    fn record_turn(&self, role: &str) -> Result<String> {
-        let store = &self.job.slot.core.store;
-        let turn = store.last_turn(&self.job.slot.conversation, role)?;
-        let Some(turn) = turn else {
-            return Ok(silent_turn_reason(None));
-        };
-        let change = PartChange {
-            state: PartState::Running,
-            turn: Some(turn.id),
-            reason: None,
-        };
-        store.set_code_review_part(&self.job.review.id, self.part.position, &change)?;
-        Ok(silent_turn_reason(turn.error))
-    }
-}
-
-/// Why an agent whose turn recorded `error` gave no result.
-pub(super) fn silent_turn_reason(error: Option<String>) -> String {
-    error.unwrap_or_else(|| "the agent ended its turn without a result".into())
 }
 
 fn sizes<'a>(job: &'a Job, part: &ReviewPart) -> Result<Option<&'a Report>> {

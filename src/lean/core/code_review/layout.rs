@@ -1,7 +1,7 @@
 //! What a new review stores: everything its parts need, fixed at the start so
 //! that later configuration edits do not change it.
 
-use crate::config::{Config, RoleKind};
+use crate::config::{Config, RoleKind, WorkKind};
 use crate::lean::code_review::{Check, PartFile, Resolved, Scope, ScopeFile, Source};
 use crate::lean::code_review::{inventory, lanes};
 use crate::lean::store::{NewCodeReview, NewReviewPart, PartKind};
@@ -14,7 +14,10 @@ pub(super) fn new_review(
     resolved: &Resolved,
 ) -> Result<NewCodeReview> {
     let inventory = inventory(config)?;
-    let parts = parts(config, &inventory, &resolved.files)?;
+    let mut parts = parts(config, &inventory, &resolved.files)?;
+    if scope.is_change() {
+        parts.push(summary_part(config)?);
+    }
     Ok(NewCodeReview {
         id: crate::id(),
         scope: scope.clone(),
@@ -28,7 +31,7 @@ pub(super) fn new_review(
 }
 
 /// The size part, one part for each command and gate, then the judged parts in
-/// the order of their lanes.
+/// the order of their lanes. A review of a change ends with its summary.
 fn parts(config: &Config, checks: &[Check], files: &[ScopeFile]) -> Result<Vec<NewReviewPart>> {
     let single = checks.iter().filter_map(|check| single_part(config, check));
     let mut parts = single.collect::<Result<Vec<_>>>()?;
@@ -53,6 +56,17 @@ fn judged_parts(
         })
     });
     Ok(parts.collect())
+}
+
+/// Written by a reviewer of code quality once the other parts were tried.
+fn summary_part(config: &Config) -> Result<NewReviewPart> {
+    let reviewer = config.resolve(WorkKind::CodeQuality, RoleKind::Reviewer)?;
+    Ok(NewReviewPart {
+        kind: PartKind::Summary,
+        files: Vec::new(),
+        checks: Vec::new(),
+        reviewer: Some(reviewer),
+    })
 }
 
 /// A command or a gate runs on its own, over the project as a whole.

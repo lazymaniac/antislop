@@ -212,6 +212,23 @@ impl Fixture {
         Foreground::spawn(command, cols, rows, keyboard, log)
     }
 
+    /// `antislop chat` on a pipe, which sends `message` and then prints what
+    /// happens instead of drawing it.
+    pub fn piped_chat(&self, message: &str) -> Command {
+        let mut command = Command::new(BIN);
+        command.current_dir(&self.project);
+        command.args(["chat", "--state"]).arg(&self.state);
+        command.args(["--conversation", &self.conversation]);
+        command.arg(message);
+        for (key, value) in self.environment() {
+            command.env(key, value);
+        }
+        for key in REMOVED_ENV {
+            command.env_remove(key);
+        }
+        command
+    }
+
     pub fn db(&self) -> Connection {
         let connection = Connection::open_with_flags(
             self.state.join("core.db"),

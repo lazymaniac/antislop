@@ -63,6 +63,9 @@ pub fn describe(event: &Value) -> Option<String> {
         }
         "plan_proposed" => Some(describe_plan(payload)),
         "audit" => Some(review_lines("audit", payload).join("\n")),
+        "code_review_summary" => {
+            summary_card(payload).map(|(title, text)| format!("\n{title}\n{text}\n"))
+        }
         "task" => Some(describe_task(payload)),
         "turn_finished" if payload["status"] != "done" => Some(format!(
             "✗ {}: {}",
@@ -138,6 +141,17 @@ fn describe_status(kind: &str, payload: &Value) -> Option<String> {
         "plan_invalid" => Some(format!("✗ plan rejected: {}", value(payload, "error"))),
         _ => None,
     }
+}
+
+/// The title and text that show the summary of a code review, or why none was
+/// written.
+pub fn summary_card(payload: &Value) -> Option<(String, String)> {
+    if let Some(reason) = payload["error"].as_str() {
+        return Some(("Summary not written".into(), reason.to_owned()));
+    }
+    let scope: Scope = serde_json::from_value(payload["scope"].clone()).ok()?;
+    let title = format!("Code review summary: {scope}");
+    Some((title, value(payload, "report")))
 }
 
 /// `antislop chat` has no review screen, so it says where the review starts.

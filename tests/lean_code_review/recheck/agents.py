@@ -5,7 +5,8 @@ A problem of a judged check is a line with the word PLANTED.
 Files next to it steer it. `.fix` holds the files that the writer of the fix
 leaves, by path. `.hold` makes that writer wait until the file is gone, `.fail`
 makes it fail, `.fail-recheck` fails the agent that checks a finding again,
-`.hold-recheck` makes that agent wait, `.hold-gate` does so for the check agent
+`.hold-recheck` makes that agent wait, `.fail-summary` fails the agent that
+writes a summary and `.hold-summary` makes it wait, `.hold-gate` does so for the check agent
 of a gate and `.reject` makes the delivery auditor refuse the result.
 `.rechecks` lists the agents that checked a finding again."""
 import json
@@ -115,6 +116,21 @@ def answered():
     return "done"
 
 
+def summarise():
+    with open(here + ".summaries", "a") as log:
+        log.write(role + "\n")
+    while os.path.exists(here + ".hold-summary"):
+        time.sleep(0.01)
+    if os.path.exists(here + ".fail-summary"):
+        fail_turn()
+    return "The change fixes nothing yet."
+
+
+if role == "code-review-summary":
+    print(json.dumps({"type": "thread.started", "thread_id": "fixture"}))
+    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": summarise()}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
+    sys.exit(0)
 if role.startswith("code-check:"):
     check()
 if role.startswith("code-confirm:"):

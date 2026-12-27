@@ -19,11 +19,12 @@ mod restart;
 mod restart_tests;
 mod size;
 mod slot;
+mod summary;
 #[cfg(test)]
 mod tests;
 
 use crate::lean::code_review::{HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
-use crate::lean::store::{CodeReview, PartChange, PartState, ReviewPart, ReviewState};
+use crate::lean::store::{CodeReview, PartChange, PartKind, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
 pub use by_file::Wanted;
 use job::{Dispatch, Job, announce_progress, runners};
@@ -165,6 +166,9 @@ impl Core {
             reason: None,
         };
         for part in missing {
+            if part.kind == PartKind::Summary {
+                self.store.mark_summary_outdated(review)?;
+            }
             self.store
                 .set_code_review_part(review, part.position, &pending)?;
         }
@@ -244,16 +248,20 @@ impl Core {
 /// What continuing a review runs.
 struct Missing<'a> {
     /// Every part that has no result, because it has not run or was stopped,
-    /// failed or could not run.
+    /// failed or could not run, and the summary if one of them has none.
     parts: Vec<ReviewPart>,
     /// The findings whose recheck failed or was stopped.
     rechecks: &'a [String],
 }
 
-/// Nothing else decides what is missing.
+/// Nothing else decides what is missing. A summary tells what the other parts
+/// found, so new results of any of them make it outdated.
 fn missing_work(review: &CodeReview) -> Missing<'_> {
+    let open = |part: &ReviewPart| part.state != PartState::Done;
+    let mut parts = review.parts.iter();
+    let outdated = parts.any(|part| part.kind != PartKind::Summary && open(part));
     let parts = review.parts.iter();
-    let missing = parts.filter(|part| part.state != PartState::Done);
+    let missing = parts.filter(|part| open(part) || outdated && part.kind == PartKind::Summary);
     Missing {
         parts: missing.cloned().collect(),
         rechecks: &review.unanswered,

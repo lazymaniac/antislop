@@ -2,7 +2,7 @@
 
 use super::findings::{FindingText, Page};
 use crate::lean::code_review::{Check, CheckStatus, Scope, Source};
-use crate::lean::store::ReviewState;
+use crate::lean::store::{PartKind, PartState, ReviewState};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,12 +42,22 @@ pub struct ReviewInfo {
     pub files: u64,
     pub skipped: u64,
     pub unreadable: u64,
+    #[serde(default)]
+    pub parts: Vec<PartInfo>,
     /// Parts that a continue would run.
     pub missing: u64,
     pub marked: u64,
     /// Raised by every change of the review.
     #[serde(default)]
     pub revision: u64,
+}
+
+/// A part of the review, as far as the screen reads it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PartInfo {
+    pub kind: PartKind,
+    pub state: PartState,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -68,6 +78,12 @@ pub struct CheckInfo {
 }
 
 impl ReviewInfo {
+    /// The part that writes the summary; only a review of a change has one.
+    pub fn written_summary(&self) -> Option<&PartInfo> {
+        let mut parts = self.parts.iter();
+        parts.find(|part| part.kind == PartKind::Summary)
+    }
+
     /// The checks that are switched on.
     pub fn checks_total(&self) -> usize {
         let on = |result: &&CheckInfo| result.status != CheckStatus::SwitchedOff;

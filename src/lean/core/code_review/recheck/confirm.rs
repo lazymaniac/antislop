@@ -1,7 +1,7 @@
 //! The confirm agent of a recheck: a fresh turn with the finding as its
 //! candidate, on the result of the fix, with the profile that judged it.
 
-use super::super::judged::silent_turn_reason;
+use super::super::job::{independent_turn, silent_turn_reason};
 use super::{CHECKOUT, Fix, Recheck};
 use crate::lean::code_review::brief::{Brief, Target, confirm_prompt};
 use crate::lean::code_review::{CONFIRM_ROLE, Check, PartFile, finding_label};
@@ -27,7 +27,9 @@ impl Recheck<'_> {
         };
         let label = finding_label(finding.number);
         let candidate = core.store.candidate(&self.review.id, &finding.id, label)?;
-        let setup = self.setup(&role, directory.clone(), finding.part)?;
+        let conversation = &self.slot.conversation;
+        let reviewer = self.reviewer(finding.part)?;
+        let setup = independent_turn(conversation, role.clone(), directory.clone(), reviewer);
         let answer = core.turn(setup, &self.slot.cancel, |_, inputs| {
             let prompt = confirm_prompt(&brief, std::slice::from_ref(&candidate), inputs);
             format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE)
@@ -67,22 +69,13 @@ impl Recheck<'_> {
         named.cloned().collect()
     }
 
-    fn setup(&self, role: &str, cwd: PathBuf, part: u32) -> Result<TurnSetup<'_>> {
+    /// Who judged the part of a finding.
+    fn reviewer(&self, part: u32) -> Result<ResolvedProfile> {
         let mut parts = self.review.parts.iter();
         let part = parts.find(|found| found.position == part);
         let missing = || Error::Invalid("the part of this finding names no reviewer".into());
-        let reviewer = part.and_then(|part| part.reviewer.clone());
-        Ok(TurnSetup {
-            session_policy: SessionPolicy::Independent,
-            conversation: &self.slot.conversation,
-            plan_id: None,
-            role: role.to_owned(),
-            profile: Ok(reviewer.ok_or_else(missing)?),
-            cwd,
-            add_dirs: Vec::new(),
-            upto_message: 0,
-            review_generation: None,
-        })
+        part.and_then(|part| part.reviewer.clone())
+            .ok_or_else(missing)
     }
 
     /// Why the agent of `role` gave no result.

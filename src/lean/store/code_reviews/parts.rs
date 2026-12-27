@@ -71,6 +71,28 @@ impl Store {
         Ok(())
     }
 
+    /// Makes a written summary pending again, to be written anew.
+    pub fn mark_summary_outdated(&self, review: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let revision = bump(&tx, review)?;
+        let changed = tx.execute(
+            "UPDATE code_review_parts SET state=?3,content_ref=NULL,revision=?4
+             WHERE review=?1 AND kind=?2 AND state=?5",
+            params![
+                review,
+                word(PartKind::Summary)?,
+                word(PartState::Pending)?,
+                revision,
+                word(PartState::Done)?
+            ],
+        )?;
+        if changed > 0 {
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
     pub fn set_code_review_state(
         &self,
         review: &str,

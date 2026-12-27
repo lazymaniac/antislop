@@ -20,6 +20,8 @@ pub(crate) enum ReadFor {
     ScopeChange,
     /// The recorded request a fresh interview session continues from.
     Interview,
+    /// What the summary of a code review is written from.
+    Summary,
 }
 
 impl ReadFor {
@@ -31,6 +33,7 @@ impl ReadFor {
                 "submit_plan" | "revise_plan" | "revise_plan scope changes"
             ) | (Self::Work, "complete" | "select")
                 | (Self::Review, "review" | "confirm_findings")
+                | (Self::Summary, "finish_turn")
                 | (
                     Self::Interview,
                     "ask_user" | "submit_requirements" | "open_code_review" | "finish_turn"

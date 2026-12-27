@@ -8,8 +8,11 @@ use crate::lean::{prompt_context, prompts, tasks};
 use serde::Serialize;
 use serde_json::json;
 
+mod summary;
 #[cfg(test)]
 mod tests;
+
+pub(in crate::lean) use summary::{Summarised, summary_prompt};
 
 /// The hygiene check that judges the measured size places.
 pub(in crate::lean) const SIZE_CHECK: &str = "H005";
