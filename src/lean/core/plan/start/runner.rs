@@ -243,7 +243,7 @@ impl Core {
             if let Err(error) = self.discard_cancelled_audit(conversation, plan) {
                 self.notice(
                     conversation,
-                    &format!("could not persist cancellation: {error}"),
+                    &format!("could not cancel the final audit of plan {plan}: {error}"),
                 );
             }
             self.finish_recovered(conversation, AUDITOR);

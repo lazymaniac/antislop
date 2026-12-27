@@ -97,8 +97,10 @@ impl Drop for Wait {
     }
 }
 
+const OPERATION: &str = "park:";
+
 fn operation_id(turn: &str) -> String {
-    format!("park:{turn}")
+    format!("{OPERATION}{turn}")
 }
 
 impl Core {
@@ -307,6 +309,33 @@ impl Core {
             .lock()
             .expect("operation leases")
             .contains_key(&operation_id(turn))
+    }
+
+    /// Whether a parked review of `plan` is still being recovered. That recovery
+    /// resubmits the plan's interrupted revision before its wait ends, but
+    /// releases the role earlier, so `park_recovering` would miss the last part.
+    pub(in crate::lean) fn plan_review_recovering(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<bool> {
+        let recovering: Vec<String> = self
+            .activity
+            .operations
+            .lock()
+            .expect("operation leases")
+            .iter()
+            .filter(|(_, operation)| operation.conversation == conversation)
+            .filter_map(|(id, _)| id.strip_prefix(OPERATION).map(str::to_owned))
+            .collect();
+        let reviewed = Continuation::PlanReview { plan: plan.into() };
+        for turn in recovering {
+            let parked = self.store.parked_turn(&turn)?;
+            if parked.is_some_and(|parked| parked.continuation == reviewed) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn cancel_owed_continuations(&self, conversation: &str) -> Result<()> {

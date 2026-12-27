@@ -604,31 +604,23 @@ fn a_recorded_code_review_that_cannot_be_published_is_kept() {
 
 fn keeps_an_unpublished_code_review(refused: &str) {
     let (fixture, _, _) = held_code_review();
+    let execute = |sql: &str| fixture.core.store.db().execute_batch(sql).unwrap();
     record_verdict_of(&fixture, "code_review");
     release(&fixture);
-    fixture
-        .core
-        .store
-        .db()
-        .execute_batch(&format!(
-            "CREATE TRIGGER refuse BEFORE INSERT ON {refused}
-             BEGIN SELECT RAISE(ABORT,'publication refused'); END"
-        ))
-        .unwrap();
+    execute(&format!(
+        "CREATE TRIGGER refuse BEFORE INSERT ON {refused}
+         BEGIN SELECT RAISE(ABORT,'publication refused'); END"
+    ));
     continue_session(&fixture);
     wait_for("the failed publication was not reported", || {
         notices(&fixture, "could not store the code review") == 1
     });
     settled(&fixture);
+    assert_eq!(notices(&fixture, "code review of task t1"), 1);
     assert!(claims(&fixture).contains(&"code_review".into()));
     assert!(finished_code_reviews(&fixture).is_empty());
 
-    fixture
-        .core
-        .store
-        .db()
-        .execute_batch("DROP TRIGGER refuse")
-        .unwrap();
+    execute("DROP TRIGGER refuse");
     continue_session(&fixture);
     wait_for("the code review was not published", || {
         !finished_code_reviews(&fixture).is_empty()
@@ -861,7 +853,7 @@ fn a_held_requested_audit_continues_only_for_its_unchanged_scope() {
 
 #[test]
 fn an_interrupted_audit_of_a_replaced_plan_is_retired() {
-    let (fixture, _) = held_audit();
+    let (fixture, plan) = held_audit();
     let newer = audited_plan(&fixture);
     release(&fixture);
     continue_session(&fixture);
@@ -870,7 +862,8 @@ fn an_interrupted_audit_of_a_replaced_plan_is_retired() {
     });
     settled(&fixture);
     assert_eq!(events(&fixture, "audit")[0]["plan"], newer.as_str());
-    assert_eq!(notices(&fixture, "the audited plan was replaced"), 1);
+    let named = format!("(requested audit of plan {plan}): the audited plan was replaced");
+    assert_eq!(notices(&fixture, &named), 1);
     assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
     force_stop(&fixture);
     let fixture = restart(fixture);
@@ -984,10 +977,8 @@ fn a_held_manual_review_of_a_task_that_moved_on_is_retired() {
     continue_session(&fixture);
     settled(&fixture);
     assert_eq!(launches(&fixture).len(), 1);
-    assert_eq!(
-        notices(&fixture, "no longer waiting for its manual snapshot review"),
-        1
-    );
+    let named = "Retired an interrupted review (manual snapshot review of task t1): ";
+    assert_eq!(notices(&fixture, named), 1);
     assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
 }
 

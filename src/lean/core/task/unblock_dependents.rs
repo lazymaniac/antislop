@@ -72,14 +72,14 @@ impl Core {
         if all_approved && self.park_recovering(conversation, AUDITOR) {
             return Ok(());
         }
-        if has_queued || all_approved {
-            let plans = self.activity.plans.lock().expect("plans mutex");
-            if !plans.contains_key(conversation) {
-                drop(plans);
-                self.start_plan_with_scope_lock(conversation, plan_id, |store, _| {
-                    require(!cancelled.load(Ordering::SeqCst), CANCELLED)?;
-                    store.active_plan_tasks(conversation, plan_id)
-                })?;
+        if (has_queued || all_approved) && !self.activity.plan_running(conversation) {
+            let started = self.start_plan_with_scope_lock(conversation, plan_id, |store, _| {
+                require(!cancelled.load(Ordering::SeqCst), CANCELLED)?;
+                store.active_plan_tasks(conversation, plan_id)
+            });
+            // Another start may have come first; it continues the plan too.
+            if !self.activity.plan_running(conversation) {
+                started?;
             }
         }
         Ok(())
@@ -174,5 +174,34 @@ mod start_tests {
         assert!(error.contains("a plan is already running"), "{error}");
         assert!(core.activity.plan_running(&conversation.id));
         core.activity.plans.lock().unwrap().remove(&conversation.id);
+    }
+
+    #[test]
+    fn continuing_a_plan_that_another_start_just_took_is_no_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let id = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let task = json!({"id":"only","title":"Only","goal":"List inputs","kind":"analysis",
+            "change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Done"}]});
+        let mut task = core.store.add_plan(&id, &[task]).unwrap().remove(0);
+        task.status = status::QUEUED.into();
+        core.store.update_task(&task).unwrap();
+        let starting = core.locks.turn(&id, "plan-start");
+        let held = starting.lock().unwrap();
+        let (worker, conversation) = (core.clone(), id.clone());
+        let continuing =
+            std::thread::spawn(move || worker.maybe_continue_plan(&conversation, &task.plan_id));
+        while core.activity.operations.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        core.activity.set_plan_running_for_test(&id, true);
+        drop(held);
+        continuing.join().unwrap().unwrap();
+        core.activity.set_plan_running_for_test(&id, false);
     }
 }

@@ -6,7 +6,6 @@ use crate::lean::agent::SubmissionState;
 use crate::lean::agent_tools::turn_inputs::{ParkedInput, ReadFor};
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::git;
-use crate::lean::store::PlanRevision;
 use crate::lean::store::parked_turns::{Continuation, LaunchEvidence, ParkPolicy, ParkedTask};
 use crate::lean::tasks::{self, Outcome, TaskContract, status};
 use crate::lean::turn_result::TurnResult;
@@ -2442,58 +2441,5 @@ fn parked_role_recovery_resumes_an_independent_planning_consultation() {
     stop(&harness);
 }
 
-/// A recovered review of a plan revision goes back to the revision that asked
-/// for it, which applies it once without a second review.
-#[test]
-fn parked_role_recovery_applies_a_reviewed_plan_revision_once() {
-    let mut harness = Harness::new(ProviderKind::Claude);
-    let task = harness.accepted_task();
-    let added = json!({
-        "id": "added",
-        "title": "Added",
-        "goal": "List more inputs",
-        "change_kind": "none",
-        "kind": "analysis",
-        "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-    });
-    let revision = PlanRevision {
-        plan: task.plan_id.clone(),
-        base_revision: harness.core.store.plan_revision(&task.plan_id).unwrap(),
-        reason: "one more input".into(),
-        scope: None,
-        tasks: vec![serde_json::from_value(added).unwrap()],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: vec![],
-    };
-    harness
-        .core
-        .store
-        .reserve_revision_job(&harness.conversation, "revision-key", &revision)
-        .unwrap();
-    let record = Parked {
-        continuation: Continuation::PlanReview {
-            plan: task.plan_id.clone(),
-        },
-        ..parked(PLAN_REVIEWER)
-    };
-    let turn = park_turn(&harness, Some(&task.plan_id), &record);
-    settle_with(&harness, &turn, &approval("the revision is sound"));
-
-    harness.reopen(Startup::Resume);
-    until("the revision applies", || {
-        let tasks = harness.core.store.plan(&task.plan_id).unwrap();
-        tasks.iter().any(|task| task.spec["id"] == "added")
-    });
-    until("no continuations are owed", || harness.owed() == 0);
-    assert_eq!(
-        count_turns(&harness.core, &harness.conversation, PLAN_REVIEWER),
-        1
-    );
-    assert_eq!(
-        harness.core.store.plan_revision(&task.plan_id).unwrap(),
-        revision.base_revision + 1
-    );
-    stop(&harness);
-}
+#[path = "role_recovery/revision.rs"]
+mod revision;

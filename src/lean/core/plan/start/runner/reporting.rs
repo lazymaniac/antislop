@@ -38,11 +38,13 @@ impl Core {
         let Some(task) = tasks.first().filter(|_| has_blocked_tasks(tasks)) else {
             return;
         };
-        let settled =
-            self.store
-                .settle_final_audit_interruptions(conversation, &task.plan_id, None);
+        let plan = &task.plan_id;
+        let settled = self
+            .store
+            .settle_final_audit_interruptions(conversation, plan, None);
         if let Err(error) = settled {
-            let told = format!("could not settle the interrupted final audit: {error}");
+            let told =
+                format!("could not settle the interrupted final audit of plan {plan}: {error}");
             self.notice(conversation, &told);
         }
     }
@@ -53,7 +55,7 @@ impl Core {
         conversation: &str,
         plan_id: &str,
     ) {
-        if crate::lean::daemon::activation::draining(self) {
+        if draining(self) {
             return;
         }
         let mut tasks = self.store.plan(plan_id).unwrap_or_default();

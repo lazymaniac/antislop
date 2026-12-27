@@ -4,8 +4,9 @@ use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::content::Content;
 use crate::lean::store::{RETAINED_HISTORY_BYTES, RetainedHistory};
 use crate::lean::*;
+use tempfile::TempDir;
 
-fn conversation_over_the_limit() -> (tempfile::TempDir, Arc<Core>, String, Vec<u64>) {
+fn conversation_over_the_limit() -> (TempDir, Arc<Core>, String, Vec<u64>) {
     let (directory, core, conversation) = test_core();
     let seqs = (0..80)
         .map(|number| {

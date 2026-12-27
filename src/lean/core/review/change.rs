@@ -195,16 +195,14 @@ impl Core {
 
     fn run_code_review(self: Arc<Self>, work: CodeReview) {
         let review = execute_code_review(&self, &work);
+        let task = &work.spec.id;
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
         if let Err(error) = publish_code_review(&self, &work, &review, (false, false)) {
             self.notice(
                 &work.conversation,
-                &format!(
-                    "could not store the code review of task {}: {error}",
-                    work.spec.id
-                ),
+                &format!("could not store the code review of task {task}: {error}"),
             );
         } else if let ReviewContinuation::Decided { origin, .. } = &work.continuation
             && !self.fenced()
@@ -212,7 +210,7 @@ impl Core {
         {
             self.notice(
                 &work.conversation,
-                &format!("could not settle the recorded code review: {error}"),
+                &format!("could not settle the recorded code review of task {task}: {error}"),
             );
         }
         self.finish_recovered(

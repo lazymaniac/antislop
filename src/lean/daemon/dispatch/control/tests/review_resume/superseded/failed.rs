@@ -1,4 +1,4 @@
-use super::super::superseded_reviews::recover;
+use super::super::superseded_reviews::{held_final_audit, recover};
 use super::*;
 
 /// Holds a writer task that a forced stop cut off.
@@ -59,6 +59,8 @@ fn a_task_stopped_as_ended_leaves_no_attempt_claim() {
     }
 }
 
+const UNSETTLED: &str = "could not settle the interrupted attempt of task t1: claims are locked";
+
 fn lock_claims(fixture: &Fixture) {
     let lock = "CREATE TEMP TRIGGER locked BEFORE UPDATE ON interruption_claims
         BEGIN SELECT RAISE(ABORT, 'claims are locked'); END";
@@ -73,7 +75,7 @@ fn a_claim_that_cannot_be_settled_on_failure_is_reported() {
     fixture
         .core
         .fail_scheduled_task(&fixture.conversation, &mut task, &error);
-    assert_eq!(notices(&fixture, "claims are locked"), 1);
+    assert_eq!(notices(&fixture, UNSETTLED), 1);
     let announced = events(&fixture, "task");
     let failed = announced.iter().any(|task| task["status"] == "failed");
     assert!(failed, "{announced:?}");
@@ -88,5 +90,22 @@ fn a_claim_that_cannot_be_settled_on_approval_is_reported() {
         .core
         .set_status(&fixture.conversation, &mut task, "approved")
         .unwrap();
-    assert_eq!(notices(&fixture, "claims are locked"), 1);
+    assert_eq!(notices(&fixture, UNSETTLED), 1);
+}
+
+#[test]
+fn a_final_audit_that_cannot_be_settled_is_reported_with_its_plan() {
+    let fixture = held_final_audit();
+    let store = &fixture.core.store;
+    let plan = store.accepted_plan(&fixture.conversation).unwrap().unwrap();
+    let block = "UPDATE tasks SET status='cancelled'";
+    store.db().execute(block, []).unwrap();
+    lock_claims(&fixture);
+    let tasks = store.plan(&plan).unwrap();
+    fixture
+        .core
+        .drop_blocked_audit(&fixture.conversation, &tasks);
+    let unsettled =
+        format!("could not settle the interrupted final audit of plan {plan}: claims are locked");
+    assert_eq!(notices(&fixture, &unsettled), 1);
 }

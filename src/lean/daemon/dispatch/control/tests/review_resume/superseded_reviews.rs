@@ -160,7 +160,7 @@ fn a_held_queued_review_whose_request_another_turn_took_is_retired() {
 }
 
 /// An accepted, approved plan whose final audit a forced stop cut off.
-fn held_final_audit() -> Fixture {
+pub(super) fn held_final_audit() -> Fixture {
     let fixture = fixture(Team::SmallChange);
     confirm_interview(&fixture);
     let plan = audited_plan(&fixture);

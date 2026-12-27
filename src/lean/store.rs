@@ -369,7 +369,7 @@ pub(in crate::lean) use plan_tasks::ChangeBasis;
 mod sessions_and_plans;
 pub use sessions_and_plans::InterruptionClaim;
 use sessions_and_plans::turn_interrupted;
-pub(in crate::lean) use sessions_and_plans::{RepairRecovery, TaskTurnResult};
+pub(in crate::lean) use sessions_and_plans::{CommittedReply, RepairRecovery, TaskTurnResult};
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
 #[path = "store/turn_status.rs"]

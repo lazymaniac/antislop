@@ -247,7 +247,10 @@ impl Store {
              WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
             params![origin, turn.id],
         )?;
-        crate::require(claimed > 0, "interruption claim is not pending")
+        crate::require(
+            claimed > 0,
+            &format!("the interruption claim of turn {origin} is not pending"),
+        )
     }
 
     pub fn set_session(&self, turn: &str, session: &str) -> Result<()> {

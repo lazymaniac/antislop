@@ -1,3 +1,4 @@
+use crate::lean::store::CommittedReply;
 use crate::lean::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,18 +80,10 @@ impl Core {
             while !self.fenced()
                 && let Some(reply) = self.store.committed_reply(conversation)?
             {
-                let answer =
-                    serde_json::from_str::<turn_result::TurnResult>(&reply.result)?.encode()?;
-                if reply.current && reply.role == PLANNER {
-                    self.apply_planner_receipt(conversation, reply.upto, &answer, cancel)?;
-                } else if reply.current {
-                    self.apply_orchestrator_receipt(conversation, reply.upto, &answer, cancel)?;
-                }
-                if self.fenced() {
-                    break;
-                }
-                self.store
-                    .complete_committed_turn(&reply.turn, reply.current)?;
+                self.apply_committed_reply(conversation, &reply, cancel)
+                    .map_err(|error| {
+                        Error::Invalid(format!("{} turn {}: {error}", reply.role, reply.turn))
+                    })?;
             }
             Ok(())
         };
@@ -100,6 +93,25 @@ impl Core {
                 &format!("could not apply an interrupted reply: {error}"),
             );
         }
+    }
+
+    fn apply_committed_reply(
+        self: &Arc<Self>,
+        conversation: &str,
+        reply: &CommittedReply,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let answer = serde_json::from_str::<turn_result::TurnResult>(&reply.result)?.encode()?;
+        if reply.current && reply.role == PLANNER {
+            self.apply_planner_receipt(conversation, reply.upto, &answer, cancel)?;
+        } else if reply.current {
+            self.apply_orchestrator_receipt(conversation, reply.upto, &answer, cancel)?;
+        }
+        if self.fenced() {
+            return Ok(());
+        }
+        self.store
+            .complete_committed_turn(&reply.turn, reply.current)
     }
 
     /// The next message boundary for the orchestrator or planner.

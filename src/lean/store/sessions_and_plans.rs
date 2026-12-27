@@ -10,7 +10,7 @@ mod obsolete;
 mod recovery;
 pub use recovery::InterruptionClaim;
 pub(super) use recovery::turn_interrupted;
-pub(in crate::lean) use recovery::{RepairRecovery, TaskTurnResult};
+pub(in crate::lean) use recovery::{CommittedReply, RepairRecovery, TaskTurnResult};
 #[path = "sessions_and_plans/retained.rs"]
 mod retained;
 

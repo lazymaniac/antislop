@@ -327,9 +327,13 @@ impl Core {
         cancel: &AtomicBool,
     ) {
         if let Err(error) = self.continue_proposal_review(conversation, cancel) {
+            let review = match self.pending_review_claim(conversation, "proposal") {
+                Ok(Some(claim)) => self.interrupted_review_name(&claim),
+                _ => "plan review".into(),
+            };
             self.notice(
                 conversation,
-                &format!("could not resume the plan review: {error}"),
+                &format!("could not resume the {review}: {error}"),
             );
         }
     }

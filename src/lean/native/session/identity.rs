@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::ProviderKind;
+use serde_json::Value;
 use std::process::{Child, Command, Stdio};
 
 const LIST_LIMIT: Duration = Duration::from_secs(5);
@@ -148,7 +149,7 @@ impl Session {
     }
 
     fn matching_session(&self, output: &[u8], claimed: &[String]) -> Option<Listed> {
-        let sessions: serde_json::Value = serde_json::from_slice(output).ok()?;
+        let sessions: Value = serde_json::from_slice(output).ok()?;
         let cwd = self.spec.cwd.canonicalize().ok()?;
         let mut candidates = sessions.as_array()?.iter().filter_map(|session| {
             let id = session["id"].as_str()?;

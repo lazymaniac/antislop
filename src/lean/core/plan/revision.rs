@@ -5,6 +5,7 @@ use crate::lean::*;
 use rusqlite::OptionalExtension;
 
 mod acceptance;
+mod resume;
 mod review;
 mod scope;
 
@@ -169,50 +170,6 @@ impl Core {
             return self.store.revision_job(&registration.request);
         }
         self.process_fresh_revision(conversation, revision, registration, reply_to_planner, None)
-    }
-
-    pub(in crate::lean) fn resume_interrupted_revision(
-        self: &Arc<Self>,
-        claim: &InterruptionClaim,
-    ) -> Result<()> {
-        let job = self.store.revision_job(&claim.owner_id)?;
-        match job["state"].as_str() {
-            Some("interrupted") => {}
-            Some("reviewing") => return Ok(()),
-            _ => {
-                self.store
-                    .settle_workflow_interruption("revision_job", &claim.owner_id)?;
-                return Ok(());
-            }
-        }
-        let conversation = claim.conversation_id.as_str();
-        let (request_key, revision) = self.store.retained_revision(&claim.owner_id)?;
-        let registration = self.reserve_revision(
-            conversation,
-            &request_key,
-            &revision,
-            Reservation::Interrupted,
-        )?;
-        if !registration.fresh {
-            return Ok(());
-        }
-        let announced = format!(
-            prompts::template!(REVISION_SUBMITTED_TO_ORCHESTRATOR),
-            registration.request
-        );
-        let reply_to_planner = self
-            .store
-            .messages_by(conversation, ORCHESTRATOR_EVENT, 0)?
-            .iter()
-            .any(|message| message.text == announced);
-        self.process_fresh_revision(
-            conversation,
-            revision,
-            registration,
-            reply_to_planner,
-            Some(claim.clone()),
-        )?;
-        Ok(())
     }
 
     fn conclude_revision_job(&self, request: &str, outcome: &Result<()>) -> Result<()> {

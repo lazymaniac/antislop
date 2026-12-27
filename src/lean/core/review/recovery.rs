@@ -31,7 +31,10 @@ impl Core {
             if let Err(error) = self.resume_interrupted_review(&claim) {
                 self.notice(
                     conversation,
-                    &format!("could not resume an interrupted review: {error}"),
+                    &format!(
+                        "could not resume an interrupted review ({}): {error}",
+                        self.interrupted_review_name(&claim)
+                    ),
                 );
             }
         }
@@ -82,12 +85,32 @@ impl Core {
             .store
             .settle_workflow_interruption(&claim.owner_kind, &claim.owner_id)?
         {
+            let review = self.interrupted_review_name(claim);
             self.notice(
                 &claim.conversation_id,
-                &format!("Retired an interrupted review: {reason}"),
+                &format!("Retired an interrupted review ({review}): {reason}"),
             );
         }
         Ok(())
+    }
+
+    pub(in crate::lean) fn interrupted_review_name(&self, claim: &InterruptionClaim) -> String {
+        let review = match claim.owner_kind.as_str() {
+            "proposal" => "plan review",
+            "revision_job" => "plan revision review",
+            "code_review" => "code review",
+            "queued_review" => "requested plan review",
+            "queued_audit" => "requested audit",
+            "manual_review" => "manual snapshot review",
+            other => other,
+        };
+        let owner = self.store.task_by_id(&claim.owner_id).ok().flatten();
+        let task = owner.as_ref().and_then(|task| task.spec["id"].as_str());
+        match (task, &claim.plan_id) {
+            (Some(task), _) => format!("{review} of task {task}"),
+            (None, Some(plan)) => format!("{review} of plan {plan}"),
+            (None, None) => review.to_owned(),
+        }
     }
 
     pub(in crate::lean) fn pending_review_requests(

@@ -182,7 +182,7 @@ impl Harness {
         assert!(self.prompts().is_empty(), "{:?}", self.prompts());
     }
 
-    fn task(&self, title: &str) -> Vec<store::Task> {
+    pub(super) fn task(&self, title: &str) -> Vec<store::Task> {
         self.core
             .store
             .add_plan(

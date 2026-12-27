@@ -12,6 +12,7 @@ mod events;
 mod held_mail;
 mod integrate;
 mod manual;
+mod manual_resume;
 mod orchestrator_retry;
 mod prepare;
 mod response;
@@ -53,14 +54,7 @@ impl Core {
         let Some(task) = self.store.task_by_id(&claim.owner_id)? else {
             return self.retire_review_claim(claim, "the manually reviewed task no longer exists");
         };
-        let active = self
-            .activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .values()
-            .any(|operation| operation.task.as_deref() == Some(&task.id));
-        if active {
+        if self.recovery_running(&task.id) {
             return Ok(());
         }
         let waiting = task.status == status::NEEDS_USER
@@ -74,37 +68,7 @@ impl Core {
                 "the task is no longer waiting for its manual snapshot review",
             );
         }
-        let request = TaskRecoveryRequest {
-            conversation: claim.conversation_id.clone(),
-            plan: task.plan_id.clone(),
-            task: task.spec["id"].as_str().unwrap_or_default().to_owned(),
-            action: RecoveryAction::ReviewManualSnapshot,
-            consent_files: None,
-            freshness_token: self.task_freshness_token(
-                &claim.conversation_id,
-                &task.plan_id,
-                &task.id,
-            )?,
-            message: None,
-        };
-        let claim = claim.clone();
-        let core = self.clone();
-        std::thread::spawn(move || {
-            let conversation = request.conversation.clone();
-            if let Err(error) = core.recover_task_continuing(request, "user", Some(claim.clone()))
-                && !core.fenced()
-                && let Err(error) = core.retire_review_claim(
-                    &claim,
-                    &format!("could not resume the manual snapshot review: {error}"),
-                )
-            {
-                core.notice(
-                    &conversation,
-                    &format!("could not retire the manual snapshot review: {error}"),
-                );
-            }
-        });
-        Ok(())
+        self.continue_manual_review(claim, &task)
     }
 
     fn recover_task_continuing(

@@ -94,6 +94,34 @@ fn a_committed_orchestration_receipt_is_applied_once_without_rerunning_its_agent
 }
 
 #[test]
+fn a_committed_reply_that_cannot_be_applied_names_its_turn() {
+    let fixture = fixture(Team::NoQualityGates);
+    let core = &fixture.core;
+    let conversation = &fixture.conversation;
+    let asked = turn(&fixture, PLANNER, 0, None, "");
+    let reply: TurnResult =
+        serde_json::from_value(json!({"type":"report","text":"the reply"})).unwrap();
+    core.store.save_turn_result(&asked.id, &reply).unwrap();
+    force_stop(&fixture);
+    std::fs::remove_file(core.state.join("stopped")).unwrap();
+    core.store
+        .db()
+        .execute("UPDATE agent_results SET result='{}'", [])
+        .unwrap();
+
+    core.apply_committed_replies(conversation, &AtomicBool::new(false));
+    let events = core.store.events_since(conversation, 0, 100).unwrap();
+    let named = format!("interrupted reply: planner turn {}: ", asked.id);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.payload["text"].to_string().contains(&named)),
+        "{events:?}"
+    );
+    assert_eq!(pending(&fixture).len(), 1);
+}
+
+#[test]
 fn rejecting_the_plan_or_cancelling_the_task_leaves_nothing_to_recover() {
     {
         let fixture = fixture(Team::NoQualityGates);

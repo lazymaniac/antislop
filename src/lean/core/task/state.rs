@@ -65,7 +65,8 @@ impl Core {
         ) && let Err(error) = self.store.settle_attempt_interruptions(&task.id)
         {
             // The task is stored by now, so its callers must not fail on this.
-            let told = format!("could not settle the task's interrupted attempt: {error}");
+            let id = task.spec["id"].as_str().unwrap_or_default();
+            let told = format!("could not settle the interrupted attempt of task {id}: {error}");
             self.notice(conversation, &told);
         }
         self.record_stop_progress(conversation, task, status)?;
