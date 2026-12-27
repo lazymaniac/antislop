@@ -809,6 +809,12 @@ def main():
             refused = finish(turn, text, seen, retry)
         # A limit the CLI reports after the turn already ended.
         show(".after_result")
+        # `.die_after_answer`: once, the CLI stays busy for a while and exits.
+        if os.path.exists(here + ".die_after_answer"):
+            os.remove(here + ".die_after_answer")
+            with Working():
+                time.sleep(1.5)
+            return 1
 
 
 sys.exit(main())

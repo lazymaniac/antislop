@@ -53,6 +53,9 @@ pub struct ResolvedProfile {
 pub struct ProfileChain {
     pub primary: ResolvedProfile,
     pub fallbacks: Vec<ResolvedProfile>,
+    /// Whether the configuration names a fallback. `fallbacks` can run empty
+    /// while a turn moves along the chain.
+    pub has_fallback: bool,
 }
 
 impl From<ResolvedProfile> for ProfileChain {
@@ -60,6 +63,7 @@ impl From<ResolvedProfile> for ProfileChain {
         Self {
             primary,
             fallbacks: Vec::new(),
+            has_fallback: false,
         }
     }
 }
@@ -123,6 +127,7 @@ impl Config {
             }
             if name != chain.primary.profile {
                 chain.fallbacks.push(self.resolve_named(name, kind, role)?);
+                chain.has_fallback = true;
             }
             pending.extend(
                 self.profile(name)?

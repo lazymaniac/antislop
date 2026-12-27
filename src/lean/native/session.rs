@@ -47,6 +47,18 @@ pub(crate) mod fallback {
             .then(|| ProviderBlock::new(BlockCause::StartFailed, &launch))
     }
 
+    /// Refuses, ahead of a launch, what [`spawn_block`] would name a block.
+    pub(crate) fn require_startable(provider: ProviderKind, binary: &Path) -> Result<()> {
+        match doctor::launch_obstacle(provider, binary, &launch::setup_ready) {
+            // `spawn_block` asks again and says what is wrong with the command.
+            Err(LaunchObstacle::Executable(_)) => {
+                Err(std::io::Error::from(std::io::ErrorKind::NotFound).into())
+            }
+            Err(LaunchObstacle::Setup(refusal)) => Err(refusal),
+            Ok(_) => launch::setup_ready(provider),
+        }
+    }
+
     fn setup_outside_launch_check(
         provider: ProviderKind,
         setup: &dyn Fn(ProviderKind) -> Result<()>,

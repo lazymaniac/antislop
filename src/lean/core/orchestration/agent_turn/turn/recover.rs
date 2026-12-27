@@ -857,6 +857,8 @@ fn resume(
         cancel,
         events,
         prompt: &prompt,
+        // A profile with a fallback never parks, so this prompt is complete.
+        relies_on_live_cli: false,
         caller: caller_for(&parked.continuation),
     };
     let _execution = wait_until_due(&run, parked)?;

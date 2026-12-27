@@ -81,6 +81,8 @@ pub(super) struct ParkedRun<'a> {
     pub(super) cancel: &'a AtomicBool,
     pub(super) events: &'a TurnEvents<'a>,
     pub(super) prompt: &'a str,
+    /// The prompt leaves out what only the live CLI still has.
+    pub(super) relies_on_live_cli: bool,
     pub(super) caller: TurnCaller,
 }
 

@@ -47,6 +47,35 @@ fn only_a_later_turn_of_another_profile_counts_as_having_run_since() {
 }
 
 #[test]
+fn a_turn_that_started_no_cli_has_not_run_since() {
+    let fixture = fixture();
+    let here = fixture.conversation.clone();
+    let since = || {
+        fixture
+            .store
+            .another_profile_ran_since(&here, "orchestrator", "kept", "backup")
+            .unwrap()
+    };
+    ran(&fixture, &here, "orchestrator", "kept", "backup");
+    let passed = fixture.turn_in(&here, "orchestrator", None);
+    queued(&fixture, &here, &passed.id, "primary");
+    let block = quota();
+    let mut unlaunched = request(&passed, &block);
+    unlaunched.launched = false;
+    let SwitchOutcome::Switched(successor) = fixture.store.switch_turn(unlaunched).unwrap() else {
+        panic!("expected a switch");
+    };
+    queued(&fixture, &here, &successor.id, "other");
+    assert!(!since());
+
+    fixture
+        .store
+        .append_event(&here, Some(&successor.id), None, "turn_started", &json!({}))
+        .unwrap();
+    assert!(since());
+}
+
+#[test]
 fn the_runtime_store_searches_queued_events_by_conversation_and_turn() {
     let fixture = fixture();
     let plan = fixture.query_plan(

@@ -17,7 +17,23 @@ use std::time::Duration;
 /// How long a block that announced no reset time is remembered.
 pub(in crate::lean) const UNKNOWN_RESET_WAIT: Duration = Duration::from_secs(5 * 60);
 
-pub(in crate::lean) const ANOTHER_PROFILE_RAN_SINCE: &str = "
+/// SQL that holds for a turn `t` that started no CLI: it was passed over before
+/// a launch, or it took over a turn and has not started its own CLI yet.
+macro_rules! started_no_cli {
+    () => {
+        "(EXISTS(SELECT 1 FROM events p WHERE p.conversation_id=t.conversation_id
+            AND p.turn_id=t.id AND p.kind='agent_switched'
+            AND json_extract(p.payload,'$.launched')=0)
+          OR NOT EXISTS(SELECT 1 FROM events s WHERE s.conversation_id=t.conversation_id
+              AND s.turn_id=t.id AND s.kind='turn_started')
+            AND EXISTS(SELECT 1 FROM events w WHERE w.conversation_id=t.conversation_id
+              AND w.kind='agent_switched' AND json_extract(w.payload,'$.to_turn')=t.id))"
+    };
+}
+pub(in crate::lean) use started_no_cli;
+
+pub(in crate::lean) const ANOTHER_PROFILE_RAN_SINCE: &str = concat!(
+    "
     WITH last AS (
       SELECT started_ms,rowid AS id FROM turns
       WHERE conversation_id=?1 AND role=?2 AND session_id=?3
@@ -28,7 +44,11 @@ pub(in crate::lean) const ANOTHER_PROFILE_RAN_SINCE: &str = "
         AND e.kind='turn_queued'
       WHERE t.conversation_id=?1 AND t.role=?2
         AND (t.started_ms,t.rowid)>(last.started_ms,last.id)
-        AND json_extract(e.payload,'$.profile') IS NOT ?4)";
+        AND json_extract(e.payload,'$.profile') IS NOT ?4
+        AND NOT ",
+    started_no_cli!(),
+    ")"
+);
 
 #[derive(Debug, Clone, Copy)]
 pub(in crate::lean) struct Learned<'a> {
@@ -221,6 +241,32 @@ impl Store {
 
     pub(in crate::lean) fn is_switch_successor(&self, turn: &str) -> Result<bool> {
         has_switch_tx(&self.db(), turn, "json_extract(payload,'$.to_turn')=?1")
+    }
+
+    /// Whether the role's last turn that started a CLI had taken over a turn
+    /// and was interrupted.
+    pub(in crate::lean) fn fallback_was_cut_off(
+        &self,
+        conversation: &str,
+        role: &str,
+    ) -> Result<bool> {
+        let query = concat!(
+            "SELECT t.id,t.status FROM turns t WHERE t.conversation_id=?1 AND t.role=?2 AND NOT ",
+            started_no_cli!(),
+            " ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1"
+        );
+        let last: Option<(String, String)> = self
+            .db()
+            .query_row(query, [conversation, role], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?;
+        match last {
+            Some((turn, status)) if status == TurnStatus::Interrupted.as_str() => {
+                self.is_switch_successor(&turn)
+            }
+            _ => Ok(false),
+        }
     }
 
     pub(in crate::lean) fn fell_back(&self, conversation: &str, role: &str) -> Result<bool> {

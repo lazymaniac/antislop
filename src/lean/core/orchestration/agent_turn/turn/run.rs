@@ -15,11 +15,17 @@ use std::time::Duration;
 pub(super) struct FailedRun {
     pub(super) error: Error,
     pub(super) block: Option<ProviderBlock>,
+    /// The CLI was replaced, and the replacement needs a prompt of its own.
+    pub(super) prompt_outdated: bool,
 }
 
 impl From<Error> for FailedRun {
     fn from(error: Error) -> Self {
-        Self { error, block: None }
+        Self {
+            error,
+            block: None,
+            prompt_outdated: false,
+        }
     }
 }
 
@@ -97,8 +103,17 @@ pub(super) fn drive(
             let switches = state.has_fallback() && !cancel.load(Ordering::SeqCst);
             let block =
                 switches.then(|| fallback::restart_block(spec.provider, &spec.binary, &error));
-            FailedRun { error, block }
+            FailedRun {
+                block,
+                ..error.into()
+            }
         })?;
+        if turn.relies_on_live_cli {
+            return result.map_err(|error| FailedRun {
+                prompt_outdated: true,
+                ..error.into()
+            });
+        }
     }
 }
 
@@ -117,7 +132,7 @@ fn finish_run(
     }
     result.map_err(|error| FailedRun {
         block: block_of_failure(state, native, &error, cancel),
-        error,
+        ..error.into()
     })
 }
 
@@ -237,6 +252,10 @@ pub(super) fn restart_native(turn: &ParkedRun<'_>, prepared: &mut PreparedAgent)
         &prepared.spec,
         &prepared.scope,
     )?;
+    // One that needs another prompt is attached by the run that types it.
+    if turn.relies_on_live_cli {
+        return Ok(());
+    }
     turn.attach(prepared)
 }
 

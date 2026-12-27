@@ -101,10 +101,7 @@ impl Core {
         }
         let profile = chain.map(|chain| &chain.primary);
         let SessionPolicy::TaskRound { task, round } = policy else {
-            if let Some(last) = self.store.last_turn(conversation, role)?
-                && last.status == TurnStatus::Interrupted
-                && self.store.is_switch_successor(&last.id)?
-            {
+            if self.store.fallback_was_cut_off(conversation, role)? {
                 return Ok(None);
             }
             let Some(session) = self.store.last_session(conversation, role, provider)? else {
@@ -117,7 +114,7 @@ impl Core {
             let Some(profile) = profile else {
                 return Ok(Some(session));
             };
-            let has_fallback = chain.is_some_and(|chain| !chain.fallbacks.is_empty());
+            let has_fallback = chain.is_some_and(|chain| chain.has_fallback);
             if has_fallback
                 && self.store.another_profile_ran_since(
                     conversation,

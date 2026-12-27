@@ -139,6 +139,7 @@ fn execute_profile(
     let switched = !state.blocked.is_empty();
     loop {
         let mut inputs = TurnInputs::default();
+        let relies_on_live_cli = prompt::relies_on_live_cli(core, state)?;
         let text =
             prompt::prepare_prompt(core, state, &prepared.spec, switched, prompt, &mut inputs)?;
         events.prompt_bytes.set(Some(text.len()));
@@ -154,11 +155,14 @@ fn execute_profile(
             cancel,
             events,
             prompt: &text,
+            relies_on_live_cli,
             caller,
         };
         let outcome = run::run_cli(&turn, &mut prepared);
         *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
         match outcome {
+            // Its replacement is prepared; the next round writes its prompt.
+            Err(failed) if failed.prompt_outdated => {}
             Err(failed) if refused_resume(state, &prepared, &failed.error, events, cancel) => {
                 start_fresh(core, state, &mut prepared, events, &failed.error)?;
             }
@@ -254,6 +258,7 @@ fn prepare_agent(
         contract.require_not_deferred()?;
     }
     let scope = session_scope(core, state, &profile_name, effort, &spec)?;
+    require_startable(core, state, &spec, &scope)?;
     if state.replace_session {
         core.native.retire_role(state.conversation, &state.role)?;
     }
@@ -274,6 +279,27 @@ fn prepare_agent(
         scope,
         native,
     })
+}
+
+/// Preparing a session ends the role's other CLI, which a later profile may
+/// continue, so a profile that cannot start must fail first.
+fn require_startable(
+    core: &Core,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    scope: &str,
+) -> Result<()> {
+    if !state.has_fallback() {
+        return Ok(());
+    }
+    let reused = match core.native.get(state.conversation, &state.role)? {
+        Some(live) if !state.replace_session => live.serves(core, &state.role, spec, scope)?,
+        _ => false,
+    };
+    if reused {
+        return Ok(());
+    }
+    fallback::require_startable(spec.provider, &spec.binary)
 }
 
 fn agent_spec(
@@ -306,10 +332,11 @@ fn session_scope(
     spec: &agent::Spec,
 ) -> Result<String> {
     match &state.session_policy {
-        SessionPolicy::Role => Ok(crate::lean::native::role_phase_scope(
+        SessionPolicy::Role => Ok(crate::lean::native::role_session_scope(
             core,
             state.conversation,
             &state.role,
+            profile,
         )),
         SessionPolicy::Independent => Ok(format!("turn:{}", state.turn.id)),
         policy @ SessionPolicy::TaskRound { .. } => Ok(format!(

@@ -17,14 +17,17 @@ pub(super) fn prepare_prompt(
     // A resumed session that predates this daemon start gets the one-line
     // restart notice in its Assignment instead of a full re-paste.
     let restarted = state.resume.is_some() && role_introduction(core, state)?;
+    // Whether the CLI asked has the conversation.
+    let continued = state.resume.is_some() || relies_on_live_cli(core, state)?;
     let session = SessionContext {
-        start: if state.resume.is_none() {
-            SessionStart::Initial
-        } else {
+        start: if continued {
             SessionStart::Resumed
+        } else {
+            SessionStart::Initial
         },
         restarted,
-        switched,
+        // A CLI that continues was not cut off and has the earlier messages.
+        switched: switched && !continued,
     };
     let mut context = PromptContext::default();
     let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
@@ -88,6 +91,14 @@ pub(super) fn prepare_prompt(
     let text = context.render();
     core.store.append_event(state.conversation, Some(&state.turn.id), state.turn.plan_id.as_deref(), "prompt_sections", &json!({"body_bytes":text.len(),"sections":context.bytes(),"section_hashes":context.section_hashes(),"measurement":"UTF-8 prompt body bytes; excludes footer, provider context and tokens"}))?;
     Ok(text)
+}
+
+/// Whether only the live CLI has the conversation: a fallback chain may keep one
+/// that names no session, and a CLI that replaces it has had no prompt.
+pub(super) fn relies_on_live_cli(core: &Core, state: &TurnState<'_>) -> Result<bool> {
+    Ok(state.resume.is_none()
+        && state.has_fallback()
+        && core.native.was_prompted(state.conversation, &state.role)?)
 }
 
 /// Sections whose body is stable per conversation or task; a resumed session

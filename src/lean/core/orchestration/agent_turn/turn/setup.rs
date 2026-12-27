@@ -78,11 +78,7 @@ impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let (resume, handoff, replace_session) = core.interview_session(
-            parts.conversation,
-            &parts.role,
-            resume_session(core, &parts, &provider)?,
-        )?;
+        let (resume, handoff, replace_session) = resume_session(core, &parts, &provider)?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -254,14 +250,48 @@ fn profile_provider(profile: &Result<ProfileChain>) -> String {
         .to_string()
 }
 
-fn resume_session(core: &Core, setup: &SetupParts<'_>, provider: &str) -> Result<Option<String>> {
-    core.session_for_turn(
-        setup.conversation,
-        &setup.role,
+fn resume_session(
+    core: &Core,
+    setup: &SetupParts<'_>,
+    provider: &str,
+) -> Result<(Option<String>, bool, bool)> {
+    let query = SessionQuery {
+        conversation: setup.conversation,
+        role: &setup.role,
         provider,
-        &setup.session_policy,
-        setup.profile.as_ref().ok(),
-        &setup.cwd,
-        &setup.add_dirs,
-    )
+        policy: &setup.session_policy,
+        chain: setup.profile.as_ref().ok(),
+        cwd: &setup.cwd,
+        add_dirs: &setup.add_dirs,
+    };
+    resumable_session(core, &query)
+}
+
+/// What selects the session a turn continues.
+pub(super) struct SessionQuery<'a> {
+    pub(super) conversation: &'a str,
+    pub(super) role: &'a str,
+    pub(super) provider: &'a str,
+    pub(super) policy: &'a SessionPolicy,
+    pub(super) chain: Option<&'a ProfileChain>,
+    pub(super) cwd: &'a Path,
+    pub(super) add_dirs: &'a [PathBuf],
+}
+
+/// The session a turn resumes, whether it continues a pending handoff, and
+/// whether the live CLI must be replaced first.
+pub(super) fn resumable_session(
+    core: &Core,
+    query: &SessionQuery<'_>,
+) -> Result<(Option<String>, bool, bool)> {
+    let recorded = core.session_for_turn(
+        query.conversation,
+        query.role,
+        query.provider,
+        query.policy,
+        query.chain,
+        query.cwd,
+        query.add_dirs,
+    )?;
+    core.interview_session(query.conversation, query.role, recorded)
 }

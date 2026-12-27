@@ -47,11 +47,7 @@ impl TurnState<'_> {
     /// Whether the chain has more than one profile, the one trying now
     /// included even when it is the last.
     fn has_fallback(&self) -> bool {
-        !self.blocked.is_empty()
-            || self
-                .profile
-                .as_ref()
-                .is_ok_and(|chain| !chain.fallbacks.is_empty())
+        self.profile.as_ref().is_ok_and(|chain| chain.has_fallback)
     }
 }
 
@@ -128,13 +124,9 @@ impl Core {
             return Ok(None);
         };
         let first = state.turn.id.clone();
+        let mut passed_over = false;
         let answer = loop {
-            // A successor takes over the blocked turn's mail and comments.
-            let taken_over = if state.turn.id != first {
-                setup::take_over_pending(self, &mut state)
-            } else {
-                Ok(())
-            };
+            let taken_over = succeed(self, &mut state, &first, passed_over);
             let events = TurnEvents::new(self, &state);
             if let Err(error) = taken_over {
                 break finish::finish(self, Err(error), events, cancel)?;
@@ -143,7 +135,7 @@ impl Core {
             let attempt = execute::execute(self, &mut state, cancel, &mut prompt, &events, caller);
             let started_ms = attempt.started_ms;
             match switch::settle(self, &mut state, attempt, &events, cancel) {
-                switch::Next::Attempt => {}
+                switch::Next::Attempt { launched } => passed_over = !launched,
                 switch::Next::Finish(outcome) => {
                     let answer = finish::finish(self, outcome, events, cancel)?;
                     if answer.is_some() {
@@ -172,6 +164,18 @@ impl TurnState<'_> {
         setup::wait_until_resumed(core, setup.conversation, &setup.role, cancel)?;
         setup::begin(core, setup).map(Some)
     }
+}
+
+/// What a successor turn takes over from the one it follows.
+fn succeed(core: &Core, state: &mut TurnState<'_>, first: &str, passed_over: bool) -> Result<()> {
+    if state.turn.id == first {
+        return Ok(());
+    }
+    setup::take_over_pending(core, state)?;
+    if passed_over {
+        switch::continue_own_session(core, state)?;
+    }
+    Ok(())
 }
 
 fn announce_queued(state: &TurnState<'_>, events: &TurnEvents<'_>) {

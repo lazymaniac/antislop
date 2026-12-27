@@ -14,8 +14,11 @@ pub(in super::super) struct BlockedProfile {
 }
 
 pub(super) enum Next {
-    /// The state now holds the successor turn and its profile.
-    Attempt,
+    /// The state now holds the successor turn and its profile. `launched` says
+    /// whether the attempt it follows started a CLI.
+    Attempt {
+        launched: bool,
+    },
     Finish(Result<agent::Outcome>),
     /// Every profile of the chain was refused; the text says why.
     AllBlocked(String),
@@ -108,7 +111,9 @@ fn take_over(
 ) -> Result<Option<Next>> {
     // A blocked CLI may resume by itself once its limit resets, and two agents
     // must never edit one worktree.
-    core.native.retire_role(state.conversation, &state.role)?;
+    if launched {
+        core.native.retire_role(state.conversation, &state.role)?;
+    }
     if stopping(core, cancel) {
         return Ok(None);
     }
@@ -175,7 +180,28 @@ fn take_over(
     // Another provider's session id means nothing to this one.
     state.resume = None;
     state.replace_session = false;
-    Ok(Some(Next::Attempt))
+    Ok(Some(Next::Attempt { launched }))
+}
+
+/// Gives the profile that follows one which started no CLI the session it would
+/// continue at a normal turn start. Any other CLI of the role ends before this
+/// one is prepared, not now: it may be passed over in turn.
+pub(super) fn continue_own_session(core: &Core, state: &mut TurnState<'_>) -> Result<()> {
+    let query = setup::SessionQuery {
+        conversation: state.conversation,
+        role: &state.role,
+        provider: &state.provider,
+        policy: &state.session_policy,
+        chain: state.profile.as_ref().ok(),
+        cwd: &state.cwd,
+        add_dirs: &state.add_dirs,
+    };
+    (state.resume, state.handoff, state.replace_session) = setup::resumable_session(core, &query)?;
+    state.replace_session |=
+        !core
+            .native
+            .holds_session(state.conversation, &state.role, state.resume.as_deref())?;
+    Ok(())
 }
 
 fn stopping(core: &Core, cancel: &AtomicBool) -> bool {

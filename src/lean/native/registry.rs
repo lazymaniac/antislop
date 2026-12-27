@@ -76,7 +76,7 @@ impl Registry {
             .unwrap_or_else(|| {
                 // Match the per-phase scope the launch used, so attaching
                 // finds the live session instead of replacing it.
-                super::role_phase_scope(core, conversation, role)
+                super::role_session_scope(core, conversation, role, &context.profile)
             });
         let _pin = core.try_pin_worktree(&context.cwd).ok_or_else(|| {
             Error::Invalid("worktree cleanup is in progress; retry native restore".into())
@@ -134,6 +134,24 @@ impl Registry {
             sessions.remove(&key);
         }
         Ok(())
+    }
+
+    /// Whether the role's live CLI names `session`; one that names none holds
+    /// `None`, as [`Self::prepare_scoped`] reuses it.
+    pub(crate) fn holds_session(
+        &self,
+        conversation: &str,
+        role: &str,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        let holds = |live: Arc<Session>| live.identity().as_deref() == session;
+        Ok(self.get(conversation, role)?.is_some_and(holds))
+    }
+
+    /// Whether the role's live CLI has taken a prompt, so has the conversation.
+    pub(crate) fn was_prompted(&self, conversation: &str, role: &str) -> Result<bool> {
+        let prompted = |live: Arc<Session>| live.primed.load(Ordering::SeqCst);
+        Ok(self.get(conversation, role)?.is_some_and(prompted))
     }
 
     /// Completion releases only this conversation's idle CLIs, including attached terminals.
@@ -237,18 +255,8 @@ impl Registry {
                 self.generation.load(Ordering::SeqCst),
             )
         };
-        // A CLI reads its tool list once: a turn that must reframe needs one
-        // launched with that tool.
-        let lists_tools = !matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
-            || !core.reframing_eligible(conversation)?;
         if let Some(session) = existing
-            && (lists_tools || session.reframing)
-            && session.signature == signature
-            && !session.stop.load(Ordering::SeqCst)
-            && ((session.parked() && (spec.resume.is_none() || session.identity().is_none()))
-                || spec.resume == session.identity()
-                || !session.primed.load(Ordering::SeqCst))
-            && session.check_alive().is_ok()
+            && session.serves(core, role, spec, scope)?
         {
             return Ok(session);
         }
@@ -345,6 +353,29 @@ impl Registry {
                     .collect()
             },
         )
+    }
+}
+
+impl Session {
+    /// Whether [`Registry::prepare_scoped`] runs `spec` on this live CLI.
+    pub(crate) fn serves(
+        &self,
+        core: &Core,
+        role: &str,
+        spec: &agent::Spec,
+        scope: &str,
+    ) -> Result<bool> {
+        // A CLI reads its tool list once: a turn that must reframe needs one
+        // launched with that tool.
+        let lists_tools = !matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
+            || !core.reframing_eligible(&self.conversation)?;
+        Ok((lists_tools || self.reframing)
+            && self.signature == session_signature(role, spec, scope)
+            && !self.stop.load(Ordering::SeqCst)
+            && ((self.parked() && (spec.resume.is_none() || self.identity().is_none()))
+                || spec.resume == self.identity()
+                || !self.primed.load(Ordering::SeqCst))
+            && self.check_alive().is_ok())
     }
 }
 

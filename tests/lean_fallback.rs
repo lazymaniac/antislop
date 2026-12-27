@@ -156,8 +156,11 @@ if me == "codex":
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
     print(json.dumps({"type": "turn.completed", "usage": {}}))
 else:
-    print(json.dumps({"event": "result", "result": {"conversation_id": "fixture",
-        "status": "SUCCESS", "response": answer, "usage": {}}}))
+    result = {"conversation_id": "fixture", "status": "SUCCESS", "response": answer, "usage": {}}
+    # `.no_session`: the CLI names no session to resume.
+    if os.path.exists(os.path.abspath(sys.argv[0]) + ".no_session"):
+        del result["conversation_id"]
+    print(json.dumps({"event": "result", "result": result}))
 "#;
 
 struct Fixture {
@@ -1135,17 +1138,18 @@ fn start_daemon(
 }
 
 /// Sends `message` to a daemon running `toml`, kills the daemon while
-/// agy-backup holds the turn claude-primary was refused, and lets the restarted
+/// `backup` holds the turn claude-primary was refused, and lets the restarted
 /// one go on. The frontend and daemon stop when the result is dropped.
 fn restart_during_the_fallback(
     fixture: &Fixture,
+    backup: &str,
     toml: String,
     message: &str,
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
-    fixture.leave("agy-backup", ".hold", "");
+    fixture.leave(backup, ".hold", "");
     let daemon = start_daemon(fixture, toml, message, |_| {});
-    wait_until_holding(fixture, "agy-backup");
+    wait_until_holding(fixture, backup);
     let client = Client::at(&fixture.state());
     let control = |request| client.call(&Request::Control(request));
     let crashed = control(ControlRequest::Identity).unwrap()["pid"]
@@ -1153,7 +1157,7 @@ fn restart_during_the_fallback(
         .unwrap() as libc::pid_t;
     // SAFETY: kills the test's own daemon, as a crash would.
     unsafe { libc::kill(crashed, libc::SIGKILL) };
-    fixture.take("agy-backup", ".hold");
+    fixture.take(backup, ".hold");
 
     // The frontend restarts the daemon, which holds the interrupted work.
     wait_until("the daemon never came back", || {
@@ -1204,7 +1208,8 @@ const IMPLEMENTATION: (&str, &str) = ("[routing.implementation]\nexecutor", "age
 fn a_restarted_daemon_resumes_without_a_foreign_session() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let toml = routed_to_primary(&fixture.toml, &[IMPLEMENTATION]);
-    let _daemon = restart_during_the_fallback(&fixture, toml, "/direct Create hello.txt");
+    let _daemon =
+        restart_during_the_fallback(&fixture, "agy-backup", toml, "/direct Create hello.txt");
     wait_until("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
     });
@@ -1215,6 +1220,9 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
     assert_eq!(fixture.launches("claude-primary"), 1);
     assert_eq!(skips_of(&fixture, "claude-primary"), 1);
     assert_eq!(fixture.launches("agy-backup"), 2);
+    // The restart started a new round, which starts afresh.
+    assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
+    assert_eq!(fixture.count("SELECT MAX(round) FROM tasks"), 2);
     assert!(
         primary.iter().all(|id| !backup.contains(id)),
         "{primary:?} {backup:?}"
@@ -1734,7 +1742,7 @@ fn a_restart_during_a_fallback_turn_keeps_the_earlier_answers() {
         });
     };
     answered(1);
-    let _daemon = restart_during_the_fallback(&fixture, toml, WORDS[1]);
+    let _daemon = restart_during_the_fallback(&fixture, "agy-backup", toml, WORDS[1]);
     answered(2);
 
     let prompts = fixture.prompts("agy-backup");
@@ -1905,7 +1913,7 @@ fn the_fallback_and_then_the_main_agent_get_every_message_they_have_not_seen() {
 fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
-    let _daemon = restart_during_the_fallback(&fixture, toml, "message-one");
+    let _daemon = restart_during_the_fallback(&fixture, "agy-backup", toml, "message-one");
     wait_until("the question was never answered", || {
         fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
     });
@@ -2449,4 +2457,447 @@ fn an_edited_profile_is_not_blocked_and_a_chain_of_one_ignores_the_memory() {
     core.replace_config(alone);
     assert!(work(&fixture, &core, "approved").is_empty());
     assert_eq!(fixture.launches("claude-primary"), 3);
+}
+
+const SWITCH_NOTE: &str = "The previous agent on this turn was cut off by its provider.";
+
+/// The session every Agy double reports as its own.
+const AGY_SESSION: &str = "fixture";
+
+/// `prompt` is the ordinary one of a resumed session.
+fn is_resumed_prompt(prompt: &str) {
+    assert!(!prompt.contains(SWITCH_NOTE), "{prompt}");
+    assert!(!prompt.contains(HANDLED), "{prompt}");
+}
+
+#[test]
+fn a_remembered_block_keeps_the_fallback_orchestrator_session() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    for number in 1..=3 {
+        exchange(&fixture, &core, &conversation, "agy-backup", number);
+        if number == 1 {
+            fixture.take("claude-primary", ".after_prompt");
+        }
+    }
+
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 2);
+    // The CLI that gave the first answer is still the one asked.
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    let prompts = fixture.prompts("agy-backup");
+    for (number, expected) in [(1, [0, 1, 0]), (2, [0, 0, 1])] {
+        is_resumed_prompt(&prompts[number]);
+        assert_eq!(
+            occurrences(&prompts[number]),
+            expected,
+            "{}",
+            prompts[number]
+        );
+    }
+}
+
+#[test]
+fn a_remembered_block_keeps_the_fallback_planner_session() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
+    planning.executor = "claude-primary".into();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    planned(&core, &conversation, "message-one", 1);
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.leave("agy-backup", ".no_plan", "");
+    planned(&core, &conversation, "message-two", 2);
+    planned(&core, &conversation, "message-three", 3);
+
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 2);
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    let prompts = fixture.prompts("agy-backup");
+    for (number, expected) in [(1, [0, 1, 0]), (2, [0, 0, 1])] {
+        is_resumed_prompt(&prompts[number]);
+        // Every planner prompt holds the first request in the plan's scope.
+        let (_, asked) = prompts[number]
+            .split_once("END ANTISLOP_REFERENCE_DATA")
+            .unwrap();
+        assert_eq!(occurrences(asked), expected, "{}", prompts[number]);
+    }
+}
+
+/// claude-primary, which falls back to agy-backup, reviews plans and audits.
+fn reviewed_by_primary() -> (Fixture, Arc<Core>, String) {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.reviewer = "claude-primary".into();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::Research);
+    (fixture, core, conversation)
+}
+
+fn proposed(core: &Arc<Core>, conversation: &str, message: &str, count: usize) {
+    core.send(conversation, message).unwrap();
+    wait_until("the plan was never proposed", || {
+        core.is_idle(conversation) && events(core, conversation, "plan_proposed").len() == count
+    });
+}
+
+#[test]
+fn a_remembered_block_keeps_the_plan_reviewer_session_and_not_the_auditors() {
+    let (fixture, core, conversation) = reviewed_by_primary();
+    proposed(&core, &conversation, "message-one", 1);
+    fixture.take("claude-primary", ".after_prompt");
+    proposed(&core, &conversation, "message-two", 2);
+    assert_eq!(
+        resumed(&fixture, "agy-backup"),
+        [Value::Null, json!(AGY_SESSION)]
+    );
+    is_resumed_prompt(&fixture.prompts("agy-backup")[1]);
+
+    let plan = core.store.latest_plan(&conversation).unwrap().remove(0);
+    core.resume_plan(&conversation, &plan.plan_id).unwrap();
+    wait_until("the plan was never audited", || {
+        core.is_idle(&conversation) && !events(&core, &conversation, "audit").is_empty()
+    });
+
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(resumed(&fixture, "agy-backup")[2..], [Value::Null]);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 2);
+}
+
+/// A core whose worker is claude-primary, falling back to agy-backup, and whose
+/// project check fails the first time it runs.
+fn checked_worker() -> (Fixture, Arc<Core>) {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let marker = fixture.path("checked");
+    let check = format!("test -e {marker:?} || {{ touch {marker:?}; false; }}");
+    let text = format!("{}\n[verification]\ncommands = [{check:?}]\n", fixture.toml);
+    let mut config = Config::from_toml(&text).unwrap();
+    route_worker(&mut config, "claude-primary");
+    let core = fixture.open(config);
+    (fixture, core)
+}
+
+#[test]
+fn a_worker_resumes_its_fallback_in_the_same_round_and_not_in_the_next() {
+    let (fixture, core) = checked_worker();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("agy", ".reject_once", "");
+    let conversation = conversation(&fixture, &core);
+    execute(&core, &conversation);
+
+    let task = settle(&core, &conversation);
+    assert_eq!(task.status, "approved", "{:?}", fixture.turns("worker"));
+    assert_eq!(task.round, 2);
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    // The failed check goes to the same session; the rejection starts round 2.
+    assert_eq!(
+        resumed(&fixture, "agy-backup"),
+        [Value::Null, json!(AGY_SESSION), Value::Null]
+    );
+    is_resumed_prompt(&fixture.prompts("agy-backup")[1]);
+}
+
+/// A daemon restart while claude-backup holds a turn of a conversation that is
+/// past its interview, with claude-primary's block still remembered. A Claude
+/// CLI names its session at launch, so the killed turn has one to resume.
+fn restart_while_planning(setting: (&str, &str)) {
+    let (fixture, config) = Fixture::new(&["claude-primary", "claude-backup"]);
+    let toml = routed_to_primary(&fixture.toml, &[setting]);
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    drop(core);
+    let _daemon = restart_during_the_fallback(&fixture, "claude-backup", toml, "message-one");
+    wait_until("the plan was never proposed", || {
+        fixture.count("SELECT COUNT(*) FROM events WHERE kind='plan_proposed'") == 1
+    });
+
+    assert_eq!(skips_of(&fixture, "claude-primary"), 1);
+    assert_eq!(resumed(&fixture, "claude-primary"), [Value::Null]);
+    assert_eq!(
+        resumed(&fixture, "claude-backup"),
+        [Value::Null, Value::Null]
+    );
+}
+
+#[test]
+fn a_restart_during_a_fallback_planner_turn_starts_it_afresh() {
+    restart_while_planning(("[routing.planning]\nexecutor", "orchestrator"));
+}
+
+#[test]
+fn a_restart_during_a_fallback_plan_review_starts_it_afresh() {
+    let reviewer = "[routing.orchestration]\nexecutor = \"orchestrator\"\nreviewer";
+    restart_while_planning((reviewer, "agent"));
+}
+
+/// claude-primary and claude-second, both ahead of agy-backup, so that two
+/// profiles are passed over.
+#[test]
+fn a_chain_with_two_passed_over_profiles_resumes_the_one_that_runs() {
+    let chain = ["claude-primary", "claude-second", "agy-backup"];
+    let (fixture, mut config) = Fixture::new(&chain);
+    config.orchestrator.profile = "claude-primary".into();
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.executor = "claude-primary".into();
+    for name in &chain[..2] {
+        fixture.leave(name, ".after_prompt", QUOTA);
+    }
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    for number in 1..=3 {
+        exchange(&fixture, &core, &conversation, "agy-backup", number);
+    }
+
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(fixture.launches("claude-second"), 1);
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    for prompt in &fixture.prompts("agy-backup")[1..] {
+        is_resumed_prompt(prompt);
+    }
+}
+
+#[test]
+fn a_missing_executable_leaves_the_running_profile_its_session() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "claude-backup"]);
+    config.orchestrator.profile = "claude-primary".into();
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.executor = "claude-primary".into();
+    fs::remove_file(fixture.path("claude-primary")).unwrap();
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    for number in 1..=3 {
+        // The second turn looks for the executable again.
+        if number == 2 {
+            pass_remembered_blocks(&core);
+        }
+        exchange(&fixture, &core, &conversation, "claude-backup", number);
+    }
+
+    assert_eq!(skips_of(&fixture, "claude-primary"), 3);
+    assert_eq!(fixture.launches("claude-backup"), 1);
+    for prompt in &fixture.prompts("claude-backup")[1..] {
+        is_resumed_prompt(prompt);
+    }
+}
+
+/// A missing setup is not remembered, so every turn finds it again, ahead of or
+/// behind a remembered block.
+#[test]
+fn a_missing_setup_leaves_the_running_profile_its_session() {
+    // The chain, whether Gemini's setup is the missing one, and whether the
+    // running profile's CLI names no session.
+    let chains: [(&[&str], bool, bool); 4] = [
+        (&["agy-primary", "claude-backup"], false, false),
+        (&["gemini-primary", "claude-backup"], true, false),
+        (
+            &["claude-primary", "gemini-second", "claude-backup"],
+            true,
+            false,
+        ),
+        (&["gemini-primary", "codex-backup"], true, true),
+    ];
+    for (chain, gemini, nameless) in chains {
+        let (primary, without) = (chain[0], chain[chain.len() - 2]);
+        let running = chain[chain.len() - 1];
+        let (fixture, _) = Fixture::new(chain);
+        if nameless {
+            fixture.leave(running, ".no_session", "");
+        }
+        let toml = routed(&fixture.toml, primary, &ORCHESTRATION);
+        if primary != without {
+            fs::remove_file(fixture.path(primary)).unwrap();
+        }
+        let environment = without_setup(&fixture, gemini);
+        let _daemon = start_daemon(&fixture, toml, WORDS[0], environment);
+        wait_for_daemon(&fixture);
+        let answered = |count: i64| {
+            wait_until("the question was never answered", || {
+                fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == count
+                    && fixture.count("SELECT COUNT(*) FROM turns WHERE status='running'") == 0
+            });
+        };
+        answered(1);
+        for (count, word) in [(2, WORDS[1]), (3, WORDS[2])] {
+            send(&fixture, word).unwrap();
+            answered(count);
+        }
+
+        assert_eq!(skips_of(&fixture, without), 3, "{without}");
+        assert_eq!(fixture.launches(running), 1, "{without}");
+        for prompt in &fixture.prompts(running)[1..] {
+            is_resumed_prompt(prompt);
+        }
+    }
+}
+
+/// A fallback CLI that names no session is kept as at a normal turn start.
+#[test]
+fn a_remembered_block_keeps_a_fallback_cli_that_names_no_session() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("agy-backup", ".no_session", "");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    for number in 1..=3 {
+        exchange(&fixture, &core, &conversation, "agy-backup", number);
+    }
+
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    let prompts = fixture.prompts("agy-backup");
+    for (number, expected) in [(1, [0, 1, 0]), (2, [0, 0, 1])] {
+        is_resumed_prompt(&prompts[number]);
+        assert_eq!(
+            occurrences(&prompts[number]),
+            expected,
+            "{}",
+            prompts[number]
+        );
+    }
+}
+
+/// A profile that is passed over without being remembered gets no switch note
+/// into the kept CLI either.
+#[test]
+fn a_missing_executable_leaves_a_cli_that_names_no_session_running() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    config.orchestrator.profile = "claude-primary".into();
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.executor = "claude-primary".into();
+    fs::remove_file(fixture.path("claude-primary")).unwrap();
+    fixture.leave("agy-backup", ".no_session", "");
+    let core = fixture.open(config);
+    let clock = stopped_clock(&core);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    for number in 1..=3 {
+        // Past the remembered block, so the executable is looked for again.
+        clock.fetch_add(2 * 24 * 60 * 60 * 1000, Ordering::SeqCst);
+        exchange(&fixture, &core, &conversation, "agy-backup", number);
+    }
+
+    assert_eq!(skips_of(&fixture, "claude-primary"), 3);
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    for prompt in &fixture.prompts("agy-backup")[1..] {
+        is_resumed_prompt(prompt);
+    }
+}
+
+/// The kept CLI ends while the next turn waits for it to settle, so the one
+/// that replaces it has had no prompt.
+#[test]
+fn a_kept_cli_that_ends_before_its_prompt_is_replaced_by_one_told_everything() {
+    for blocked in [true, false] {
+        let chain = ["agy-primary", "agy-backup"];
+        let (fixture, mut config) = Fixture::new(&chain);
+        config.orchestrator.profile = "agy-primary".into();
+        let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+        orchestration.executor = "agy-primary".into();
+        let running = chain[usize::from(blocked)];
+        if blocked {
+            let quota = include_str!("fixtures/provider_blocks/agy/quota-documented-limit.txt");
+            fixture.leave("agy-primary", ".after_prompt", quota);
+        }
+        fixture.leave(running, ".no_session", "");
+        let core = fixture.open(config);
+        let conversation = core.start(&fixture.project()).unwrap().id;
+        exchange(&fixture, &core, &conversation, running, 1);
+        fixture.leave(running, ".die_after_answer", "");
+        exchange(&fixture, &core, &conversation, running, 2);
+        exchange(&fixture, &core, &conversation, running, 3);
+
+        assert_eq!(fixture.launches(running), 2);
+        let prompts = fixture.prompts(running);
+        if blocked {
+            tells_the_exchanges(&prompts[2], 2);
+        } else {
+            assert_eq!(prompts[2], prompts[0].replace(WORDS[0], WORDS[2]));
+        }
+    }
+}
+
+/// The idle CLI of the main profile names no session either.
+#[test]
+fn an_idle_main_cli_that_names_no_session_ends_before_the_fallback_starts() {
+    let (fixture, mut config) = Fixture::new(&["agy-primary", "agy-backup"]);
+    config.orchestrator.profile = "agy-primary".into();
+    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    orchestration.executor = "agy-primary".into();
+    route_worker(&mut config, "agy-primary");
+    for name in ["agy-primary", "agy-backup"] {
+        fixture.leave(name, ".no_session", "");
+    }
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "agy-primary", 1);
+    let watched = fixture.beside("agy-primary", ".launches");
+    fixture.leave("agy-backup", ".watch", watched.to_str().unwrap());
+    let quota = include_str!("fixtures/provider_blocks/agy/quota-documented-limit.txt");
+    fixture.leave("agy-primary", ".after_prompt", quota);
+    work(&fixture, &core, "approved");
+    let launched = fixture.launches("agy-backup");
+    exchange(&fixture, &core, &conversation, "agy-backup", 2);
+
+    let backup = fixture.records("agy-backup", ".launches");
+    assert_eq!(backup.len(), launched + 1, "{backup:?}");
+    assert_eq!(backup[launched]["watched_alive"], json!([]), "{backup:?}");
+}
+
+/// The fallback answers, the main profile returns, and a worker then learns that
+/// it is blocked again. The other profile is of the same provider.
+#[test]
+fn an_idle_main_cli_ends_and_its_session_reaches_no_other_profile() {
+    let (fixture, mut config) = orchestrated_by_primary("claude-backup");
+    route_worker(&mut config, "claude-primary");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "claude-backup", 1);
+    fixture.take("claude-primary", ".after_prompt");
+    pass_remembered_blocks(&core);
+    exchange(&fixture, &core, &conversation, "claude-primary", 2);
+    // The main profile returns in a fresh session.
+    assert_eq!(
+        resumed(&fixture, "claude-primary"),
+        [Value::Null, Value::Null]
+    );
+    let watched = fixture.beside("claude-primary", ".launches");
+    fixture.leave("claude-backup", ".watch", watched.to_str().unwrap());
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    work(&fixture, &core, "approved");
+    let launched = fixture.launches("claude-backup");
+    exchange(&fixture, &core, &conversation, "claude-backup", 3);
+
+    let backup = fixture.records("claude-backup", ".launches");
+    assert_eq!(backup.len(), launched + 1, "{backup:?}");
+    assert_eq!(backup[launched]["watched_alive"], json!([]), "{backup:?}");
+    // Neither its own session, which the main profile ran since, nor another's.
+    assert_eq!(backup[launched]["resume"], Value::Null);
+}
+
+#[test]
+fn changed_settings_of_the_fallback_start_it_afresh() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config.clone());
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    exchange(&fixture, &core, &conversation, "agy-backup", 1);
+    let mut changed = config;
+    changed.profiles.get_mut("agy-backup").unwrap().effort = Effort::Low;
+    core.replace_config(changed);
+    exchange(&fixture, &core, &conversation, "agy-backup", 2);
+
+    assert_eq!(skips_of(&fixture, "claude-primary"), 1);
+    assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
 }

@@ -173,6 +173,18 @@ pub struct Session {
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }
 
+/// The scope of one profile's session in the role's current phase.
+pub(in crate::lean) fn role_session_scope(
+    core: &Core,
+    conversation: &str,
+    role: &str,
+    profile: &str,
+) -> String {
+    // The profile too: two profiles may launch the same command, and a CLI
+    // that names no session would then be kept for the other one.
+    format!("{}:{profile}", role_phase_scope(core, conversation, role))
+}
+
 /// The per-phase session scope: a CLI fetches its tool list once at launch,
 /// so the interview, execution, and post-completion phases (and a Planner's
 /// revision of an accepted or running plan) run in separate sessions that see

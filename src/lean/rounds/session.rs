@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::provider_blocks::started_no_cli;
 
 impl Core {
     #[allow(clippy::too_many_arguments)]
@@ -76,17 +77,19 @@ impl Core {
         task: &str,
         round: u32,
     ) -> Result<Option<(String, Option<String>)>> {
+        let query = concat!(
+            "SELECT t.id,t.session_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id
+             WHERE t.conversation_id=?1 AND t.role=?2
+             AND s.task_id=?3 AND s.round=?4 AND NOT ",
+            started_no_cli!(),
+            " ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1"
+        );
         Ok(self
             .store
             .db()
-            .query_row(
-                "SELECT t.id,t.session_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id
-             WHERE t.conversation_id=?1 AND t.role=?2
-             AND s.task_id=?3 AND s.round=?4
-             ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",
-                params![conversation, role, task, round],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            .query_row(query, params![conversation, role, task, round], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()?)
     }
 
