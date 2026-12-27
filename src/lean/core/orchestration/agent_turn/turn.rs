@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::prompt_context::SessionContext;
 use std::cell::{Cell, RefCell};
+use std::sync::MutexGuard;
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -101,15 +102,9 @@ impl Core {
             return Ok(answer);
         }
         let lock = self.turn_lock(setup.conversation, &setup.role);
-        let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
+        let Some(_guard) = self.lock_role(&lock, &setup, cancel)? else {
             return Ok(None);
         };
-        require(
-            self.store
-                .park_owner(setup.conversation, &setup.role)?
-                .is_none(),
-            "this agent has a turn parked on a provider limit; cancel it before starting another",
-        )?;
         let Some(state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
@@ -125,6 +120,29 @@ impl Core {
             self.store.finish_continuation(&turn)?;
         }
         Ok(answer)
+    }
+
+    /// Takes the role for a new turn. The recovery of a parked turn is registered
+    /// before its thread holds `lock`; a turn that comes in between lets it go first.
+    fn lock_role<'a>(
+        &self,
+        lock: &'a Mutex<()>,
+        setup: &TurnSetup<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<MutexGuard<'a, ()>>> {
+        let (conversation, role) = (setup.conversation, setup.role.as_str());
+        while let Some(guard) = mail::lock_cancellable(lock, cancel) {
+            if self.store.park_owner(conversation, role)?.is_none() {
+                return Ok(Some(guard));
+            }
+            require(
+                self.park_recovering(conversation, role),
+                "this agent has a turn parked on a provider limit; cancel it before starting another",
+            )?;
+            drop(guard);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        Ok(None)
     }
 }
 

@@ -231,6 +231,7 @@ mod start_tests {
         let continuing =
             std::thread::spawn(move || worker.maybe_continue_plan(&conversation, &task.plan_id));
         while core.activity.operations.lock().unwrap().is_empty() {
+            assert!(!continuing.is_finished(), "no plan start was registered");
             std::thread::yield_now();
         }
         core.activity.set_plan_running_for_test(&id, true);

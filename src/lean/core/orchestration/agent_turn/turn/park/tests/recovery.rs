@@ -325,6 +325,22 @@ fn parked_recovery_lifecycle_excludes_only_the_exact_scope() {
     );
 }
 
+/// A recovery is registered shortly before its thread takes the role.
+#[test]
+fn parked_recovery_lifecycle_goes_before_a_new_turn_of_its_role() {
+    let harness = Harness::new(ProviderKind::Claude);
+    let turn = harness.fabricate(&parked(ORCHESTRATOR));
+    let store = &harness.core.store;
+    let record = store.parked_turn(&turn).unwrap().unwrap();
+    let _wait = Wait::register(&harness.core, &record).unwrap();
+
+    let next = harness.start(ORCHESTRATOR);
+    harness.assert_still_parked(&turn);
+    let stopped = store::TurnStatus::Cancelled;
+    store.finish_parked(&turn, None, stopped, None).unwrap();
+    assert_eq!(next.join().as_deref(), Some("double answer"));
+}
+
 #[test]
 fn parked_recovery_lifecycle_gates_every_orchestration_wake() {
     let mut harness = Harness::new(ProviderKind::Claude);
