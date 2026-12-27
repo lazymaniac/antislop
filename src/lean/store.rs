@@ -96,6 +96,32 @@ pub struct Turn {
     pub upto_message: u64,
     #[serde(default)]
     pub plan_id: Option<String>,
+    #[serde(default)]
+    pub recovery_origin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowAssignment {
+    pub owner_kind: String,
+    pub owner_id: String,
+    #[serde(default)]
+    pub payload: Option<String>,
+    #[serde(default)]
+    pub request_key: Option<String>,
+    #[serde(default)]
+    pub binding: Option<String>,
+}
+
+impl WorkflowAssignment {
+    pub(in crate::lean) fn for_task(owner_kind: &str, task: &str) -> Self {
+        Self {
+            owner_kind: owner_kind.into(),
+            owner_id: task.into(),
+            payload: None,
+            request_key: None,
+            binding: None,
+        }
+    }
 }
 
 /// One normalized mailbox address with pending mail and its owning task, if any.
@@ -286,6 +312,12 @@ pub struct Task {
 }
 
 impl Task {
+    pub(in crate::lean) fn remove_feedback(&mut self, key: &str) {
+        if let Some(fields) = self.feedback.as_mut().and_then(Value::as_object_mut) {
+            fields.remove(key);
+        }
+    }
+
     pub(in crate::lean) fn current_reason(&self) -> Option<&str> {
         self.feedback
             .as_ref()
@@ -336,14 +368,24 @@ pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReference
 mod messages_and_turns;
 #[path = "store/review_risks.rs"]
 mod review_risks;
-pub use review_risks::{ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest};
+pub use review_risks::{
+    ReviewRiskBinding, ReviewRiskSelection, ReviewTurnOrigin, ReviewTurnRequest,
+};
 #[path = "store/plan_history.rs"]
 mod plan_history;
+#[path = "store/retained_history.rs"]
+mod retained_history;
+#[cfg(test)]
+pub(in crate::lean) use retained_history::RETAINED_HISTORY_BYTES;
+pub(in crate::lean) use retained_history::RetainedHistory;
 #[path = "store/plan_tasks.rs"]
 mod plan_tasks;
 pub(in crate::lean) use plan_tasks::ChangeBasis;
 #[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
+pub use sessions_and_plans::InterruptionClaim;
+use sessions_and_plans::turn_interrupted;
+pub(in crate::lean) use sessions_and_plans::{CommittedReply, RepairRecovery, TaskTurnResult};
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
 #[path = "store/turn_status.rs"]

@@ -71,6 +71,11 @@ pub(crate) const QUESTION_HISTORY_LABEL: &str = "Question history";
 // core/orchestration/comment_at.rs
 pub(crate) const ORCHESTRATOR_RESTART_GUIDANCE: &str = "The orchestration CLI session was restarted. Continue the current work from the recorded scope and state.";
 
+// core/orchestration/agent_turn/turn/prompt.rs
+pub(crate) const RECOVERY_LABEL: &str = "Interrupted work";
+pub(crate) const RESUMED_RECOVERY: &str = "This turn continues interrupted work in the same provider session. Continue the outstanding assignment and mail. Check the current files and recorded results first and do not repeat effects that already completed.";
+pub(crate) const FRESH_RECOVERY: &str = "The earlier provider session is not available, so this is a new session. Complete the outstanding assignment and mail from the retained context. Check the current files and recorded results first and do not repeat effects that already completed.";
+
 // core/orchestration/orchestrator_turn/context.rs
 // core/orchestration/comment_helpers.rs
 pub(crate) const APPEND_COMMENT_INSTRUCTIONS: &str = "\n\nAddress the comments supplied for this turn by #id. Use the referenced task, check, finding, or report as evidence. Answer questions about the current work with finish_turn. If the accepted scope, contract, or dependencies must change, use request_replan with comment_ids, the affected target, required outcome, reason, and evidence. Use ask_user when the user must make a material decision. Report what you answered or forwarded and what is still pending. Use addressed in finish_turn for the IDs you answered. An answer leaves the comment open for the user.\n";

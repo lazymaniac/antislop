@@ -1,10 +1,12 @@
 use super::super::comment_helpers::CommentContext;
 use super::context::{ExecutionDecision, PlanReportContext};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
-use crate::lean::core::orchestration::prompt_helpers::orchestrator_prompt;
+use crate::lean::core::orchestration::prompt_helpers::{
+    format_messages, format_retained_history, orchestrator_prompt,
+};
 use crate::lean::prompt_context::SessionContext;
 use crate::lean::prompts;
-use crate::lean::store::Workflow;
+use crate::lean::store::{RetainedHistory, Workflow};
 use crate::lean::*;
 use std::collections::HashSet;
 use std::path::Path;
@@ -14,6 +16,7 @@ pub(super) struct PromptContext<'a> {
     pub(super) session: SessionContext,
     pub(super) answered: u64,
     pub(super) asked: &'a [Message],
+    pub(super) retained_history: &'a RetainedHistory,
     pub(super) comment_context: &'a CommentContext,
     pub(super) graph: &'a [Task],
     pub(super) graph_json: &'a str,
@@ -48,9 +51,17 @@ pub(super) fn orchestrator_prompt_text(
     let mut prompt = orchestrator_prompt(
         context.project,
         context.session.introduce() || context.answered == 0,
-        &context.comment_context.other_messages(context.asked),
+        &[],
         inputs,
     );
+    if !context.retained_history.messages.is_empty() {
+        prompt.push_str(&format_retained_history(context.retained_history, inputs));
+        prompt.push_str("\n\n");
+    }
+    prompt.push_str(&format_messages(
+        &context.comment_context.other_messages(context.asked),
+        inputs,
+    ));
     prompt.push_str(&context.comment_context.render(inputs));
     if context.interviewing {
         let mut instructions = if context.reframing {
@@ -453,6 +464,7 @@ mod tests {
                     },
                     answered: 1,
                     asked: &asked,
+                    retained_history: &Default::default(),
                     comment_context: &CommentContext::default(),
                     graph: &graph,
                     graph_json: "CURRENT CONTRACTS",
@@ -581,6 +593,7 @@ mod tests {
                 },
                 answered: 1,
                 asked: &[],
+                retained_history: &Default::default(),
                 comment_context: &comment,
                 graph: &[],
                 graph_json: "",
@@ -635,6 +648,7 @@ mod tests {
                             },
                             answered: 1,
                             asked: &[],
+                            retained_history: &Default::default(),
                             comment_context: &CommentContext::default(),
                             graph: &[],
                             graph_json: "",
@@ -698,6 +712,7 @@ mod tests {
                     },
                     answered: 1,
                     asked: &[],
+                    retained_history: &RetainedHistory::default(),
                     comment_context: &CommentContext::default(),
                     graph: &[],
                     graph_json: "",

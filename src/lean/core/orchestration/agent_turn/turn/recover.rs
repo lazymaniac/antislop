@@ -98,8 +98,10 @@ impl Drop for Wait {
     }
 }
 
+const OPERATION: &str = "park:";
+
 fn operation_id(turn: &str) -> String {
-    format!("park:{turn}")
+    format!("{OPERATION}{turn}")
 }
 
 impl Core {
@@ -121,12 +123,14 @@ impl Core {
     }
 
     pub(in crate::lean) fn recovered_park_holds_orchestration(&self, conversation: &str) -> bool {
-        self.any_recovering(|owner, role| {
-            owner == conversation
-                && (ORCHESTRATION_ROLES.contains(&role)
-                    || role == PLAN_REVIEWER
-                    || role.starts_with("planning-"))
-        })
+        self.any_recovering(|owner, role| owner == conversation && Self::holds_orchestration(role))
+    }
+
+    /// Whether orchestration waits for a parked turn of `role`.
+    pub(in crate::lean) fn holds_orchestration(role: &str) -> bool {
+        ORCHESTRATION_ROLES.contains(&role)
+            || role == PLAN_REVIEWER
+            || role.starts_with("planning-")
     }
 
     pub(in crate::lean::core::orchestration::agent_turn) fn take_recovered_result(
@@ -165,12 +169,33 @@ impl Core {
             .lock()
             .expect("recovered results")
             .contains_key(&(conversation.to_owned(), role.to_owned()));
-        if !kept && let Err(error) = self.store.finish_role_continuations(conversation, role) {
+        if !kept
+            && !self.fenced()
+            && let Err(error) = self.store.finish_role_continuations(conversation, role)
+        {
             self.notice(
                 conversation,
                 &format!("could not record the applied {role} result: {error}"),
             );
         }
+    }
+
+    /// The published report used the audit saved before the restart, so nobody
+    /// took the recovered result it came from.
+    pub(in crate::lean) fn drop_published_audit(&self, conversation: &str, plan: &str) {
+        self.activity
+            .recovered_results
+            .lock()
+            .expect("recovered results")
+            .retain(|(owner, role), result| {
+                owner != conversation || role != AUDITOR || result.plan.as_deref() != Some(plan)
+            });
+    }
+
+    /// The event at which `turn` settled; what a restart continues for it was
+    /// left to do then.
+    fn settlement_event(&self, turn: &str) -> Result<Option<u64>> {
+        Ok(self.store.park_receipt(turn)?.map(|receipt| receipt.event))
     }
 
     /// Leaves a result whose effects could not be stored to the next start.
@@ -284,6 +309,33 @@ impl Core {
             .contains_key(&operation_id(turn))
     }
 
+    /// Whether a parked review of `plan` is still being recovered. That recovery
+    /// resubmits the plan's interrupted revision before its wait ends, but
+    /// releases the role earlier, so `park_recovering` would miss the last part.
+    pub(in crate::lean) fn plan_review_recovering(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<bool> {
+        let recovering: Vec<String> = self
+            .activity
+            .operations
+            .lock()
+            .expect("operation leases")
+            .iter()
+            .filter(|(_, operation)| operation.conversation == conversation)
+            .filter_map(|(id, _)| id.strip_prefix(OPERATION).map(str::to_owned))
+            .collect();
+        let reviewed = Continuation::PlanReview { plan: plan.into() };
+        for turn in recovering {
+            let parked = self.store.parked_turn(&turn)?;
+            if parked.is_some_and(|parked| parked.continuation == reviewed) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn cancel_owed_continuations(&self, conversation: &str) -> Result<()> {
         for turn in self
             .store
@@ -360,6 +412,10 @@ fn run(wait: Wait, parked: ParkedTurn) {
     };
     let cancelled = wait.cancel.load(Ordering::SeqCst);
     give_up(&core, &parked, cancelled, error);
+    // A forced stop leaves what is still owed to the next start.
+    if core.fenced() {
+        return;
+    }
     // Freed first: the wait's operation would refuse a restart of its task.
     drop(wait);
     if cancelled
@@ -374,6 +430,9 @@ fn run(wait: Wait, parked: ParkedTurn) {
 /// Keeps the result for the next start, or drops it with its cancelled work.
 fn give_up(core: &Core, parked: &ParkedTurn, cancelled: bool, mut error: Error) {
     core.release_recovered(&parked.context.conversation, &parked.context.role);
+    if core.fenced() {
+        return;
+    }
     if cancelled && let Err(failed) = core.store.cancel_continuation(&parked.context.turn_id) {
         error = failed;
     }
@@ -402,12 +461,20 @@ fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
     if !at_once {
         held::wait_for_continue(core, conversation, cancel)?;
     }
+    if core.fenced() {
+        core.release_recovered(conversation, &parked.context.role);
+        return Ok(());
+    }
     if settled.status == TurnStatus::Cancelled || cancel.load(Ordering::SeqCst) {
         wait.release_role();
         return continue_recovered(wait, parked, settled, false);
     }
     let ended = apply_and_finish(core, parked, &settled, reply, cancel)?;
     wait.release_role();
+    if core.fenced() {
+        core.release_recovered(conversation, &parked.context.role);
+        return Ok(());
+    }
     if at_once && core.store.paused(conversation)? {
         return held::answer_new_messages(core, conversation, cancel);
     }
@@ -429,7 +496,8 @@ fn apply_and_finish(
             Continuation::Orchestration | Continuation::Planning
         );
     let ended = apply_owned(core, parked, settled, reply, cancel)? || reply_turn;
-    if ended {
+    // Nothing is stored once a forced stop began.
+    if ended && !core.fenced() {
         core.store.finish_continuation(&parked.context.turn_id)?;
     }
     Ok(ended)
@@ -605,7 +673,7 @@ fn hand_on(
     };
     let kept = !ended
         && match (&parked.continuation, &parked.task) {
-            (Continuation::Audit { .. }, _) => parked.attribution.inbox.is_empty(),
+            (Continuation::Audit { plan }, _) => audit_left(core, parked, plan)?,
             (Continuation::PlanReview { .. }, _) => revision.is_some(),
             (_, Some(owner)) => continue_task(core, parked, owner, &settled, cancel)?,
             (_, None) => false,
@@ -620,14 +688,25 @@ fn hand_on(
     Ok(kept)
 }
 
+fn audit_left(core: &Core, parked: &ParkedTurn, plan: &str) -> Result<bool> {
+    let floor = core.settlement_event(&parked.context.turn_id)?;
+    let conversation = &parked.context.conversation;
+    Ok(parked.attribution.inbox.is_empty()
+        && !core.store.plan_reported_since(conversation, plan, floor)?)
+}
+
 fn drop_result(core: &Core, turn: &str) -> Result<()> {
+    forget_result(core, turn);
+    core.store.cancel_continuation(turn)?;
+    Ok(())
+}
+
+fn forget_result(core: &Core, turn: &str) {
     core.activity
         .recovered_results
         .lock()
         .expect("recovered results")
         .retain(|_, result| result.turn != turn);
-    core.store.cancel_continuation(turn)?;
-    Ok(())
 }
 
 /// Reaches a review or revision that registered after the cancellation passed.
@@ -635,7 +714,7 @@ fn cancel_started_followups(core: &Core, conversation: &str) {
     core.cancel(conversation);
 }
 
-fn start_followups(
+pub(super) fn start_followups(
     core: &Arc<Core>,
     parked: &ParkedTurn,
     revision: Option<(String, store::PlanRevision)>,
@@ -645,24 +724,54 @@ fn start_followups(
     if cancel.load(Ordering::SeqCst) {
         return Ok(());
     }
+    let floor = core.settlement_event(&parked.context.turn_id)?;
     if let Continuation::Audit { plan } = &parked.continuation
         && parked.attribution.inbox.is_empty()
     {
-        core.continue_plan_unless(conversation, plan, cancel)?;
+        continue_audit(core, parked, (plan, floor), cancel)?;
     }
     if let Some((request_key, revision)) = revision {
-        let from_planner = core
-            .store
-            .last_orchestration_turn(conversation)?
-            .is_some_and(|turn| turn.role == PLANNER);
-        core.submit_revision(conversation, &request_key, revision, &[], from_planner)?;
+        submit_followup_revision(core, conversation, &request_key, revision)?;
     }
     if let Some(plan) = core.store.accepted_plan(conversation)?
         && (core.has_runnable_dependents(&plan)?
             || (parked.task.is_some() && plan_ready_for_audit(core, &plan)?))
     {
-        core.continue_plan_unless(conversation, &plan, cancel)?;
+        core.continue_plan_unless(conversation, &plan, floor, cancel)?;
     }
+    wake_followups(core, conversation, cancel)
+}
+
+fn continue_audit(
+    core: &Arc<Core>,
+    parked: &ParkedTurn,
+    (plan, floor): (&str, Option<u64>),
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let conversation = parked.context.conversation.as_str();
+    let turn = parked.context.turn_id.as_str();
+    if core.store.plan_reported_since(conversation, plan, floor)? {
+        forget_result(core, turn);
+        return core.store.finish_continuation(turn);
+    }
+    core.continue_plan_unless(conversation, plan, floor, cancel)
+}
+
+fn submit_followup_revision(
+    core: &Arc<Core>,
+    conversation: &str,
+    request_key: &str,
+    revision: store::PlanRevision,
+) -> Result<()> {
+    let from_planner = core
+        .store
+        .last_orchestration_turn(conversation)?
+        .is_some_and(|turn| turn.role == PLANNER);
+    core.submit_revision(conversation, request_key, revision, &[], from_planner)?;
+    Ok(())
+}
+
+fn wake_followups(core: &Arc<Core>, conversation: &str, cancel: &AtomicBool) -> Result<()> {
     core.wake_unless(conversation, cancel);
     let reviews = [PLAN_REVIEWER, AUDITOR].into_iter().any(|role| {
         core.store
@@ -822,6 +931,7 @@ fn restored_state<'a>(
         add_dirs: context.add_dirs.clone(),
         provider: context.provider.clone(),
         resume: parked.identity.clone(),
+        decision: None,
         handoff,
         // The parked session is the one that must go on.
         replace_session: false,

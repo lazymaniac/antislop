@@ -15,6 +15,8 @@ pub(super) struct ReviewRound<'a> {
     pub findings: &'a [serde_json::Value],
     pub report: &'a str,
     pub changes: Option<&'a str>,
+    pub committed: Option<store::TaskTurnResult>,
+    pub recovery_origin: Option<String>,
 }
 
 struct ReviewTurn<'a> {
@@ -79,6 +81,16 @@ fn request_review(
     input: &mut ReviewRound<'_>,
     selected_risks: &[(String, String)],
 ) -> Result<Option<String>> {
+    if let Some(committed) = input.committed.take() {
+        input
+            .core
+            .store
+            .complete_committed_turn(&committed.turn_id, true)?;
+        input
+            .core
+            .set_status(input.conversation, input.task, status::REVIEWING)?;
+        return Ok(Some(committed.result));
+    }
     input
         .core
         .set_status(input.conversation, input.task, status::REVIEWING)?;
@@ -92,6 +104,7 @@ fn request_review(
             .resolve_chain(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
+        input.recovery_origin.take(),
     );
     let checks = input
         .core
@@ -172,6 +185,9 @@ pub(super) fn record_checks(
     verdict: &Verdict,
     selected_risks: &[(String, String)],
 ) -> Result<()> {
+    if core.fenced() {
+        return Ok(());
+    }
     let updates: Vec<_> = tasks::review_obligations(spec, selected_risks)
         .iter()
         .filter_map(|(id, _)| check_update(verdict, id))
@@ -197,6 +213,9 @@ fn check_update(verdict: &Verdict, id: &str) -> Option<tasks::CheckUpdate> {
 }
 
 pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
+    if input.core.fenced() {
+        return Ok(());
+    }
     stamp_verdict(input.task, &mut input.verdict);
     input.task.verdict = Some(serde_json::to_value(&input.verdict)?);
     set_feedback(&mut input);

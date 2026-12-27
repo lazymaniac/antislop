@@ -108,24 +108,32 @@ impl Core {
         let core = self.clone();
         let conversation = conversation.to_owned();
         std::thread::spawn(move || {
-            let result = (|| -> Result<()> {
-                let upto: i64=core.store.db().query_row("SELECT coalesce(max(rowid),0) FROM agent_answer_receipts WHERE conversation=?1",[&conversation],|r|r.get(0))?;
-                if let Some(plan) = core.store.accepted_plan(&conversation)? {
-                    core.maybe_continue_plan(&conversation, &plan)?;
-                }
-                core.store.db().execute(
-                    "UPDATE agent_answer_receipts SET resume_pending=0 WHERE conversation=?1 AND rowid<=?2",
-                    rusqlite::params![conversation,upto],
-                )?;
-                Ok(())
-            })();
-            if let Err(error) = result {
+            if let Err(error) = core.apply_delivered_answers(&conversation) {
                 core.notice(
                     &conversation,
                     &format!("answer delivered; scheduler resume pending: {error}"),
                 );
             }
         });
+    }
+
+    fn apply_delivered_answers(self: &Arc<Self>, conversation: &str) -> Result<()> {
+        let upto: i64 = self.store.db().query_row(
+            "SELECT coalesce(max(rowid),0) FROM agent_answer_receipts WHERE conversation=?1",
+            [conversation],
+            |r| r.get(0),
+        )?;
+        if let Some(plan) = self.store.accepted_plan(conversation)? {
+            self.continue_interrupted_plan(conversation, &plan, || {
+                Ok(!Task::all_approved(&self.store.plan(&plan)?)
+                    || self.unfinished_final_audit_plan(conversation)?.as_ref() == Some(&plan))
+            })?;
+        }
+        self.store.db().execute(
+            "UPDATE agent_answer_receipts SET resume_pending=0 WHERE conversation=?1 AND rowid<=?2",
+            rusqlite::params![conversation, upto],
+        )?;
+        Ok(())
     }
 
     pub(super) fn defer_question_tool(&self, conversation: &str, args: &Value) -> Result<Value> {

@@ -119,6 +119,8 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     drop(core);
 
     let daemon = Daemon::start(&project, &config, &state, &registry);
+    support::continue_held_session(&daemon.client, &conversation_id);
+    support::continue_held_session(&daemon.client, &rejection_id);
     let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();
@@ -660,6 +662,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         .clone();
     drop(core);
     let daemon = Daemon::start(&project, &config, &state, &registry);
+    support::continue_held_session(&daemon.client, &conversation_id);
     let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();

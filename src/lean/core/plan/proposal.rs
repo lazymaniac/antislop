@@ -1,5 +1,8 @@
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::feedback_helpers::review_json;
+use crate::lean::daemon::activation;
 use helpers::PreparedPlan;
+use helpers::review::RetainedProposal;
 
 #[path = "proposal/helpers.rs"]
 pub(in crate::lean::core) mod helpers;
@@ -7,6 +10,7 @@ use crate::lean::core::plan::helpers::finalize_team_plan;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
+#[derive(Clone, Copy)]
 struct ProposalPublication<'a> {
     conversation: &'a str,
     project: &'a Path,
@@ -14,7 +18,6 @@ struct ProposalPublication<'a> {
     addressed: Option<&'a [u64]>,
     plan: &'a PreparedPlan,
     specs: &'a [TaskContract],
-    config: &'a Config,
     cancel: &'a AtomicBool,
 }
 
@@ -233,7 +236,6 @@ impl Core {
             addressed,
             plan: &plan,
             specs: &specs,
-            config,
             cancel,
         })
     }
@@ -312,17 +314,94 @@ impl Core {
     }
 
     fn complete_proposal(self: &Arc<Self>, publication: ProposalPublication<'_>) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
+        let review = self.review_plan(publication, None)?;
+        self.apply_proposal_review(publication, review)
+    }
+
+    pub(in crate::lean) fn resume_interrupted_proposal(
+        self: &Arc<Self>,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) {
+        if let Err(error) = self.continue_proposal_review(conversation, cancel) {
+            let review = match self.pending_review_claim(conversation, "proposal") {
+                Ok(Some(claim)) => self.interrupted_review_name(&claim),
+                _ => "plan review".into(),
+            };
+            self.notice(
+                conversation,
+                &format!("could not resume the {review}: {error}"),
+            );
+        }
+    }
+
+    fn continue_proposal_review(
+        self: &Arc<Self>,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.fenced() || activation::draining(self) || self.store.paused(conversation)? {
+            return Ok(());
+        }
+        let Some(claim) = self.pending_review_claim(conversation, "proposal")? else {
+            return Ok(());
+        };
+        let retained: Option<RetainedProposal> = claim
+            .payload
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?;
+        let awaiting = self.plan_awaiting_review(conversation, &claim.owner_id)?;
+        let (Some(retained), Some(plan)) = (retained, awaiting) else {
+            return self.retire_review_claim(
+                &claim,
+                "the proposed plan was replaced, cancelled or already published, or its draft was not retained",
+            );
+        };
+        let specs = plan.contracts()?;
+        let changed = (specs != retained.specs).then_some("the plan's tasks changed");
+        let project = PathBuf::from(self.store.conversation(conversation)?.project);
+        let publication = ProposalPublication {
+            conversation,
+            project: &project,
+            text: &retained.text,
+            addressed: Some(retained.addressed.as_slice()),
+            plan: &plan,
+            specs: &specs,
+            cancel,
+        };
+        let (review, decided) = match self.review_continuation(&claim, PLAN_REVIEWER, changed)? {
+            ReviewContinuation::Decided { origin, outcome } => (Ok(outcome.verdict), Some(origin)),
+            ReviewContinuation::Run(recovery) => (self.review_plan(publication, recovery)?, None),
+        };
+        self.apply_proposal_review(publication, review)?;
+        if let Some(origin) = decided
+            && !self.fenced()
+        {
+            self.store.complete_committed_turn(&origin, true)?;
+        }
+        Ok(())
+    }
+
+    fn apply_proposal_review(
+        self: &Arc<Self>,
+        publication: ProposalPublication<'_>,
+        review: std::result::Result<Verdict, String>,
+    ) -> Result<()> {
         let ProposalPublication {
             conversation,
-            project,
             text,
             addressed,
             plan,
-            specs,
-            config,
             cancel,
+            ..
         } = publication;
-        let review = self.review_plan(conversation, project, plan, specs, config, cancel)?;
+        if self.fenced() {
+            return Ok(());
+        }
         if cancel.load(Ordering::SeqCst) {
             self.cancel_proposed_plan(&plan.id)?;
             return Ok(());
@@ -335,7 +414,7 @@ impl Core {
         drop(_graph);
         // A cancel that arrived after the review but before the activated plan
         // registered its own flag would otherwise be lost.
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) && !self.fenced() {
             self.cancel(conversation);
         }
         Ok(())

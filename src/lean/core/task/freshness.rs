@@ -506,6 +506,8 @@ mod tests {
             cwd: dir.path().to_path_buf(),
             add_dirs: vec![],
             upto_message: 0,
+            recovery_origin: None,
+            assignment: None,
             review_generation: Some(fresh.input_generation),
         };
         let error = core

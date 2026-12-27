@@ -1,4 +1,6 @@
 use super::*;
+use rusqlite::{Row, Transaction};
+use serde_json::json;
 
 impl Store {
     /// Resolve only plan feedback included in the successful revision.
@@ -189,13 +191,13 @@ impl Store {
             let ids: Vec<_> = claims.iter().map(|(id, _)| id).collect();
             tx.execute(
                 "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'comment_forwarded',?3,?4)",
-                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"claims":claims,"comments":ids}).to_string(),now_ms()],
+                params![conversation,turn,json!({"message":message,"basis":basis,"claims":claims,"comments":ids}).to_string(),now_ms()],
             )?;
         }
         if let Some((audit_ref, finding_ids)) = references.audit {
             tx.execute(
                 "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'audit_findings_forwarded',?3,?4)",
-                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"audit_ref":audit_ref,"finding_ids":finding_ids}).to_string(),now_ms()],
+                params![conversation,turn,json!({"message":message,"basis":basis,"audit_ref":audit_ref,"finding_ids":finding_ids}).to_string(),now_ms()],
             )?;
         }
         tx.commit()?;
@@ -233,7 +235,7 @@ impl Store {
 
     pub(in crate::lean) fn resolve_revision_comments(
         &self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         conversation: &str,
         request: &str,
     ) -> Result<()> {
@@ -322,20 +324,41 @@ impl Store {
             "SELECT id,sender,recipient,kind,text,created_ms FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn IS NULL ORDER BY id",
         )?;
-        let rows = statement.query_map(params![conversation, role], |row| {
-            Ok(Mail {
-                id: row.get::<_, i64>(0)? as u64,
-                sender: row.get(1)?,
-                recipient: row.get(2)?,
-                kind: row.get(3)?,
-                text: self.content.sql_text(row, 4)?,
-                created_ms: row.get(5)?,
-                delivered_turn: None,
-                delivered_ms: None,
-                state: "queued".into(),
-            })
+        let rows = statement.query_map(params![conversation, role], |row| self.queued_mail(row))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Mail handed to the interrupted turn `origin` that no result confirmed.
+    pub(in crate::lean) fn unfinished_mail(
+        &self,
+        conversation: &str,
+        role: &str,
+        origin: &str,
+    ) -> Result<Vec<Mail>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT id,sender,recipient,kind,text,created_ms FROM mail
+             WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn=?3
+               AND EXISTS(SELECT 1 FROM turns WHERE id=?3 AND status<>'done') ORDER BY id",
+        )?;
+        let rows = statement.query_map(params![conversation, role, origin], |row| {
+            self.queued_mail(row)
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    fn queued_mail(&self, row: &Row<'_>) -> rusqlite::Result<Mail> {
+        Ok(Mail {
+            id: row.get::<_, i64>(0)? as u64,
+            sender: row.get(1)?,
+            recipient: row.get(2)?,
+            kind: row.get(3)?,
+            text: self.content.sql_text(row, 4)?,
+            created_ms: row.get(5)?,
+            delivered_turn: None,
+            delivered_ms: None,
+            state: "queued".into(),
+        })
     }
 
     pub fn pending_mail_conversations(&self) -> Result<Vec<String>> {
@@ -367,7 +390,7 @@ impl Store {
 }
 
 fn resolve_comments(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     comments: Vec<Comment>,
     only: Option<&[u64]>,
@@ -381,11 +404,7 @@ fn resolve_comments(
     Ok(())
 }
 
-fn resolve_comment(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    comment: &mut Comment,
-) -> Result<()> {
+fn resolve_comment(tx: &Transaction<'_>, conversation: &str, comment: &mut Comment) -> Result<()> {
     tx.execute(
         "UPDATE comments SET status='resolved',updated_ms=?1 WHERE id=?2",
         params![now_ms(), comment.id as i64],

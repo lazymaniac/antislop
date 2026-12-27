@@ -4,8 +4,8 @@
 use super::super::*;
 use super::park::{ParkedRun, Send};
 use super::{
-    AttemptContext, PreparedAgent, check_task_inputs, prompt, refused_resume, start_fresh,
-    tool_handler,
+    AttemptContext, PreparedAgent, announce_fresh_session, check_task_inputs,
+    discard_unprompted_fresh_session, prompt, recover_fresh, rejected_resume, tool_handler,
 };
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::launch;
@@ -42,18 +42,27 @@ pub(super) fn run_profile(
     prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
 ) -> std::result::Result<agent::Outcome, FailedRun> {
     let (core, events) = (context.core, context.events);
+    if let Some(reason) = state.fresh_reason() {
+        announce_fresh_session(events, &state.role, reason);
+    }
     announce_execution_started(state, events)?;
     loop {
-        match run_prompt(context, state, &mut prepared, prompt) {
+        let failed = match run_prompt(context, state, &mut prepared, prompt) {
             // Its replacement is prepared; the next round writes its prompt.
-            Err(failed) if failed.prompt_outdated => {}
-            Err(failed)
-                if refused_resume(state, &prepared, &failed.error, events, context.cancel) =>
-            {
-                start_fresh(core, state, &mut prepared, events, &failed.error)?;
-            }
-            ended => return ended,
-        }
+            Err(failed) if failed.prompt_outdated => continue,
+            Err(failed) => failed,
+            completed => return completed,
+        };
+        // A parked turn keeps its session, and a failed handoff waits for the
+        // user's request.
+        let replaceable = !state.handoff && events.park_claim.borrow().is_none();
+        let resumed = state.resume.as_deref().filter(|_| replaceable);
+        let used_tools = prepared.native.used_tools();
+        let Some(reason) = rejected_resume(resumed, used_tools, &failed.error, context.cancel)
+        else {
+            return Err(failed);
+        };
+        recover_fresh(core, state, &mut prepared, reason, events)?;
     }
 }
 
@@ -65,7 +74,12 @@ fn run_prompt(
 ) -> std::result::Result<agent::Outcome, FailedRun> {
     let core = context.core;
     let relies_on_live_cli = prompt::relies_on_live_cli(core, state)?;
-    let (text, inputs) = write_prompt(context, state, &prepared.spec, prompt)?;
+    let (text, inputs) = write_prompt(context, state, &prepared.spec, prompt).map_err(|error| {
+        if state.resume.is_some() || relies_on_live_cli {
+            return error;
+        }
+        discard_unprompted_fresh_session(core, state, error)
+    })?;
     let inputs = Arc::new(Mutex::new(inputs));
     let turn = ParkedRun {
         core,
@@ -127,6 +141,9 @@ pub(super) fn drive(
     } = *turn;
     let mut attempts: u32 = 0;
     loop {
+        if let Some(pid) = prepared.native.pid() {
+            core.store.set_turn_pid(&state.turn.id, pid)?;
+        }
         prepared
             .native
             .set_next_submission(send.origin, send.attempt)?;
@@ -157,11 +174,10 @@ pub(super) fn drive(
                 None => Err(error),
             },
         };
-        if let Err(error) = &result {
-            record_session_of_failure(turn, prepared, error)?;
-            if refused_resume(state, prepared, error, events, cancel) {
-                return result.map_err(FailedRun::from);
-            }
+        if let Err(error) = &result
+            && record_session_of_failure(turn, prepared, error)?
+        {
+            return result.map_err(FailedRun::from);
         }
         if !should_retry(state, &prepared.native, &result, attempts, cancel) {
             return finish_run(core, state, &prepared.native, result, cancel);
@@ -219,35 +235,28 @@ fn wait_to_restart(attempts: u32, cancel: &AtomicBool) -> bool {
     true
 }
 
+/// Returns whether it retired a refused session.
 fn record_session_of_failure(
     turn: &ParkedRun<'_>,
     prepared: &PreparedAgent,
     error: &Error,
-) -> Result<()> {
-    let ParkedRun {
-        core,
-        state,
-        events,
-        ..
-    } = *turn;
-    if !ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
-        return Ok(());
-    }
+) -> Result<bool> {
+    let (store, id) = (&turn.core.store, &turn.state.turn.id);
+    let resumed = turn.state.resume.as_deref();
+    let used_tools = prepared.native.used_tools();
     // A turn that parked keeps its session: it cannot take another.
-    let parked_before = events.park_claim.borrow().is_some();
-    if !parked_before && is_rejected_session(error, state.resume.as_deref()) {
-        let reason = agent::persisted_error(&error.to_string());
-        return core.store.retire_session(&state.turn.id, &reason);
+    let parked_before = turn.events.park_claim.borrow().is_some();
+    if !parked_before && let Some(reason) = rejected_resume(resumed, used_tools, error, turn.cancel)
+    {
+        store.retire_session(id, &reason)?;
+        return Ok(true);
     }
     if let Some(identity) = prepared.native.verified_identity()
-        && state
-            .resume
-            .as_deref()
-            .is_none_or(|resume| resume == identity)
+        && resumed.is_none_or(|resume| resume == identity)
     {
-        core.store.set_session(&state.turn.id, &identity)?;
+        store.set_session(id, &identity)?;
     }
-    Ok(())
+    Ok(false)
 }
 
 fn block_of_failure(
@@ -269,6 +278,17 @@ pub(super) fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool 
         return false;
     }
     let diagnostic = error.to_string().to_ascii_lowercase();
+    if [
+        "[login_required]",
+        "[provider_limit]",
+        "[unexpected_dialog]",
+        "[cancelled]",
+    ]
+    .iter()
+    .any(|marker| diagnostic.contains(marker))
+    {
+        return false;
+    }
     (diagnostic.contains("session ") && diagnostic.contains(" was not found"))
         || [
             "session not found",
@@ -279,6 +299,8 @@ pub(super) fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool 
             "cannot resume session",
             "unable to resume thread",
             "no conversation found",
+            "no saved session found",
+            "invalid session identifier",
         ]
         .iter()
         .any(|marker| diagnostic.contains(marker))

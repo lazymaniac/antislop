@@ -254,6 +254,8 @@ const PLANNER_DECISION_PREFIX: &str = "planner-decision-";
 /// A planner blocker that requires orchestration or a user decision.
 const PLANNER_BLOCKER: &str = "planner-blocker";
 const PLANNER_DRAFT: &str = "planner-draft";
+/// The authors of answers; every other message asks something.
+const ANSWER_AUTHORS: [&str; 4] = [ORCHESTRATOR, PLANNER, PLANNER_DRAFT, PLANNER_BLOCKER];
 /// The sessions that answer the user's messages, in the order they are asked.
 pub const ORCHESTRATION_ROLES: [&str; 3] = [ORCHESTRATOR, COMMENT_ORCHESTRATOR, PLANNER];
 const RUNTIME: &str = "runtime";
@@ -406,6 +408,8 @@ struct TurnSetup<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
     /// Input generation of the selection pinned before reviewer launch.
     review_generation: Option<i64>,
 }

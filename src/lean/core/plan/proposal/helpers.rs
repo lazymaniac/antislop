@@ -58,6 +58,26 @@ impl Core {
         })
     }
 
+    pub(super) fn plan_awaiting_review(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<Option<PreparedPlan>> {
+        let latest = self.store.latest_plan(conversation)?;
+        let tasks = self.store.plan(plan)?;
+        if latest.first().is_none_or(|task| task.plan_id != plan)
+            || tasks.iter().any(|task| task.status != status::PROPOSED)
+            || self.store.plan_published(conversation, plan)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(PreparedPlan {
+            id: plan.to_owned(),
+            tasks,
+            answered: self.store.last_orchestration_answered(conversation)?,
+        }))
+    }
+
     fn persist_proposed_tasks(
         &self,
         conversation: &str,
@@ -80,6 +100,9 @@ impl Core {
         plan: &PreparedPlan,
         review: &std::result::Result<Verdict, String>,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
         // Review runs outside the graph lock. An accepted plan may have
         // started since this draft was prepared; never publish it over workers.
         if let Err(error) = self.ensure_replacement_plan_allowed(conversation) {
@@ -92,15 +115,12 @@ impl Core {
         if tasks.iter().any(|task| task.status != status::PROPOSED) {
             return Ok(());
         }
-        let specs = tasks
-            .iter()
-            .map(|task| serde_json::from_value(task.spec.clone()))
-            .collect::<std::result::Result<Vec<TaskContract>, _>>()?;
         let plan = &PreparedPlan {
             id: plan.id.clone(),
             tasks,
             answered: plan.answered,
         };
+        let specs = plan.contracts()?;
         let checked = review.as_ref().is_ok_and(|verdict| verdict.approved);
         let waiting = (!checked).then_some("the plan reviewer did not approve this plan");
         let revision_token = self.plan_revision_token(conversation, &plan.id)?;
@@ -147,6 +167,15 @@ pub(super) struct PreparedPlan {
     pub(super) id: String,
     pub(super) tasks: Vec<Task>,
     pub(super) answered: u64,
+}
+
+impl PreparedPlan {
+    pub(super) fn contracts(&self) -> Result<Vec<TaskContract>> {
+        self.tasks
+            .iter()
+            .map(|task| serde_json::from_value(task.spec.clone()).map_err(Error::from))
+            .collect()
+    }
 }
 
 pub(super) fn record_addressed_comments(

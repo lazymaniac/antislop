@@ -324,7 +324,7 @@ impl Core {
         if let Some(status) = live_status(paused, self.is_idle(conversation)) {
             return Ok(status.into());
         }
-        if tasks.iter().all(|task| task.status == status::APPROVED) && !tasks.is_empty() {
+        if Task::all_approved(tasks) {
             return Ok(self.approved_plan_status(conversation, active_plan)?.into());
         }
         Ok(plan_status(tasks).into())

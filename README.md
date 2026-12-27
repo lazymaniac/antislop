@@ -367,9 +367,13 @@ routed to a profile without a `fallback` list tries it anyway.
 
 While the block is only remembered, a role keeps the fallback's own session from
 message to message. Workers and reviewers do so only within the same round, and
-the auditor always starts fresh. An orchestrator, planner or plan reviewer also
-starts fresh if a daemon restart cut off its turn. A session is never handed to
-another profile or provider.
+the auditor always starts fresh. A session is never handed to another profile or
+provider.
+
+If the daemon stops while a fallback works, the interrupted turn continues in
+that fallback's own session. If the session cannot be resumed or the fallback is
+itself blocked, the turn starts fresh with the first profile that is not blocked,
+and the transcript says why.
 
 The block lasts until the reset time that the CLI's own limit message names, when
 that message ends the CLI's output and antislop can read the time (a clock time
@@ -592,6 +596,9 @@ antislop doctor                   # configuration, state directory and CLI check
 antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
+
+Work interrupted by `antislop stop --force` is held at the next start; press
+`Space` to continue it.
 
 ### Keys
 

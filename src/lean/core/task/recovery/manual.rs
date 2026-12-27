@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::state::OperationLease;
 use crate::lean::core::task::execution::reviewer_setup;
 

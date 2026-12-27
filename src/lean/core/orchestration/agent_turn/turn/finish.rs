@@ -8,6 +8,11 @@ pub(super) fn finish(
     events: TurnEvents<'_>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
+    // A forced stop leaves a parked turn to the next start.
+    let parked = core.fenced() && events.park_claim.borrow().is_some();
+    if parked || core.store.turn_interrupted(&events.turn.id)? {
+        return Ok(None);
+    }
     match outcome {
         Ok(outcome) => finish_success(core, outcome, events, cancel),
         Err(error) => finish_failure(core, error, events, cancel),
@@ -47,9 +52,13 @@ fn finish_success(
         "answer_bytes": outcome.text.len(),
     });
     settle(core, &events, TurnStatus::Done, None, measured)?;
+    if core.store.turn_interrupted(&turn.id)? {
+        return Ok(None);
+    }
     let delivered = events.inbox.iter().map(|mail| mail.id).collect::<Vec<_>>();
     core.store
         .mark_delivered(&events.conversation, &delivered, &turn.id)?;
+    core.store.settle_recovery_successor(&turn.id)?;
     Ok(Some(outcome.text))
 }
 
@@ -104,8 +113,12 @@ pub(super) fn fail(
     };
     let measured = json!({"prompt_bytes": events.prompt_bytes.get()});
     settle(core, &events, status, Some(error), measured)?;
+    if core.store.turn_interrupted(&events.turn.id)? {
+        return Ok(None);
+    }
     record_failed_mail(&events, error);
     let steered = core.store.requeue_steered(&events.turn.id)?;
+    core.store.settle_recovery_successor(&events.turn.id)?;
     if !steered.is_empty() {
         events.announce(
             "mail_delivery_failed",

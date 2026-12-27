@@ -1,8 +1,14 @@
 mod common;
 mod support;
-use antislop::{config::Config, lean::Core};
-use serde_json::Value;
-use std::path::Path;
+use antislop::{
+    config::Config,
+    lean::{Core, Startup},
+};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::{Duration, Instant};
 
 const CALLS: &str = "calls.jsonl";
@@ -237,6 +243,21 @@ fn wait_idle(core: &Core, conversation: &str) {
         assert!(Instant::now() < deadline, "conversation never went idle");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn wait_completed(core: &Core, conversation: &str) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !core
+        .store
+        .events_since(conversation, 0, 10_000)
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "session_completed")
+    {
+        assert!(Instant::now() < deadline, "session never completed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_idle(core, conversation);
 }
 
 fn accept_latest_reviewed_plan(core: &std::sync::Arc<Core>, conversation: &str) {
@@ -1048,4 +1069,528 @@ if 'revise-t2' in prompt and 'Accepted plan snapshot' in prompt:
         })
         .count();
     assert_eq!(starts, 1, "t2 started on the old contract");
+}
+
+#[test]
+fn interrupted_final_audit_reconciles_committed_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("result.txt"), "initial integrated result\n").unwrap();
+
+    let (codex, agy) = fake_clis(dir.path());
+    let marker = dir.path().join("audit-started");
+    let release = dir.path().join("release-audit");
+    let _release_guard = common::ReleaseOnDrop(release.clone());
+
+    let codex_script = std::fs::read_to_string(&codex).unwrap().replace(
+        r#""change_kind": "none", "kind": "architecture""#,
+        r#""change_kind": "none", "kind": "architecture", "outputs": ["result.txt"]"#,
+    );
+    assert!(codex_script.contains(r#""outputs": ["result.txt"]"#));
+    std::fs::write(&codex, codex_script).unwrap();
+
+    let agy_script = std::fs::read_to_string(&agy).unwrap();
+    let needle = "if any(marker in prompt for marker in REVIEW):\n";
+    assert!(agy_script.contains(needle));
+    let agy_script = agy_script.replace(
+        needle,
+        &format!(
+            "{needle}    if 'independent delivery auditor' in prompt:\n        import os, time\n        open({marker:?}, 'w').close()\n        while not os.path.exists({release:?}): time.sleep(0.01)\n"
+        ),
+    );
+    std::fs::write(&agy, agy_script).unwrap();
+
+    let base_state = dir.path().join("state-base");
+    let cfg = config(&codex, &agy);
+    let core = Core::open(&base_state, cfg.clone()).unwrap();
+    let conversation = support::fixture_conversation(&core, &project).unwrap();
+    core.send(&conversation.id, "Assess storage and TUI")
+        .unwrap();
+    accept_latest_reviewed_plan(&core, &conversation.id);
+
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !marker.exists() {
+        assert!(Instant::now() < deadline, "audit did not reach barrier");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let approved_before = core.store.latest_plan(&conversation.id).unwrap();
+    assert!(approved_before.iter().all(|t| t.status == "approved"));
+    let plan_id = approved_before[0].plan_id.clone();
+    let audit_turn = core
+        .store
+        .last_turn(&conversation.id, "auditor")
+        .unwrap()
+        .expect("auditor turn started");
+    let binding: String = {
+        let conn = Connection::open(base_state.join("core.db")).unwrap();
+        conn.query_row(
+            "SELECT binding FROM turn_assignments WHERE turn_id=?1",
+            [&audit_turn.id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+
+    let read_calls = || -> Vec<Value> {
+        std::fs::read_to_string(dir.path().join(CALLS))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let count_role_calls = |calls: &[Value]| -> (usize, usize) {
+        let mut auditor = 0;
+        let mut task_agents = 0;
+        for call in calls {
+            let prompt = call["args"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if prompt.contains("independent delivery auditor") {
+                auditor += 1;
+            } else if prompt.contains("independent Task Reviewer")
+                || prompt.contains("Task: Storage")
+                || prompt.contains("Task: TUI")
+            {
+                task_agents += 1;
+            }
+        }
+        (auditor, task_agents)
+    };
+
+    let snapshot_db = |name: &str| -> PathBuf {
+        let dst_dir = dir.path().join(name);
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::set_permissions(&dst_dir, PermissionsExt::from_mode(0o700)).unwrap();
+        let dst_path = dst_dir.join("core.db");
+        let src = Connection::open(base_state.join("core.db")).unwrap();
+        src.execute("VACUUM INTO ?1", [dst_path.to_str().unwrap()])
+            .unwrap();
+        let dst = Connection::open(&dst_path).unwrap();
+        dst.execute("UPDATE turns SET pid=NULL WHERE status='running'", [])
+            .unwrap();
+        fn copy_tree(src: &Path, dst: &Path) {
+            std::fs::create_dir_all(dst).unwrap();
+            std::fs::set_permissions(dst, PermissionsExt::from_mode(0o700)).unwrap();
+            for entry in std::fs::read_dir(src).unwrap() {
+                let entry = entry.unwrap();
+                let target = dst.join(entry.file_name());
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    copy_tree(&entry.path(), &target);
+                } else if kind.is_file() {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        for name in ["session-content", "task-state"] {
+            let src_sub = base_state.join(name);
+            if src_sub.exists() {
+                copy_tree(&src_sub, &dst_dir.join(name));
+            }
+        }
+        dst_dir
+    };
+
+    let open_state = |state: &Path| Connection::open(state.join("core.db")).unwrap();
+    let finish_auditor_turn = |db: &Connection| {
+        db.execute(
+            "UPDATE turns SET status='done',finished_ms=1 WHERE id=?1",
+            [&audit_turn.id],
+        )
+        .unwrap();
+    };
+    let save_audit_event = |state: &Path, payload: Value| -> i64 {
+        let db = open_state(state);
+        finish_auditor_turn(&db);
+        db.execute(
+            "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms)
+             VALUES(?1,?2,'audit',?3,1)",
+            params![conversation.id, plan_id, payload.to_string()],
+        )
+        .unwrap();
+        db.last_insert_rowid()
+    };
+    let automatic_audit = |approved: bool, report: &str| {
+        json!({
+            "plan": plan_id,
+            "binding": binding,
+            "approved": approved,
+            "automatic": true,
+            "findings": [],
+            "report": report
+        })
+    };
+    let continue_held = |core: &Arc<Core>| {
+        assert!(core.store.paused(&conversation.id).unwrap());
+        core.pause(&conversation.id, false).unwrap();
+        wait_idle(core, &conversation.id);
+    };
+    let events_of = |core: &Core| {
+        core.store
+            .events_since(&conversation.id, 0, 10_000)
+            .unwrap()
+    };
+    let count_of = |core: &Core, kind: &str| {
+        events_of(core)
+            .iter()
+            .filter(|event| event.kind == kind)
+            .count()
+    };
+    let assert_one_handoff = |core: &Core| {
+        let events = events_of(core);
+        let audit = events.iter().find(|event| event.kind == "audit").unwrap();
+        for kind in ["audit", "plan_report_published", "plan_report_replied"] {
+            assert_eq!(count_of(core, kind), 1, "{kind}: {events:?}");
+        }
+        let published = events
+            .iter()
+            .find(|event| event.kind == "plan_report_published")
+            .unwrap();
+        assert_eq!(published.payload["audit"], audit.seq);
+    };
+    let assert_tasks_untouched = |core: &Core, calls_before: &[Value]| {
+        assert_eq!(
+            count_role_calls(&read_calls()).1,
+            count_role_calls(calls_before).1
+        );
+        assert_eq!(
+            core.store.latest_plan(&conversation.id).unwrap(),
+            approved_before
+        );
+    };
+    let new_auditors = |calls_before: &[Value]| {
+        count_role_calls(&read_calls()).0 - count_role_calls(calls_before).0
+    };
+
+    let state_terminal = snapshot_db("state-terminal");
+    let state_audit_event = snapshot_db("state-audit-event");
+    let state_failed_audit = snapshot_db("state-failed-audit");
+    let state_handoff = snapshot_db("state-handoff");
+    let state_binding = snapshot_db("state-binding");
+    let state_config = snapshot_db("state-config");
+    let state_legacy = snapshot_db("state-legacy");
+    let state_superseded = snapshot_db("state-superseded");
+    let state_unstarted = snapshot_db("state-unstarted");
+
+    let state_cancelled_approved = snapshot_db("state-cancelled-approved");
+    let state_cancelled_rejected = snapshot_db("state-cancelled-rejected");
+
+    std::fs::write(&release, "go").unwrap();
+    wait_completed(&core, &conversation.id);
+    let calls_before_independent = read_calls().len();
+    let independent = core
+        .plan_report(&conversation.id, &plan_id, &AtomicBool::new(false))
+        .unwrap();
+    assert!(independent.contains("Independent audit"), "{independent}");
+    let calls_after_independent = read_calls();
+    assert_eq!(
+        calls_after_independent.len(),
+        calls_before_independent + 1,
+        "ordinary independent re-audit must launch a fresh auditor call: independent={independent} last audit={:?}",
+        core.store
+            .events_since(&conversation.id, 0, 10_000)
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|event| event.kind == "audit")
+    );
+    let indep_args = calls_after_independent.last().unwrap()["args"]
+        .as_array()
+        .unwrap();
+    assert!(
+        !indep_args
+            .iter()
+            .any(|arg| arg.as_str().is_some_and(|s| s == "--resume")),
+        "ordinary independent re-audit must not resume a prior session: {indep_args:?}"
+    );
+    drop(core);
+
+    {
+        open_state(&state_terminal)
+            .execute(
+                "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
+                params![
+                    audit_turn.id,
+                    json!({
+                        "type": "review",
+                        "report": "committed terminal auditor report",
+                        "verdict": {
+                            "approved": true,
+                            "findings": [],
+                            "coverage": {},
+                            "resolved": [],
+                            "resolution_evidence": {}
+                        }
+                    })
+                    .to_string()
+                ],
+            )
+            .unwrap();
+
+        let calls = read_calls();
+        let core = Core::open_with(&state_terminal, cfg.clone(), Startup::Hold).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(read_calls().len(), calls.len());
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 0);
+        assert_tasks_untouched(&core, &calls);
+        assert_one_handoff(&core);
+        let events = events_of(&core);
+        let audit = events.iter().find(|event| event.kind == "audit").unwrap();
+        assert_eq!(audit.payload["binding"], binding);
+        assert_eq!(audit.payload["report"], "committed terminal auditor report");
+    }
+
+    {
+        save_audit_event(
+            &state_audit_event,
+            automatic_audit(true, "already persisted audit"),
+        );
+        let calls = read_calls();
+        let core = Core::open_with(&state_audit_event, cfg.clone(), Startup::Hold).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(read_calls().len(), calls.len());
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 0);
+        assert_tasks_untouched(&core, &calls);
+        assert_one_handoff(&core);
+    }
+
+    {
+        let audit_seq = save_audit_event(
+            &state_handoff,
+            automatic_audit(true, "already handed off audit"),
+        );
+        let db = open_state(&state_handoff);
+        db.execute(
+            "INSERT INTO messages(conversation_id,author,text,created_ms) VALUES(?1,'runtime',?2,2)",
+            params![
+                conversation.id,
+                "The plan finished. Results of each task follow.\nfixed report"
+            ],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms)
+             VALUES(?1,?2,'plan_report_published',?3,2)",
+            params![
+                conversation.id,
+                plan_id,
+                json!({"message": db.last_insert_rowid(), "audit": audit_seq}).to_string(),
+            ],
+        )
+        .unwrap();
+        drop(db);
+
+        let calls = read_calls();
+        let core = Core::open_with(&state_handoff, cfg.clone(), Startup::Hold).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(read_calls().len(), calls.len());
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 0);
+        assert_tasks_untouched(&core, &calls);
+        assert_one_handoff(&core);
+    }
+
+    {
+        let mut stale = automatic_audit(false, "stale negative verdict");
+        stale["findings"] =
+            json!([{"severity":"high","issue":"stale finding","where":"result.txt:1"}]);
+        save_audit_event(&state_binding, stale);
+
+        std::fs::write(project.join("result.txt"), "mutated integrated result\n").unwrap();
+        let calls = read_calls();
+        let core = Core::open_with(&state_binding, cfg.clone(), Startup::Hold).unwrap();
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 1);
+        assert_tasks_untouched(&core, &calls);
+        let events = events_of(&core);
+        assert!(events.iter().any(|event| {
+            event.kind == "notice"
+                && event.payload["text"].as_str().is_some_and(|text| {
+                    text.contains("changed since the previous final audit started")
+                })
+        }));
+        let latest = events.iter().rev().find(|e| e.kind == "audit").unwrap();
+        assert_eq!(latest.payload["approved"], true);
+        assert_ne!(latest.payload["binding"], binding);
+        std::fs::write(project.join("result.txt"), "initial integrated result\n").unwrap();
+    }
+
+    {
+        open_state(&state_config)
+            .execute(
+                "UPDATE turns SET session_id='AUDIT-ORIG' WHERE id=?1",
+                [&audit_turn.id],
+            )
+            .unwrap();
+        let mut updated_cfg = cfg.clone();
+        updated_cfg.profiles.get_mut("agent").unwrap().model = Some("changed-audit-model".into());
+
+        let calls = read_calls();
+        let core = Core::open_with(&state_config, updated_cfg, Startup::Hold).unwrap();
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 1);
+        assert_tasks_untouched(&core, &calls);
+        let after = read_calls();
+        let args = after[calls.len()..]
+            .iter()
+            .find(|call| count_role_calls(std::slice::from_ref(*call)).0 == 1)
+            .and_then(|call| call["args"].as_array())
+            .expect("fresh auditor call");
+        assert!(args.iter().any(|arg| arg == "changed-audit-model"));
+        assert!(!args.iter().any(|arg| arg == "AUDIT-ORIG"));
+        assert!(events_of(&core).iter().any(|event| {
+            event.kind == "notice"
+                && event.payload["text"].as_str().is_some_and(|text| {
+                    text.contains("Starting a new auditor session with the retained context")
+                })
+        }));
+    }
+
+    {
+        save_audit_event(
+            &state_legacy,
+            json!({"plan": plan_id, "binding": binding, "approved": true}),
+        );
+        let calls = read_calls().len();
+        let core = Core::open_with(&state_legacy, cfg.clone(), Startup::Hold).unwrap();
+        assert!(!core.store.paused(&conversation.id).unwrap());
+        wait_idle(&core, &conversation.id);
+        assert_eq!(read_calls().len(), calls);
+        assert_eq!(count_of(&core, "plan_report_published"), 0);
+    }
+
+    {
+        let db = open_state(&state_superseded);
+        db.execute(
+            "UPDATE turns SET session_id='AUDIT-ORIG' WHERE id=?1",
+            [&audit_turn.id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms)
+             VALUES(?1,?2,'audit',?3,1)",
+            params![
+                conversation.id,
+                plan_id,
+                json!({
+                    "plan": plan_id,
+                    "binding": "superseded",
+                    "approved": false,
+                    "automatic": true,
+                })
+                .to_string(),
+            ],
+        )
+        .unwrap();
+        drop(db);
+
+        let calls = read_calls();
+        let core = Core::open_with(&state_superseded, cfg.clone(), Startup::Hold).unwrap();
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 1);
+        assert_tasks_untouched(&core, &calls);
+        assert!(read_calls()[calls.len()..].iter().any(|call| {
+            call["args"]
+                .as_array()
+                .is_some_and(|args| args.iter().any(|arg| arg == "AUDIT-ORIG"))
+        }));
+        let events = events_of(&core);
+        let latest = events.iter().rev().find(|e| e.kind == "audit").unwrap();
+        assert_eq!(latest.payload["binding"], binding);
+    }
+
+    {
+        let db = open_state(&state_unstarted);
+        db.execute(
+            "DELETE FROM turn_assignments WHERE turn_id=?1",
+            [&audit_turn.id],
+        )
+        .unwrap();
+        finish_auditor_turn(&db);
+        let reopened = db
+            .execute(
+                "UPDATE interruption_claims SET disposition='pending',settled_ms=NULL
+                 WHERE claim_key=?1",
+                [format!("audit:{plan_id}:")],
+            )
+            .unwrap();
+        assert_eq!(
+            reopened, 1,
+            "the runner claims the audit before starting it"
+        );
+        drop(db);
+
+        let calls = read_calls();
+        let core = Core::open_with(&state_unstarted, cfg.clone(), Startup::Hold).unwrap();
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 1);
+        assert_tasks_untouched(&core, &calls);
+        assert_one_handoff(&core);
+        assert!(!events_of(&core).iter().any(|event| {
+            event.kind == "notice"
+                && event.payload["text"].as_str().is_some_and(|text| {
+                    text.contains("changed since the previous final audit started")
+                })
+        }));
+    }
+
+    {
+        let mut failed = automatic_audit(false, "");
+        failed["error"] = json!("the provider request was cancelled upstream");
+        save_audit_event(&state_failed_audit, failed);
+        let calls = read_calls();
+        let core = Core::open_with(&state_failed_audit, cfg.clone(), Startup::Hold).unwrap();
+        continue_held(&core);
+
+        assert_eq!(new_auditors(&calls), 0);
+        assert_tasks_untouched(&core, &calls);
+        assert_one_handoff(&core);
+    }
+
+    for (state, approved) in [
+        (&state_cancelled_approved, true),
+        (&state_cancelled_rejected, false),
+    ] {
+        save_audit_event(state, automatic_audit(approved, "saved before cancel"));
+        let calls = read_calls();
+        let core = Core::open_with(state, cfg.clone(), Startup::Hold).unwrap();
+        core.cancel(&conversation.id);
+        continue_held(&core);
+        core.pause(&conversation.id, true).unwrap();
+        core.pause(&conversation.id, false).unwrap();
+        wait_idle(&core, &conversation.id);
+
+        assert_eq!(read_calls().len(), calls.len());
+        assert_eq!(count_of(&core, "plan_report_published"), 0);
+        assert_eq!(count_of(&core, "plan_report_replied"), 0);
+        let events = events_of(&core);
+        let cancelled = events.iter().rev().find(|e| e.kind == "audit").unwrap();
+        assert_eq!(cancelled.payload["cancelled"], true);
+        assert!(
+            cancelled.payload["error"]
+                .as_str()
+                .unwrap()
+                .contains("cancelled")
+        );
+
+        core.resume_plan(&conversation.id, &plan_id).unwrap();
+        wait_idle(&core, &conversation.id);
+        assert_eq!(new_auditors(&calls), 1, "a retry audits again");
+        assert_tasks_untouched(&core, &calls);
+        assert_eq!(count_of(&core, "plan_report_published"), 1);
+    }
 }

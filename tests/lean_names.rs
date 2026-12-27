@@ -432,6 +432,20 @@ fn make_legacy(state: &Path, project: &Path, task: &Task) {
         )
         .unwrap();
     assert_eq!(recorded, 1, "one run of the writer");
+    // A run that was cut off has recorded no result, and an older version did
+    // not store what a run was assigned.
+    for table in ["agent_results", "turn_assignments"] {
+        let removed = db
+            .execute(
+                &format!(
+                    "DELETE FROM {table}
+                     WHERE turn_id IN (SELECT turn_id FROM run_contexts WHERE cwd=?1)"
+                ),
+                [cwd],
+            )
+            .unwrap();
+        assert_eq!(removed, 1, "{table}");
+    }
     db.execute(
         "UPDATE run_contexts SET provider_session_id='earlier-session' WHERE cwd=?1",
         [cwd],

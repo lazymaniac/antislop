@@ -1,3 +1,4 @@
+use crate::lean::daemon::activation;
 use crate::lean::*;
 use task_thread::execute_task;
 
@@ -76,7 +77,7 @@ impl<'a> Scheduler<'a> {
                 continue;
             }
             if self.reservations.is_empty() {
-                if crate::lean::daemon::activation::pending(self.core) {
+                if activation::pending(self.core) {
                     break;
                 }
                 if !self.blocked_worktrees.is_empty() {
@@ -105,7 +106,7 @@ impl<'a> Scheduler<'a> {
     where
         'a: 'scope,
     {
-        if crate::lean::daemon::activation::pending(self.core) {
+        if activation::pending(self.core) || self.core.fenced() {
             return false;
         }
         let _graph_guard = self
@@ -157,6 +158,13 @@ impl<'a> Scheduler<'a> {
             .lock()
             .expect("revision mutex")
             .contains(&task.id)
+            && !self
+                .core
+                .activity
+                .task_cancels
+                .lock()
+                .expect("task cancel mutex")
+                .contains_key(&task.id)
             && !self.core.task_park_recovering(&task.id)
             && !self.core.activity.manual_review_running(&task.id)
             && !self.core.store.scope_holds_task(&task.id).unwrap_or(true)

@@ -21,9 +21,13 @@ pub(super) fn finish(
         }
         let turn = core
             .store
-            .last_turn(conversation, ORCHESTRATOR)?
+            .last_turn(conversation, &context.role)?
             .ok_or_else(|| crate::invalid("the plan report reply has no orchestrator turn"))?;
-        core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
+        core.emit_comment_reply(
+            conversation,
+            &context.request.full.comments.comments,
+            &result,
+        )?;
         core.store.reply_to_plan_report(
             conversation,
             &turn.id,
@@ -38,7 +42,11 @@ pub(super) fn finish(
     if matches!(result, TurnResult::Reframing { .. }) {
         return Ok(());
     }
-    core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
+    core.emit_comment_reply(
+        conversation,
+        &context.request.full.comments.comments,
+        &result,
+    )?;
     match result {
         TurnResult::Question { question } if context.interviewing => {
             let asked = match context.recovered {
@@ -331,6 +339,7 @@ mod tests {
             let result: TurnResult = serde_json::from_value(receipt["result"].clone()).unwrap();
             let context = prepare(core, conversation, message, None).unwrap();
             let prompt = super::super::render_prompt(
+                core,
                 &context,
                 crate::lean::prompt_context::SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
@@ -339,7 +348,8 @@ mod tests {
                 },
                 &mut Default::default(),
                 false,
-            );
+            )
+            .unwrap();
             assert!(prompt.contains("Read the final auditor report with read_audit"));
             assert!(!prompt.contains("Use reported"));
             finish(

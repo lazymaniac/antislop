@@ -104,7 +104,8 @@ pub(super) fn store(
     let unchanged = keeps_content(&work.project, &subject.snapshot, &fixed)?;
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
-    let Some(task) = subject.owned(core, &work.task.id)? else {
+    let owned = subject.owned(core, &work.task.id)?;
+    let Some(task) = owned.filter(|_| !core.fenced()) else {
         return discard(core, work);
     };
     work.task = task;
@@ -120,6 +121,10 @@ pub(super) fn store(
 }
 
 fn discard(core: &Core, work: &RecoveryWork) -> Result<Stored> {
+    // A forced stop takes the task from the review, which the next start resumes.
+    if core.fenced() {
+        return Ok(Stored::Discarded);
+    }
     let status = core
         .store
         .task_by_id(&work.task.id)?

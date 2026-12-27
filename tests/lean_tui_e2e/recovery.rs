@@ -1,9 +1,10 @@
 //! Task Recovery, Unblock Actions & Integration Consent E2E cases
-//! (`UI-RC-001`..`UI-RC-005`).
+//! (`UI-RC-001`..`UI-RC-006`).
 //!
 //! Every case drives the real Cargo-built `antislop chat` binary on a live PTY
 //! against an isolated daemon, SQLite store, and Git project.
 
+use crate::common;
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
@@ -16,7 +17,7 @@ use antislop::lean::{
     content::Content,
     daemon::{ConversationRequest, Request},
     git,
-    store::Store,
+    store::{Store, TurnStatus},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ cases! {
     ui_rc_003_manual_snapshot_review_and_cascade => ("UI-RC-003", "manual-snapshot-review-and-cascade", manual_snapshot_review_and_cascade);
     ui_rc_004_two_step_integration_consent => ("UI-RC-004", "two-step-integration-consent", two_step_integration_consent);
     ui_rc_005_stale_freshness_token_rejection => ("UI-RC-005", "stale-freshness-token-rejection", stale_freshness_token_rejection);
+    force_stop_space_resumes_automatic_final_audit => ("UI-RC-006", "force-stop-space-resumes-automatic-final-audit", run_force_stop_space_resumes_automatic_final_audit);
 }
 
 const EXAMPLE_CONFIG: &str = include_str!("../../examples/antislop.toml");
@@ -1298,6 +1300,379 @@ fn stale_freshness_token_rejection() {
 
     // User's unsent composer draft must still be 100% intact.
     assert_composer_draft_preserved(&mut tui, draft);
+
+    quit(tui, &mut fixture);
+}
+
+type TaskSnapshot = (String, String, i64, Option<String>, Option<String>);
+
+/// `UI-RC-006`: Force-stop during automatic final audit holds on restart with
+/// zero launches until Space; Space launches one AUDITOR reusing the original
+/// compatible native session ID and binding/scope without rerunning approved
+/// tasks; interrupting the successor again preserves held recovery.
+fn run_force_stop_space_resumes_automatic_final_audit() {
+    let plan_id = Rc::new(RefCell::new(String::new()));
+    let plan_seed = plan_id.clone();
+    let root_ref = Rc::new(RefCell::new(PathBuf::new()));
+    let root_setup = root_ref.clone();
+    let root_seed = root_ref.clone();
+
+    let mut fixture = Fixture::with_options(
+        codex_only_config(),
+        move |root, project| {
+            *root_setup.borrow_mut() = root.to_path_buf();
+            commit_project_config(project);
+            let launches = root.join("audit-launches.jsonl");
+            let hold = root.join("audit-hold");
+            let entered = root.join("audit-entered");
+            providers::install_workflow_provider(
+                root,
+                &format!(
+                    r#"
+import os, re, time
+launches = {launches:?}
+hold = {hold:?}
+entered = {entered:?}
+argv = sys.argv[1:]
+resume_id = argv[-2] if "resume" in argv else None
+if "independent delivery auditor" in prompt:
+    role = "auditor"
+    tid = resume_id or "AUDIT-E2E-1"
+elif "independent Task Reviewer" in prompt:
+    role = "reviewer"
+    tid = resume_id or "REV-E2E-1"
+elif "Task: Audit E2E task" in prompt:
+    role = "worker"
+    tid = resume_id or "WORK-E2E-1"
+else:
+    role = "orchestrator"
+    tid = resume_id or "ORCH-E2E-1"
+with open(launches, "a") as fh:
+    fh.write(json.dumps({{"role": role, "resume": resume_id, "tid": tid, "argv": argv}}) + "\n")
+    fh.flush()
+print(json.dumps({{"type": "thread.started", "thread_id": tid}}), flush=True)
+if role == "auditor":
+    import urllib.request
+    body = {{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {{
+        "name": "read_plan_context", "_meta": {{"threadId": tid}},
+        "arguments": {{"turn": os.environ["FIXTURE_TURN"]}}}}}}
+    urllib.request.urlopen(urllib.request.Request(
+        os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+        {{"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
+         "Content-Type": "application/json"}}), timeout=30).read()
+    if os.path.exists(hold):
+        open(entered, "w").write("entered\n")
+        while os.path.exists(hold):
+            time.sleep(0.01)
+    answer = "Audit complete.\n```verdict\n" + json.dumps({{"approved": True, "findings": []}}) + "\n```"
+elif role == "reviewer":
+    listed = prompt.split("Obligations:", 1)[-1].split("The catalog risks", 1)[0]
+    coverage = {{key: {{"status": "ok", "note": "verified"}} for key in re.findall(r"^- (\w+): ", listed, re.M)}}
+    answer = "```verdict\n" + json.dumps({{"approved": True, "findings": [], "coverage": coverage}}) + "\n```"
+elif role == "worker":
+    answer = json.dumps({{
+        "type": "completed",
+        "summary": "Audit E2E task completed.",
+        "report": "Audit E2E report body.",
+        "commit_message": "docs: audit e2e report",
+    }})
+else:
+    answer = "Final audit report delivered."
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}), flush=True)
+print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
+"#,
+                    launches = launches.to_string_lossy(),
+                    hold = hold.to_string_lossy(),
+                    entered = entered.to_string_lossy(),
+                ),
+            );
+        },
+        move |store, conversation| {
+            let specs = vec![json!({
+                "id": "t-audit",
+                "title": "Audit E2E task",
+                "goal": "Produce an analysis report for final audit recovery",
+                "kind": "analysis",
+                "change_kind": "none",
+                "acceptance_criteria": [{"id": "C1", "text": "Report completed cleanly"}],
+            })];
+            let plan = seed_accepted_plan(store, conversation, &specs);
+            *plan_seed.borrow_mut() = plan.clone();
+            let db = open_writable(&root_seed.borrow().join("s/core.db"));
+            db.execute(
+                "UPDATE events SET payload=json_set(payload,'$.review',json('{\"approved\":true,\"findings\":[]}')) WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_proposed'",
+                params![conversation, plan],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
+                params![conversation],
+            )
+            .unwrap();
+            let asked = store
+                .messages_after(conversation, 0)
+                .unwrap()
+                .last()
+                .unwrap()
+                .seq;
+            let planned = store
+                .start_turn(conversation, "planner", "codex", asked, Some(&plan))
+                .unwrap();
+            store
+                .finish_turn(&planned.id, TurnStatus::Done, None)
+                .unwrap();
+        },
+    );
+
+    let root = root_ref.borrow().clone();
+    let launches_file = root.join("audit-launches.jsonl");
+    let hold_file = root.join("audit-hold");
+    let entered_file = root.join("audit-entered");
+    let plan = plan_id.borrow().clone();
+
+    let read_launches = || -> Vec<Value> {
+        std::fs::read_to_string(&launches_file)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let role_count = |launches: &[Value], role: &str| -> usize {
+        launches
+            .iter()
+            .filter(|entry| entry["role"] == role)
+            .count()
+    };
+    let is_paused = |fixture: &Fixture| -> bool {
+        fixture
+            .db()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pauses WHERE conversation_id=?1)",
+                [&fixture.conversation],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            != 0
+    };
+    let task_snapshots = |fixture: &Fixture| -> Vec<TaskSnapshot> {
+        let db = fixture.db();
+        let mut stmt = db
+            .prepare(
+                "SELECT id, status, round, report, verdict FROM tasks WHERE plan_id=?1 ORDER BY position",
+            )
+            .unwrap();
+        stmt.query_map([&plan], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+
+    std::fs::write(&hold_file, "hold-1").unwrap();
+    fixture
+        .client()
+        .call(&Request::Conversation(ConversationRequest::Resume {
+            conversation: fixture.conversation.clone(),
+            operation_id: None,
+            plan: plan.clone(),
+            revision_token: None,
+        }))
+        .unwrap();
+
+    common::wait_until(
+        "all tasks approved and automatic auditor active with native ID",
+        || {
+            if !entered_file.exists() {
+                return false;
+            }
+            let db = fixture.db();
+            let all_approved: bool = db
+                .query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND status<>'approved')",
+                    [&plan],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let active_auditor: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND role='auditor' AND status='running' AND session_id='AUDIT-E2E-1')",
+                    [&fixture.conversation],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            all_approved && active_auditor
+        },
+    );
+
+    let snapshots_before = task_snapshots(&fixture);
+    let launches_before = read_launches();
+    let workers_before = role_count(&launches_before, "worker");
+    let reviewers_before = role_count(&launches_before, "reviewer");
+    let auditors_before = role_count(&launches_before, "auditor");
+    assert_eq!(auditors_before, 1);
+    let original_binding: String = fixture
+        .db()
+        .query_row(
+            "SELECT binding FROM turn_assignments WHERE owner_kind='audit' AND owner_id=?1 ORDER BY rowid DESC LIMIT 1",
+            [&plan],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    fixture.restart_daemon();
+    let _ = std::fs::remove_file(fixture.state.join("stopped"));
+    let _ = std::fs::remove_file(&entered_file);
+
+    let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
+    tui.wait_text("i type");
+    tui.pump_for(Duration::from_millis(800));
+    assert!(
+        is_paused(&fixture),
+        "conversation must be held after restart"
+    );
+    assert_eq!(
+        read_launches().len(),
+        launches_before.len(),
+        "no new CLI launch may happen before Space"
+    );
+
+    tui.key(b" ");
+    common::wait_until("Space did not launch successor auditor", || {
+        entered_file.exists()
+            && fixture
+                .db()
+                .query_row(
+                    "SELECT count(*) FROM turns WHERE conversation_id=?1 AND role='auditor' AND status='running'",
+                    [&fixture.conversation],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+                == 1
+    });
+
+    let launches_after_first_space = read_launches();
+    assert_eq!(
+        launches_after_first_space.len(),
+        launches_before.len() + 1,
+        "Space must launch exactly one AUDITOR"
+    );
+    let resumed = launches_after_first_space.last().unwrap();
+    assert_eq!(resumed["role"], "auditor");
+    assert_eq!(
+        resumed["resume"], "AUDIT-E2E-1",
+        "successor AUDITOR must resume original compatible native ID: {resumed}"
+    );
+    assert_eq!(
+        role_count(&launches_after_first_space, "worker"),
+        workers_before
+    );
+    assert_eq!(
+        role_count(&launches_after_first_space, "reviewer"),
+        reviewers_before
+    );
+    assert_eq!(task_snapshots(&fixture), snapshots_before);
+    let successor_binding: String = fixture
+        .db()
+        .query_row(
+            "SELECT binding FROM turn_assignments WHERE owner_kind='audit' AND owner_id=?1 ORDER BY rowid DESC LIMIT 1",
+            [&plan],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(successor_binding, original_binding);
+
+    drop(tui);
+    fixture.restart_daemon();
+    let _ = std::fs::remove_file(fixture.state.join("stopped"));
+    let _ = std::fs::remove_file(&hold_file);
+    let _ = std::fs::remove_file(&entered_file);
+
+    let launches_before_second_space = read_launches().len();
+    let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
+    tui.wait_text("i type");
+    tui.pump_for(Duration::from_millis(800));
+    assert!(
+        is_paused(&fixture),
+        "conversation must remain held after interrupting successor"
+    );
+    assert_eq!(
+        read_launches().len(),
+        launches_before_second_space,
+        "no new CLI launch may happen before second Space"
+    );
+
+    tui.key(b" ");
+    common::wait_until(
+        "second Space did not complete automatic final audit",
+        || {
+            let db = fixture.db();
+            let audit_done: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='audit' AND json_extract(payload,'$.approved')=1)",
+                params![fixture.conversation, plan],
+                |row| row.get(0),
+            )
+            .unwrap();
+            let replied: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_replied')",
+                params![fixture.conversation, plan],
+                |row| row.get(0),
+            )
+            .unwrap();
+            let completed: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+                    [&fixture.conversation],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            audit_done && replied && completed
+        },
+    );
+
+    let launches_final = read_launches();
+    let third_auditor = launches_final
+        .iter()
+        .rev()
+        .find(|entry| entry["role"] == "auditor")
+        .expect("third auditor launch");
+    assert_eq!(
+        third_auditor["resume"], "AUDIT-E2E-1",
+        "repeated recovery must keep reusing AUDIT-E2E-1: {third_auditor}"
+    );
+    assert_eq!(role_count(&launches_final, "worker"), workers_before);
+    assert_eq!(role_count(&launches_final, "reviewer"), reviewers_before);
+    assert_eq!(task_snapshots(&fixture), snapshots_before);
+    let audit_events: i64 = fixture
+        .db()
+        .query_row(
+            "SELECT count(*) FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='audit'",
+            params![fixture.conversation, plan],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let published_events: i64 = fixture
+        .db()
+        .query_row(
+            "SELECT count(*) FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_published'",
+            params![fixture.conversation, plan],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audit_events, 1, "must persist exactly one audit event");
+    assert_eq!(
+        published_events, 1,
+        "must publish exactly one plan report handoff"
+    );
 
     quit(tui, &mut fixture);
 }

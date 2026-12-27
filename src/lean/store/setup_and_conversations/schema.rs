@@ -85,3 +85,56 @@ pub(super) fn initialize_plan_tables(transaction: &rusqlite::Transaction<'_>) ->
     transaction.execute_batch(PLAN_TABLE_SCHEMA)?;
     Ok(())
 }
+
+/// Creates the recovery tables and adds what a database from before lacks.
+pub(super) fn initialize_recovery_tables(connection: &Connection) -> Result<()> {
+    connection.execute_batch(include_str!("../interruption_schema.sql"))?;
+    add_missing_column(connection, "turns", "recovery_origin", "TEXT")?;
+    let closed = "INTEGER NOT NULL DEFAULT 0";
+    add_missing_column(connection, "turn_assignments", "closed", closed)?;
+    // Not in the schema file: an older table has this column only from here on.
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS turn_assignments_open
+             ON turn_assignments(turn_id) WHERE closed=0",
+        [],
+    )?;
+    Ok(())
+}
+
+fn add_missing_column(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<()> {
+    let present: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+        [table, column],
+        |row| row.get(0),
+    )?;
+    if !present {
+        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {definition}");
+        connection.execute(&alter, [])?;
+    }
+    Ok(())
+}
+
+pub(super) fn widen_approval_modes(migration: &rusqlite::Transaction<'_>) -> Result<()> {
+    let schema: String = migration.query_row(
+        "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !schema.contains("'automatic'") {
+        // SQLite cannot widen an existing CHECK constraint in place.
+        migration.execute_batch(
+            "ALTER TABLE approval_modes RENAME TO previous_approval_modes;
+             CREATE TABLE approval_modes(
+               conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+               mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous','automatic')));
+             INSERT INTO approval_modes SELECT conversation_id,mode FROM previous_approval_modes;
+             DROP TABLE previous_approval_modes;",
+        )?;
+    }
+    Ok(())
+}

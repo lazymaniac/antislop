@@ -117,6 +117,7 @@ pub(in crate::lean) struct Locks {
     /// Serializes message commits and orchestrator starts with session deletion
     /// and the final runtime handoff.
     pub(in crate::lean) session_lifecycle: Mutex<()>,
+    pub(in crate::lean) restarting: Mutex<()>,
 }
 
 fn has(map: &Mutex<HashMap<String, impl Sized>>, key: &str) -> bool {
@@ -196,6 +197,9 @@ impl Core {
             !daemon::activation::pending(self) && !self.state.join("stopped").exists(),
             "runtime is switching or stopping; retry after readiness is confirmed",
         )
+    }
+    pub(in crate::lean) fn fenced(&self) -> bool {
+        self.state.join("stopped").exists()
     }
     pub(in crate::lean) fn cancel_task_operations(&self, conversation: &str, task: &str) -> usize {
         self.activity

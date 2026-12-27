@@ -1,5 +1,6 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::prompts;
+use crate::lean::store::RetainedHistory;
 use crate::lean::*;
 
 /// Current local failures and pending questions for orchestration.
@@ -77,6 +78,17 @@ fn initial_orchestrator_prompt(project: &Path) -> String {
         prompts::template!(INITIAL_ORCHESTRATOR_PROMPT),
         tasks::orchestrator_instructions(),
         project.display()
+    )
+}
+
+pub(in crate::lean) fn format_retained_history(
+    history: &RetainedHistory,
+    inputs: &mut TurnInputs,
+) -> String {
+    inputs.block(
+        "Retained conversation history",
+        &history.render(),
+        ReadFor::Reference,
     )
 }
 

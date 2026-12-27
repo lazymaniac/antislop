@@ -20,12 +20,15 @@
 //! controlling PTY; durable effects are checked independently against the
 //! owned store.
 
+use crate::common::{interactive, wait_until};
 use crate::faults::{
     Phase, Relay, SEND_KEY, attach, is_request, is_upstream, send_from, send_from_composer,
 };
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{Fixture, Foreground, Keyboard, cases};
 use antislop::lean::daemon::{self, Client, ControlRequest, Request};
-use serde_json::json;
+use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,6 +47,7 @@ const FOCUSED_COMPOSER: &str = "ctrl r recipient";
 cases! {
     ui_ed_006_lost_ack_session_switch => ("UI-ED-006", "lost-ack-session-switch", lost_ack_session_switch);
     ui_mo_004_killed_mid_work => ("UI-MO-004", "killed-mid-work", killed_mid_work);
+    ui_mo_005_force_stop_space_continues_only_selected_conversation => ("UI-MO-005", "force-stop-space-continues-only-selected-conversation", force_stop_space_continues_only_selected_conversation);
 }
 
 /// UI-ED-006 `lost-ack-session-switch`: one frontend serves two owned
@@ -279,7 +283,7 @@ fn killed_mid_work() {
     // Real work: an in-flight turn runs on the owned provider.
     focus_composer(&mut tui);
     send_from_composer(&mut tui, WORK_TEXT);
-    crate::common::wait_until("the owned provider started its turn", || {
+    wait_until("the owned provider started its turn", || {
         fixture.provider_started() && running_turns(&fixture) >= 1
     });
     leave_workbench(&mut tui);
@@ -571,4 +575,249 @@ fn go_graph(tui: &mut Foreground) {
     tui.wait_for("the session workbench closed", |display| {
         display.find("SESSION TASKS").is_none()
     });
+}
+
+fn force_stop_space_continues_only_selected_conversation() {
+    let other_conversation = Arc::new(Mutex::new(None::<String>));
+    let launches_path = Arc::new(Mutex::new(None::<PathBuf>));
+    let hold_path = Arc::new(Mutex::new(None::<PathBuf>));
+    let entered_path = Arc::new(Mutex::new(None::<PathBuf>));
+
+    let mut fixture = Fixture::configured(
+        {
+            let launches_path = Arc::clone(&launches_path);
+            let hold_path = Arc::clone(&hold_path);
+            let entered_path = Arc::clone(&entered_path);
+            move |root, _| {
+                let launches = root.join("launches.jsonl");
+                let hold = root.join("hold");
+                let entered = root.join("entered");
+                std::fs::write(
+                    root.join("provider"),
+                    format!(
+                        r#"#!/usr/bin/env python3
+import json, os, sys, time
+launches = {launches:?}
+hold = {hold:?}
+entered = {entered:?}
+argv = sys.argv[1:]
+prompt = argv[-1] if argv else ""
+with open(launches, "a") as fh:
+    fh.write(json.dumps({{"argv": argv, "prompt": prompt}}) + "\n")
+    fh.flush()
+if os.path.exists(hold):
+    open(entered, "w").write("entered\n")
+    while os.path.exists(hold):
+        time.sleep(0.01)
+tid = "E2E-S2" if "resume" not in argv and os.path.exists(launches) and len(open(launches).readlines()) > 1 else "E2E-S1"
+print(json.dumps({{"type": "thread.started", "thread_id": tid}}), flush=True)
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": "e2e-ok"}}}}), flush=True)
+print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "output_tokens": 1}}}}), flush=True)
+"#,
+                        launches = launches.to_string_lossy(),
+                        hold = hold.to_string_lossy(),
+                        entered = entered.to_string_lossy(),
+                    ),
+                )
+                .unwrap();
+                interactive(&root.join("provider"));
+                *launches_path.lock().unwrap() = Some(launches);
+                *hold_path.lock().unwrap() = Some(hold);
+                *entered_path.lock().unwrap() = Some(entered);
+            }
+        },
+        {
+            let other_conversation = Arc::clone(&other_conversation);
+            move |store, conversation| {
+                let project = store.conversation(conversation).unwrap().project;
+                let other = store.create_conversation(&project).unwrap().id;
+                let msg = store
+                    .add_message(&other, "user", "other-paused-work")
+                    .unwrap();
+                let turn = store
+                    .start_turn(&other, "orchestrator", "codex", msg.seq, None)
+                    .unwrap();
+                store.set_session(&turn.id, "OTHER-S1").unwrap();
+                store.set_paused(&other, true).unwrap();
+                *other_conversation.lock().unwrap() = Some(other);
+            }
+        },
+    );
+
+    let other = other_conversation.lock().unwrap().clone().unwrap();
+    let launches_file = launches_path.lock().unwrap().clone().unwrap();
+    let hold_file = hold_path.lock().unwrap().clone().unwrap();
+    let entered_file = entered_path.lock().unwrap().clone().unwrap();
+
+    let read_launches = || -> Vec<Value> {
+        match std::fs::read_to_string(&launches_file) {
+            Ok(text) => text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    };
+    let conversation_paused = |fixture: &Fixture, id: &str| -> bool {
+        fixture
+            .db()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pauses WHERE conversation_id=?1)",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            != 0
+    };
+    let conversation_turns = |fixture: &Fixture, id: &str| -> Vec<(String, Option<String>)> {
+        let db = fixture.db();
+        let mut statement = db
+            .prepare("SELECT status, session_id FROM turns WHERE conversation_id=?1 ORDER BY rowid")
+            .unwrap();
+        statement
+            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+
+    // Turn 1 completes normally on the selected conversation so E2E-S1 is saved
+    // and retained history exists.
+    let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
+    focus_composer(&mut tui);
+    send_from_composer(&mut tui, "first-retained-e2e");
+    wait_until("first turn did not complete", || {
+        conversation_turns(&fixture, &fixture.conversation)
+            .iter()
+            .any(|(status, session)| status == "done" && session.as_deref() == Some("E2E-S1"))
+    });
+    leave_workbench(&mut tui);
+
+    // Turn 2 enters the active barrier with E2E-S1 bound, then daemon force-stops and restarts.
+    std::fs::write(&hold_file, "hold-1").unwrap();
+    focus_composer(&mut tui);
+    send_from_composer(&mut tui, "second-compatible-e2e");
+    wait_until("second turn did not reach barrier", || {
+        entered_file.exists()
+    });
+    drop(tui);
+
+    fixture.restart_daemon();
+    let _ = std::fs::remove_file(fixture.state.join("stopped"));
+    let _ = std::fs::remove_file(&hold_file);
+    let _ = std::fs::remove_file(&entered_file);
+
+    // Before Space: selected conversation is held/paused, other conversation stays paused,
+    // and no new provider launch happens.
+    let launches_before_space = read_launches().len();
+    let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
+    tui.wait_text("i type");
+    tui.pump_for(Duration::from_millis(800));
+    assert!(conversation_paused(&fixture, &fixture.conversation));
+    assert!(conversation_paused(&fixture, &other));
+    assert_eq!(read_launches().len(), launches_before_space);
+
+    // Press actual Space on the graph surface to continue ONLY the selected conversation.
+    tui.key(b" ");
+    wait_until("Space did not continue compatible interrupted turn", || {
+        let turns = conversation_turns(&fixture, &fixture.conversation);
+        turns.len() == 3 && turns[2].0 == "done"
+    });
+    let launches_after_compatible = read_launches();
+    assert_eq!(launches_after_compatible.len(), launches_before_space + 1);
+    let compat_argv: Vec<String> =
+        serde_json::from_value(launches_after_compatible.last().unwrap()["argv"].clone()).unwrap();
+    assert!(
+        compat_argv.iter().any(|arg| arg == "--resume")
+            && compat_argv.iter().any(|arg| arg == "E2E-S1"),
+        "compatible Space continuation must reuse E2E-S1: {compat_argv:?}"
+    );
+    assert!(
+        conversation_paused(&fixture, &other),
+        "other paused conversation must stay paused"
+    );
+    assert_eq!(
+        conversation_turns(&fixture, &other).len(),
+        1,
+        "other paused conversation must not launch any successor"
+    );
+
+    // Phase 2: interrupt another turn, change execution config while held, then press Space
+    // and verify visible reason plus fresh retained-context continuation.
+    std::fs::write(&hold_file, "hold-2").unwrap();
+    focus_composer(&mut tui);
+    send_from_composer(&mut tui, "third-incompatible-e2e");
+    wait_until("third turn did not reach barrier", || entered_file.exists());
+    drop(tui);
+
+    // Modify execution config (profile effort) so the saved E2E-S1 session is incompatible.
+    let config_path = fixture.project.join("antislop.toml");
+    let updated = std::fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("effort = \"high\"", "effort = \"low\"");
+    assert!(
+        updated.contains("effort = \"low\""),
+        "fixture config did not contain effort = \"high\""
+    );
+    std::fs::write(&config_path, updated).unwrap();
+
+    fixture.restart_daemon();
+    let _ = std::fs::remove_file(fixture.state.join("stopped"));
+    let _ = std::fs::remove_file(&hold_file);
+    let _ = std::fs::remove_file(&entered_file);
+
+    let launches_before_fresh = read_launches().len();
+    let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
+    tui.wait_text("i type");
+    tui.pump_for(Duration::from_millis(800));
+    assert!(conversation_paused(&fixture, &fixture.conversation));
+    assert!(conversation_paused(&fixture, &other));
+    assert_eq!(read_launches().len(), launches_before_fresh);
+
+    tui.key(b" ");
+    wait_until("Space did not run fresh retained-context fallback", || {
+        let turns = conversation_turns(&fixture, &fixture.conversation);
+        turns.len() == 5 && turns[4].0 == "done"
+    });
+    let launches_after_fresh = read_launches();
+    assert_eq!(launches_after_fresh.len(), launches_before_fresh + 1);
+    let fresh = launches_after_fresh.last().unwrap();
+    let fresh_argv: Vec<String> = serde_json::from_value(fresh["argv"].clone()).unwrap();
+    assert!(
+        !fresh_argv.iter().any(|arg| arg == "E2E-S1"),
+        "incompatible config must start a fresh session instead of reusing E2E-S1: {fresh_argv:?}"
+    );
+    let fresh_prompt = fresh["prompt"].as_str().unwrap();
+    assert!(
+        fresh_prompt.contains("first-retained-e2e")
+            && fresh_prompt.contains("third-incompatible-e2e"),
+        "fresh fallback must reconstruct original unfinished input with retained history: {fresh_prompt}"
+    );
+    // The reason is recorded once and shown to the user on screen.
+    tui.key(b"w"); // Opens the session workbench.
+    tui.wait_text("3 Conversation");
+    tui.key(b"3");
+    tui.wait_text("Starting a new orchestrator session with the retained context");
+    tui.wait_text("settings changed");
+    let notices: Vec<String> = {
+        let db = fixture.db();
+        let mut statement = db
+            .prepare("SELECT payload FROM events WHERE conversation_id=?1 AND kind='notice'")
+            .unwrap();
+        statement
+            .query_map([&fixture.conversation], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert!(
+        notices.iter().any(|payload| {
+            payload.contains("retained context") && payload.contains("execution settings changed")
+        }),
+        "visible fresh-fallback reason missing from notices: {notices:?}"
+    );
+    assert!(conversation_paused(&fixture, &other));
+    assert_eq!(conversation_turns(&fixture, &other).len(), 1);
 }

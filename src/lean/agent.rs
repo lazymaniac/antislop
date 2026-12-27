@@ -3,6 +3,8 @@
 //! terminal (`native.rs`) and receives the answer through the MCP gateway.
 
 mod errors;
+#[cfg(test)]
+pub(crate) mod shell_group;
 pub(crate) use errors::persisted_error;
 #[cfg(test)]
 use errors::redact_error;
@@ -12,7 +14,7 @@ use crate::config::ProviderKind;
 use crate::{Result, invalid};
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -36,6 +38,8 @@ pub struct Outcome {
     pub session: Option<String>,
     pub text: String,
 }
+
+const GRACE: Duration = Duration::from_secs(3);
 
 /// Where a prompt is in its transport lifecycle.  These states are
 /// deliberately conservative: a missing gateway call or a quiet terminal is
@@ -85,13 +89,29 @@ pub enum RunOutcome {
 /// when the turn did. A process that only reused the number is left alone.
 /// Returns whether the group was ended.
 pub fn reap(pid: u32, started_ms: i64, provider: &str) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if !is_original_cli(pid, started_ms, provider) {
-        return false;
-    }
-    terminate_group(pid)
+    reap_all(&[(pid, started_ms, provider)], || ()).0
+}
+
+pub(crate) fn reap_all<S: AsRef<str>, T>(
+    processes: &[(u32, i64, S)],
+    meanwhile: impl FnOnce() -> T,
+) -> (bool, T) {
+    let mut groups: Vec<i32> = processes
+        .iter()
+        .filter_map(|(pid, started_ms, provider)| {
+            let pid = i32::try_from(*pid).ok()?;
+            is_original_cli(pid, *started_ms, provider.as_ref()).then_some(pid)
+        })
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    let found = !groups.is_empty();
+    signal_groups(&groups, libc::SIGTERM);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| kill_survivors(groups));
+        meanwhile()
+    });
+    (found, result)
 }
 
 /// End a verified recorded validator after a daemon restart without escalation.
@@ -129,19 +149,21 @@ fn is_original_cli(pid: i32, started_ms: i64, provider: &str) -> bool {
     (began - started_ms).abs() <= 5_000 && command.contains(provider)
 }
 
-fn terminate_group(pid: i32) -> bool {
-    // SAFETY: signals the process group reviewed above.
-    unsafe { libc::kill(-pid, libc::SIGTERM) };
-    for _ in 0..30 {
-        // SAFETY: signal 0 only checks that the group still exists.
-        if unsafe { libc::kill(-pid, 0) } != 0 {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
+fn signal_groups(groups: &[i32], signal: i32) {
+    for &pid in groups {
+        // SAFETY: signals a process group verified by `is_original_cli`.
+        unsafe { libc::kill(-pid, signal) };
     }
-    // SAFETY: as above.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
-    true
+}
+
+fn kill_survivors(mut groups: Vec<i32>) {
+    let deadline = Instant::now() + GRACE;
+    while !groups.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        // SAFETY: signal 0 only checks that the group still exists.
+        groups.retain(|&pid| unsafe { libc::kill(-pid, 0) } == 0);
+    }
+    signal_groups(&groups, libc::SIGKILL);
 }
 
 /// `ps` elapsed time, `[[dd-]hh:]mm:ss`, in seconds.
@@ -178,8 +200,10 @@ pub(crate) fn provider(name: &str) -> Result<ProviderKind> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::store::now_ms;
+    use super::shell_group::ShellGroup;
     use super::*;
-    use std::os::unix::process::CommandExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::Command;
 
     #[test]
@@ -254,21 +278,33 @@ mod tests {
                 .spawn()
                 .unwrap()
         };
-        let alive = |pid: u32| unsafe { libc::kill(pid as i32, 0) } == 0;
         let mut other = spawn();
         // Started an hour before the turn: a reused number, not the turn.
-        assert!(!reap(
-            other.id(),
-            super::super::store::now_ms() - 3_600_000,
-            "sleep"
-        ));
-        assert!(!reap(other.id(), super::super::store::now_ms(), "codex"));
-        assert!(alive(other.id()));
+        assert!(!reap(other.id(), now_ms() - 3_600_000, "sleep"));
+        assert!(!reap(other.id(), now_ms(), "codex"));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(other.try_wait().unwrap().is_none());
         other.kill().unwrap();
         other.wait().unwrap();
         let mut orphan = spawn();
-        assert!(reap(orphan.id(), super::super::store::now_ms(), "sleep"));
+        assert!(reap(orphan.id(), now_ms(), "sleep"));
         orphan.wait().unwrap();
+    }
+
+    #[test]
+    fn groups_are_terminated_together_and_only_survivors_are_killed() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stubborn = ShellGroup::start(directory.path(), "stubborn", "");
+        let mut polite = ShellGroup::start(directory.path(), "polite", "sleep 0.5; exit 7");
+        let now = now_ms();
+        let records = [&stubborn, &polite].map(|group| (group.0.id(), now, "sh"));
+        let started = Instant::now();
+        let (found, (status, polite_exit)) =
+            reap_all(&records, || (polite.0.wait().unwrap(), started.elapsed()));
+        assert_eq!(status.code(), Some(7));
+        assert!(polite_exit < GRACE, "{polite_exit:?}");
+        assert!(found && started.elapsed() >= GRACE);
+        assert_eq!(stubborn.0.wait().unwrap().signal(), Some(libc::SIGKILL));
     }
 
     #[test]

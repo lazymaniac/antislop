@@ -1,5 +1,6 @@
 use crate::lean::core::task::feedback_helpers::{event_files, land, note};
 use crate::lean::core::worktree::paths::worktree_branch;
+use crate::lean::store::InterruptionClaim;
 use crate::lean::*;
 
 use crate::lean::core::state::OperationLease;
@@ -11,6 +12,7 @@ mod events;
 mod held_mail;
 mod integrate;
 mod manual;
+mod manual_resume;
 mod orchestrator_retry;
 mod prepare;
 mod response;
@@ -33,6 +35,7 @@ pub(in crate::lean) struct RecoveryWork {
     pub(in crate::lean) preserved_branch: Option<String>,
     pub(in crate::lean) notice: Option<String>,
     pub(in crate::lean) cancel: Arc<AtomicBool>,
+    pub(in crate::lean) interrupted: Option<InterruptionClaim>,
 }
 
 impl Core {
@@ -40,6 +43,39 @@ impl Core {
         self: &Arc<Self>,
         req: TaskRecoveryRequest,
         actor: &str,
+    ) -> Result<TaskRecoveryResponse> {
+        self.recover_task_continuing(req, actor, None)
+    }
+
+    pub(in crate::lean) fn resume_interrupted_manual_review(
+        self: &Arc<Self>,
+        claim: &InterruptionClaim,
+    ) -> Result<()> {
+        let Some(task) = self.store.task_by_id(&claim.owner_id)? else {
+            return self.retire_review_claim(claim, "the manually reviewed task no longer exists");
+        };
+        if self.recovery_running(&task.id) {
+            return Ok(());
+        }
+        let waiting = task.status == status::NEEDS_USER
+            && task
+                .feedback
+                .as_ref()
+                .is_some_and(|feedback| feedback["manual_review"]["round"] == task.round);
+        if !waiting {
+            return self.retire_review_claim(
+                claim,
+                "the task is no longer waiting for its manual snapshot review",
+            );
+        }
+        self.continue_manual_review(claim, &task)
+    }
+
+    fn recover_task_continuing(
+        self: &Arc<Self>,
+        req: TaskRecoveryRequest,
+        actor: &str,
+        interrupted: Option<InterruptionClaim>,
     ) -> Result<TaskRecoveryResponse> {
         let operation = self.operation(&req.conversation)?;
         if let Some(response) = admission::signal(self, &req, actor)? {
@@ -53,6 +89,7 @@ impl Core {
             "recovery cancelled",
         )?;
         let mut work = load_bound(self, req, actor, &operation)?;
+        work.interrupted = interrupted;
         if let Some(response) = admission::admit(self, &mut work)? {
             return Ok(response);
         }
@@ -60,7 +97,7 @@ impl Core {
             act(self, &mut work, &operation, held_source)
         });
         let reply = applied.and_then(|()| response::build(self, &work));
-        if self.activity.manual_review_running(&work.task.id) {
+        if !self.fenced() && self.activity.manual_review_running(&work.task.id) {
             let (plan, task) = (&work.req.plan, &work.task.id);
             held_mail::end_review(self, operation, &work.req.conversation, plan, task);
         }
@@ -109,6 +146,9 @@ fn act(
 /// Stops the task whose action was cancelled or could not start its agent, and
 /// returns the action's error.
 fn settle_failure(core: &Core, work: &RecoveryWork, error: Error) -> Result<()> {
+    if core.fenced() {
+        return Err(error);
+    }
     if work.cancel.load(Ordering::SeqCst) {
         stop_cancelled(core, work, &error)?;
     } else if matches!(

@@ -12,6 +12,26 @@ const RESTART_HOLD_NOTICE: &str = "the daemon restarted while this session had w
 const PARKED_TURN_NOTE: &str = ". The turn parked on a provider limit still wakes by itself; \
      work after it waits until you continue the session";
 
+/// A start would ask the planner unattended: its request is pending and no
+/// parked turn will raise it. A conversation whose state cannot be read is left
+/// to `wake_where`, which reports it.
+fn planner_would_start(core: &Core, conversation: &str) -> Result<bool> {
+    let pending = core
+        .pending_orchestration(conversation)
+        .is_ok_and(|request| request.is_some_and(|request| request.role == PLANNER));
+    Ok(pending && !orchestration_parked(core, conversation)?)
+}
+
+fn orchestration_parked(core: &Core, conversation: &str) -> Result<bool> {
+    for turn in core.store.unsettled_parks(Some(conversation), None, None)? {
+        let parked = core.store.parked_turn(&turn)?;
+        if parked.is_some_and(|parked| Core::holds_orchestration(&parked.context.role)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Pauses every conversation whose work this start would otherwise resume,
 /// and tells the user why it waits.
 pub(super) fn hold_interrupted_work(
@@ -47,14 +67,27 @@ fn held_conversations(
     );
     held.extend(core.store.conversations_with_unparked_mail()?);
     held.extend(conversations_of(core, core.unapplied_parks()?)?);
+    held.extend(
+        core.store
+            .pending_interruption_claims_all()?
+            .into_iter()
+            .map(|claim| claim.conversation_id),
+    );
     for conversation in core.store.conversations()? {
-        if core.reframing_handoff_due(&conversation.id)?.is_some()
-            || core.delivered_answers_pending(&conversation.id)?
-        {
+        if continuation_due(core, &conversation.id)? {
             held.insert(conversation.id);
         }
     }
     Ok(held)
+}
+
+/// Whether a start would continue `conversation` unattended.
+fn continuation_due(core: &Core, conversation: &str) -> Result<bool> {
+    Ok(core.reframing_handoff_due(conversation)?.is_some()
+        || core.delivered_answers_pending(conversation)?
+        || core.unfinished_final_audit_plan(conversation)?.is_some()
+        || core.unfinished_plan_report_wake(conversation)?
+        || planner_would_start(core, conversation)?)
 }
 
 fn conversations_of(core: &Core, turns: Vec<String>) -> Result<BTreeSet<String>> {

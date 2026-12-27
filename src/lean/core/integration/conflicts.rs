@@ -1,6 +1,7 @@
 use crate::lean::*;
 
 mod repair;
+pub(in crate::lean) use repair::{RepairContext, conflict_basis};
 
 impl Core {
     /// Resolve in the allocated worktree, then run the independent reviewer

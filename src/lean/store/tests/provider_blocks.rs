@@ -5,7 +5,7 @@ use crate::lean::store::provider_blocks::{
 };
 use crate::lean::store::{
     ApprovalRequest, ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest, RunContext,
-    SessionInfo,
+    SessionInfo, WorkflowAssignment,
 };
 use crate::lean::turn_result::TurnResult;
 use crate::lean::{ORCHESTRATOR, PLANNER};
@@ -304,6 +304,55 @@ fn after_a_restart_the_successor_is_the_interrupted_turn_to_resume() {
     assert_eq!(last.status, TurnStatus::Interrupted);
     assert!(store.is_switch_successor(&last.id).unwrap());
     assert!(store.last_orchestration_answered(&conversation).unwrap() < message);
+}
+
+/// Two stops, the second one while a fallback continues what the first cut off.
+#[test]
+fn a_successor_takes_over_the_interrupted_work_of_the_blocked_turn() {
+    let fixture = fixture();
+    let Fixture {
+        store,
+        conversation,
+        message,
+        ..
+    } = &fixture;
+    let task = fixture.task();
+    let work = WorkflowAssignment::for_task("task", &task.id);
+    let start = |origin: Option<&str>| {
+        store
+            .start_turn_with_assignment(
+                conversation,
+                &format!("worker:{}", task.id),
+                "claude",
+                *message,
+                Some(&task.plan_id),
+                Some(work.clone()),
+                origin,
+            )
+            .unwrap()
+    };
+    let origin_of = |kind: &str, id: &str| {
+        let claim = store.pending_workflow_interruption(kind, id).unwrap();
+        claim.and_then(|claim| claim.origin_turn_id)
+    };
+
+    let first = start(None);
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(origin_of("task", &task.id).as_ref(), Some(&first.id));
+    let blocked = start(Some(&first.id));
+    let successor = switch(store, &blocked);
+    assert_eq!(successor.recovery_origin.as_ref(), Some(&first.id));
+    assert_eq!(store.turn_assignment(&successor.id).unwrap(), Some(work));
+    assert!(store.settle_recovery_successor(&successor.id).unwrap());
+
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(origin_of("task", &task.id).as_ref(), Some(&successor.id));
+    assert!(
+        store
+            .interruption_claim_for_turn(&blocked.id)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

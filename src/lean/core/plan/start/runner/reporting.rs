@@ -13,6 +13,7 @@ impl Core {
             plans.remove(conversation);
             return;
         }
+        self.drop_blocked_audit(conversation, tasks);
         let report = blocked_report(tasks);
         let told = self
             .activity
@@ -31,13 +32,30 @@ impl Core {
         plans.remove(conversation);
     }
 
+    /// A blocked plan runs no audit; it claims a new one once its tasks are
+    /// approved.
+    pub(in crate::lean) fn drop_blocked_audit(&self, conversation: &str, tasks: &[Task]) {
+        let Some(task) = tasks.first().filter(|_| has_blocked_tasks(tasks)) else {
+            return;
+        };
+        let plan = &task.plan_id;
+        let settled = self
+            .store
+            .settle_final_audit_interruptions(conversation, plan, None);
+        if let Err(error) = settled {
+            let told =
+                format!("could not settle the interrupted final audit of plan {plan}: {error}");
+            self.notice(conversation, &told);
+        }
+    }
+
     /// Lets the orchestrator address stopped tasks while other tasks continue.
     pub(in crate::lean) fn report_stopped_tasks(
         self: &Arc<Self>,
         conversation: &str,
         plan_id: &str,
     ) {
-        if crate::lean::daemon::activation::draining(self) {
+        if draining(self) {
             return;
         }
         let mut tasks = self.store.plan(plan_id).unwrap_or_default();

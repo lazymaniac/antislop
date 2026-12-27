@@ -174,6 +174,7 @@ fn setup(team: Team, root: &Path) -> (String, Daemon, PathBuf, PathBuf, PathBuf)
         support::fixture_conversation_with_requirements(&core, &project, request).unwrap();
     drop(core);
     let daemon = Daemon::start(&project, &config_path, &state, &root.join("registry"));
+    support::continue_held_session(&daemon.client, &conversation.id);
     (
         conversation.id,
         daemon,

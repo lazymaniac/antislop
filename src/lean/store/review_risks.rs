@@ -425,6 +425,13 @@ pub struct ReviewTurnRequest<'a> {
     pub expected_generation: i64,
 }
 
+/// The workflow a review turn works for and the interrupted turn it continues.
+#[derive(Default)]
+pub struct ReviewTurnOrigin<'a> {
+    pub assignment: Option<&'a WorkflowAssignment>,
+    pub recovery_origin: Option<&'a str>,
+}
+
 pub(super) enum ReviewPin<'a> {
     Candidate(&'a [ReviewRiskSelection]),
     RequirePinned,
@@ -592,6 +599,7 @@ impl Store {
         tx: &rusqlite::Transaction<'_>,
         request: ReviewTurnRequest<'_>,
         pin: ReviewPin<'_>,
+        origin: ReviewTurnOrigin<'_>,
     ) -> Result<Turn> {
         let ReviewTurnRequest {
             conversation,
@@ -628,6 +636,8 @@ impl Store {
             provider,
             upto_message,
             resolved_plan,
+            origin.assignment,
+            origin.recovery_origin,
         )?;
         tx.execute(
             "INSERT INTO turn_review_risk_bindings(turn_id,task_id,generation,format) VALUES(?1,?2,?3,?4)",
@@ -646,9 +656,21 @@ impl Store {
         request: ReviewTurnRequest<'_>,
         candidate: &[ReviewRiskSelection],
     ) -> Result<Turn> {
+        self.start_review_turn_from(request, Some(candidate), ReviewTurnOrigin::default())
+    }
+
+    /// The same for a turn that records its workflow or continues another
+    /// turn; without a `candidate` the generation must be pinned already.
+    pub(in crate::lean) fn start_review_turn_from(
+        &self,
+        request: ReviewTurnRequest<'_>,
+        candidate: Option<&[ReviewRiskSelection]>,
+        origin: ReviewTurnOrigin<'_>,
+    ) -> Result<Turn> {
+        let pin = candidate.map_or(ReviewPin::RequirePinned, ReviewPin::Candidate);
         let mut db = self.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let turn = Self::register_review_turn_tx(&tx, request, ReviewPin::Candidate(candidate))?;
+        let turn = Self::register_review_turn_tx(&tx, request, pin, origin)?;
         tx.commit()?;
         Ok(turn)
     }
@@ -659,11 +681,7 @@ impl Store {
     /// selection. The turn binding marker is written in the same
     /// transaction as `turn_scopes`/`turn_inputs`.
     pub fn start_review_turn_marked(&self, request: ReviewTurnRequest<'_>) -> Result<Turn> {
-        let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let turn = Self::register_review_turn_tx(&tx, request, ReviewPin::RequirePinned)?;
-        tx.commit()?;
-        Ok(turn)
+        self.start_review_turn_from(request, None, ReviewTurnOrigin::default())
     }
 }
 

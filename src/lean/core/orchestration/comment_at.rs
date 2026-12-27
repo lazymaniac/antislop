@@ -255,8 +255,26 @@ impl Core {
     }
 
     pub fn cancel(&self, conversation: &str) {
-        self.cancel_session_cleanup(conversation);
+        let recorded = {
+            let _plans = self.activity.plans.lock().expect("plans mutex");
+            let retired = self.retire_unfinished_audit(conversation);
+            self.store
+                .record_explicit_cancellation(conversation)
+                .and(retired)
+        };
+        if let Err(error) = recorded {
+            self.notice(
+                conversation,
+                &format!("could not persist cancellation: {error}"),
+            );
+        }
         self.cancel_unwaited_parks(conversation);
+        self.cancel_for_shutdown(conversation);
+        self.cancel_released_results(conversation);
+    }
+
+    pub(in crate::lean) fn cancel_for_shutdown(&self, conversation: &str) {
+        self.cancel_session_cleanup(conversation);
         for (owner, flag) in self
             .activity
             .task_cancels
@@ -290,7 +308,6 @@ impl Core {
                 flag.store(true, Ordering::SeqCst);
             }
         }
-        self.cancel_released_results(conversation);
         if let Err(error) = crate::lean::daemon::activation::cancel_conversation(self, conversation)
         {
             self.notice(

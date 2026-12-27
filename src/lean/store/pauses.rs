@@ -64,11 +64,15 @@ impl Store {
         )
     }
 
-    /// Conversations with a running turn that no unsettled park owns. A woken
-    /// park is restored as parked, so its turn is not interrupted work.
+    /// Conversations whose running turn was cut off: it has no result, was not
+    /// cancelled, and no unsettled park owns it. A woken park is restored as
+    /// parked, so its turn is not interrupted work.
     pub(in crate::lean) fn conversations_with_unparked_turns(&self) -> Result<Vec<String>> {
         self.conversations_matching(
             "SELECT DISTINCT conversation_id FROM turns WHERE status='running'
+             AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
+             AND NOT EXISTS(SELECT 1 FROM workflow_cancellations c
+                            WHERE c.owner_kind='turn' AND c.owner_id=turns.id)
              AND NOT EXISTS(SELECT 1 FROM parked_turns p
                             WHERE p.turn_id=turns.id AND p.stage<>'settled')",
         )

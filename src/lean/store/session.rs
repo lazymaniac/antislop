@@ -44,11 +44,15 @@ impl Store {
     }
 
     pub(in crate::lean) fn turn_by_id(&self, turn: &str) -> Result<Option<Turn>> {
-        let row = self.db().query_row(
-            "SELECT id,role,status,session_id,error,upto_message,plan_id FROM turns WHERE id=?1",
-            [turn],
-            read_turn_row,
-        ).optional()?;
+        let row = self
+            .db()
+            .query_row(
+                "SELECT id,role,status,session_id,error,upto_message,plan_id,recovery_origin
+             FROM turns WHERE id=?1",
+                [turn],
+                read_turn_row,
+            )
+            .optional()?;
         row.map(decode_turn_row).transpose()
     }
 
@@ -58,7 +62,7 @@ impl Store {
         roles: [&str; 3],
     ) -> Result<Option<Turn>> {
         let row = self.db().query_row(
-            "SELECT id,role,status,session_id,error,upto_message,plan_id FROM turns
+            "SELECT id,role,status,session_id,error,upto_message,plan_id,recovery_origin FROM turns
              WHERE conversation_id=?1 AND role IN (?2,?3,?4) ORDER BY started_ms DESC, rowid DESC LIMIT 1",
             params![conversation, roles[0], roles[1], roles[2]],
             read_turn_row,
@@ -75,6 +79,7 @@ type TurnRow = (
     Option<String>,
     i64,
     Option<String>,
+    Option<String>,
 );
 
 fn read_turn_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TurnRow> {
@@ -86,11 +91,12 @@ fn read_turn_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TurnRow> {
         row.get(4)?,
         row.get(5)?,
         row.get(6)?,
+        row.get(7)?,
     ))
 }
 
 fn decode_turn_row(
-    (id, role, status, session_id, error, upto_message, plan_id): TurnRow,
+    (id, role, status, session_id, error, upto_message, plan_id, recovery_origin): TurnRow,
 ) -> Result<Turn> {
     Ok(Turn {
         id,
@@ -100,5 +106,6 @@ fn decode_turn_row(
         error,
         upto_message: upto_message as u64,
         plan_id,
+        recovery_origin,
     })
 }

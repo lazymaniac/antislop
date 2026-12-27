@@ -20,7 +20,31 @@ else:
     count_file = os.path.join(root, counter_name + '-count')
     count = int(open(count_file).read()) + 1 if os.path.exists(count_file) else 1
     open(count_file, 'w').write(str(count))
-    record_call({'worker':worker,'task':task,'prompt':prompt,'args':sys.argv[1:-1],'pid':os.getpid(),'cwd':os.getcwd(),'count':count})
+    record_call({'worker':worker,'task':task,'prompt':prompt,'args':sys.argv[1:-1],'pid':os.getpid(),'cwd':os.getcwd(),'count':count,'partial_present':os.path.exists('partial-w.txt')})
+    if task == 'w' and worker and scenario in ('force-stop-worker', 'force-stop-worker-incompatible') and count <= (2 if scenario == 'force-stop-worker' else 1):
+        import time
+        if count == 1:
+            open('partial-w.txt', 'w').write('partial-progress-v1')
+        print(json.dumps({'event':'init','conversation_id':session}), flush=True)
+        open(os.path.join(root, f'stop-ready-{count}'), 'w').write(str(os.getpid()))
+        # The fixture terminates this process explicitly; do not turn a loaded
+        # test run into an unrelated worker failure before that termination.
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+        sys.exit(1)
+    if task == 'w' and not worker and scenario == 'force-stop-reviewer-then-login' and count == 2:
+        print(json.dumps({'event':'init','conversation_id':session}), flush=True)
+        print('login required: deliberate lifecycle fixture interruption', file=sys.stderr)
+        sys.exit(1)
+    if task == 'w' and not worker and scenario in ('force-stop-reviewer', 'force-stop-reviewer-incompatible', 'force-stop-reviewer-then-login') and count == 1:
+        import time
+        print(json.dumps({'event':'init','conversation_id':session}), flush=True)
+        open(os.path.join(root, 'reviewer-ready-1'), 'w').write(str(os.getpid()))
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+        sys.exit(1)
     if task == 'w' and count == 1:
         if scenario == ('resume-worker' if worker else 'resume-reviewer'):
             print(json.dumps({'event':'init','conversation_id':session}), flush=True)

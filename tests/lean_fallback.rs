@@ -1154,6 +1154,13 @@ fn restart_during_the_fallback(
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     fixture.leave(backup, ".hold", "");
     let daemon = start_daemon(fixture, toml, message, |_| {});
+    kill_the_daemon_while_holding(fixture, backup);
+    daemon
+}
+
+/// Kills the daemon once `backup` holds its turn, and lets the restarted one go
+/// on.
+fn kill_the_daemon_while_holding(fixture: &Fixture, backup: &str) {
     wait_until_holding(fixture, backup);
     let client = Client::at(&fixture.state());
     let control = |request| client.call(&Request::Control(request));
@@ -1181,7 +1188,6 @@ fn restart_during_the_fallback(
             }))
             .is_ok()
     });
-    daemon
 }
 
 /// `toml` with claude-primary in place of the profile each setting names.
@@ -1225,9 +1231,9 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
     assert_eq!(fixture.launches("claude-primary"), 1);
     assert_eq!(skips_of(&fixture, "claude-primary"), 1);
     assert_eq!(fixture.launches("agy-backup"), 2);
-    // The restart started a new round, which starts afresh.
+    // The round continues; the interrupted CLI had not named its session.
     assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
-    assert_eq!(fixture.count("SELECT MAX(round) FROM tasks"), 2);
+    assert_eq!(fixture.count("SELECT MAX(round) FROM tasks"), 1);
     assert!(
         primary.iter().all(|id| !backup.contains(id)),
         "{primary:?} {backup:?}"
@@ -1674,6 +1680,27 @@ fn tells_the_exchanges(prompt: &str, count: usize) {
     assert!(!rest.contains("MY-ANSWER"), "{prompt}");
 }
 
+/// A new session without a switch before it: `prompt` holds the first `count`
+/// exchanges as the conversation's history, and asks the next message.
+fn retains_the_exchanges(prompt: &str, count: usize) {
+    assert!(!prompt.contains(HANDLED), "{prompt}");
+    let (history, asked) = prompt
+        .split_once("\nEND ANTISLOP_REFERENCE_DATA")
+        .expect(prompt);
+    assert!(
+        history.contains("Retained conversation history"),
+        "{prompt}"
+    );
+    for (index, word) in WORDS.iter().enumerate() {
+        let answer = format!("MY-ANSWER-{}", index + 1);
+        let retained = usize::from(index < count);
+        assert_eq!(history.matches(word).count(), retained, "{word}: {prompt}");
+        assert_eq!(history.matches(&answer).count(), retained, "{prompt}");
+        let next = usize::from(index == count);
+        assert_eq!(asked.matches(word).count(), next, "{word}: {prompt}");
+    }
+}
+
 #[test]
 fn a_fallback_and_the_returning_main_agent_are_told_the_earlier_answers() {
     let (fixture, config) = orchestrated_by_primary("agy-backup");
@@ -1805,7 +1832,7 @@ fn a_long_history_is_offloaded_and_read_in_full() {
 }
 
 #[test]
-fn an_unused_fallback_adds_no_history() {
+fn an_unused_fallback_adds_no_history_of_its_own() {
     let (fixture, config) = orchestrated_by_primary("agy-backup");
     let core = fixture.open(config.clone());
     let conversation = core.start(&fixture.project()).unwrap().id;
@@ -1820,9 +1847,7 @@ fn an_unused_fallback_adds_no_history() {
         resumed(&fixture, "claude-primary"),
         [Value::Null, Value::Null]
     );
-    let prompt = &fixture.prompts("claude-primary")[1];
-    assert!(!prompt.contains(HANDLED), "{prompt}");
-    assert_eq!(occurrences(prompt), [0, 1, 0], "{prompt}");
+    retains_the_exchanges(&fixture.prompts("claude-primary")[1], 1);
     assert!(switches(&core, &conversation).is_empty());
 }
 
@@ -2621,26 +2646,34 @@ fn restart_while_planning(setting: (&str, &str)) {
         .id;
     support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
     drop(core);
-    let _daemon = restart_during_the_fallback(&fixture, "claude-backup", toml, "message-one");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("claude-backup", ".hold", "");
+    let user_messages = || fixture.count("SELECT COUNT(*) FROM messages WHERE author='user'");
+    let before = user_messages();
+    let _daemon = start_daemon(&fixture, toml, "message-one", |_| {});
+    wait_until("the message never arrived", || user_messages() > before);
+    support::continue_held_session(&Client::at(&fixture.state()), &conversation);
+    kill_the_daemon_while_holding(&fixture, "claude-backup");
     wait_until("the plan was never proposed", || {
         fixture.count("SELECT COUNT(*) FROM events WHERE kind='plan_proposed'") == 1
     });
 
-    assert_eq!(skips_of(&fixture, "claude-primary"), 1);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 0);
     assert_eq!(resumed(&fixture, "claude-primary"), [Value::Null]);
+    let session = &session_ids(&fixture, "claude-backup")[1];
     assert_eq!(
         resumed(&fixture, "claude-backup"),
-        [Value::Null, Value::Null]
+        [Value::Null, json!(session)]
     );
 }
 
 #[test]
-fn a_restart_during_a_fallback_planner_turn_starts_it_afresh() {
+fn a_restart_during_a_fallback_planner_turn_resumes_its_session() {
     restart_while_planning(("[routing.planning]\nexecutor", "orchestrator"));
 }
 
 #[test]
-fn a_restart_during_a_fallback_plan_review_starts_it_afresh() {
+fn a_restart_during_a_fallback_plan_review_resumes_its_session() {
     let reviewer = "[routing.orchestration]\nexecutor = \"orchestrator\"\nreviewer";
     restart_while_planning((reviewer, "agent"));
 }
@@ -2832,7 +2865,7 @@ fn a_kept_cli_that_ends_before_its_prompt_is_replaced_by_one_told_everything() {
         if blocked {
             tells_the_exchanges(&prompts[2], 2);
         } else {
-            assert_eq!(prompts[2], prompts[0].replace(WORDS[0], WORDS[2]));
+            retains_the_exchanges(&prompts[2], 2);
         }
     }
 }

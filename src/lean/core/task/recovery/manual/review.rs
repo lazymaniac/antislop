@@ -14,10 +14,10 @@ pub(in super::super) fn apply(
     operation: &OperationLease<'_>,
     held: scope::Held<'_>,
 ) -> Result<()> {
-    let (subject, reviewdir) = match prepare(core, work) {
+    let prepared = match prepare(core, work) {
         Ok(prepared) => prepared,
         Err(error) => {
-            if work.cancel.load(Ordering::SeqCst) {
+            if !core.fenced() && work.cancel.load(Ordering::SeqCst) {
                 stop_cancelled(core, work, &error)?;
             }
             return Err(error);
@@ -25,24 +25,44 @@ pub(in super::super) fn apply(
     };
     operation.claim_review(&work.task.id);
     drop(held);
-    let outcome = review(core, work, &subject, &reviewdir);
+    let outcome = review(core, work, &prepared);
     if let Err(error) = &outcome
+        && !core.fenced()
         && work.cancel.load(Ordering::SeqCst)
     {
-        stop_owned(core, work, &subject, error)?;
+        stop_owned(core, work, &prepared.subject, error)?;
     }
     outcome
 }
 
+struct Prepared {
+    subject: Subject,
+    reviewdir: PathBuf,
+    /// What an interrupted review must still find unchanged to be continued.
+    binding: String,
+    continuation: ReviewContinuation,
+}
+
 /// Takes the snapshot, marks the task `reviewing` and prepares its checkout.
-fn prepare(core: &Core, work: &mut RecoveryWork) -> Result<(Subject, PathBuf)> {
+fn prepare(core: &Core, work: &mut RecoveryWork) -> Result<Prepared> {
     let snapshot = git::snapshot(&work.project, git::CommitPurpose::ConflictSnapshot)?;
     let base = work
         .task
         .base
         .clone()
         .unwrap_or_else(|| git::head(&work.project).unwrap_or_default());
-    work.task.round += 1;
+    let binding = crate::hash(&serde_json::to_vec(&(
+        git::tree_identity(&work.project, &snapshot)?,
+        &base,
+        &work.task.spec,
+    ))?);
+    let unchanged = work
+        .interrupted
+        .as_ref()
+        .is_some_and(|claim| claim.binding.as_deref() == Some(binding.as_str()));
+    if !unchanged {
+        work.task.round += 1;
+    }
     work.task.verdict = None;
     work.task.base = Some(base.clone());
     work.task.result = Some(snapshot.clone());
@@ -57,17 +77,39 @@ fn prepare(core: &Core, work: &mut RecoveryWork) -> Result<(Subject, PathBuf)> {
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
     let reviewdir = checkout(core, work, &subject)?;
-    Ok((subject, reviewdir))
+    let continuation = continuation(core, work, unchanged)?;
+    Ok(Prepared {
+        subject,
+        reviewdir,
+        binding,
+        continuation,
+    })
+}
+
+fn continuation(core: &Core, work: &RecoveryWork, unchanged: bool) -> Result<ReviewContinuation> {
+    let Some(claim) = &work.interrupted else {
+        return Ok(ReviewContinuation::Run(None));
+    };
+    core.review_continuation(
+        claim,
+        &format!("reviewer:{}", work.task.id),
+        (!unchanged).then_some("the project files or task contract changed"),
+    )
 }
 
 /// Runs the reviewer without locks, then stores its outcome under them.
-fn review(
-    core: &Arc<Core>,
-    work: &mut RecoveryWork,
-    subject: &Subject,
-    reviewdir: &Path,
-) -> Result<()> {
-    let answer = run_reviewer(core, work, subject, reviewdir)?;
+fn review(core: &Arc<Core>, work: &mut RecoveryWork, prepared: &Prepared) -> Result<()> {
+    let subject = &prepared.subject;
+    let (answer, recorded) = match &prepared.continuation {
+        ReviewContinuation::Decided { origin, outcome } => {
+            let verdict = Box::new(outcome.verdict.clone());
+            (Answer::Verdict(verdict), Some(origin))
+        }
+        ReviewContinuation::Run(_) => {
+            let answer = run_reviewer(core, work, prepared)?;
+            (Answer::decode(answer.as_deref())?, None)
+        }
+    };
     require(
         !work.cancel.load(Ordering::SeqCst),
         "manual recovery cancelled",
@@ -75,8 +117,11 @@ fn review(
     let source = core.locks.source(&work.req.conversation);
     let primary = core.locks.primary(&work.project)?;
     let _held = scope::both(&source, &primary, &work.cancel)?;
-    match outcome::store(core, work, subject, Answer::decode(answer.as_deref())?)? {
-        Stored::Concluded => Ok(()),
+    match outcome::store(core, work, subject, answer)? {
+        Stored::Concluded => match recorded {
+            Some(origin) if !core.fenced() => core.store.complete_committed_turn(origin, true),
+            _ => Ok(()),
+        },
         Stored::NoVerdict(reason) => Err(Error::Invalid(reason.into())),
         Stored::Discarded => Err(Error::Invalid(outcome::DISCARDED.into())),
     }
@@ -93,14 +138,9 @@ fn stop_owned(core: &Core, work: &RecoveryWork, subject: &Subject, error: &Error
     Ok(())
 }
 
-fn run_reviewer(
-    core: &Core,
-    work: &RecoveryWork,
-    subject: &Subject,
-    reviewdir: &Path,
-) -> Result<Option<String>> {
-    let inputs = ReviewInputs::of(core, work, subject, reviewdir)?;
-    let setup = turn_setup(work, reviewdir);
+fn run_reviewer(core: &Core, work: &RecoveryWork, prepared: &Prepared) -> Result<Option<String>> {
+    let inputs = ReviewInputs::of(core, work, &prepared.subject, &prepared.reviewdir)?;
+    let setup = turn_setup(work, prepared);
     core.turn_as(
         TurnCaller::ManualReview,
         setup,
@@ -159,16 +199,26 @@ impl ReviewInputs {
     }
 }
 
-fn turn_setup<'a>(work: &'a RecoveryWork, reviewdir: &Path) -> TurnSetup<'a> {
-    reviewer_setup::build(
+fn turn_setup<'a>(work: &'a RecoveryWork, prepared: &Prepared) -> TurnSetup<'a> {
+    let origin = match &prepared.continuation {
+        ReviewContinuation::Run(Some(recovery)) => Some(recovery.origin.clone()),
+        _ => None,
+    };
+    let mut setup = reviewer_setup::build(
         &work.req.conversation,
         &work.task,
         format!("reviewer:{}", work.task.id),
         work.config
             .resolve_chain(work.spec.kind, RoleKind::Reviewer),
-        reviewdir,
+        &prepared.reviewdir,
         vec![],
-    )
+        origin,
+    );
+    setup.assignment = Some(store::WorkflowAssignment {
+        binding: Some(prepared.binding.clone()),
+        ..store::WorkflowAssignment::for_task("manual_review", &work.task.id)
+    });
+    setup
 }
 
 fn upstream(core: &Core, work: &RecoveryWork, subject: &Subject) -> Result<String> {

@@ -1,7 +1,21 @@
 use super::*;
+use crate::lean::turn_result::TurnResult;
+use serde_json::json;
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
+}
+
+fn start_successor(store: &Store, conversation: &str, upto: u64, origin: &str) -> Result<Turn> {
+    store.start_turn_with_assignment(
+        conversation,
+        "orchestrator",
+        "fixture",
+        upto,
+        None,
+        None,
+        Some(origin),
+    )
 }
 
 #[test]
@@ -19,7 +33,7 @@ fn deleting_a_session_removes_history_and_its_external_content() {
     let task = store
         .add_plan(
             &conversation.id,
-            &[serde_json::json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}})],
+            &[json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}})],
         )
         .unwrap()
         .remove(0);
@@ -121,7 +135,7 @@ fn large_agent_text_is_kept_out_of_the_sqlite_event_row() {
             None,
             None,
             "agent",
-            &serde_json::json!({"type": "text", "text": text}),
+            &json!({"type": "text", "text": text}),
         )
         .unwrap();
     let stored: String = store
@@ -209,7 +223,7 @@ fn history_budget_keeps_oversized_first_event_and_continues_from_its_sequence() 
             None,
             None,
             "message",
-            &serde_json::json!({"text": "é".repeat(80)}),
+            &json!({"text": "é".repeat(80)}),
         )
         .unwrap();
     let second = store
@@ -218,7 +232,7 @@ fn history_budget_keeps_oversized_first_event_and_continues_from_its_sequence() 
             None,
             None,
             "message",
-            &serde_json::json!({"text": "next"}),
+            &json!({"text": "next"}),
         )
         .unwrap();
 
@@ -243,7 +257,7 @@ fn repeated_events_keep_distinct_sequences_and_exclusive_cursor_order() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let cursor = store.latest_event_seq(&conversation.id).unwrap();
-    let payload = serde_json::json!({"type": "agent_status", "status": "working"});
+    let payload = json!({"type": "agent_status", "status": "working"});
 
     let first = store
         .append_event(&conversation.id, None, None, "agent", &payload)
@@ -311,18 +325,18 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let mut tasks = store.add_plan(&conversation.id, &[
-        serde_json::json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"legacy","title":"Legacy","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"checkpoint","title":"Checkpoint","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"working","title":"Working","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"reviewing","title":"Reviewing","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"})
+        json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"legacy","title":"Legacy","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"checkpoint","title":"Checkpoint","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"working","title":"Working","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"reviewing","title":"Reviewing","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"})
     ]).unwrap();
     for task in &mut tasks {
         task.status = "queued".into();
         store.update_task(task).unwrap();
     }
     tasks[1].report = Some("[interrupted] the daemon stopped while this task ran\n\n".repeat(13));
-    tasks[1].feedback = Some(serde_json::json!({"resume_role":"reviewer"}));
+    tasks[1].feedback = Some(json!({"resume_role":"reviewer"}));
     store.update_task(&tasks[1]).unwrap();
     tasks[2].report = Some("Actual retained worker findings".into());
     store.update_task(&tasks[2]).unwrap();
@@ -373,6 +387,314 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
     for index in [2, 3, 4] {
         assert_eq!(twice[index].report, once[index].report);
     }
+}
+
+#[test]
+fn interruption_claim_survives_late_finish() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 3, None)
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    let claim = store
+        .interruption_claim_for_turn(&turn.id)
+        .unwrap()
+        .expect("claim");
+    assert_eq!(claim.disposition, "pending");
+    assert_eq!(claim.role.as_deref(), Some("orchestrator"));
+    assert_eq!(claim.upto_message, Some(3));
+    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store
+        .finish_turn(&turn.id, TurnStatus::Failed, Some("late"))
+        .unwrap();
+    store
+        .finish_turn(&turn.id, TurnStatus::Cancelled, Some("late"))
+        .unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Interrupted
+    );
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    let succ = start_successor(&store, &conversation.id, 3, &turn.id).unwrap();
+    assert!(start_successor(&store, &conversation.id, 3, &turn.id).is_err());
+    assert!(store.settle_recovery_successor(&succ.id).unwrap());
+    assert_eq!(
+        store
+            .interruption_claim_for_turn(&turn.id)
+            .unwrap()
+            .unwrap()
+            .disposition,
+        "settled"
+    );
+    assert!(
+        store
+            .interruption_claim_for_turn(&succ.id)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn committed_turn_result_is_reconciled_without_replay() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "worker:task", "fixture", 4, None)
+        .unwrap();
+    let result = TurnResult::Completed {
+        summary: "done".into(),
+        report: "committed report".into(),
+        commit_message: String::new(),
+        selection: None,
+    };
+    store.save_turn_result(&turn.id, &result).unwrap();
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "worker:task")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Done
+    );
+    assert!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+    let late = TurnResult::Completed {
+        summary: "late".into(),
+        report: "late report".into(),
+        commit_message: String::new(),
+        selection: None,
+    };
+    assert!(store.save_turn_result(&turn.id, &late).is_err());
+    let saved: String = store
+        .db()
+        .query_row(
+            "SELECT result FROM agent_results WHERE turn_id=?1",
+            [&turn.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(saved.contains("committed report"));
+    assert!(!saved.contains("late report"));
+}
+
+#[test]
+fn only_completed_turns_prove_delivered_prompt_sections() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    for (hash, status) in [
+        ("done", TurnStatus::Done),
+        ("interrupted", TurnStatus::Interrupted),
+    ] {
+        let turn = store
+            .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
+            .unwrap();
+        store.set_session(&turn.id, "S1").unwrap();
+        store
+            .append_event(
+                &conversation.id,
+                Some(&turn.id),
+                None,
+                "prompt_sections",
+                &json!({"section_hashes":[hash]}),
+            )
+            .unwrap();
+        store.finish_turn(&turn.id, status, None).unwrap();
+    }
+    let seen = store
+        .prompt_section_hashes(&conversation.id, "S1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["done"]);
+}
+
+#[test]
+fn explicit_cancellation_is_not_forced_interruption() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
+        .unwrap();
+    store
+        .record_explicit_cancellation(&conversation.id)
+        .unwrap();
+    assert!(store.interrupt_running_turns().unwrap().is_empty());
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Cancelled
+    );
+    assert!(
+        store
+            .interruption_claim_for_turn(&turn.id)
+            .unwrap()
+            .is_none()
+    );
+    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Cancelled
+    );
+}
+
+#[test]
+fn recovery_successor_persists_its_origin_once() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let origin = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 2, None)
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    let successor = start_successor(&store, &conversation.id, 2, &origin.id).unwrap();
+    assert_eq!(
+        successor.recovery_origin.as_deref(),
+        Some(origin.id.as_str())
+    );
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .recovery_origin
+            .as_deref(),
+        Some(origin.id.as_str())
+    );
+    assert!(start_successor(&store, &conversation.id, 2, &origin.id).is_err());
+}
+
+#[test]
+fn interrupted_steering_and_successors_stay_recoverable_once() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let origin = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 1, None)
+        .unwrap();
+    let mail = store
+        .add_mail(
+            &conversation.id,
+            "orchestrator",
+            &Mail {
+                id: 0,
+                sender: "user".into(),
+                recipient: "orchestrator".into(),
+                kind: "comment".into(),
+                text: "steer".into(),
+                created_ms: 0,
+                delivered_turn: None,
+                delivered_ms: None,
+                state: "queued".into(),
+            },
+        )
+        .unwrap();
+    assert!(
+        store
+            .mark_steered(&conversation.id, mail.id, &origin.id)
+            .unwrap()
+    );
+    store.interrupt_running_turns().unwrap();
+    let pending = store
+        .pending_mail(&conversation.id, "orchestrator")
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, mail.id);
+
+    let successor = start_successor(&store, &conversation.id, 1, &origin.id).unwrap();
+    store.interrupt_running_turns().unwrap();
+    let claims = store.pending_interruption_claims(&conversation.id).unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(
+        claims[0].origin_turn_id.as_deref(),
+        Some(successor.id.as_str())
+    );
+    let replaced = store.interruption_claim_for_turn(&origin.id).unwrap();
+    assert_eq!(replaced.unwrap().disposition, "settled");
+
+    store
+        .record_explicit_cancellation(&conversation.id)
+        .unwrap();
+    assert!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+    store.delete_session(&conversation.id).unwrap();
+}
+
+fn assigned_turn(store: &Store, conversation: &str, task: &str) -> String {
+    let assignment = Some(WorkflowAssignment::for_task("task", task));
+    let role = format!("worker:{task}");
+    store
+        .start_turn_with_assignment(conversation, &role, "fixture", 0, None, assignment, None)
+        .unwrap()
+        .id
+}
+
+fn recovery_rows(store: &Store) -> [i64; 3] {
+    [
+        "turn_assignments",
+        "interruption_claims",
+        "workflow_cancellations",
+    ]
+    .map(|table| {
+        let count = format!("SELECT COUNT(*) FROM {table}");
+        store.db().query_row(&count, [], |row| row.get(0)).unwrap()
+    })
+}
+
+fn session_with_recovery_rows(store: &Store, project: &str) -> String {
+    let conversation = store.create_conversation(project).unwrap().id;
+    assigned_turn(store, &conversation, &format!("{project}-interrupted"));
+    store.interrupt_running_turns().unwrap();
+    let cancelled = assigned_turn(store, &conversation, &format!("{project}-cancelled"));
+    store.record_explicit_cancellation(&conversation).unwrap();
+    store
+        .finish_turn(&cancelled, TurnStatus::Cancelled, None)
+        .unwrap();
+    conversation
+}
+
+#[test]
+fn deleting_a_session_removes_only_its_assignments_claims_and_cancellations() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    session_with_recovery_rows(&store, "/kept");
+    let kept = recovery_rows(&store);
+    assert!(kept.iter().all(|rows| *rows > 0));
+    let deleted = session_with_recovery_rows(&store, "/deleted");
+
+    store.delete_session(&deleted).unwrap();
+
+    assert_eq!(recovery_rows(&store), kept);
 }
 
 #[test]

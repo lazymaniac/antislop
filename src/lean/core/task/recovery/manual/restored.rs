@@ -26,6 +26,9 @@ impl Core {
         };
         let answer = Answer::decode(parked.1.as_deref())?;
         outcome::store(self, &mut work, &subject, answer)?;
+        if self.fenced() {
+            return Ok(());
+        }
         *task = work.task;
         self.apply_review_mail(conversation, &task.plan_id, &task.id)
     }
@@ -108,5 +111,6 @@ fn restored_work(
         preserved_branch: None,
         notice: None,
         cancel: cancel.clone(),
+        interrupted: None,
     })
 }

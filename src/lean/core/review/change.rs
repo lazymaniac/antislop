@@ -1,5 +1,7 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::feedback_helpers::review_json;
+use crate::lean::store::InterruptionClaim;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
@@ -18,38 +20,135 @@ impl Core {
             .expect("session lifecycle mutex");
         self.require_accepting()?;
         self.require_not_finishing(conversation)?;
-        let work = self.prepare_code_review(conversation, plan, id)?;
+        let work = self.prepare_code_review(conversation, plan, id, None)?;
         // A restart may continue this review; it reads the selection from here.
         let mut running = json!({"id": id, "status": "running"});
-        let retained = retain_selection(self, &work.selected_risks, &mut running);
+        let retained = retain_selection(self, &work.publication.selected_risks, &mut running);
         let started =
             self.store
                 .append_event(conversation, None, Some(plan), "code_review", &running);
         drop(retained);
         if let Err(error) = started {
-            self.activity
-                .reviews
-                .lock()
-                .expect("reviews mutex")
-                .remove(conversation);
+            self.release_review(conversation);
             return Err(error);
         }
-        let core = self.clone();
-        std::thread::spawn(move || core.run_code_review(work));
+        self.spawn_code_review(work);
         Ok(())
     }
 
-    fn prepare_code_review(&self, conversation: &str, plan: &str, id: &str) -> Result<CodeReview> {
+    pub(in crate::lean) fn resume_interrupted_code_review(
+        self: &Arc<Self>,
+        claim: &InterruptionClaim,
+    ) -> Result<()> {
+        let _lifecycle = self
+            .locks
+            .session_lifecycle
+            .lock()
+            .expect("session lifecycle mutex");
+        self.require_accepting()?;
+        let conversation = claim.conversation_id.as_str();
+        if self.activity.review_running(conversation) {
+            return Ok(());
+        }
+        let Some(task) = self.store.task_by_id(&claim.owner_id)? else {
+            return self.retire_review_claim(claim, "the reviewed task no longer exists");
+        };
+        let id = task.spec["id"].as_str().unwrap_or_default();
+        let origin = claim.origin_turn_id.as_deref();
+        let mut work = match self.prepare_code_review(conversation, &task.plan_id, id, origin) {
+            Ok(work) => work,
+            Err(error) => {
+                self.publish_code_review_status(
+                    conversation,
+                    &task.plan_id,
+                    id,
+                    &Err(error.to_string()),
+                    None,
+                )?;
+                return self.retire_review_claim(
+                    claim,
+                    &format!("the code review cannot be resumed: {error}"),
+                );
+            }
+        };
+        let changed = (claim.binding.as_deref() != Some(work.binding.as_str()))
+            .then_some("the change, task contract or review comments changed");
+        let role = format!("{CODE_REVIEW}:{}", work.publication.task_id);
+        work.publication.continuation = match self.review_continuation(claim, &role, changed) {
+            Ok(continuation) => continuation,
+            Err(error) => {
+                self.release_review(conversation);
+                return Err(error);
+            }
+        };
+        self.spawn_code_review(work);
+        Ok(())
+    }
+
+    fn spawn_code_review(self: &Arc<Self>, work: CodeReview) {
+        let core = self.clone();
+        std::thread::spawn(move || core.run_code_review(work));
+    }
+
+    fn release_review(&self, conversation: &str) {
+        self.activity
+            .reviews
+            .lock()
+            .expect("reviews mutex")
+            .remove(conversation);
+    }
+
+    fn publish_code_review_status(
+        &self,
+        conversation: &str,
+        plan: &str,
+        id: &str,
+        review: &std::result::Result<Verdict, String>,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let mut payload = review_json(review);
+        payload["id"] = json!(id);
+        payload["status"] = json!("done");
+        self.store
+            .record_code_review(conversation, plan, &payload, message)
+    }
+
+    /// `origin` is the interrupted turn whose review this one continues.
+    fn prepare_code_review(
+        &self,
+        conversation: &str,
+        plan: &str,
+        id: &str,
+        origin: Option<&str>,
+    ) -> Result<CodeReview> {
         let task = self.task_unscoped(plan, id)?;
         let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         // Capture the ordered selected risks now, so later project edits
         // cannot change this request: the effective selection from the
         // active project's Config snapshot, with WorkKind/light filtering.
-        let selected_risks =
-            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?;
+        let selected_risks = self.review_selection(origin, &task.id, &spec)?;
         let mut work = self.load_code_review(conversation, plan, task, selected_risks)?;
         work.cancel = self.reserve_review(conversation)?;
         Ok(work)
+    }
+
+    /// What the review of `turn` was started with, else the current selection.
+    fn review_selection(
+        &self,
+        turn: Option<&str>,
+        task_id: &str,
+        spec: &TaskContract,
+    ) -> Result<Vec<(String, String)>> {
+        let started_with = match turn {
+            Some(turn) => self
+                .store
+                .code_review_selection(turn, [task_id, &spec.id])?,
+            None => None,
+        };
+        match started_with {
+            Some(selection) => Ok(selection),
+            None => crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec),
+        }
     }
 
     fn load_code_review(
@@ -62,17 +161,19 @@ impl Core {
         let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, &spec.id)?;
+        let binding = crate::hash(&serde_json::to_vec(&(
+            self.current_diff_comment_revision(conversation, &task)?,
+            &task.spec,
+            &comments,
+        ))?);
         Ok(CodeReview {
+            publication: ReviewPublication::new(conversation, plan, task.id, spec, selected_risks),
             cancel: Arc::default(),
-            conversation: conversation.to_owned(),
-            plan: plan.to_owned(),
-            task_id: task.id,
-            spec,
             dir,
             base,
             result,
             comments,
-            selected_risks,
+            binding,
         })
     }
 
@@ -89,30 +190,33 @@ impl Core {
 
     fn run_code_review(self: Arc<Self>, work: CodeReview) {
         let review = execute_code_review(&self, &work);
+        let publication = &work.publication;
+        let task = &publication.spec.id;
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
-        if let Err(error) = publish_code_review(&self, &work, &review, (false, false)) {
+        if let Err(error) = publish_code_review(&self, publication, &review, (false, false)) {
             self.notice(
-                &work.conversation,
-                &format!(
-                    "could not store the code review of task {}: {error}",
-                    work.spec.id
-                ),
+                &publication.conversation,
+                &format!("could not store the code review of task {task}: {error}"),
+            );
+        } else if let ReviewContinuation::Decided { origin, .. } = &publication.continuation
+            && !self.fenced()
+            && let Err(error) = self.store.complete_committed_turn(origin, true)
+        {
+            self.notice(
+                &publication.conversation,
+                &format!("could not settle the recorded code review of task {task}: {error}"),
             );
         }
         self.finish_recovered(
-            &work.conversation,
-            &format!("{CODE_REVIEW}:{}", work.task_id),
+            &publication.conversation,
+            &format!("{CODE_REVIEW}:{}", publication.task_id),
         );
-        if !work.cancel.load(Ordering::SeqCst) {
-            self.wake(&work.conversation);
+        if !work.cancel.load(Ordering::SeqCst) && !self.fenced() {
+            self.wake(&publication.conversation);
         }
-        self.activity
-            .reviews
-            .lock()
-            .expect("reviews mutex")
-            .remove(&work.conversation);
+        self.release_review(&publication.conversation);
     }
 
     /// Publishes a recovered code review, unless it already was. False when a
@@ -134,14 +238,8 @@ impl Core {
         if published == (true, true) {
             return Ok(true);
         }
-        let started_with = self
-            .store
-            .code_review_selection(turn_id, [&task.id, &spec.id])?;
-        let selected_risks = match started_with {
-            Some(selection) => selection,
-            None => crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?,
-        };
-        let work = self.load_code_review(conversation, plan, task, selected_risks)?;
+        let selected_risks = self.review_selection(Some(turn_id), &task.id, &spec)?;
+        let work = ReviewPublication::new(conversation, plan, task.id, spec, selected_risks);
         let review = review_outcome(self, &work, answer);
         let _plans = self.activity.plans.lock().expect("plans mutex");
         if cancel.load(Ordering::SeqCst) {
@@ -205,6 +303,8 @@ impl Core {
             return Ok(());
         }
         self.store.conversation(conversation)?;
+        self.store
+            .settle_workflow_interruption("proposal", plan_id)?;
         let changed = self
             .store
             .set_plan_status(plan_id, status::PROPOSED, status::CANCELLED)?;
@@ -249,18 +349,45 @@ fn rejection_reason(reason: Option<&str>) -> String {
 }
 
 struct CodeReview {
+    publication: ReviewPublication,
     cancel: Arc<AtomicBool>,
-    conversation: String,
-    plan: String,
-    task_id: String,
-    spec: TaskContract,
     dir: PathBuf,
     base: String,
     result: Option<String>,
     comments: Vec<Comment>,
+    binding: String,
+}
+
+/// What publishing a review reads. A recorded result is published from this
+/// alone, also when the reviewed change can no longer be found.
+struct ReviewPublication {
+    conversation: String,
+    plan: String,
+    task_id: String,
+    spec: TaskContract,
     /// Ordered risks captured at request preparation; immutable for the
     /// life of this review and persisted with its completion.
     selected_risks: Vec<(String, String)>,
+    continuation: ReviewContinuation,
+}
+
+impl ReviewPublication {
+    fn new(
+        conversation: &str,
+        plan: &str,
+        task_id: String,
+        spec: TaskContract,
+        selected_risks: Vec<(String, String)>,
+    ) -> Self {
+        Self {
+            conversation: conversation.to_owned(),
+            plan: plan.to_owned(),
+            task_id,
+            spec,
+            selected_risks,
+            continuation: ReviewContinuation::Run(None),
+        }
+    }
 }
 
 fn review_comments(
@@ -280,18 +407,21 @@ fn review_comments(
 }
 
 fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Verdict, String> {
-    let setup = review_turn_setup(core, work);
+    if let ReviewContinuation::Decided { outcome, .. } = &work.publication.continuation {
+        return Ok(outcome.verdict.clone());
+    }
+    let setup = review_turn_setup(core, work).map_err(|error| error.to_string())?;
     let answer = core
         .turn(setup, &work.cancel, |_, inputs| {
             Ok(review_prompt(work, inputs))
         })
         .map_err(|error| error.to_string())?;
-    review_outcome(core, work, answer)
+    review_outcome(core, &work.publication, answer)
 }
 
 fn review_outcome(
     core: &Core,
-    work: &CodeReview,
+    work: &ReviewPublication,
     answer: Option<String>,
 ) -> std::result::Result<Verdict, String> {
     match answer {
@@ -301,41 +431,49 @@ fn review_outcome(
     }
 }
 
-fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
-    TurnSetup {
+fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> Result<TurnSetup<'a>> {
+    Ok(TurnSetup {
         // Q1 (p8): every user-requested review starts a fresh independent
         // session instead of resuming the role session.
         session_policy: SessionPolicy::Independent,
-        conversation: &work.conversation,
-        plan_id: Some(work.plan.clone()),
-        role: format!("{CODE_REVIEW}:{}", work.task_id),
+        conversation: &work.publication.conversation,
+        plan_id: Some(work.publication.plan.clone()),
+        role: format!("{CODE_REVIEW}:{}", work.publication.task_id),
         profile: core
             .config_snapshot()
-            .resolve_chain(work.spec.kind, RoleKind::Reviewer),
+            .resolve_chain(work.publication.spec.kind, RoleKind::Reviewer),
         cwd: work.dir.clone(),
         add_dirs: vec![],
 
         upto_message: 0,
+        recovery_origin: match &work.publication.continuation {
+            ReviewContinuation::Run(Some(recovery)) => Some(recovery.origin.clone()),
+            _ => None,
+        },
+        assignment: Some(store::WorkflowAssignment {
+            binding: Some(work.binding.clone()),
+            ..store::WorkflowAssignment::for_task("code_review", &work.publication.task_id)
+        }),
         review_generation: None,
-    }
+    })
 }
 
 fn review_prompt(work: &CodeReview, inputs: &mut TurnInputs) -> String {
     // Register the full contract for `read_turn_input` when it is large
     // enough to offload, but build obligations from the original spec:
     // the offloaded substitute drops the goal and authored criteria.
-    let _ = inputs.task_contract(&work.spec, ReadFor::Review);
+    let _ = inputs.task_contract(&work.publication.spec, ReadFor::Review);
     tasks::code_review_prompt(
         &work.dir.to_string_lossy(),
-        &work.spec,
+        &work.publication.spec,
         &work.base,
         work.result.as_deref(),
         &work.comments,
-        &work.selected_risks,
+        &work.publication.selected_risks,
     )
 }
 
-fn review_failure(core: &Core, work: &CodeReview) -> String {
+fn review_failure(core: &Core, work: &ReviewPublication) -> String {
     let role = format!("{CODE_REVIEW}:{}", work.task_id);
     core.store
         .last_turn(&work.conversation, &role)
@@ -346,13 +484,25 @@ fn review_failure(core: &Core, work: &CodeReview) -> String {
 }
 
 /// Stores the review's event and message, except those already stored. A
-/// failure of one does not keep the other from being stored.
+/// failure of one does not keep the other from being stored, unless the review
+/// is published again later.
 fn publish_code_review(
     core: &Core,
-    work: &CodeReview,
+    work: &ReviewPublication,
     review: &std::result::Result<Verdict, String>,
     (recorded, posted): (bool, bool),
 ) -> Result<()> {
+    if core.fenced() {
+        return Ok(());
+    }
+    if !recorded && !posted {
+        let stored = publish_whole_review(core, work, review);
+        // The next continue publishes a recorded verdict again, as a whole.
+        let kept = matches!(work.continuation, ReviewContinuation::Decided { .. });
+        if stored.is_ok() || kept {
+            return stored;
+        }
+    }
     let event = if recorded {
         Ok(())
     } else {
@@ -397,15 +547,44 @@ fn retain_selection(
     retained
 }
 
-fn record_code_review(
+/// Stores the event and the message together, so a stop never leaves only one.
+fn publish_whole_review(
     core: &Core,
-    work: &CodeReview,
+    work: &ReviewPublication,
     review: &std::result::Result<Verdict, String>,
 ) -> Result<()> {
+    let (payload, retained) = finished_payload(core, work, review);
+    let message = review
+        .as_ref()
+        .ok()
+        .map(|verdict| review_message(&work.spec, verdict));
+    core.store
+        .record_code_review(&work.conversation, &work.plan, &payload, message.as_deref())?;
+    drop(retained);
+    Ok(())
+}
+
+fn finished_payload(
+    core: &Core,
+    work: &ReviewPublication,
+    review: &std::result::Result<Verdict, String>,
+) -> (
+    serde_json::Value,
+    Result<crate::lean::content::PublishedContent>,
+) {
     let mut payload = review_json(review);
     payload["id"] = json!(work.spec.id);
     payload["status"] = json!("done");
     let retained = retain_selection(core, &work.selected_risks, &mut payload);
+    (payload, retained)
+}
+
+fn record_code_review(
+    core: &Core,
+    work: &ReviewPublication,
+    review: &std::result::Result<Verdict, String>,
+) -> Result<()> {
+    let (payload, retained) = finished_payload(core, work, review);
     core.store.append_event(
         &work.conversation,
         None,
@@ -424,13 +603,17 @@ fn review_heading(spec: &TaskContract) -> String {
     )
 }
 
-fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) -> Result<()> {
+fn review_message(spec: &TaskContract, verdict: &Verdict) -> String {
     let findings = if verdict.findings.is_empty() {
         "No findings.".to_owned()
     } else {
         tasks::findings_text(&verdict.findings)
     };
-    let text = format!("{}\n{findings}", review_heading(&work.spec));
+    format!("{}\n{findings}", review_heading(spec))
+}
+
+fn publish_review_message(core: &Core, work: &ReviewPublication, verdict: &Verdict) -> Result<()> {
+    let text = review_message(&work.spec, verdict);
     core.store
         .add_message(&work.conversation, CODE_REVIEW, &text)?;
     Ok(())
@@ -456,17 +639,21 @@ mod tests {
     }
 
     fn review_work(spec: TaskContract, selected_risks: Vec<(String, String)>) -> CodeReview {
+        let task_id = spec.id.clone();
         CodeReview {
+            publication: ReviewPublication::new(
+                "conversation",
+                "plan",
+                task_id,
+                spec,
+                selected_risks,
+            ),
             cancel: Arc::new(AtomicBool::new(false)),
-            conversation: "conversation".into(),
-            plan: "plan".into(),
-            task_id: spec.id.clone(),
-            spec,
             dir: PathBuf::from("/p"),
             base: "base".into(),
             result: Some("result".into()),
             comments: vec![],
-            selected_risks,
+            binding: String::new(),
         }
     }
 
@@ -532,7 +719,8 @@ mod tests {
         selection: Vec<(String, String)>,
         review: std::result::Result<Verdict, String>,
     ) -> Event {
-        let mut work = review_work(review_spec("Reject incompatible images".into()), selection);
+        let spec = review_spec("Reject incompatible images".into());
+        let mut work = review_work(spec, selection).publication;
         work.conversation = conversation.to_owned();
         publish_code_review(core, &work, &review, (false, false)).unwrap();
         core.store

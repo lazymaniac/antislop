@@ -1,7 +1,12 @@
 use super::*;
+use crate::lean::tasks::status;
+use rusqlite::{MappedRows, Row, Transaction};
+use serde_json::json;
 
 #[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
+#[path = "mail_and_events/plan_events.rs"]
+pub(super) mod plan_events;
 
 pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
 
@@ -72,22 +77,11 @@ impl Store {
         }
         let mut db = self.db();
         let tx = db.transaction()?;
-        let now = now_ms();
-        for id in ids {
-            tx.execute(
-                "UPDATE mail SET delivered_turn=?2,delivered_ms=?3 WHERE id=?1",
-                params![*id as i64, turn, now],
-            )?;
+        if turn_interrupted(&tx, turn)? {
+            tx.commit()?;
+            return Ok(());
         }
-        let recipient: Option<String> = tx
-            .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        tx.execute(
-            "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-            params![conversation, turn, serde_json::json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
-        )?;
+        deliver_mail_tx(&tx, conversation, ids, turn)?;
         tx.commit()?;
         Ok(())
     }
@@ -187,7 +181,7 @@ impl Store {
     ) -> Result<()> {
         let db = self.db();
         let transaction = db.unchecked_transaction()?;
-        let payload = serde_json::json!({"path": path});
+        let payload = json!({"path": path});
         transaction.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(NULL,'config_updated',?1,CAST(unixepoch('subsec')*1000 AS INTEGER))", [payload.to_string()])?;
         publish()?;
         transaction.commit()?;
@@ -217,8 +211,10 @@ impl Store {
         self.events_since_budget(conversation, after, limit, usize::MAX)
     }
 
-    /// Every section hash a CLI session already received in any of its turns,
-    /// so a resumed turn can drop sections the session has seen verbatim.
+    /// Every section hash a CLI session received in its completed turns, so a
+    /// resumed turn can drop sections the session has seen verbatim. Sections
+    /// are recorded before the prompt is submitted, so a turn that did not
+    /// complete proves no delivery.
     pub(in crate::lean) fn prompt_section_hashes(
         &self,
         conversation: &str,
@@ -228,6 +224,7 @@ impl Store {
         let mut statement = db.prepare(
             "SELECT e.payload FROM events e JOIN turns t ON t.id=e.turn_id
              WHERE e.conversation_id=?1 AND t.session_id=?2 AND e.kind='prompt_sections'
+               AND t.status='done'
              ORDER BY e.seq",
         )?;
         let rows = statement.query_map(params![conversation, session], |row| {
@@ -255,28 +252,6 @@ impl Store {
         Ok(any.then_some(seen))
     }
 
-    pub(in crate::lean) fn latest_audit_event(&self, conversation: &str) -> Result<Option<Event>> {
-        let db = self.db();
-        let row = db
-            .query_row(
-                "SELECT seq,turn_id,plan_id,kind,payload,created_ms FROM events
-                 WHERE conversation_id=?1 AND kind='audit' ORDER BY seq DESC LIMIT 1",
-                [conversation],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(|row| self.decode_event_row(row)).transpose()
-    }
-
     /// The first event is always returned whole, even when it is larger than
     /// the page budget. No later event is discarded from the durable stream.
     pub fn events_since_budget(
@@ -291,29 +266,16 @@ impl Store {
             "SELECT seq,turn_id,plan_id,kind,payload,created_ms FROM events
              WHERE (conversation_id=?1 OR conversation_id IS NULL) AND seq>?2 ORDER BY seq LIMIT ?3",
         )?;
-        let rows =
-            statement.query_map(params![conversation, after as i64, limit as i64], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)?,
-                ))
-            })?;
+        let rows = statement.query_map(
+            params![conversation, after as i64, limit as i64],
+            encoded_event,
+        )?;
         self.collect_events(rows, budget)
     }
 
     fn collect_events(
         &self,
-        rows: rusqlite::MappedRows<
-            '_,
-            impl FnMut(
-                &rusqlite::Row<'_>,
-            )
-                -> rusqlite::Result<(i64, Option<String>, Option<String>, String, String, i64)>,
-        >,
+        rows: MappedRows<'_, impl FnMut(&Row<'_>) -> rusqlite::Result<EncodedEvent>>,
         budget: usize,
     ) -> Result<Vec<Event>> {
         let mut events = Vec::new();
@@ -335,14 +297,7 @@ impl Store {
 
     fn decode_event_row(
         &self,
-        (seq, turn_id, plan_id, kind, encoded, created_ms): (
-            i64,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-            i64,
-        ),
+        (seq, turn_id, plan_id, kind, encoded, created_ms): EncodedEvent,
     ) -> Result<Event> {
         Ok(Event {
             seq: seq as u64,
@@ -353,4 +308,42 @@ impl Store {
             created_ms,
         })
     }
+}
+
+type EncodedEvent = (i64, Option<String>, Option<String>, String, String, i64);
+
+fn encoded_event(row: &Row<'_>) -> rusqlite::Result<EncodedEvent> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
+}
+
+pub(in crate::lean::store) fn deliver_mail_tx(
+    tx: &Transaction<'_>,
+    conversation: &str,
+    ids: &[u64],
+    turn: &str,
+) -> Result<()> {
+    let now = now_ms();
+    for id in ids {
+        tx.execute(
+            "UPDATE mail SET delivered_turn=?2,delivered_ms=?3 WHERE id=?1",
+            params![*id as i64, turn, now],
+        )?;
+    }
+    let recipient: Option<String> = tx
+        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    tx.execute(
+        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",
+        params![conversation, turn, json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
+    )?;
+    Ok(())
 }

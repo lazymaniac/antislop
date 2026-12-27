@@ -253,10 +253,7 @@ fn invalidate_task_input(tx: &rusqlite::Transaction<'_>, dependent: &str) -> Res
         generation + 1,
         "dependency changed; assess retained work",
     )?;
-    tx.execute(
-        "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",
-        [dependent],
-    )?;
+    Store::advance_task_generation(tx, dependent)?;
     tx.execute("UPDATE tasks SET status='queued',verdict=NULL WHERE id=?1 AND status NOT IN ('proposed','stale','superseded')",[dependent])?;
     Ok(())
 }

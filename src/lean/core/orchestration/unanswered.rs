@@ -1,16 +1,128 @@
 use crate::lean::prompt_context::SessionContext;
+use crate::lean::store::CommittedReply;
 use crate::lean::*;
 
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::lean) struct PendingOrchestration {
+    pub role: String,
+    pub upto: u64,
+    pub recovery_origin: Option<String>,
+    pub assignment: Option<store::WorkflowAssignment>,
+}
+
 impl Core {
+    pub(in crate::lean) fn pending_orchestration(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<PendingOrchestration>> {
+        if let Some(recovery) = self.pending_orchestration_claim(conversation)? {
+            return Ok(Some(recovery));
+        }
+        let Some(upto) = self.unanswered(conversation)? else {
+            return Ok(None);
+        };
+        let role = if self.planner_owns_turn(conversation, upto)? {
+            PLANNER
+        } else {
+            ORCHESTRATOR
+        };
+        Ok(Some(PendingOrchestration {
+            role: role.into(),
+            upto,
+            recovery_origin: None,
+            assignment: None,
+        }))
+    }
+
+    fn pending_orchestration_claim(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<PendingOrchestration>> {
+        for claim in self.store.pending_interruption_claims(conversation)? {
+            if claim.owner_kind != "turn" {
+                continue;
+            }
+            let Some(origin) = claim.origin_turn_id.as_deref() else {
+                continue;
+            };
+            let Some(role) = claim.role.as_deref() else {
+                continue;
+            };
+            if !ORCHESTRATION_ROLES.contains(&role) {
+                continue;
+            }
+            let Some(current) = self.store.reconcile_interruption_claim(origin)? else {
+                continue;
+            };
+            if current.disposition != "pending" {
+                continue;
+            }
+            let role = if role == COMMENT_ORCHESTRATOR {
+                ORCHESTRATOR
+            } else {
+                role
+            };
+            return Ok(Some(PendingOrchestration {
+                role: role.into(),
+                upto: claim.upto_message.unwrap_or(0).max(0) as u64,
+                recovery_origin: Some(origin.into()),
+                assignment: self.store.turn_assignment(origin)?,
+            }));
+        }
+        Ok(None)
+    }
+
+    pub(in crate::lean) fn apply_committed_replies(
+        self: &Arc<Self>,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) {
+        let apply = || -> Result<()> {
+            while !self.fenced()
+                && let Some(reply) = self.store.committed_reply(conversation)?
+            {
+                self.apply_committed_reply(conversation, &reply, cancel)
+                    .map_err(|error| {
+                        Error::Invalid(format!("{} turn {}: {error}", reply.role, reply.turn))
+                    })?;
+            }
+            Ok(())
+        };
+        if let Err(error) = apply() {
+            self.notice(
+                conversation,
+                &format!("could not apply an interrupted reply: {error}"),
+            );
+        }
+    }
+
+    fn apply_committed_reply(
+        self: &Arc<Self>,
+        conversation: &str,
+        reply: &CommittedReply,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let answer = serde_json::from_str::<turn_result::TurnResult>(&reply.result)?.encode()?;
+        if reply.current && reply.role == PLANNER {
+            self.apply_planner_receipt(conversation, reply.upto, &answer, cancel)?;
+        } else if reply.current {
+            self.apply_orchestrator_receipt(conversation, reply.upto, &answer, cancel)?;
+        }
+        if self.fenced() {
+            return Ok(());
+        }
+        self.store
+            .complete_committed_turn(&reply.turn, reply.current)
+    }
+
     /// The next message boundary for the orchestrator or planner.
     pub(in crate::lean) fn unanswered(&self, conversation: &str) -> Result<Option<u64>> {
-        // A failed turn counts as handled (the next message asks again); one
-        // cut off by a restart does not. A resumed CLI session already saw
-        // everything its line of turns delivered, so it is not pasted again.
+        // A failed or cancelled turn counts as handled (the next message asks
+        // again); one cut off by a restart does not. Keep session_delivered_floor
+        // for prompt optimization only, never for eligibility.
         let after = match self.store.last_orchestration_turn(conversation)? {
             Some(turn) if turn.status == TurnStatus::Interrupted => {
-                let cut_off_fallback = self.store.is_switch_successor(&turn.id)?;
-                self.paste_floor(conversation, cut_off_fallback)?
+                self.store.last_orchestration_answered(conversation)?
             }
             Some(turn) => turn.upto_message,
             None => 0,
@@ -62,6 +174,23 @@ impl Core {
             .collect())
     }
 
+    pub(in crate::lean) fn asked_of_resumed_session(
+        &self,
+        conversation: &str,
+        answered: u64,
+        request: &PendingOrchestration,
+    ) -> Result<Vec<Message>> {
+        let delivered = self.session_delivered_floor(conversation)?;
+        let request_delivery_unconfirmed =
+            request.recovery_origin.is_some() || delivered >= request.upto;
+        let after = if request_delivery_unconfirmed {
+            answered
+        } else {
+            answered.max(delivered)
+        };
+        self.asked_since(conversation, after, request.upto)
+    }
+
     /// The history after `after`: the answered messages and every answer. An
     /// answer is recorded after its message, so the answered boundary does not
     /// bound it.
@@ -73,19 +202,6 @@ impl Core {
             .into_iter()
             .filter(|message| !orchestration_input(message) || message.seq <= answered)
             .collect())
-    }
-
-    pub(in crate::lean) fn paste_floor(
-        &self,
-        conversation: &str,
-        lacks_history: bool,
-    ) -> Result<u64> {
-        let answered = self.store.last_orchestration_answered(conversation)?;
-        Ok(if lacks_history {
-            answered
-        } else {
-            answered.max(self.session_delivered_floor(conversation)?)
-        })
     }
 
     pub(in crate::lean) fn has_no_earlier_context(
@@ -181,10 +297,7 @@ fn planner_decision_reply(message: &Message) -> bool {
 }
 
 fn orchestration_input(message: &Message) -> bool {
-    !matches!(
-        message.author.as_str(),
-        ORCHESTRATOR | PLANNER | PLANNER_DRAFT | PLANNER_BLOCKER
-    )
+    !ANSWER_AUTHORS.contains(&message.author.as_str())
 }
 
 /// Whether a message of `asked` is a user comment on the plan.

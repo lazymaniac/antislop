@@ -1,26 +1,56 @@
+use super::super::ProposalPublication;
 use super::*;
+use crate::lean::core::plan::review::ReviewRecovery;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::lean::core::plan::proposal) struct RetainedProposal {
+    pub(in crate::lean::core::plan::proposal) plan: String,
+    pub(in crate::lean::core::plan::proposal) specs: Vec<TaskContract>,
+    pub(in crate::lean::core::plan::proposal) text: String,
+    pub(in crate::lean::core::plan::proposal) addressed: Vec<u64>,
+}
 
 impl Core {
     pub(in crate::lean::core::plan::proposal) fn review_plan(
         self: &Arc<Self>,
-        conversation: &str,
-        project: &Path,
-        plan: &PreparedPlan,
-        specs: &[TaskContract],
-        _config: &Config,
-        cancel: &AtomicBool,
+        publication: ProposalPublication<'_>,
+        recovery: Option<ReviewRecovery>,
     ) -> Result<std::result::Result<Verdict, String>> {
+        let ProposalPublication {
+            conversation,
+            project,
+            text,
+            addressed,
+            plan,
+            specs,
+            cancel,
+        } = publication;
         record_plan_review_start(&self.store, conversation, &plan.id)?;
+        let assignment = store::WorkflowAssignment {
+            owner_kind: "proposal".into(),
+            owner_id: plan.id.clone(),
+            payload: Some(serde_json::to_string(&RetainedProposal {
+                plan: plan.id.clone(),
+                specs: specs.to_vec(),
+                text: text.to_owned(),
+                addressed: addressed.unwrap_or_default().to_vec(),
+            })?),
+            request_key: None,
+            binding: None,
+        };
         let project_text = project.to_string_lossy().into_owned();
         let scope_context = self.plan_scope_context(conversation, &plan.id)?;
         let team_guidance = self.store.team_guidance(conversation)?;
         let dependency_note = dependency_note(specs);
-        self.review(
+        self.review_with_assignment(
             conversation,
             PLAN_REVIEWER,
             Some(&plan.id),
             project,
             cancel,
+            Some(assignment),
+            recovery,
             |first, request, inputs| {
                 let prompt = tasks::render_candidate_review(
                     &project_text,
@@ -34,12 +64,16 @@ impl Core {
                 Ok(prompt)
             },
         )
+        .map(|result| result.map(|outcome| outcome.verdict))
     }
 
     pub(in crate::lean::core::plan::proposal) fn cancel_proposed_plan(
         &self,
         plan: &str,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
         self.store
             .set_plan_status(plan, status::PROPOSED, status::CANCELLED)?;
         Ok(())
@@ -51,6 +85,9 @@ impl Core {
         plan: &str,
         review: &std::result::Result<Verdict, String>,
     ) -> Result<bool> {
+        if self.fenced() {
+            return Ok(true);
+        }
         let Ok(verdict) = review else {
             return Ok(false);
         };
@@ -76,6 +113,11 @@ impl Core {
         plan: &str,
         verdict: &Verdict,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
+        self.store
+            .set_plan_status(plan, status::PROPOSED, status::REVISED)?;
         self.store.append_event(
             conversation,
             None,

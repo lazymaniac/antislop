@@ -1,6 +1,6 @@
 use super::agent_exchange::{invalidate_open_questions_tx, turn_result_tx};
 use super::mail_and_events::log_turn_event;
-use super::review_risks::ReviewPin;
+use super::review_risks::{ReviewPin, ReviewTurnOrigin};
 use super::sessions_and_plans::recovery::close_open_approvals;
 use super::*;
 use crate::lean::agent::persisted_error;
@@ -141,6 +141,7 @@ impl Store {
         invalidate_open_questions_tx(&tx, request.blocked_turn)?;
         close_open_approvals(&tx, Some(request.blocked_turn), "agent_switched")?;
         let successor = Self::successor_turn_tx(&tx, &blocked, &request)?;
+        let successor = hand_over_work_tx(&tx, request.blocked_turn, successor)?;
         if let Some(learned) = request.learned {
             refresh_unlifted_block_on(&tx, learned, request.block)?;
         }
@@ -305,6 +306,8 @@ impl Store {
                 request.to_provider,
                 blocked.upto_message,
                 blocked.plan_id.clone(),
+                None,
+                None,
             );
         };
         let reviewed_generation = tx.query_row(
@@ -323,8 +326,35 @@ impl Store {
                 expected_generation: reviewed_generation,
             },
             ReviewPin::RequirePinned,
+            ReviewTurnOrigin::default(),
         )
     }
+}
+
+/// Gives `successor` what the blocked turn worked for and the interruption it
+/// continued, so that a later stop or restart finds them under the live turn.
+fn hand_over_work_tx(tx: &Transaction<'_>, blocked: &str, successor: Turn) -> Result<Turn> {
+    tx.execute(
+        "INSERT INTO turn_assignments(turn_id,owner_kind,owner_id,payload,request_key,binding,event_floor)
+         SELECT ?2,owner_kind,owner_id,payload,request_key,binding,event_floor
+         FROM turn_assignments WHERE turn_id=?1",
+        [blocked, &successor.id],
+    )?;
+    tx.execute(
+        "UPDATE interruption_claims SET successor_turn_id=?2
+         WHERE successor_turn_id=?1 AND disposition='successor'",
+        [blocked, &successor.id],
+    )?;
+    let recovery_origin = tx.query_row(
+        "UPDATE turns SET recovery_origin=(SELECT recovery_origin FROM turns WHERE id=?1)
+         WHERE id=?2 RETURNING recovery_origin",
+        [blocked, &successor.id],
+        |row| row.get(0),
+    )?;
+    Ok(Turn {
+        recovery_origin,
+        ..successor
+    })
 }
 
 fn unannounced_expiry(blocked_ms: i64) -> i64 {

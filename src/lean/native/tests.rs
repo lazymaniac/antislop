@@ -1,6 +1,10 @@
 use super::*;
+use crate::test_resources::TestDir;
 use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
 use jiff::{ToSpan, Zoned};
+use serde_json::json;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
 use std::{
     env, fs, fs::Permissions, os::unix::fs::PermissionsExt, path::PathBuf, sync::mpsc, thread,
 };
@@ -9,7 +13,7 @@ use std::{
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
     let gateway = mcp::Gateway::start().unwrap();
     gateway.set_role("worker:task").unwrap();
-    let contract = serde_json::from_value(serde_json::json!({"id":"task","title":"Task","kind":"analysis","change_kind":"none","goal":"Report","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
+    let contract = serde_json::from_value(json!({"id":"task","title":"Task","kind":"analysis","change_kind":"none","goal":"Report","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
     gateway.set_task_contract(contract).unwrap();
     let body = "Preserve this body, including an old turn = \"previous\".";
     let text = turn_text(body, &gateway.completion_footer(None, "current").unwrap());
@@ -1105,6 +1109,8 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
             add_dirs: vec![],
 
             upto_message: 0,
+            recovery_origin: None,
+            assignment: None,
             review_generation: None,
         };
         let cancel = AtomicBool::new(false);
@@ -2084,7 +2090,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             .set_tool_handler(Arc::new(|name, args| {
                 assert_eq!(name, "complete");
                 assert_eq!(args["report"], "adapter result");
-                Ok(serde_json::json!({"recorded":true}))
+                Ok(json!({"recorded":true}))
             }))
             .unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2203,7 +2209,7 @@ fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spe
 
 fn pi_fixture_handler(session: &Session) {
     session
-        .set_tool_handler(Arc::new(|_, _| Ok(serde_json::json!({"recorded":true}))))
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
         .unwrap();
 }
 
@@ -2359,7 +2365,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
                 Some(&saved.id),
                 None,
                 "agent_final",
-                &serde_json::json!({"text":first.text}),
+                &json!({"text":first.text}),
             )
             .unwrap();
         core.store
@@ -2444,7 +2450,7 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
-        let mut task = core.store.add_plan(&conversation, &[serde_json::json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
+        let mut task = core.store.add_plan(&conversation, &[json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
         let role = format!("worker:{}", task.id);
         let mut profile = core
             .config_snapshot()
@@ -2472,6 +2478,8 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
+                    recovery_origin: None,
+                    assignment: None,
                     review_generation: None,
                 };
                 let answer = core
@@ -2842,7 +2850,7 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
             None,
             None,
             "session_completed",
-            &serde_json::json!({}),
+            &json!({}),
         )
         .unwrap();
     let orch_scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
@@ -4326,3 +4334,371 @@ use raw_error::assert_raw_errors;
 mod before_prompt;
 #[path = "tests/running_turn.rs"]
 mod running_turn;
+#[test]
+fn a_session_id_is_bound_during_the_turn_kept_on_interrupt_and_launched_again() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = dir.path().join("early-codex");
+    std::fs::write(
+        &binary,
+        r#"#!/usr/bin/env python3
+import json, os, time, urllib.request
+body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "record_evidence", "_meta": {"threadId": "thread-early"},
+    "arguments": {"turn": os.environ["FIXTURE_TURN"], "label": "l", "text": "t"}}}
+urllib.request.urlopen(urllib.request.Request(
+    os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
+     "Content-Type": "application/json"}), timeout=30).read()
+time.sleep(60)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, PermissionsExt::from_mode(0o755)).unwrap();
+    fixture::interactive(&binary);
+    let conversation = core
+        .store
+        .create_conversation(dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "worker:task", "codex", 0, None)
+        .unwrap();
+    let mut spec = agent::Spec {
+        provider: ProviderKind::Codex,
+        binary,
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
+        .unwrap();
+    session
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
+        .unwrap();
+    assert_eq!(
+        session.identity(),
+        None,
+        "nothing is invented before launch"
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (worker, registry, stop, id) = (
+        session.clone(),
+        core.clone(),
+        cancel.clone(),
+        turn.id.clone(),
+    );
+    let running =
+        std::thread::spawn(move || worker.run(&registry.native, &id, "work", &stop).map(drop));
+    let bound = || {
+        core.store
+            .last_turn(&conversation, "worker:task")
+            .unwrap()
+            .unwrap()
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while bound().session_id.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(bound().session_id.as_deref(), Some("thread-early"));
+    assert_eq!(bound().status, store::TurnStatus::Running);
+    cancel.store(true, Ordering::SeqCst);
+    assert!(running.join().unwrap().is_err());
+    core.store.interrupt_running_turns().unwrap();
+    assert_eq!(bound().session_id.as_deref(), Some("thread-early"));
+
+    spec.resume = bound().session_id;
+    let gateway = mcp::Gateway::start().unwrap();
+    gateway.set_role("worker:task").unwrap();
+    for (provider, expected) in [
+        (ProviderKind::Codex, ["resume", "thread-early"]),
+        (ProviderKind::Claude, ["--resume", "thread-early"]),
+        (ProviderKind::Opencode, ["--session", "thread-early"]),
+    ] {
+        spec.provider = provider;
+        let launch = launch::command(&spec, &gateway).unwrap();
+        let args = launch
+            .command
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|pair| pair == expected), "{args:?}");
+        assert_eq!(launch.session.as_deref(), Some("thread-early"));
+    }
+}
+
+#[test]
+fn ambiguous_provider_discovery_binds_no_session() {
+    let dir = test_tempdir();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let core = core(dir.path());
+    let binary = opencode(dir.path());
+    let script = std::fs::read_to_string(&binary).unwrap();
+    let one = r#""directory": os.getcwd()}]))"#;
+    assert!(script.contains(one));
+    std::fs::write(
+        &binary,
+        script.replace(
+            one,
+            r#""directory": os.getcwd()},
+                      {"id": "ses_other", "created": int(time.time() * 1000),
+                       "directory": os.getcwd()}]))"#,
+        ),
+    )
+    .unwrap();
+    let spec = agent::Spec {
+        provider: ProviderKind::Opencode,
+        binary,
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: project,
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+        .unwrap();
+    let outcome = run_turn(&core, &session).unwrap();
+    assert_eq!(outcome.session, None);
+    assert_eq!(session.identity(), None);
+}
+
+struct LookupTurn {
+    core: Arc<Core>,
+    session: Arc<Session>,
+    conversation: String,
+    cancel: Arc<AtomicBool>,
+    ended: Receiver<Result<agent::Outcome>>,
+    script: PathBuf,
+    _dir_dropped_last: TestDir,
+}
+
+fn recording_opencode(dir: &Path, listing: &str, turn: &str) -> PathBuf {
+    let script = opencode(dir);
+    let source = std::fs::read_to_string(&script).unwrap();
+    let list = "\"list\" in sys.argv[1:]:\n";
+    let answer = "print(json.dumps({\"type\": \"text\"";
+    assert!(source.contains(list) && source.contains(answer));
+    let record = "    print(os.getpid(), file=open(__file__ + \".lookups\", \"a\"))\n";
+    let source = source
+        .replace(list, &format!("{list}{record}{listing}"))
+        .replace(answer, &format!("{turn}{answer}"));
+    std::fs::write(&script, source).unwrap();
+    script
+}
+
+fn lookup_turn(listing: &str, turn_script: &str) -> LookupTurn {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    core.native
+        .lookup_interval
+        .set(Duration::from_millis(50))
+        .unwrap();
+    let script = recording_opencode(dir.path(), listing, turn_script);
+    start_lookup_turn(dir, core, script)
+}
+
+fn start_lookup_turn(dir: TestDir, core: Arc<Core>, script: PathBuf) -> LookupTurn {
+    let conversation = core
+        .store
+        .create_conversation(dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "worker:task", "opencode", 0, None)
+        .unwrap();
+    let session = lookup_session(&core, &conversation, dir.path(), &script);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, ended) = channel();
+    let (worker, registry, stop) = (session.clone(), core.clone(), cancel.clone());
+    std::thread::spawn(move || {
+        let _ = send.send(worker.run_completed(&registry.native, &turn.id, "work", &stop));
+    });
+    LookupTurn {
+        core,
+        session,
+        conversation,
+        cancel,
+        ended,
+        script,
+        _dir_dropped_last: dir,
+    }
+}
+
+fn lookup_session(core: &Arc<Core>, conversation: &str, cwd: &Path, script: &Path) -> Arc<Session> {
+    let spec = agent::Spec {
+        provider: ProviderKind::Opencode,
+        binary: script.into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: cwd.into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(core, conversation, "worker:task", &spec, "")
+        .unwrap();
+    session
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
+        .unwrap();
+    session
+}
+
+impl LookupTurn {
+    fn beside_script(&self, suffix: &str) -> PathBuf {
+        let mut path = self.script.as_os_str().to_owned();
+        path.push(suffix);
+        path.into()
+    }
+
+    fn lookup_pids(&self) -> Vec<String> {
+        std::fs::read_to_string(self.beside_script(".lookups"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn first_lookup(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(pid) = self.lookup_pids().into_iter().next() {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "no session lookup ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn release(&self) {
+        std::fs::write(self.beside_script(".release"), "").unwrap();
+    }
+
+    fn outcome(&self) -> Result<agent::Outcome> {
+        self.ended
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the turn must end")
+    }
+
+    fn stored(&self) -> store::Turn {
+        self.core
+            .store
+            .last_turn(&self.conversation, "worker:task")
+            .unwrap()
+            .unwrap()
+    }
+
+    fn cancel_hanging_lookup(&self) -> Result<agent::Outcome> {
+        let pid = self.first_lookup();
+        let cancelled = Instant::now();
+        self.cancel.store(true, Ordering::SeqCst);
+        let outcome = self.outcome();
+        let waited = cancelled.elapsed();
+        assert!(waited < Duration::from_millis(2500), "{waited:?}");
+        let alive = Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "lookup {pid} still runs");
+        outcome
+    }
+}
+
+const CALL_TOOL_AND_AWAIT_RELEASE: &str = r#"import urllib.request
+body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "record_evidence",
+    "arguments": {"turn": os.environ["FIXTURE_TURN"], "label": "l", "text": "t"}}}
+urllib.request.urlopen(urllib.request.Request(
+    os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
+     "Content-Type": "application/json"}), timeout=30).read()
+while not os.path.exists(__file__ + ".release"):
+    time.sleep(0.02)
+"#;
+
+const HANGING_LIST: &str = "    time.sleep(60)\n";
+
+#[test]
+fn an_ambiguous_lookup_is_not_repeated_while_the_turn_runs() {
+    let two = r#"    print(json.dumps([{"id": id, "created": int(time.time() * 1000),
+                       "directory": os.getcwd()} for id in ("ses_one", "ses_two")]))
+    sys.exit(0)
+"#;
+    let turn = lookup_turn(two, CALL_TOOL_AND_AWAIT_RELEASE);
+    turn.first_lookup();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(turn.lookup_pids().len(), 1, "during the turn");
+    turn.release();
+    assert_eq!(turn.outcome().unwrap().session, None);
+    assert_eq!(turn.lookup_pids().len(), 2, "one more after the result");
+    assert_eq!(turn.session.identity(), None);
+    assert_eq!(turn.stored().session_id, None);
+}
+
+#[test]
+fn a_session_listed_late_is_bound_during_the_turn() {
+    let late = r#"    if len(open(__file__ + ".lookups").readlines()) == 1:
+        print("[]")
+        sys.exit(0)
+"#;
+    let turn = lookup_turn(late, CALL_TOOL_AND_AWAIT_RELEASE);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while turn.stored().session_id.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(turn.stored().session_id.as_deref(), Some("ses_found"));
+    assert_eq!(turn.stored().status, store::TurnStatus::Running);
+    assert_eq!(turn.lookup_pids().len(), 2);
+    turn.release();
+    assert_eq!(
+        turn.outcome().unwrap().session.as_deref(),
+        Some("ses_found")
+    );
+}
+
+#[test]
+fn cancelling_ends_a_hanging_lookup_and_the_turn() {
+    let turn = lookup_turn(HANGING_LIST, CALL_TOOL_AND_AWAIT_RELEASE);
+    let error = turn.cancel_hanging_lookup().unwrap_err();
+    assert_eq!(error.to_string(), mcp::CANCELLED);
+}
+
+#[test]
+fn cancelling_the_lookup_after_the_result_still_returns_the_result() {
+    let turn = lookup_turn(HANGING_LIST, "");
+    assert_eq!(turn.cancel_hanging_lookup().unwrap().session, None);
+}
+
+#[test]
+fn pi_resume_validation_names_missing_and_corrupt_sessions() {
+    let dir = test_tempdir();
+    let path = dir.path().join("session.jsonl");
+    let check =
+        || launch::providers::pi::check_resume(path.to_str().unwrap()).map_err(|e| e.to_string());
+    assert!(check().unwrap_err().contains("Pi resume session"));
+    std::fs::write(&path, "{broken\n").unwrap();
+    assert!(check().unwrap_err().contains("Pi resume JSONL entry 1"));
+    std::fs::write(
+        &path,
+        "{\"type\":\"session\",\"version\":3,\"id\":\"s\"}\n{\"type\":\"message\",\"id\":\"m\"}\n",
+    )
+    .unwrap();
+    check().unwrap();
+}

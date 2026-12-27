@@ -1,38 +1,44 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::core::task::runtime;
+use crate::lean::prompt_context::{PromptContext, SessionContext};
 use crate::lean::prompts;
+use session::{render_prompt, session_context};
+
+#[path = "prompt_session.rs"]
+mod session;
 
 pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
     switched: bool,
-    prompt: &mut impl FnMut(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> Result<String>,
+    prompt: &mut impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
-    use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
-    // A resumed session that predates this daemon start gets the one-line
-    // restart notice in its Assignment instead of a full re-paste.
-    let restarted = state.resume.is_some() && role_introduction(core, state)?;
-    // Whether the CLI asked has the conversation.
-    let continued = state.resume.is_some() || relies_on_live_cli(core, state)?;
-    let session = SessionContext {
-        start: if continued {
-            SessionStart::Resumed
-        } else {
-            SessionStart::Initial
-        },
-        restarted,
-        // A CLI that continues was not cut off and has the earlier messages.
-        switched: switched && !continued,
-    };
+    let session = session_context(core, state, switched)?;
     let mut context = PromptContext::default();
-    let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
-    if orchestrator {
+    append_policy_sections(core, state, session, &mut context)?;
+    let mut assignment = prompt(session, inputs)?;
+    if session.restarted {
+        assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
+        assignment.push_str("\n\n");
+    }
+    let findings_in_assignment = assignment.contains(prompts::EARLIER_FINDINGS_HEADING);
+    context.section(prompts::ASSIGNMENT_LABEL, assignment);
+    append_task_sections(core, state, spec, &mut context, inputs)?;
+    let handoff = continuation_text(core, state, spec, findings_in_assignment, inputs)?;
+    context.section(prompts::CONTINUATION_LABEL, handoff);
+    render_prompt(core, state, context, inputs)
+}
+
+fn append_policy_sections(
+    core: &Core,
+    state: &TurnState<'_>,
+    session: SessionContext,
+    context: &mut PromptContext,
+) -> Result<()> {
+    if matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         if !core.store.workflow(state.conversation)?.interviewing() {
             context.section(
                 prompts::READ_ONLY_COORDINATION_LABEL,
@@ -51,22 +57,46 @@ pub(super) fn prepare_prompt(
             prompts::PROVIDER_SWITCH_GUIDANCE,
         );
     }
+    if let Some(decision) = &state.decision {
+        context.section(prompts::RECOVERY_LABEL, recovery_text(decision));
+    }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
-    let mut assignment = prompt(session, inputs)?;
-    if session.restarted {
-        assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
-        assignment.push_str("\n\n");
+    Ok(())
+}
+
+fn recovery_text(decision: &rounds::ResumeDecision) -> &'static str {
+    match decision {
+        rounds::ResumeDecision::Reuse { .. } => prompts::RESUMED_RECOVERY,
+        rounds::ResumeDecision::Fresh { .. } => prompts::FRESH_RECOVERY,
     }
-    let findings_in_assignment = assignment.contains(prompts::EARLIER_FINDINGS_HEADING);
-    context.section(prompts::ASSIGNMENT_LABEL, assignment);
-    if task_role(&state.role).is_some() {
-        let mut allocation = String::new();
-        append_allocation_context(state, spec, &mut allocation);
-        context.section(prompts::ALLOCATION_LABEL, allocation);
-        let mut task_context = String::new();
-        append_task_context(core, state, spec, &mut task_context, inputs)?;
-        context.section(prompts::INPUTS_AND_EVIDENCE_LABEL, task_context);
+}
+
+fn append_task_sections(
+    core: &Core,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    context: &mut PromptContext,
+    inputs: &mut TurnInputs,
+) -> Result<()> {
+    if task_role(&state.role).is_none() {
+        return Ok(());
     }
+    let mut allocation = String::new();
+    append_allocation_context(state, spec, &mut allocation);
+    context.section(prompts::ALLOCATION_LABEL, allocation);
+    let mut task_context = String::new();
+    append_task_context(core, state, spec, &mut task_context, inputs)?;
+    context.section(prompts::INPUTS_AND_EVIDENCE_LABEL, task_context);
+    Ok(())
+}
+
+fn continuation_text(
+    core: &Core,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    findings_in_assignment: bool,
+    inputs: &mut TurnInputs,
+) -> Result<String> {
     let mut handoff = String::new();
     append_round_handoff(
         core,
@@ -76,22 +106,7 @@ pub(super) fn prepare_prompt(
         &mut handoff,
         inputs,
     )?;
-    context.section(prompts::CONTINUATION_LABEL, handoff);
-    let required = inputs.required_read_instructions();
-    // Required reads gate completion, so a turn with unread inputs always
-    // shows its full prompt; only settled turns may skip repeated sections.
-    if required.is_empty()
-        && let Some(session) = state.resume.as_deref()
-        && let Some(seen) = core
-            .store
-            .prompt_section_hashes(state.conversation, session)?
-    {
-        context.retain_undelivered(&seen, &REPEATED_IDENTITY_SECTIONS);
-    }
-    context.prepend_required_inputs(required);
-    let text = context.render();
-    core.store.append_event(state.conversation, Some(&state.turn.id), state.turn.plan_id.as_deref(), "prompt_sections", &json!({"body_bytes":text.len(),"sections":context.bytes(),"section_hashes":context.section_hashes(),"measurement":"UTF-8 prompt body bytes; excludes footer, provider context and tokens"}))?;
-    Ok(text)
+    Ok(handoff)
 }
 
 /// Whether only the live CLI has the conversation: a fallback chain may keep one
@@ -101,16 +116,6 @@ pub(super) fn relies_on_live_cli(core: &Core, state: &TurnState<'_>) -> Result<b
         && state.has_fallback()
         && core.native.was_prompted(state.conversation, &state.role)?)
 }
-
-/// Sections whose body is stable per conversation or task; a resumed session
-/// may skip them when it already received the identical rendering. Dynamic
-/// sections are excluded because identical bodies can encode different input.
-const REPEATED_IDENTITY_SECTIONS: [&str; 4] = [
-    prompts::REVIEW_ONLY_LABEL,
-    prompts::READ_ONLY_COORDINATION_LABEL,
-    prompts::EXECUTION_MODE_LABEL,
-    prompts::ALLOCATION_LABEL,
-];
 
 /// The roles whose prompt carries a dedicated `Review only` section. Their
 /// Assignment templates carry no boundary, so the section is the only carrier.
@@ -423,6 +428,7 @@ mod tests {
                             add_dirs: vec![],
                             provider: "fixture".into(),
                             resume: (start != SessionStart::Initial).then_some(session),
+                            decision: None,
                             handoff: false,
                             replace_session: false,
                             inbox: vec![],
@@ -631,6 +637,7 @@ mod tests {
                     add_dirs: vec![],
                     provider: "fixture".into(),
                     resume: (start != SessionStart::Initial).then(|| format!("{role}-{start:?}")),
+                    decision: None,
                     handoff: false,
                     replace_session: false,
                     inbox: vec![],
@@ -785,6 +792,7 @@ mod tests {
                 add_dirs: vec![],
                 provider: "fixture".into(),
                 resume: None,
+                decision: None,
                 handoff: false,
                 replace_session: false,
                 inbox: vec![],
@@ -855,6 +863,7 @@ mod tests {
             add_dirs: vec![],
             provider: "fixture".into(),
             resume: Some("old-session".into()),
+            decision: None,
             handoff: false,
             replace_session: false,
             inbox: vec![],
@@ -907,6 +916,7 @@ mod tests {
             add_dirs: vec![],
             provider: "fixture".into(),
             resume: None,
+            decision: None,
             handoff: false,
             replace_session: false,
             inbox: vec![],

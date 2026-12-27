@@ -12,6 +12,41 @@ mod session;
 #[path = "rounds/tests.rs"]
 mod tests;
 
+/// How a launch treats an earlier provider session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResumeDecision {
+    Reuse { session: String },
+    Fresh { reason: String },
+}
+
+impl ResumeDecision {
+    pub(super) fn fresh(reason: impl Into<String>) -> Self {
+        Self::Fresh {
+            reason: reason.into(),
+        }
+    }
+
+    pub(super) fn session(&self) -> Option<&str> {
+        match self {
+            Self::Reuse { session } => Some(session),
+            Self::Fresh { .. } => None,
+        }
+    }
+}
+
+/// The live launch an interrupted turn's session is compared against.
+pub(super) struct RecoveryScope<'a> {
+    pub conversation: &'a str,
+    pub role: &'a str,
+    pub provider: &'a str,
+    pub plan_id: Option<&'a str>,
+    pub policy: &'a SessionPolicy,
+    pub assignment: Option<&'a store::WorkflowAssignment>,
+    pub profile: Option<&'a ResolvedProfile>,
+    pub cwd: &'a Path,
+    pub add_dirs: &'a [PathBuf],
+}
+
 #[derive(Debug)]
 pub(crate) struct RoundHandoff {
     pub round: u32,

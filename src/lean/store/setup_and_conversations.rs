@@ -1,10 +1,14 @@
 use super::*;
+use crate::lean::CODE_REVIEW;
 
 #[path = "setup_and_conversations/completion_actions.rs"]
 mod completion_actions;
 #[path = "setup_and_conversations/schema.rs"]
 mod schema;
-use schema::{initialize_base_tables, initialize_plan_tables};
+use schema::{
+    initialize_base_tables, initialize_plan_tables, initialize_recovery_tables,
+    widen_approval_modes,
+};
 use std::path::PathBuf;
 
 impl Store {
@@ -17,28 +21,14 @@ impl Store {
         }
         // Additive runtime tables; no existing session is repaired or resumed.
         connection.execute_batch(include_str!("runtime_policy.sql"))?;
+        initialize_recovery_tables(&connection)?;
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("provider_blocks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
-        let approval_modes_schema: String = migration.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
-            [],
-            |row| row.get(0),
-        )?;
-        if !approval_modes_schema.contains("'automatic'") {
-            // SQLite cannot widen an existing CHECK constraint in place.
-            migration.execute_batch(
-                "ALTER TABLE approval_modes RENAME TO previous_approval_modes;
-                 CREATE TABLE approval_modes(
-                   conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
-                   mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous','automatic')));
-                 INSERT INTO approval_modes SELECT conversation_id,mode FROM previous_approval_modes;
-                 DROP TABLE previous_approval_modes;",
-            )?;
-        }
+        widen_approval_modes(&migration)?;
         runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;
         connection.execute_batch(
@@ -249,6 +239,15 @@ impl Store {
         )?;
         tx.execute("DELETE FROM agent_results WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM agent_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM turn_assignments WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute(
+            "DELETE FROM interruption_claims WHERE conversation_id=?1",
+            [conversation],
+        )?;
+        tx.execute(
+            "DELETE FROM workflow_cancellations WHERE conversation_id=?1",
+            [conversation],
+        )?;
         tx.execute("DELETE FROM turn_inputs WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM scope_revision_proposals WHERE request IN (SELECT id FROM plan_revision_jobs WHERE conversation_id=?1)",[conversation])?;
         tx.execute("DELETE FROM plan_scopes WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)",[conversation])?;
@@ -434,6 +433,31 @@ impl Store {
         self.content.read_image(reference)
     }
 
+    pub(in crate::lean) fn record_code_review(
+        &self,
+        conversation: &str,
+        plan: &str,
+        payload: &Value,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let _content_write = self.content_write.lock().expect("content write mutex");
+        let stored_message = message.map(|text| self.content.encode(text)).transpose()?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        append_run_event(
+            &tx,
+            conversation,
+            Some(plan),
+            "code_review",
+            payload.clone(),
+        )?;
+        if let Some(text) = stored_message {
+            insert_message(&tx, conversation, CODE_REVIEW, &text)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn add_message_with_content_lock(
         &self,
         conversation: &str,
@@ -524,6 +548,7 @@ fn maybe_restart_workflow(
         append_run_event(
             tx,
             conversation,
+            None,
             "workflow",
             serde_json::json!({"phase":"interview","summary":"","interview_entry":true,"source_seq":seq}),
         )?;
@@ -551,12 +576,13 @@ fn restart_completed_workflow(tx: &rusqlite::Transaction<'_>, conversation: &str
 fn append_run_event(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
+    plan: Option<&str>,
     kind: &str,
     payload: serde_json::Value,
 ) -> Result<()> {
     tx.execute(
-        "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4)",
-        params![conversation, kind, payload.to_string(), now_ms()],
+        "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5)",
+        params![conversation, plan, kind, payload.to_string(), now_ms()],
     )?;
     Ok(())
 }

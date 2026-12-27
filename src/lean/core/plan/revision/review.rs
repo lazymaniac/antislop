@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::prompts;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -12,6 +13,7 @@ pub(super) struct ReviewContext<'a> {
     pub(super) specs: &'a [TaskContract],
     pub(super) cancel: &'a AtomicBool,
     pub(super) project: PathBuf,
+    pub(super) interrupted: Option<&'a InterruptionClaim>,
 }
 
 pub(super) enum DirectRevision<'a> {
@@ -37,18 +39,15 @@ impl Core {
         let checkpoints = self
             .store
             .revision_checkpoints(context.conversation, context.revision)?;
-        // Held from the review on: a task the revision changes would start on
-        // the contract it is about to lose and be cancelled when it applies.
-        let _barrier = {
-            let _graph = self.locks.graph();
-            RevisionBarrier::new(self, affected.clone())
-        };
         self.review_revision(&ReviewData {
             context: &context,
             approved: &approved,
             request: lease.request,
             checkpoints: &checkpoints,
         })?;
+        if self.fenced() {
+            return Ok(());
+        }
         require(!context.cancel.load(Ordering::SeqCst), "revision cancelled")?;
         if context.revision.scope.is_some() {
             let interrupted = self.cancel_affected_tasks(&affected);
@@ -91,13 +90,37 @@ impl Core {
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
         let team_guidance = self.store.team_guidance(context.conversation)?;
+        let (request_key, _) = self.store.retained_revision(data.request)?;
+        let assignment = store::WorkflowAssignment {
+            owner_kind: "revision_job".into(),
+            owner_id: data.request.to_owned(),
+            payload: Some(serde_json::to_string(&context.revision)?),
+            request_key: Some(request_key),
+            binding: None,
+        };
+        let recovery = match context.interrupted {
+            Some(claim) => {
+                let changed =
+                    (claim.payload != assignment.payload).then_some("the revision changed");
+                match self.review_continuation(claim, PLAN_REVIEWER, changed)? {
+                    ReviewContinuation::Decided { origin, outcome } => {
+                        self.store.complete_committed_turn(&origin, true)?;
+                        return self.require_revision_review(context.revision, &outcome.verdict);
+                    }
+                    ReviewContinuation::Run(recovery) => recovery,
+                }
+            }
+            None => None,
+        };
         let review = self
-            .review(
+            .review_with_assignment(
                 context.conversation,
                 PLAN_REVIEWER,
                 Some(&context.revision.plan),
                 &context.project,
                 context.cancel,
+                Some(assignment),
+                recovery,
                 |initial, request, inputs| {
                     let full_scope_review = context.revision.scope.is_some();
                     let scope = if full_scope_review {
@@ -137,7 +160,7 @@ impl Core {
                 },
             )?
             .map_err(Error::Invalid)?;
-        self.require_revision_review(context.revision, &review)
+        self.require_revision_review(context.revision, &review.verdict)
     }
 
     fn require_revision_review(&self, revision: &PlanRevision, review: &Verdict) -> Result<()> {
@@ -190,7 +213,7 @@ impl Core {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_direct_revision(
-        &self,
+        self: &Arc<Self>,
         conversation: &str,
         revision: &PlanRevision,
         baseline: &[Task],
@@ -420,23 +443,26 @@ fn reworded_only(old: &serde_json::Value, new: &TaskContract) -> bool {
     tasks::same_contract(&new, &old)
 }
 
-struct RevisionBarrier<'a> {
-    core: &'a Core,
+pub(super) struct RevisionBarrier {
+    core: Arc<Core>,
     ids: BTreeSet<String>,
 }
 
-impl<'a> RevisionBarrier<'a> {
-    fn new(core: &'a Core, ids: BTreeSet<String>) -> Self {
+impl RevisionBarrier {
+    pub(super) fn new(core: &Arc<Core>, ids: BTreeSet<String>) -> Self {
         core.revisions
             .revising
             .lock()
             .expect("revision mutex")
             .extend(ids.iter().cloned());
-        Self { core, ids }
+        Self {
+            core: core.clone(),
+            ids,
+        }
     }
 }
 
-impl Drop for RevisionBarrier<'_> {
+impl Drop for RevisionBarrier {
     fn drop(&mut self) {
         self.core
             .revisions

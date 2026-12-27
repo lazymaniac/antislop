@@ -7,6 +7,7 @@ pub(in crate::lean) fn build<'a>(
     profile: Result<ProfileChain>,
     cwd: &Path,
     add_dirs: Vec<PathBuf>,
+    recovery_origin: Option<String>,
 ) -> TurnSetup<'a> {
     TurnSetup {
         session_policy: SessionPolicy::TaskRound {
@@ -21,6 +22,8 @@ pub(in crate::lean) fn build<'a>(
         add_dirs,
 
         upto_message: 0,
+        recovery_origin,
+        assignment: Some(store::WorkflowAssignment::for_task("task", &task.id)),
         review_generation: Some(task.input_generation),
     }
 }

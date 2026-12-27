@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
@@ -49,6 +49,7 @@ pub(crate) const SCREEN_LINES: usize = 12;
 pub(crate) const APPROVAL_LINES: usize = 40;
 /// How far up the screen the last tool line is looked for.
 const DOING_LINES: usize = 40;
+const LOOKUP_INTERVAL: Duration = Duration::from_secs(10);
 /// For how long nothing new has to come from an agent before it is reported.
 const QUIET_MS: i64 = 60_000;
 
@@ -65,6 +66,8 @@ pub struct Registry {
     sessions: Mutex<HashMap<(String, String), Arc<Session>>>,
     generation: AtomicU64,
     serial_launch: Mutex<()>,
+    /// Replaces `LOOKUP_INTERVAL`, so a test need not wait through it.
+    lookup_interval: OnceLock<Duration>,
     pub(crate) park: ParkOverrides,
 }
 

@@ -84,6 +84,8 @@ pub(super) struct State {
     pub(super) finished: Option<Finish>,
     /// The CLI's own session identifier, where it announces one (Codex).
     pub(super) session: Option<String>,
+    /// A tool call was accepted for the open turn.
+    pub(super) used_tools: bool,
     /// The CLI asked for the tool list: it is running and can use the tool.
     pub(super) listed: bool,
     pub(super) handler: Option<Arc<Handler>>,
@@ -243,6 +245,7 @@ impl Gateway {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.expected = Some(turn.into());
         state.finished = None;
+        state.used_tools = false;
         state.waiting = None;
         state.rejected_finish = None;
         state.protocol_rejected_at = None;
@@ -415,6 +418,10 @@ impl Gateway {
     /// The session identifier the CLI announced, if any.
     pub(crate) fn session(&self) -> Option<String> {
         self.shared.state.lock().ok()?.session.clone()
+    }
+
+    pub(crate) fn used_tools(&self) -> bool {
+        self.shared.state.lock().is_ok_and(|state| state.used_tools)
     }
 
     #[cfg(test)]

@@ -1,3 +1,6 @@
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::prompt_context::SessionContext;
+use crate::lean::store::InterruptionClaim;
 use crate::lean::*;
 
 pub(in crate::lean) struct ReviewOutcome {
@@ -5,51 +8,57 @@ pub(in crate::lean) struct ReviewOutcome {
     pub verdict: Verdict,
 }
 
+#[derive(Clone)]
+pub(in crate::lean) struct ReviewRecovery {
+    pub origin: String,
+    pub upto_message: Option<u64>,
+}
+
+impl ReviewRecovery {
+    pub(in crate::lean) fn of(claim: &InterruptionClaim) -> Option<Self> {
+        Some(Self {
+            origin: claim.origin_turn_id.clone()?,
+            upto_message: claim.upto_message.and_then(|upto| u64::try_from(upto).ok()),
+        })
+    }
+}
+
 impl Core {
     /// An independent reviewer's verdict (a reviewer profile, its own
     /// session per role), or why there is none. `prompt` gets whether this is
     /// the session's first turn and the user's messages it has not seen.
-    pub(in crate::lean) fn review(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lean) fn review_with_assignment(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl FnMut(
-            bool,
-            &str,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> Result<String>,
-    ) -> Result<std::result::Result<Verdict, String>> {
-        self.review_with_report(conversation, role, plan_id, project, cancel, prompt)
-            .map(|result| result.map(|outcome| outcome.verdict))
-    }
-
-    pub(in crate::lean) fn review_with_report(
-        self: &Arc<Self>,
-        conversation: &str,
-        role: &str,
-        plan_id: Option<&str>,
-        project: &Path,
-        cancel: &AtomicBool,
-        mut prompt: impl FnMut(
-            bool,
-            &str,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> Result<String>,
+        assignment: Option<store::WorkflowAssignment>,
+        recovery: Option<ReviewRecovery>,
+        mut prompt: impl FnMut(bool, &str, &mut TurnInputs) -> Result<String>,
     ) -> Result<std::result::Result<ReviewOutcome, String>> {
         let config = self.config_snapshot();
         let answered = self.store.last_answered(conversation, role)?;
         let all = self.store.messages_by(conversation, "user", 0)?;
-        let upto = all.last().map_or(0, |message| message.seq);
-        let setup = review_setup(conversation, role, plan_id, project, &config, upto);
+        let upto = recovery
+            .as_ref()
+            .and_then(|item| item.upto_message)
+            .unwrap_or_else(|| all.last().map_or(0, |message| message.seq));
+        let visible: Vec<_> = all
+            .into_iter()
+            .filter(|message| message.seq <= upto)
+            .collect();
+        let mut setup = review_setup(conversation, role, plan_id, project, &config, upto);
+        setup.recovery_origin = recovery.map(|item| item.origin);
+        setup.assignment = assignment;
         let answer = self.turn(setup, cancel, |session, inputs| {
             let first = session.introduce();
-            let initial = first || answered == 0;
+            let initial = first || answered == 0 || role == AUDITOR;
             prompt(
                 initial,
-                &review_request(&all, if initial { 0 } else { answered }),
+                &review_request(&visible, if initial { 0 } else { answered }),
                 inputs,
             )
         })?;
@@ -62,10 +71,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnMut(
-            crate::lean::prompt_context::SessionContext,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> Result<String>,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     ) -> Result<Option<String>> {
         self.turn_inner(setup, cancel, prompt)
     }
@@ -120,6 +126,8 @@ fn review_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        recovery_origin: None,
+        assignment: None,
         review_generation: None,
     }
 }

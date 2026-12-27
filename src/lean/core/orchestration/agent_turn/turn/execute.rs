@@ -15,7 +15,7 @@ mod park;
 mod recover;
 #[path = "run.rs"]
 mod run;
-use run::{FailedRun, run_profile};
+use run::{FailedRun, is_rejected_session, run_profile};
 
 struct PreparedAgent {
     signature: String,
@@ -139,37 +139,50 @@ fn start_profile(
     })
 }
 
-/// The CLI refused to continue the session of a worker or reviewer before it
-/// took the prompt, so the turn can run again without that session.
-fn refused_resume(
-    state: &TurnState<'_>,
-    prepared: &PreparedAgent,
-    error: &Error,
-    events: &TurnEvents<'_>,
-    cancel: &AtomicBool,
-) -> bool {
-    task_role(&state.role).is_some()
-        && run::is_rejected_session(error, state.resume.as_deref())
-        && prepared.native.failed_before_start()
-        && events.park_claim.borrow().is_none()
-        && !cancel.load(Ordering::SeqCst)
+/// Ends a new session whose prompt could not be prepared, so that no later turn
+/// resumes it.
+fn discard_unprompted_fresh_session(core: &Core, state: &TurnState<'_>, error: Error) -> Error {
+    let discarded = core
+        .store
+        .unbind_session(&state.turn.id)
+        .and_then(|()| core.native.retire_role(state.conversation, &state.role));
+    match discarded {
+        Ok(()) => error,
+        Err(cause) => Error::Invalid(format!(
+            "{error}; discarding the unused session also failed: {cause}"
+        )),
+    }
 }
 
-fn start_fresh(
+/// The diagnostic of a resume the provider refused, so the session is retired
+/// and the turn runs again without it. A tool call shows that the resumed
+/// session was running, so later text is not a refusal. Known limit:
+/// `used_tools` counts only calls to antislop's gateway tools, not the CLI's
+/// own shell or file tools, so text shown before the first gateway call can
+/// still match.
+fn rejected_resume(
+    resumed: Option<&str>,
+    used_tools: bool,
+    error: &Error,
+    cancel: &AtomicBool,
+) -> Option<String> {
+    (is_rejected_session(error, resumed) && !used_tools && !cancel.load(Ordering::SeqCst))
+        .then(|| agent::persisted_error(&error.to_string()))
+}
+
+fn recover_fresh(
     core: &Core,
     state: &mut TurnState<'_>,
     prepared: &mut PreparedAgent,
+    reason: String,
     events: &TurnEvents<'_>,
-    refusal: &Error,
 ) -> Result<()> {
-    let reason = agent::persisted_error(&refusal.to_string());
-    core.store.retire_session(&state.turn.id, &reason)?;
-    events.announce(
-        "notice",
-        json!({"text":format!("The agent CLI could not continue the earlier session of {}; starting a new one with the full task: {reason}", state.role)}),
-    );
+    announce_fresh_session(events, &state.role, &reason);
     core.native.retire_role(state.conversation, &state.role)?;
+    core.store.unbind_session(&state.turn.id)?;
+    core.store.withdraw_refused_prompt(&state.turn.id)?;
     state.resume = None;
+    state.decision = Some(rounds::ResumeDecision::fresh(reason));
     prepared.spec.resume = None;
     prepared.native = core.native.prepare_scoped(
         core,
@@ -179,6 +192,14 @@ fn start_fresh(
         &prepared.scope,
     )?;
     Ok(())
+}
+
+fn announce_fresh_session(events: &TurnEvents<'_>, role: &str, reason: &str) {
+    let reason = agent::persisted_error(reason);
+    events.announce(
+        "notice",
+        json!({"text":format!("Starting a new {role} session with the retained context: {reason}")}),
+    );
 }
 
 fn enter_execution(
@@ -223,7 +244,7 @@ fn prepare_agent(
     }
     let scope = session_scope(core, state, &profile_name, effort, &spec)?;
     require_startable(core, state, &spec, &scope)?;
-    if state.replace_session {
+    if state.replaces_cli() {
         core.native.retire_role(state.conversation, &state.role)?;
     }
     let native =
@@ -257,7 +278,7 @@ fn require_startable(
         return Ok(());
     }
     let reused = match core.native.get(state.conversation, &state.role)? {
-        Some(live) if !state.replace_session => live.serves(core, &state.role, spec, scope)?,
+        Some(live) if !state.replaces_cli() => live.serves(core, &state.role, spec, scope)?,
         _ => false,
     };
     if reused {
@@ -519,6 +540,43 @@ fn record_rejected_tool(
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn only_a_refused_resume_replaces_the_session() {
+        let rejected =
+            |text: &str, resumed| is_rejected_session(&Error::Invalid(text.into()), resumed);
+        for refusal in [
+            "Session T1 was not found",
+            "No conversation found with session ID: T1",
+            "No saved session found with ID T1",
+            "Invalid session identifier \"T1\"",
+        ] {
+            assert!(rejected(refusal, Some("T1")), "{refusal}");
+            assert!(!rejected(refusal, None), "{refusal}");
+        }
+        for marker in [
+            "[login_required]",
+            "[provider_limit]",
+            "[unexpected_dialog]",
+            "[cancelled]",
+        ] {
+            let text = format!("{marker} session not found");
+            assert!(!rejected(&text, Some("T1")), "{text}");
+        }
+        assert!(!rejected("the CLI exited with status 1", Some("T1")));
+    }
+
+    #[test]
+    fn a_refused_resume_is_not_rerun_after_tool_use_or_cancellation() {
+        let refused = Error::Invalid("Session T1 was not found".into());
+        let rerun = |used_tools, cancelled| {
+            let cancel = AtomicBool::new(cancelled);
+            rejected_resume(Some("T1"), used_tools, &refused, &cancel).is_some()
+        };
+        assert!(rerun(false, false));
+        assert!(!rerun(false, true));
+        assert!(!rerun(true, false));
+    }
 
     #[test]
     fn rejected_dependency_tool_redacts_persisted_diagnostic_after_reopen() {

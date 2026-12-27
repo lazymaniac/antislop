@@ -205,10 +205,7 @@ fn invalidate_task_questions(tx: &rusqlite::Transaction<'_>, task_id: &str) -> R
 }
 
 fn retire_task(tx: &rusqlite::Transaction<'_>, task_id: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",
-        [task_id],
-    )?;
+    Store::advance_task_generation(tx, task_id)?;
     tx.execute(
         "UPDATE tasks SET status='superseded' WHERE id=?1",
         [task_id],
@@ -224,22 +221,8 @@ fn reset_affected_task(
     position: i64,
     encoded: &str,
 ) -> Result<()> {
-    Store::retain_work(
-        tx,
-        old,
-        id,
-        old.input_generation + 1,
-        if apply
-            .revision
-            .redo
-            .iter()
-            .any(|name| old.spec["id"] == *name)
-        {
-            "explicit redo; preserve checkpoint and reassess"
-        } else {
-            "contract or dependency changed; assess existing work first"
-        },
-    )?;
+    let generation = old.input_generation + 1;
+    Store::retain_work(tx, old, id, generation, retention_reason(apply, old))?;
     let target_status = if apply.is_accepted {
         "queued"
     } else {
@@ -249,11 +232,16 @@ fn reset_affected_task(
         "UPDATE tasks SET spec=?2,position=?3,status=?4,verdict=NULL WHERE id=?1",
         params![id, encoded, position, target_status],
     )?;
-    tx.execute(
-        "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",
-        [id],
-    )?;
-    Ok(())
+    Store::advance_task_generation(tx, id)
+}
+
+fn retention_reason(apply: &RevisionApply<'_>, old: &Task) -> &'static str {
+    let redone = |name: &String| old.spec["id"] == *name;
+    if apply.revision.redo.iter().any(redone) {
+        "explicit redo; preserve checkpoint and reassess"
+    } else {
+        "contract or dependency changed; assess existing work first"
+    }
 }
 
 fn update_preserved_task(

@@ -1,8 +1,19 @@
 //! Durable revision submission receipts; a daemon restart never loses a proposal.
 use super::*;
+use rusqlite::Transaction;
+use serde_json::json;
+
+type RevisionJobRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+);
 
 impl Store {
-    pub(in crate::lean) fn reserve_revision_job(
+    pub fn reserve_revision_job(
         &self,
         conversation: &str,
         key: &str,
@@ -11,12 +22,32 @@ impl Store {
         self.reserve_revision_job_with_comments(conversation, key, revision, &[])
     }
 
-    pub(in crate::lean) fn reserve_revision_job_with_comments(
+    pub fn reserve_revision_job_with_comments(
         &self,
         conversation: &str,
         key: &str,
         revision: &PlanRevision,
         claims: &[(u64, u64)],
+    ) -> Result<(String, bool)> {
+        self.reserve_job(conversation, key, revision, claims, true)
+    }
+
+    pub(in crate::lean) fn resume_interrupted_revision_job(
+        &self,
+        conversation: &str,
+        key: &str,
+        revision: &PlanRevision,
+    ) -> Result<(String, bool)> {
+        self.reserve_job(conversation, key, revision, &[], false)
+    }
+
+    fn reserve_job(
+        &self,
+        conversation: &str,
+        key: &str,
+        revision: &PlanRevision,
+        claims: &[(u64, u64)],
+        supersede: bool,
     ) -> Result<(String, bool)> {
         crate::require(
             !key.is_empty() && key.len() <= 128,
@@ -26,6 +57,10 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         if let Some(result) = resume_revision_job(&tx, conversation, key, &payload)? {
+            Self::clear_workflow_cancellation_tx(&tx, "revision_job", &result.0)?;
+            if result.1 && supersede {
+                self.settle_workflow_interruption_tx(&tx, "revision_job", &result.0)?;
+            }
             tx.commit()?;
             return Ok(result);
         }
@@ -34,20 +69,29 @@ impl Store {
         if !claims.is_empty() {
             tx.execute(
                 "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,'revision_comments_addressed',?3,?4)",
-                params![conversation,revision.plan,serde_json::json!({"request":id,"claims":claims}).to_string(),now_ms()],
+                params![conversation,revision.plan,json!({"request":id,"claims":claims}).to_string(),now_ms()],
             )?;
         }
         tx.commit()?;
         Ok((id, true))
     }
 
-    pub(in crate::lean) fn revision_job(&self, id: &str) -> Result<Value> {
+    pub fn revision_job(&self, id: &str) -> Result<Value> {
         let (state, error): (String, Option<String>) = self.db().query_row(
             "SELECT status,error FROM plan_revision_jobs WHERE id=?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        Ok(serde_json::json!({"request":id,"state":state,"error":error}))
+        Ok(json!({"request":id,"state":state,"error":error}))
+    }
+
+    pub fn retained_revision(&self, id: &str) -> Result<(String, PlanRevision)> {
+        let (request_key, proposal): (String, String) = self.db().query_row(
+            "SELECT request_key,proposal FROM plan_revision_jobs WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((request_key, serde_json::from_str(&proposal)?))
     }
 
     pub(in crate::lean) fn previous_revision_findings(
@@ -68,9 +112,12 @@ impl Store {
             .optional()?)
     }
 
-    pub(in crate::lean) fn finish_revision_job(&self, id: &str, result: &Result<()>) -> Result<()> {
+    pub fn finish_revision_job(&self, id: &str, result: &Result<()>) -> Result<()> {
         self.db().execute(
-            "UPDATE plan_revision_jobs SET status=?2,error=?3 WHERE id=?1 AND status='reviewing'",
+            "UPDATE plan_revision_jobs SET status=?2,error=?3
+             WHERE id=?1 AND status='reviewing' AND NOT EXISTS(
+               SELECT 1 FROM interruption_claims c
+               WHERE c.owner_kind='revision_job' AND c.owner_id=?1 AND c.disposition='pending')",
             params![
                 id,
                 if result.is_ok() {
@@ -113,18 +160,64 @@ impl Store {
             .transpose()
     }
 
-    pub(in crate::lean) fn interrupt_revision_jobs(&self) -> Result<()> {
+    pub fn interrupt_revision_jobs(&self) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute("INSERT INTO messages(conversation_id,author,text,created_ms) SELECT conversation_id,'runtime','Plan revision interrupted. Resubmit the same request_key to resume independent review; no approval is implied.',?1 FROM plan_revision_jobs WHERE status='reviewing'",[now_ms()])?;
-        tx.execute("UPDATE plan_revision_jobs SET status='interrupted',error='daemon interrupted revision review' WHERE status='reviewing'",[])?;
+        let jobs: Vec<RevisionJobRow> = {
+            let mut s = tx.prepare(
+                "SELECT j.id,j.conversation_id,j.plan_id,j.request_key,j.proposal,
+                   (SELECT a.turn_id FROM turn_assignments a
+                    WHERE a.owner_kind='revision_job' AND a.owner_id=j.id
+                    ORDER BY a.rowid DESC LIMIT 1)
+            FROM plan_revision_jobs j WHERE j.status='reviewing'",
+            )?;
+            s.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<std::result::Result<_, _>>()?
+        };
+        for (id, conversation, plan, request_key, payload, origin) in &jobs {
+            if Self::cancellation_exists_tx(&tx, "revision_job", id)? {
+                tx.execute(
+                    "UPDATE plan_revision_jobs SET status='rejected',error='revision cancelled' WHERE id=?1 AND status='reviewing'",
+                    [id],
+                )?;
+                continue;
+            }
+            tx.execute(
+                "UPDATE plan_revision_jobs SET status='interrupted',error='daemon interrupted revision review' WHERE id=?1 AND status='reviewing'",
+                [id],
+            )?;
+            Self::record_revision_interruption_tx(
+                &tx,
+                id,
+                conversation,
+                plan.as_deref(),
+                origin.as_deref(),
+                payload,
+                request_key,
+            )?;
+            tx.execute(
+                "UPDATE interruption_claims
+                 SET request_key=?2, payload=coalesce(payload,?3)
+                 WHERE owner_kind='revision_job' AND owner_id=?1 AND disposition='pending'",
+                params![id, request_key, payload],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
 }
 
 fn resume_revision_job(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     key: &str,
     payload: &str,
@@ -153,7 +246,7 @@ fn resume_revision_job(
 }
 
 fn insert_revision_job(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     key: &str,
     revision: &PlanRevision,
@@ -167,7 +260,7 @@ fn insert_revision_job(
     Ok(id)
 }
 
-fn require_no_review(tx: &rusqlite::Transaction<'_>, conversation: &str) -> Result<()> {
+fn require_no_review(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM plan_revision_jobs WHERE conversation_id=?1 AND status IN ('reviewing','awaiting_acceptance'))",[conversation],|r|r.get(0))?;
     crate::require(!busy, "another plan revision is still under review")
 }

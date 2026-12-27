@@ -1,6 +1,7 @@
 //! Durable, scoped question/answer exchange and submitted turn results.
 use super::provider_blocks::refuse_switched_turn_tx;
 use super::*;
+use crate::lean::turn_result::TurnResult;
 
 impl Store {
     pub(in crate::lean) fn ask_agent_question(
@@ -130,7 +131,15 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         refuse_switched_turn_tx(&tx, turn)?;
-        if let Some(previous) = turn_result_tx(&tx, turn)? {
+        let previous = turn_result_tx(&tx, turn)?;
+        if turn_interrupted(&tx, turn)? {
+            crate::require(
+                previous.as_ref() == Some(&encoded),
+                "turn was interrupted; its result was not recorded",
+            )?;
+            return Ok(());
+        }
+        if let Some(previous) = previous {
             crate::require(previous == encoded, "turn already has a different result")?;
         } else {
             // Its history event and handoff must commit with the result.
@@ -188,6 +197,13 @@ impl Store {
         previous
             .map(|(id, round, verdict)| Ok((id, round, serde_json::from_str(&verdict)?)))
             .transpose()
+    }
+
+    pub(in crate::lean) fn turn_result(&self, turn: &str) -> Result<Option<TurnResult>> {
+        turn_result_tx(&self.db(), turn)?
+            .map(|encoded| serde_json::from_str(&encoded))
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// The result the latest turn of `role` recorded through its tool.

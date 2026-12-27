@@ -3,6 +3,8 @@ use crate::lean::core::plan::helpers::writer_base_scratch;
 use crate::lean::paths::present;
 use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use crate::lean::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 impl Core {
     pub(in crate::lean) fn plan_has_integrated_results(&self, plan_id: &str) -> Result<bool> {
@@ -97,19 +99,74 @@ impl Core {
         self.initial_plan_anchor(plan_id, project)
     }
 
-    /// Records that a task's result landed in the project, which releases
-    /// the plan's base. Called while integration is serialized.
+    #[cfg(test)]
     pub(in crate::lean) fn record_plan_landing(
         &self,
         plan_id: &str,
         task: &str,
         result: &str,
     ) -> Result<()> {
+        self.save_landing(plan_id, task, result, None)
+    }
+
+    /// Records that a task's result landed in the project, which releases
+    /// the plan's base. Called while integration is serialized.
+    pub(in crate::lean) fn record_plan_landing_as(
+        &self,
+        task: &Task,
+        result: &str,
+        commit: Option<&str>,
+    ) -> Result<()> {
+        let landing = TaskLanding {
+            generation: task.input_generation,
+            round: task.round,
+            commit: commit.map(str::to_owned),
+        };
+        self.save_landing(&task.plan_id, &task.id, result, Some(landing))
+    }
+
+    fn save_landing(
+        &self,
+        plan_id: &str,
+        task: &str,
+        result: &str,
+        landing: Option<TaskLanding>,
+    ) -> Result<()> {
         let mut record = self.plan_base_record(plan_id)?;
         record.base = None;
         record.landed.retain(|(id, _)| id != task);
         record.landed.push((task.to_owned(), result.to_owned()));
+        match landing {
+            Some(landing) => record.landings.insert(task.to_owned(), landing),
+            None => record.landings.remove(task),
+        };
         self.save_plan_base_record(plan_id, &record)
+    }
+
+    pub(in crate::lean) fn task_landing(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(String, Option<String>)>> {
+        let mut record = self.plan_base_record(&task.plan_id)?;
+        let Some(landing) = record.landings.remove(&task.id).filter(|landing| {
+            landing.generation == task.input_generation && landing.round == task.round
+        }) else {
+            return Ok(None);
+        };
+        Ok(record
+            .landed
+            .into_iter()
+            .rev()
+            .find(|(id, _)| *id == task.id)
+            .map(|(_, result)| (result, landing.commit)))
+    }
+
+    pub(in crate::lean) fn forget_task_landing(&self, task: &Task) -> Result<()> {
+        let mut record = self.plan_base_record(&task.plan_id)?;
+        if record.landings.remove(&task.id).is_some() {
+            self.save_plan_base_record(&task.plan_id, &record)?;
+        }
+        Ok(())
     }
 
     pub(in crate::lean::core) fn plan_base_path(&self, plan_id: &str) -> Result<PathBuf> {
@@ -155,13 +212,23 @@ impl Core {
 
 /// A plan's base commit and the task results that have landed since the
 /// plan started, each as (task id, result commit).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanBase {
     #[serde(default)]
     base: Option<String>,
     #[serde(default)]
     landed: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    landings: BTreeMap<String, TaskLanding>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskLanding {
+    generation: i64,
+    round: u32,
+    commit: Option<String>,
 }
 
 #[cfg(test)]
@@ -329,6 +396,7 @@ mod tests {
             "plan",
             &PlanBase {
                 base: Some("current".into()),
+                landings: Default::default(),
                 landed: vec![],
             },
         )

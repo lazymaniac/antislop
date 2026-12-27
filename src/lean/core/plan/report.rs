@@ -1,6 +1,20 @@
+use super::review::ReviewOutcome;
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::feedback_helpers::review_json;
 use crate::lean::prompts;
+use crate::lean::store::Event;
 use crate::lean::*;
+
+mod audit_run;
+
+const CANCELLED_AUDIT: &str = "final audit cancelled; retry the audit to finish this session";
+
+type AuditOutcome = std::result::Result<ReviewOutcome, String>;
+
+enum AuditRecovery {
+    Saved(Event),
+    Review(ReviewContinuation),
+}
 
 impl Core {
     /// The finished plan's results, and an independent audit of whether they
@@ -11,20 +25,39 @@ impl Core {
         plan_id: &str,
         cancel: &AtomicBool,
     ) -> Result<String> {
-        Ok(self.finished_plan_report(conversation, plan_id, cancel)?.0)
+        Ok(self
+            .finished_plan_report_with_mode(conversation, plan_id, cancel, false)?
+            .0)
     }
 
-    pub(super) fn finished_plan_report(
+    pub(in crate::lean) fn finished_plan_report(
         self: &Arc<Self>,
         conversation: &str,
         plan_id: &str,
         cancel: &AtomicBool,
+    ) -> Result<(String, Option<u64>)> {
+        self.finished_plan_report_with_mode(conversation, plan_id, cancel, true)
+    }
+
+    fn finished_plan_report_with_mode(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan_id: &str,
+        cancel: &AtomicBool,
+        automatic: bool,
     ) -> Result<(String, Option<u64>)> {
         let tasks = self.store.plan(plan_id)?;
         let team = self.store.team(conversation)?;
         let code_review = team == tasks::Team::CodeReview;
         let results = task_results(&self.store, &tasks)?;
         if team == tasks::Team::NoQualityGates {
+            if let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? {
+                self.retire_review_claim(&claim, "the selected rigor runs no quality gates")?;
+            }
+            if automatic {
+                self.store
+                    .settle_final_audit_interruptions(conversation, plan_id, None)?;
+            }
             return Ok((report_intro(&results), None));
         }
         let mut text = if code_review {
@@ -42,6 +75,7 @@ impl Core {
                     cancel,
                     tasks: &tasks,
                     results: &results,
+                    automatic,
                 },
                 &mut text,
             )?)
@@ -54,65 +88,253 @@ impl Core {
         input: PlanAuditInput<'_>,
         text: &mut String,
     ) -> Result<u64> {
-        let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
+        if self.fenced() {
+            return Ok(0);
+        }
         let binding = self.final_audit_binding(input.conversation, input.plan_id)?;
-        let mut audit = self.run_report_audit(
-            input.conversation,
-            input.plan_id,
-            input.cancel,
-            input.results,
-        )?;
-        let audit_report = audit.as_ref().ok().map(|(report, _)| report.clone());
+        let recovery = if input.automatic {
+            self.recover_automatic_audit(input.conversation, input.plan_id, &binding)?
+        } else {
+            AuditRecovery::Review(self.recover_queued_audit(
+                input.conversation,
+                input.plan_id,
+                &binding,
+            )?)
+        };
+        let mut recorded = None;
+        let (audit, origin) = match recovery {
+            AuditRecovery::Saved(event) => {
+                self.store.settle_final_audit_interruptions(
+                    input.conversation,
+                    input.plan_id,
+                    None,
+                )?;
+                let approved = event.payload["error"]
+                    .is_null()
+                    .then(|| event.payload["approved"] == true);
+                append_audit_summary(text, approved, event.seq);
+                return Ok(event.seq);
+            }
+            AuditRecovery::Review(ReviewContinuation::Decided { origin, outcome }) => {
+                recorded = (!input.automatic).then(|| origin.clone());
+                (Ok(outcome), Some(origin))
+            }
+            AuditRecovery::Review(ReviewContinuation::Run(recovery)) => {
+                let origin = recovery.as_ref().map(|item| item.origin.clone());
+                (self.run_report_audit(&input, &binding, recovery)?, origin)
+            }
+        };
+        let audit_ref = self.record_plan_audit(&input, &binding, origin.as_deref(), audit, text)?;
+        if let Some(origin) = recorded
+            && !self.fenced()
+        {
+            self.store.complete_committed_turn(&origin, true)?;
+        }
+        Ok(audit_ref)
+    }
+
+    fn recover_queued_audit(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        binding: &str,
+    ) -> Result<ReviewContinuation> {
+        let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? else {
+            return Ok(ReviewContinuation::Run(None));
+        };
+        if claim.owner_id != plan_id {
+            self.retire_review_claim(&claim, "the audited plan was replaced")?;
+            return Ok(ReviewContinuation::Run(None));
+        }
+        if claim.binding.as_deref() == Some(binding) {
+            let recovery = self.unchanged_review_continuation(&claim)?;
+            if matches!(recovery, ReviewContinuation::Run(_))
+                && self.has_uncovered_requests(&claim, AUDITOR)?
+            {
+                self.retire_review_claim(&claim, "a new audit was requested since it started")?;
+                return Ok(ReviewContinuation::Run(None));
+            }
+            return Ok(recovery);
+        }
+        self.notice(
+            conversation,
+            "Starting a new auditor session for the current valid scope: plan, scope or integrated files changed since the interrupted audit started",
+        );
+        Ok(ReviewContinuation::Run(None))
+    }
+
+    fn recover_automatic_audit(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        binding: &str,
+    ) -> Result<AuditRecovery> {
+        let unpublished = self
+            .store
+            .unpublished_automatic_plan_audit(conversation, plan_id)?;
+        if let Some(event) = unpublished
+            .as_ref()
+            .filter(|event| event.payload["binding"].as_str() == Some(binding))
+        {
+            return Ok(AuditRecovery::Saved(event.clone()));
+        }
+        let claim = self
+            .store
+            .pending_workflow_interruption("audit", plan_id)?
+            .filter(|claim| claim.conversation_id == conversation);
+        if let Some(claim) = claim
+            .as_ref()
+            .filter(|claim| claim.binding.as_deref() == Some(binding))
+        {
+            return Ok(AuditRecovery::Review(
+                self.unchanged_review_continuation(claim)?,
+            ));
+        }
+        if unpublished.is_some() || claim.is_some_and(|claim| claim.origin_turn_id.is_some()) {
+            self.notice(
+                conversation,
+                "Starting a new auditor session for the current valid scope: plan, scope or integrated files changed since the previous final audit started",
+            );
+        }
+        Ok(AuditRecovery::Review(ReviewContinuation::Run(None)))
+    }
+
+    fn record_plan_audit(
+        &self,
+        input: &PlanAuditInput<'_>,
+        binding: &str,
+        origin: Option<&str>,
+        mut audit: AuditOutcome,
+        text: &mut String,
+    ) -> Result<u64> {
+        if self.fenced() {
+            return Ok(0);
+        }
+        let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
+        let audit_report = audit.as_ref().ok().map(|outcome| outcome.report.clone());
         let source = self.locks.source(input.conversation);
         let _source = source.lock().expect("conversation source scope");
         let _graph = self.locks.graph();
         let _integration = self.locks.integration();
-        if input.cancel.load(Ordering::SeqCst) {
+        if self.fenced() {
+            return Ok(0);
+        }
+        let cancelled = input.cancel.load(Ordering::SeqCst);
+        if cancelled {
             let reason = self
                 .store
                 .last_turn(input.conversation, AUDITOR)?
                 .and_then(|turn| turn.error)
-                .unwrap_or_else(|| {
-                    "final audit cancelled; retry the audit to finish this session".into()
-                });
+                .unwrap_or_else(|| CANCELLED_AUDIT.into());
             audit = Err(reason);
         } else if self.final_audit_binding(input.conversation, input.plan_id)? != binding {
             audit=Err("plan, scope or integrated files changed during final audit; audit the current result again".into());
         }
-        let mut verdict = audit.map(|(_, verdict)| verdict);
+        if self.fenced() {
+            return Ok(0);
+        }
+        let mut verdict = audit.map(|outcome| outcome.verdict);
         apply_audit_gates(&mut verdict, input.tasks);
         let audit_ref = self.persist_plan_audit(
             input.conversation,
             input.plan_id,
-            &binding,
+            binding,
             code_review,
+            input.automatic,
             audit_report.as_deref(),
             &verdict,
+            cancelled,
         )?;
-        text.push_str(&format!(
-            prompts::template!(PLAN_AUDIT_RESULT),
-            match &verdict {
-                Ok(v) if v.approved => "approved",
-                Ok(_) => prompts::AUDIT_NOT_APPROVED,
-                Err(_) => "unaudited",
-            },
-            audit_ref = audit_ref
-        ));
+        if input.automatic {
+            self.store.settle_final_audit_interruptions(
+                input.conversation,
+                input.plan_id,
+                origin,
+            )?;
+        }
+        let approved = verdict.as_ref().ok().map(|verdict| verdict.approved);
+        append_audit_summary(text, approved, audit_ref);
         Ok(audit_ref)
     }
 
+    pub(in crate::lean) fn retire_unfinished_audit(&self, conversation: &str) -> Result<()> {
+        let Some(plan) = self.unfinished_final_audit_plan(conversation)? else {
+            return Ok(());
+        };
+        let unpublished = self
+            .store
+            .unpublished_automatic_plan_audit(conversation, &plan)?;
+        let claim = self.store.pending_workflow_interruption("audit", &plan)?;
+        let saved = |key: &str| {
+            unpublished
+                .as_ref()
+                .and_then(|event| event.payload[key].as_str())
+        };
+        let retained_binding = saved("binding")
+            .or_else(|| claim.as_ref().and_then(|claim| claim.binding.as_deref()))
+            .unwrap_or_default();
+        self.persist_plan_audit(
+            conversation,
+            &plan,
+            retained_binding,
+            self.store.team(conversation)? == tasks::Team::CodeReview,
+            true,
+            saved("report"),
+            &Err(CANCELLED_AUDIT.into()),
+            true,
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn unfinished_final_audit_plan(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<String>> {
+        let Some(plan) = self.store.accepted_plan(conversation)? else {
+            return Ok(None);
+        };
+        let interrupted = self
+            .store
+            .pending_workflow_interruption("audit", &plan)?
+            .is_some_and(|claim| claim.conversation_id == conversation);
+        let unpublished = !interrupted
+            && self.store.team(conversation)? != tasks::Team::NoQualityGates
+            && self
+                .store
+                .unpublished_automatic_plan_audit(conversation, &plan)?
+                .is_some();
+        let retained = interrupted || unpublished;
+        Ok((retained && self.final_audit_due(&plan)?).then_some(plan))
+    }
+
+    pub(in crate::lean) fn unfinished_plan_report_wake(&self, conversation: &str) -> Result<bool> {
+        let Some(plan) = self.store.accepted_plan(conversation)? else {
+            return Ok(false);
+        };
+        let unreplied = self
+            .store
+            .plan_report_handoff(conversation, i64::MAX as u64)?
+            .is_some_and(|(handoff, replied)| !replied && handoff.plan == plan);
+        Ok(unreplied && self.unanswered(conversation)?.is_some())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn persist_plan_audit(
         &self,
         conversation: &str,
         plan_id: &str,
         binding: &str,
         code_review: bool,
+        automatic: bool,
         report: Option<&str>,
         verdict: &std::result::Result<Verdict, String>,
+        cancelled: bool,
     ) -> Result<u64> {
         let mut payload = review_json(verdict);
         payload["report"] = json!(report);
         payload["code_review"] = json!(code_review);
+        payload["automatic"] = json!(automatic);
+        payload["cancelled"] = json!(cancelled);
         payload["plan"] = json!(plan_id);
         payload["binding"] = json!(binding);
         self.store
@@ -176,93 +398,6 @@ impl Core {
             && event.payload["approved"] == true
             && event.payload["binding"] == self.final_audit_binding(conversation, plan)?)
     }
-
-    fn run_report_audit(
-        self: &Arc<Self>,
-        conversation: &str,
-        plan_id: &str,
-        cancel: &AtomicBool,
-        results: &str,
-    ) -> Result<std::result::Result<(String, Verdict), String>> {
-        let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let integrated = if git::is_repository(&project) {
-            self.session_worktree(conversation, &project)?
-        } else {
-            project.clone()
-        };
-        let project_text = integrated.to_string_lossy().into_owned();
-        let code_review = self.store.team(conversation)? == tasks::Team::CodeReview;
-        let mut sources = format!(
-            prompts::template!(INTEGRATED_AUDIT_SCOPE),
-            scope = self.plan_scope_context(conversation, plan_id)?,
-            integrated = integrated.display()
-        );
-        // The untracked-artifacts sentence applies only to delivery audits
-        // integrated elsewhere with a plan task delivering untracked outputs.
-        if !code_review && integrated != project {
-            let has_untracked = self.store.plan_specs(plan_id)?.iter().any(|spec| {
-                matches!(
-                    serde_json::from_value::<tasks::DeliveryMode>(spec["delivery"].clone()),
-                    Ok(tasks::DeliveryMode::Untracked)
-                )
-            });
-            if has_untracked {
-                sources.push_str(&format!(
-                    prompts::template!(INTEGRATED_AUDIT_UNTRACKED),
-                    project = project.display()
-                ));
-            }
-        }
-        // A re-audit of the same plan gets the one-line prior-audit handle;
-        // every auditor turn is an independent session with the full prompt.
-        let previous = self
-            .store
-            .latest_audit_event(conversation)?
-            .filter(|event| event.plan_id.as_deref() == Some(plan_id))
-            .map(|event| {
-                format!(
-                    prompts::template!(AUDIT_PREVIOUS_AUDIT),
-                    prior_ref = event.seq
-                )
-            })
-            .unwrap_or_default();
-        self.review_with_report(
-            conversation,
-            AUDITOR,
-            Some(plan_id),
-            &integrated,
-            cancel,
-            |_first, request, inputs| {
-                let audit_request = if request.is_empty() {
-                    sources.clone()
-                } else {
-                    format!(
-                        prompts::template!(AUDIT_NEW_MESSAGES),
-                        sources = sources,
-                        request = request
-                    )
-                };
-                Ok(if code_review {
-                    tasks::final_scope_audit_prompt(
-                        &project_text,
-                        &audit_request,
-                        results,
-                        &previous,
-                        inputs,
-                    )
-                } else {
-                    tasks::render_result_audit(
-                        &project_text,
-                        &audit_request,
-                        results,
-                        &previous,
-                        inputs,
-                    )
-                })
-            },
-        )
-        .map(|result| result.map(|outcome| (outcome.report, outcome.verdict)))
-    }
 }
 
 struct PlanAuditInput<'a> {
@@ -271,6 +406,20 @@ struct PlanAuditInput<'a> {
     cancel: &'a AtomicBool,
     tasks: &'a [Task],
     results: &'a str,
+    automatic: bool,
+}
+
+fn append_audit_summary(text: &mut String, approved: Option<bool>, audit_ref: u64) {
+    let label = match approved {
+        Some(true) => "approved",
+        Some(false) => prompts::AUDIT_NOT_APPROVED,
+        None => "unaudited",
+    };
+    text.push_str(&format!(
+        prompts::template!(PLAN_AUDIT_RESULT),
+        label,
+        audit_ref = audit_ref
+    ));
 }
 
 fn task_results(store: &Store, tasks: &[Task]) -> Result<String> {
@@ -422,8 +571,10 @@ mod tests {
                 plan_id,
                 "binding-123",
                 code_review,
+                true,
                 Some(report),
                 &verdict,
+                false,
             )
             .unwrap();
 

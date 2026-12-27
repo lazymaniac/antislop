@@ -34,6 +34,7 @@ pub(super) fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let notice = "retrying task with guidance".to_string();
     work.task.feedback = None;
     core.publish_task(&work.req.conversation, &work.task, None)?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     retry_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
     work.notice = Some(notice);
@@ -51,6 +52,7 @@ pub(super) fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     work.task.feedback = None;
     let notice = "restarting the task's agent in a fresh session".to_string();
     core.publish_task(&work.req.conversation, &work.task, None)?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     restart_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
     work.notice = Some(notice);
@@ -63,6 +65,7 @@ pub(super) fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     let notice = "task cancelled; its outstanding requirements remain unsatisfied".to_string();
     note(&mut work.task, notice.clone());
     core.publish_task(&work.req.conversation, &work.task, Some(&notice))?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     work.notice = Some(notice);
     Ok(())
 }

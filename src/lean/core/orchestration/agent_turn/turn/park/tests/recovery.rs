@@ -205,7 +205,7 @@ impl Harness {
         assert!(self.prompts().is_empty(), "{:?}", self.prompts());
     }
 
-    fn task(&self, title: &str) -> Vec<store::Task> {
+    pub(super) fn task(&self, title: &str) -> Vec<store::Task> {
         self.core
             .store
             .add_plan(
@@ -312,17 +312,7 @@ fn parked_recovery_lifecycle_excludes_only_the_exact_scope() {
         Some(&tasks[1].plan_id),
     );
     let reviewer = harness.running(&parked("second"), None);
-    harness
-        .core
-        .store
-        .db()
-        .execute_batch(&format!(
-            "PRAGMA foreign_keys=OFF;
-             INSERT INTO agent_answer_receipts VALUES('request','{}','signature','{{}}',1);
-             PRAGMA foreign_keys=ON;",
-            harness.conversation
-        ))
-        .unwrap();
+    harness.owe_answer();
     harness.reopen(Startup::Resume);
     until("the answer is replayed", || {
         !harness
@@ -356,6 +346,22 @@ fn parked_recovery_lifecycle_excludes_only_the_exact_scope() {
             .core
             .recovered_park_holds_orchestration(conversation)
     );
+}
+
+/// A recovery is registered shortly before its thread takes the role.
+#[test]
+fn parked_recovery_lifecycle_goes_before_a_new_turn_of_its_role() {
+    let harness = Harness::new(ProviderKind::Claude);
+    let turn = harness.fabricate(&parked(ORCHESTRATOR));
+    let store = &harness.core.store;
+    let record = store.parked_turn(&turn).unwrap().unwrap();
+    let _wait = Wait::register(&harness.core, &record).unwrap();
+
+    let next = harness.start(ORCHESTRATOR);
+    harness.assert_still_parked(&turn);
+    let stopped = store::TurnStatus::Cancelled;
+    store.finish_parked(&turn, None, stopped, None).unwrap();
+    assert_eq!(next.join().as_deref(), Some("double answer"));
 }
 
 #[test]
@@ -525,6 +531,19 @@ fn parked_recovery_identity_recovers_only_an_unambiguous_recorded_session() {
 }
 
 impl Harness {
+    fn owe_answer(&self) {
+        self.core
+            .store
+            .db()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO agent_answer_receipts VALUES('request','{}','signature','{{}}',1);
+                 PRAGMA foreign_keys=ON;",
+                self.conversation
+            ))
+            .unwrap();
+    }
+
     pub(super) fn queue_mail(&self, role: &str) -> u64 {
         let mail = store::Mail {
             id: 0,
@@ -627,6 +646,8 @@ fn parked_recovery_cancel_is_available_while_the_daemon_accepts_no_work() {
                 cwd: harness.directory.path().into(),
                 add_dirs: vec![],
                 upto_message: 0,
+                recovery_origin: None,
+                assignment: None,
                 review_generation: None,
             },
             &AtomicBool::new(false),
@@ -1100,6 +1121,25 @@ impl Harness {
             .collect()
     }
 
+    fn fail_publication(&mut self) {
+        self.core
+            .store
+            .db()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='plan_report_published'
+                 BEGIN SELECT RAISE(ABORT,'injected store failure'); END;",
+            )
+            .unwrap();
+        self.reopen(Startup::Resume);
+        self.until_store_failure_shown();
+        self.idle();
+    }
+
+    fn allow_publication(&self) {
+        let db = self.core.store.db();
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
+    }
+
     fn until_store_failure_shown(&self) {
         until("the failure is shown", || {
             let events = self
@@ -1545,23 +1585,13 @@ fn parked_recovery_cancel_reaches_an_audit_that_could_not_be_published() {
     for cancelled in [false, true] {
         let mut harness = Harness::new(ProviderKind::Claude);
         harness.settled_audit();
-        let batch = |harness: &Harness, sql: &str| {
-            harness.core.store.db().execute_batch(sql).unwrap();
-        };
-        batch(
-            &harness,
-            "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='plan_report_published'
-             BEGIN SELECT RAISE(ABORT,'injected store failure'); END;",
-        );
-        harness.reopen(Startup::Resume);
-        harness.until_store_failure_shown();
-        harness.idle();
+        harness.fail_publication();
         assert_eq!(harness.owed(), 1);
         if cancelled {
             harness.core.cancel(&harness.conversation);
             assert_eq!(harness.owed(), 0);
         }
-        batch(&harness, "DROP TRIGGER refuse");
+        harness.allow_publication();
         harness.reopen(Startup::Resume);
         until("nothing is owed", || harness.owed() == 0);
         std::thread::sleep(Duration::from_millis(700));
@@ -1603,6 +1633,8 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
 
 #[path = "recovery/lock_wait.rs"]
 mod lock_wait;
+#[path = "recovery/published.rs"]
+mod published;
 #[path = "recovery/refused.rs"]
 mod refused;
 #[path = "recovery/renamed.rs"]

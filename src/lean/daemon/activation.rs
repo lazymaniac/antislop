@@ -485,25 +485,47 @@ fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
         if item.cancelled || core.store.paused(&item.conversation)? {
             continue;
         }
-        {
-            if let Some(plan) = item.plan
-                && core.store.accepted_plan(&item.conversation)?.as_deref() == Some(&plan)
-                && core.has_runnable_dependents(&plan)?
-                && let Err(error) = core.maybe_continue_plan(&item.conversation, &plan)
-            {
-                core.notice(
-                    &item.conversation,
-                    &format!("runtime activated; plan could not resume: {error}"),
-                );
-            }
-        }
-        core.wake(&item.conversation);
-        if let Err(error) = core.resume_agent_reviews(&item.conversation) {
-            core.notice(
-                &item.conversation,
-                &format!("runtime activation settled; pending reviews could not resume: {error}"),
-            );
-        }
+        resume_conversation(core, &item.conversation, item.plan.as_deref())?;
+    }
+    Ok(())
+}
+
+pub(in crate::lean) fn resume_conversation(
+    core: &Arc<Core>,
+    conversation: &str,
+    plan: Option<&str>,
+) -> Result<()> {
+    let restarting = core.locks.restarting.lock().expect("restart mutex");
+    if let Err(error) = core.resume_interrupted_reviews(conversation) {
+        core.notice(
+            conversation,
+            &format!("runtime activation settled; interrupted reviews could not resume: {error}"),
+        );
+    }
+    if let Some(plan) = plan {
+        resume_activated_plan(core, conversation, plan)?;
+    }
+    drop(restarting);
+    core.wake(conversation);
+    if let Err(error) = core.resume_agent_reviews(conversation) {
+        core.notice(
+            conversation,
+            &format!("runtime activation settled; pending reviews could not resume: {error}"),
+        );
+    }
+    Ok(())
+}
+
+fn resume_activated_plan(core: &Arc<Core>, conversation: &str, plan: &str) -> Result<()> {
+    if core.store.accepted_plan(conversation)?.as_deref() == Some(plan)
+        && let Err(error) = core.continue_interrupted_plan(conversation, plan, || {
+            core.has_continuable_work(conversation, plan)
+        })
+    {
+        core.notice(
+            conversation,
+            &format!("runtime activated; plan could not resume: {error}"),
+        );
     }
     Ok(())
 }
@@ -635,6 +657,112 @@ pub(in crate::lean) fn cancel_conversation(core: &Core, conversation: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::store::WorkflowAssignment;
+
+    fn applied(dir: &Path, conversation: &str, plan: Option<String>) -> Activation {
+        Activation {
+            id: crate::id(),
+            executable: std::env::current_exe().unwrap(),
+            build: build().into(),
+            project: dir.into(),
+            config: dir.join("config"),
+            path: OsString::from("/usr/bin:/bin"),
+            task: None,
+            conversation: None,
+            resume: vec![Resume {
+                conversation: conversation.into(),
+                plan,
+                cancelled: false,
+            }],
+            state: ActivationState::Applied,
+            signature: String::new(),
+            generation: None,
+            config_revision: String::new(),
+            log: None,
+            diagnostic_tail: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_settled_activation_resumes_interrupted_reviews() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .start_turn_with_assignment(
+                &conversation,
+                "code-review:gone",
+                "codex",
+                0,
+                None,
+                Some(WorkflowAssignment::for_task("code_review", "gone")),
+                None,
+            )
+            .unwrap();
+        core.store.interrupt_running_turns().unwrap();
+
+        resume(&core, applied(dir.path(), &conversation, None)).unwrap();
+
+        let claims = core
+            .store
+            .pending_interruption_claims(&conversation)
+            .unwrap();
+        assert!(claims.is_empty(), "{claims:?}");
+    }
+
+    #[test]
+    fn a_settled_activation_continues_an_unfinished_final_audit() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let task = core
+            .store
+            .add_plan(&conversation, &[json!({"id":"done","title":"Done","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind":"none","kind":"analysis"})])
+            .unwrap()
+            .remove(0);
+        for (sql, id) in [
+            (
+                "INSERT INTO plan_activations(plan_id,conversation_id) SELECT plan_id,conversation_id FROM tasks WHERE id=?1",
+                &task.id,
+            ),
+            ("UPDATE tasks SET status='approved' WHERE id=?1", &task.id),
+        ] {
+            core.store.db().execute(sql, [id]).unwrap();
+        }
+        core.store
+            .claim_unstarted_final_audit(&conversation, &task.plan_id)
+            .unwrap();
+        let fence_refusing_cli_launch = core.state.join("stopped");
+        std::fs::write(fence_refusing_cli_launch, []).unwrap();
+
+        resume(
+            &core,
+            applied(dir.path(), &conversation, Some(task.plan_id)),
+        )
+        .unwrap();
+
+        assert!(
+            core.store
+                .events_since(&conversation, 0, 100)
+                .unwrap()
+                .iter()
+                .any(|event| event.payload["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("plan could not resume"))),
+            "the successor did not try to continue the final audit"
+        );
+    }
 
     #[test]
     fn activation_holds_approval_until_confirmation_and_preserves_failure_or_cancellation() {

@@ -3,9 +3,13 @@ mod common;
 mod park_restart;
 use antislop::{
     config::Config,
-    lean::{Core, store::TurnStatus},
+    lean::{Core, Startup, store::TurnStatus},
 };
-use std::path::Path;
+use rusqlite::{Connection, OpenFlags, params};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn init_project(project: &std::path::Path) {
@@ -208,11 +212,7 @@ fn comments_share_the_orchestrator_session_and_new_conversations_start_their_own
         .collect();
     assert_eq!(
         ids,
-        [
-            serde_json::json!([first.id]),
-            serde_json::json!([second.id]),
-            serde_json::json!([third.id])
-        ]
+        [json!([first.id]), json!([second.id]), json!([third.id])]
     );
     core.send(&conversation.id, "Continue the request").unwrap();
     wait_idle(&core, &conversation.id);
@@ -264,7 +264,7 @@ fn diff_comments_are_delivered_to_the_validated_worker_once_with_location() {
         .store
         .add_plan(
             &conversation.id,
-            &[serde_json::json!({
+            &[json!({
                 "id": "local-task",
                 "title": "Implement feature",
                 "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Change source",
@@ -516,7 +516,15 @@ fn interrupted_comment_sessions_resume_after_daemon_restart() {
             None,
         )
         .unwrap();
-    store.append_event(&conversation.id, Some(&turn.id), None, "turn_started", &serde_json::json!({"role":COMMENT_ORCHESTRATOR, "provider":"codex", "comments":[comment.id]})).unwrap();
+    store
+        .append_event(
+            &conversation.id,
+            Some(&turn.id),
+            None,
+            "turn_started",
+            &json!({"role":COMMENT_ORCHESTRATOR, "provider":"codex", "comments":[comment.id]}),
+        )
+        .unwrap();
     drop(store);
     let core = Core::open(&state, config(&comment_codex(dir.path()))).unwrap();
     wait_idle(&core, &conversation.id);
@@ -839,7 +847,7 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
     std::fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\nhas_resume=0\nfor arg; do [ \"$arg\" = resume ] && has_resume=1; done\ncase \"$*\" in *reject-session*) if [ $has_resume -eq 1 ]; then echo 'Session T1 was not found' >&2; exit 1; fi;; esac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nhas_resume=0\nfor arg; do [ \"$arg\" = resume ] && has_resume=1; done\ncase \"$*\" in *reject-session*) if [ $has_resume -eq 1 ]; then echo 'Session T1 was not found (Authorization: Bearer sk-secret-token-value)' >&2; exit 1; fi;; esac\nexec '{}' \"$@\"\n",
             codex.display()
         ),
     )
@@ -852,41 +860,17 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
     common::interactive(&wrapper);
     let core = Core::open(&dir.path().join("state"), config(&wrapper)).unwrap();
     let conversation = core.start(&project).unwrap();
+    let planner_turn = core
+        .store
+        .start_turn(&conversation.id, "planner", "codex", 0, None)
+        .unwrap();
+    core.store.set_session(&planner_turn.id, "P1").unwrap();
+    core.store
+        .finish_turn(&planner_turn.id, TurnStatus::Done, None)
+        .unwrap();
     core.send(&conversation.id, "first request").unwrap();
     wait_idle(&core, &conversation.id);
     core.send(&conversation.id, "reject-session follow-up")
-        .unwrap();
-    wait_idle(&core, &conversation.id);
-    let failed = core
-        .store
-        .last_turn(&conversation.id, "orchestrator")
-        .unwrap()
-        .unwrap();
-    assert_eq!(failed.status, TurnStatus::Failed);
-    assert!(
-        failed
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("Session T1 was not found")
-    );
-    assert_eq!(failed.session_id, None);
-    assert!(
-        core.store
-            .last_session(&conversation.id, "orchestrator", "codex")
-            .unwrap()
-            .is_none()
-    );
-    let events = core.store.events_since(&conversation.id, 0, 500).unwrap();
-    assert!(events.iter().any(|event| {
-        event.kind == "provider_session_lost"
-            && event.turn_id.as_deref() == Some(failed.id.as_str())
-            && event.payload["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("Session T1 was not found"))
-    }));
-
-    core.send(&conversation.id, "start a fresh session")
         .unwrap();
     wait_idle(&core, &conversation.id);
     let recovered = core
@@ -894,7 +878,43 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
         .last_turn(&conversation.id, "orchestrator")
         .unwrap()
         .unwrap();
-    assert_eq!(recovered.status, TurnStatus::Done);
+    assert_eq!(recovered.status, TurnStatus::Done, "{:?}", recovered.error);
+    assert_eq!(
+        core.store
+            .last_session(&conversation.id, "planner", "codex")
+            .unwrap()
+            .as_deref(),
+        Some("P1"),
+        "retiring the orchestrator session must not retire another role's scope"
+    );
+    let events = core.store.events_since(&conversation.id, 0, 500).unwrap();
+    let lost = events
+        .iter()
+        .filter(|event| event.kind == "provider_session_lost")
+        .collect::<Vec<_>>();
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].turn_id.as_deref(), Some(recovered.id.as_str()));
+    assert_eq!(lost[0].payload["role"], "orchestrator");
+    assert_eq!(lost[0].payload["provider"], "codex");
+    assert_eq!(lost[0].payload["session"], "T1");
+    let lost_reason = lost[0].payload["reason"].as_str().unwrap();
+    assert!(
+        lost_reason.contains("Session T1 was not found"),
+        "{lost_reason}"
+    );
+    assert!(
+        !lost_reason.contains("sk-secret-token-value"),
+        "secret leaked in provider_session_lost: {lost_reason}"
+    );
+    assert!(events.iter().any(|event| {
+        event.kind == "notice"
+            && event.turn_id.as_deref() == Some(recovered.id.as_str())
+            && event.payload["text"].as_str().is_some_and(|text| {
+                text.contains("retained context")
+                    && text.contains("Session T1 was not found")
+                    && !text.contains("sk-secret-token-value")
+            })
+    }));
     let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     let calls: Vec<_> = calls
         .split("\n---\n")
@@ -906,6 +926,82 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
         "retired session was reused: {}",
         calls[1]
     );
+    assert!(
+        calls[1].contains("Retained conversation history") && calls[1].contains("first request"),
+        "the fresh session lost the earlier conversation: {}",
+        calls[1]
+    );
+}
+
+fn write_late_rejecting_codex(wrapper: &Path, codex: &Path, attempts: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(
+        wrapper,
+        format!(
+            r#"#!/bin/sh
+for last; do :; done
+case "$last" in *reject-after-tool*)
+  echo attempt >> '{attempts}'
+  case "$*" in *resume*)
+    python3 -c 'import json, os, urllib.request
+body = {{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {{"name": "read_turn_input",
+    "arguments": {{"turn": os.environ["FIXTURE_TURN"]}}}}}}
+reply = urllib.request.urlopen(urllib.request.Request(os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {{"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"], "Content-Type": "application/json"}}), timeout=30).read()
+assert b"unavailable" not in reply, reply' && echo accepted >> '{attempts}'
+    echo 'Session T1 was not found' >&2
+    exit 1 ;;
+  esac ;;
+esac
+exec '{codex}' "$@"
+"#,
+            attempts = attempts.display(),
+            codex = codex.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(wrapper, PermissionsExt::from_mode(0o755)).unwrap();
+    common::interactive(wrapper);
+}
+
+#[test]
+fn a_session_rejected_after_a_tool_call_is_not_rerun() {
+    let dir = common::tempdir();
+    let project = dir.path().join("project");
+    init_project(&project);
+    let codex = fake_codex(dir.path());
+    let wrapper = dir.path().join("late-rejecting-codex");
+    let attempts = dir.path().canonicalize().unwrap().join("attempts");
+    write_late_rejecting_codex(&wrapper, &codex, &attempts);
+    let core = Core::open(&dir.path().join("state"), config(&wrapper)).unwrap();
+    let conversation = core.start(&project).unwrap();
+    core.send(&conversation.id, "first request").unwrap();
+    wait_idle(&core, &conversation.id);
+    core.send(&conversation.id, "reject-after-tool follow-up")
+        .unwrap();
+    wait_idle(&core, &conversation.id);
+
+    let turn = core
+        .store
+        .last_turn(&conversation.id, "orchestrator")
+        .unwrap()
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Failed, "{:?}", turn.error);
+    assert!(turn.error.unwrap().contains("Session T1 was not found"));
+    assert_eq!(
+        std::fs::read_to_string(&attempts).unwrap(),
+        "attempt\naccepted\n",
+        "a turn that already used a tool must not run a second time"
+    );
+    let lost = core
+        .store
+        .events_since(&conversation.id, 0, 500)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "provider_session_lost")
+        .count();
+    assert_eq!(lost, 0, "a session that took a tool call is not retired");
+    assert_eq!(turn.session_id.as_deref(), Some("T1"));
 }
 
 #[test]
@@ -1035,6 +1131,29 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
         }
         command.output().unwrap()
     };
+    let database =
+        Connection::open_with_flags(dir.join("state/core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut running = None;
+    common::wait_until("no CLI process was recorded", || {
+        running = database
+            .query_row(
+                "SELECT t.id,t.role,t.upto_message,p.pid FROM turns t, native_processes p
+                 WHERE t.status='running'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i32>(3)?,
+                    ))
+                },
+            )
+            .ok();
+        running.is_some()
+    });
+    let (turn, role, upto, cli) = running.unwrap();
     let busy = stop(false);
     assert!(!busy.status.success(), "{busy:?}");
     assert!(
@@ -1079,6 +1198,15 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     );
     let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
     assert!(store.running_processes().unwrap().is_empty());
+    let claim = store.interruption_claim_for_turn(&turn).unwrap().unwrap();
+    assert_eq!(claim.disposition, "pending");
+    assert_eq!(claim.role, Some(role));
+    assert_eq!(claim.upto_message, Some(upto));
+    assert!(claim.pid.is_some());
+    // SAFETY: signal zero only asks whether the process still exists.
+    common::wait_until("the CLI outlived the forced stop", || unsafe {
+        libc::kill(cli, 0) != 0
+    });
     drop(store);
     // The saved conversation remains usable after a forced shutdown.
     assert!(chat(dir, &project, "after force").contains("answer: after force"));
@@ -1180,7 +1308,7 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         .unwrap();
     drop(core);
 
-    let core = Core::open_with(&state, config(&codex), antislop::lean::Startup::Hold).unwrap();
+    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
     assert!(core.store.paused(&conversation.id).unwrap());
     let notices = core
         .store
@@ -1207,6 +1335,26 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         "no agent starts while the restart holds the session"
     );
 
+    drop(core);
+    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(core.store.paused(&conversation.id).unwrap());
+    assert_eq!(
+        core.store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .id,
+        cut_off.id
+    );
+    assert_eq!(
+        core.store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .len(),
+        1
+    );
+
     core.pause(&conversation.id, false).unwrap();
     wait_idle(&core, &conversation.id);
     let last = core
@@ -1219,6 +1367,98 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         (last.author.as_str(), last.text.as_str()),
         ("orchestrator", "answer: what next?")
     );
+    assert!(
+        core.store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn held_before_submission(dir: &Path, request: &str) -> (Arc<Core>, String, String) {
+    let project = dir.join("project");
+    init_project(&project);
+    let state = dir.join("state");
+    let codex = fake_codex(dir);
+    let core = Core::open(&state, config(&codex)).unwrap();
+    let conversation = core.start(&project).unwrap().id;
+    core.send(&conversation, "first request").unwrap();
+    wait_idle(&core, &conversation);
+    let message = core
+        .store
+        .add_message(&conversation, "user", request)
+        .unwrap();
+    let turn = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", message.seq, None)
+        .unwrap();
+    core.store.set_session(&turn.id, "T1").unwrap();
+    drop(core);
+    // Copy the finished turn's execution identity, as preparing a turn does.
+    let db = Connection::open(state.join("core.db")).unwrap();
+    let columns = db
+        .prepare("SELECT name FROM pragma_table_info('run_contexts') WHERE name<>'turn_id'")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .join(",");
+    db.execute(
+        &format!("INSERT INTO run_contexts(turn_id,{columns}) SELECT ?1,{columns} FROM run_contexts LIMIT 1"),
+        [&turn.id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms)
+         SELECT conversation_id,?1,kind,payload,created_ms FROM events
+         WHERE kind='turn_started' LIMIT 1",
+        [&turn.id],
+    )
+    .unwrap();
+    drop(db);
+    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
+    assert!(core.store.paused(&conversation).unwrap());
+    (core, conversation, turn.id)
+}
+
+#[test]
+fn a_stop_before_prompt_submission_keeps_the_request() {
+    let dir = common::tempdir();
+    let (core, conversation, _) = held_before_submission(dir.path(), "undelivered request");
+    core.pause(&conversation, false).unwrap();
+    wait_idle(&core, &conversation);
+    let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    let calls: Vec<_> = calls
+        .split("\n---\n")
+        .filter(|call| !call.is_empty())
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].contains(" T1 "), "{}", calls[1]);
+    assert!(calls[1].contains("undelivered request"), "{}", calls[1]);
+    assert!(!calls[1].contains("first request"), "{}", calls[1]);
+}
+
+#[test]
+fn work_cancelled_during_a_hold_is_not_continued() {
+    let dir = common::tempdir();
+    let (core, conversation, held) = held_before_submission(dir.path(), "cancelled request");
+    core.cancel(&conversation);
+    core.pause(&conversation, false).unwrap();
+    wait_idle(&core, &conversation);
+    let last = || {
+        core.store
+            .last_turn(&conversation, "orchestrator")
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(last().id, held, "the cancelled request was launched again");
+    assert_eq!(last().status, TurnStatus::Cancelled);
+
+    core.send(&conversation, "next request").unwrap();
+    wait_idle(&core, &conversation);
+    assert_ne!(last().id, held);
+    assert_eq!(last().status, TurnStatus::Done);
 }
 
 #[test]
@@ -1287,20 +1527,18 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     );
     let deadline = Instant::now() + Duration::from_secs(120);
     let daemon = loop {
-        let running_turn = rusqlite::Connection::open_with_flags(
-            state.join("core.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .ok()
-        .and_then(|db| {
-            db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM turns WHERE status='running')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .ok()
-        })
-        .unwrap_or(false);
+        let running_turn =
+            Connection::open_with_flags(state.join("core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+                .and_then(|db| {
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM turns WHERE status='running')",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .ok()
+                })
+                .unwrap_or(false);
         if let Some(identity) =
             identity().filter(|identity| identity["busy"] == true && running_turn)
         {
@@ -1362,18 +1600,15 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     }
     let second = run(current_build, "second");
     common::wait_until("the second frontend did not queue its message", || {
-        rusqlite::Connection::open_with_flags(
-            state.join("core.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .and_then(|db| {
-            db.query_row(
-                "SELECT count(*) FROM messages WHERE author='user'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-        })
-        .is_ok_and(|messages| messages == 2)
+        Connection::open_with_flags(state.join("core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT count(*) FROM messages WHERE author='user'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .is_ok_and(|messages| messages == 2)
     });
     assert_eq!(identity().unwrap()["pid"], daemon);
     drop(release);
@@ -1461,7 +1696,7 @@ fn a_daemon_whose_socket_is_removed_serves_it_again() {
     };
     let pid = identity().unwrap()["pid"].clone();
     assert_eq!(
-        antislop::lean::daemon::state_lock_owner(&state).map(serde_json::Value::from),
+        antislop::lean::daemon::state_lock_owner(&state).map(Value::from),
         Some(pid.clone())
     );
 
@@ -1617,7 +1852,6 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
 #[test]
 fn new_card_feedback_payloads_survive_storage_and_events() {
     use antislop::lean::{store::Store, tasks};
-    use serde_json::json;
 
     let dir = common::tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
@@ -1629,7 +1863,7 @@ fn new_card_feedback_payloads_survive_storage_and_events() {
     let mut task = store.add_plan(&conversation.id, &specs).unwrap().remove(0);
 
     let obligations = vec![("R1".to_owned(), "risk".to_owned())];
-    let mut coverage = serde_json::Map::new();
+    let mut coverage = Map::new();
     coverage.insert("R1".into(), json!({"status": "ok", "note": "checked"}));
     for id in ["W1", "W2", "W3"] {
         coverage.insert(id.into(), json!({"status": "ok", "note": "n"}));
@@ -1725,7 +1959,7 @@ fn new_card_feedback_payloads_survive_storage_and_events() {
     assert_eq!(restored.feedback, old.feedback);
     assert_eq!(
         restored.feedback.as_ref().unwrap()["effect_cut"],
-        serde_json::Value::Null
+        Value::Null
     );
     assert!(!tasks::feedback_is_current(&restored.feedback.unwrap(), 2));
 }
@@ -1975,7 +2209,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         .unwrap();
     let client = Client::at(&state);
     let identity = || client.call(&Request::Control(ControlRequest::Identity));
-    let wait_for = |predicate: &dyn Fn(&serde_json::Value) -> bool| {
+    let wait_for = |predicate: &dyn Fn(&Value) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(value) = identity()
@@ -2149,7 +2383,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         .unwrap();
     assert!(offline.status.success(), "{offline:?}");
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&offline.stdout).unwrap()["state"],
+        serde_json::from_slice::<Value>(&offline.stdout).unwrap()["state"],
         "applied"
     );
 }
@@ -2230,6 +2464,1143 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
             .iter()
             .all(|turn| turn.status == "done")
     );
+}
+
+fn record_fake_cli(dir: &Path, name: &str, body: &str) -> Child {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+    let script = dir.join(name);
+    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
+    let child = Command::new(&script)
+        .current_dir(dir)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    Connection::open(dir.join("state/core.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO native_processes(pid,started_ms,provider)
+             VALUES(?1,CAST(unixepoch('subsec')*1000 AS INTEGER),'codex')",
+            [child.id()],
+        )
+        .unwrap();
+    child
+}
+
+fn force_stop_cli(dir: &Path) {
+    let forced = Command::new(env!("CARGO_BIN_EXE_antislop"))
+        .current_dir(dir)
+        .args(["stop", "--state", "state", "--force"])
+        .output()
+        .unwrap();
+    assert!(forced.status.success(), "{forced:?}");
+}
+
+struct ProcessGroups(Vec<Child>);
+
+impl Drop for ProcessGroups {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+        }
+    }
+}
+
+#[test]
+fn force_stop_ends_stubborn_clis_within_the_client_limit() {
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let _daemon = common::DaemonStateGuard(dir.join("state"));
+    let project = dir.join("project");
+    init_project(&project);
+    let config = common::fixture_config_toml(&fake_codex(dir), None);
+    std::fs::write(dir.join("antislop.toml"), config).unwrap();
+    assert!(chat(dir, &project, "first").contains("answer: first"));
+    let mut clis = ProcessGroups(Vec::new());
+    for n in 0..5 {
+        let body = format!("trap '' TERM\nsleep 600 &\ntouch ready-{n}\nwait\n");
+        let cli = record_fake_cli(dir, &format!("codex-stubborn-{n}"), &body);
+        clis.0.push(cli);
+        common::wait_until("the CLI did not start", || {
+            dir.join(format!("ready-{n}")).exists()
+        });
+    }
+    force_stop_cli(dir);
+    for cli in &mut clis.0 {
+        common::wait_until("a CLI or its child outlived the forced stop", || {
+            cli.try_wait().unwrap().is_some() && unsafe { libc::kill(-(cli.id() as i32), 0) } != 0
+        });
+    }
+}
+
+#[test]
+fn force_stop_preserves_terminal_and_paused_work() {
+    use antislop::lean::{
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::Store,
+    };
+
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let _daemon = common::DaemonStateGuard(dir.join("state"));
+    let project = dir.join("project");
+    init_project(&project);
+    let codex = fake_codex(dir);
+    std::fs::write(
+        dir.join("antislop.toml"),
+        common::fixture_config_toml(&codex, None),
+    )
+    .unwrap();
+    assert!(chat(dir, &project, "first").contains("answer: first"));
+    let client = Client::at(&dir.join("state"));
+    let conversation = client
+        .call(&Request::Control(ControlRequest::Conversations))
+        .unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = Store::open(&dir.join("state/core.db")).unwrap();
+    let completed = store
+        .last_turn(&conversation, "orchestrator")
+        .unwrap()
+        .unwrap();
+    let other = store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap()
+        .id;
+    store.set_paused(&other, true).unwrap();
+    let cancelled = store
+        .start_turn(&other, "orchestrator", "codex", 0, None)
+        .unwrap();
+    store
+        .finish_turn(&cancelled.id, TurnStatus::Cancelled, Some("explicit"))
+        .unwrap();
+
+    let mut idle = record_fake_cli(dir, "codex-idle", "sleep 60\n");
+
+    client
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: conversation.clone(),
+            operation_id: None,
+            text: "sleepy".into(),
+            to: None,
+            images: vec![],
+        }))
+        .unwrap();
+    common::wait_until("the turn did not start", || {
+        store
+            .sessions(&conversation)
+            .unwrap()
+            .iter()
+            .any(|turn| turn.status == "running" && turn.pid.is_some())
+    });
+    force_stop_cli(dir);
+    common::wait_until("the idle CLI outlived the forced stop", || {
+        idle.try_wait().unwrap().is_some()
+    });
+    drop(store);
+
+    let turns = || {
+        let store = Store::open(&dir.join("state/core.db")).unwrap();
+        (
+            store.sessions(&conversation).unwrap().len(),
+            store.sessions(&other).unwrap().len(),
+        )
+    };
+    let stopped = turns();
+    for _ in 0..2 {
+        let core = Core::open_with(&dir.join("state"), config(&codex), Startup::Hold).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.store.paused(&conversation).unwrap());
+        assert!(core.store.paused(&other).unwrap());
+        assert!(
+            core.store
+                .pending_interruption_claims(&other)
+                .unwrap()
+                .is_empty()
+        );
+        for settled in [&completed.id, &cancelled.id] {
+            assert!(
+                core.store
+                    .interruption_claim_for_turn(settled)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            core.store
+                .pending_interruption_claims(&conversation)
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(core);
+        assert_eq!(turns(), stopped);
+    }
+}
+
+#[test]
+fn interrupted_workflow_claims_keep_their_assignments() {
+    use antislop::{
+        Error,
+        lean::store::{PlanRevision, WorkflowAssignment},
+    };
+
+    let dir = common::tempdir();
+    let project = dir.path().join("project");
+    init_project(&project);
+    let state = dir.path().join("state");
+    let codex = fake_codex(dir.path());
+    let core = Core::open(&state, config(&codex)).unwrap();
+    let conversation = core.start(&project).unwrap();
+    let plan_id = core
+        .store
+        .add_plan(&conversation.id, &[json!({"id":"t1","title":"T","goal":"G","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"ok"}]})])
+        .unwrap()[0]
+        .plan_id
+        .clone();
+    let revision = PlanRevision {
+        scope: None,
+        plan: plan_id.clone(),
+        base_revision: 0,
+        reason: "r".into(),
+        tasks: vec![],
+        retire: vec![],
+        replacements: Default::default(),
+        redo: vec![],
+        finding_actions: vec![],
+    };
+    let (request, _) = core
+        .store
+        .reserve_revision_job(&conversation.id, "fence-key", &revision)
+        .unwrap();
+    let assignment = |kind: &str, id: &str, payload: String| WorkflowAssignment {
+        owner_kind: kind.into(),
+        owner_id: id.into(),
+        payload: Some(payload),
+        request_key: (kind == "revision_job").then(|| "fence-key".into()),
+        binding: (kind == "audit").then(|| "audit-binding".into()),
+    };
+    let proposal = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "plan-reviewer",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment("proposal", &plan_id, "proposal-input".into())),
+            None,
+        )
+        .unwrap();
+    let revision_turn = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "plan-reviewer",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment(
+                "revision_job",
+                &request,
+                serde_json::to_string(&revision).unwrap(),
+            )),
+            None,
+        )
+        .unwrap();
+    let audit = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "auditor",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment("audit", &plan_id, "audit-input".into())),
+            None,
+        )
+        .unwrap();
+
+    core.store.interrupt_running_turns().unwrap();
+    core.store.interrupt_revision_jobs().unwrap();
+    assert!(
+        core.store
+            .plan(&plan_id)
+            .unwrap()
+            .iter()
+            .all(|task| task.status == "proposed")
+    );
+    let proposal_claim = core
+        .store
+        .pending_workflow_interruption("proposal", &plan_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(proposal_claim.payload.as_deref(), Some("proposal-input"));
+    assert_eq!(
+        proposal_claim.origin_turn_id.as_deref(),
+        Some(proposal.id.as_str())
+    );
+    let revision_claim = core
+        .store
+        .pending_workflow_interruption("revision_job", &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(revision_claim.request_key.as_deref(), Some("fence-key"));
+    assert_eq!(
+        revision_claim.origin_turn_id.as_deref(),
+        Some(revision_turn.id.as_str())
+    );
+    let audit_claim = core
+        .store
+        .pending_workflow_interruption("audit", &plan_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(audit_claim.binding.as_deref(), Some("audit-binding"));
+    assert_eq!(
+        audit_claim.origin_turn_id.as_deref(),
+        Some(audit.id.as_str())
+    );
+
+    for turn in [&proposal, &revision_turn, &audit] {
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
+        assert_eq!(
+            core.store
+                .last_turn(&conversation.id, &turn.role)
+                .unwrap()
+                .unwrap()
+                .status,
+            TurnStatus::Interrupted
+        );
+    }
+    core.store.finish_revision_job(&request, &Ok(())).unwrap();
+    core.store
+        .finish_revision_job(&request, &Err(Error::Invalid("late".into())))
+        .unwrap();
+    let receipt = core.store.revision_job(&request).unwrap();
+    assert_eq!(receipt["state"], "interrupted");
+    let (request_key, submitted) = core.store.retained_revision(&request).unwrap();
+    assert_eq!(request_key, "fence-key");
+    assert_eq!(submitted.reason, "r");
+    let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
+    assert!(!events.iter().any(|event| {
+        (event.kind == "plan_review" && event.payload["approved"] == false)
+            || event.kind == "plan_rejected"
+            || event.kind == "audit"
+    }));
+    assert!(
+        !core
+            .store
+            .messages_after(&conversation.id, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.contains("Plan revision interrupted"))
+    );
+}
+
+struct ScriptedDaemon {
+    _daemon: common::DaemonStateGuard,
+    _directory: common::TestDir,
+    root: PathBuf,
+    state: PathBuf,
+}
+
+impl ScriptedDaemon {
+    fn new(turn: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = common::tempdir();
+        let root = directory.path().canonicalize().unwrap();
+        let state = root.join("state");
+        antislop::lean::daemon::private_directory(&state).unwrap();
+        init_project(&root.join("project"));
+        let codex = root.join("barrier-codex");
+        let prelude = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+root = {root:?}
+argv = sys.argv[1:]
+prompt = argv[-1] if argv else ""
+with open(os.path.join(root, "launches.jsonl"), "a") as fh:
+    fh.write(json.dumps({{"argv": argv, "prompt": prompt}}) + "\n")
+    fh.flush()
+hold = os.path.join(root, "hold")
+
+def barrier():
+    if os.path.exists(hold):
+        tag = open(hold).read().strip()
+        if tag:
+            open(os.path.join(root, "entered-" + tag), "w").write("entered\n")
+            while os.path.exists(hold) and open(hold).read().strip() == tag:
+                time.sleep(0.01)
+
+def reply(thread, answer):
+    print(json.dumps({{"type": "thread.started", "thread_id": thread}}), flush=True)
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}), flush=True)
+    print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "output_tokens": 1}}}}), flush=True)
+"#,
+            root = root.to_string_lossy(),
+        );
+        std::fs::write(&codex, prelude + turn).unwrap();
+        std::fs::set_permissions(&codex, PermissionsExt::from_mode(0o755)).unwrap();
+        common::interactive(&codex);
+        std::fs::write(
+            root.join("antislop.toml"),
+            common::fixture_config_toml(&codex, None),
+        )
+        .unwrap();
+        Self {
+            _daemon: common::DaemonStateGuard(state.clone()),
+            _directory: directory,
+            root,
+            state,
+        }
+    }
+
+    fn start(&self) -> common::ChildGuard {
+        use antislop::lean::daemon::{Client, ControlRequest, Request};
+        use std::process::{Command, Stdio};
+
+        let _ = std::fs::remove_file(self.state.join("stopped"));
+        let project = self.root.join("project");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
+        command
+            .arg("__core")
+            .arg(&project)
+            .arg(self.root.join("antislop.toml"))
+            .arg(&self.state)
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let guard = common::ChildGuard::new(command.spawn().unwrap());
+        let client = Client::at(&self.state);
+        common::wait_until("daemon did not become ready", || {
+            client
+                .call(&Request::Control(ControlRequest::Identity))
+                .is_ok()
+        });
+        guard
+    }
+
+    fn force_stop(&self, mut guard: common::ChildGuard) {
+        use std::process::Command;
+
+        let output = Command::new(env!("CARGO_BIN_EXE_antislop"))
+            .current_dir(&self.root)
+            .args(["stop", "--state", self.state.to_str().unwrap(), "--force"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        common::wait_until("daemon did not exit after force stop", || {
+            guard.try_wait().unwrap().is_some()
+        });
+    }
+
+    fn hold(&self, tag: &str) {
+        std::fs::write(self.root.join("hold"), tag).unwrap();
+    }
+
+    fn release(&self) {
+        let _ = std::fs::remove_file(self.root.join("hold"));
+    }
+
+    fn launches(&self) -> Vec<Value> {
+        match std::fs::read_to_string(self.root.join("launches.jsonl")) {
+            Ok(text) => text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+#[test]
+fn force_stop_resumes_unanswered_orchestration() {
+    use antislop::lean::{
+        PLANNER, REPLAN,
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::{Mail, Store},
+    };
+    use std::sync::Barrier;
+
+    let scripted = ScriptedDaemon::new(
+        r#"
+is_planner = ("PLAN-S1" in argv) or ("You are the planner" in prompt)
+barrier()
+if is_planner:
+    reply("PLAN-S1", "planner-ok")
+else:
+    reply("ORCH-S1", "answer: " + (prompt.splitlines()[-1] if prompt else ""))
+"#,
+    );
+    let (root, state) = (&scripted.root, &scripted.state);
+
+    let client = Client::at(state);
+
+    // --- 1. Orchestrator: saved ID + delivered floor == interrupted boundary,
+    // pending mail & delivered-answer receipt, concurrent continue, and second interruption ---
+    let daemon = scripted.start();
+    // Opening a store writes, which can fail a turn of the running daemon;
+    // open it once and only read through it while a turn runs.
+    let store = Store::open(&state.join("core.db")).unwrap();
+    let conv_orch = client
+        .call(&Request::Control(ControlRequest::Start))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    client
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: conv_orch.clone(),
+            operation_id: None,
+            text: "first-orch".into(),
+            to: None,
+            images: vec![],
+        }))
+        .unwrap();
+    common::wait_until("first orchestrator turn did not complete", || {
+        store
+            .last_turn(&conv_orch, "orchestrator")
+            .unwrap()
+            .is_some_and(|turn| turn.status == TurnStatus::Done)
+    });
+
+    // Seed pending mail and a pending delivered-answer receipt before the interrupted turn.
+    {
+        let first_turn = store
+            .last_turn(&conv_orch, "orchestrator")
+            .unwrap()
+            .unwrap();
+        store
+            .add_mail(
+                &conv_orch,
+                "orchestrator",
+                &Mail {
+                    id: 0,
+                    sender: "worker:t1".into(),
+                    recipient: "orchestrator".into(),
+                    kind: "note".into(),
+                    text: "pending-mail-survives-force-stop".into(),
+                    created_ms: 0,
+                    delivered_turn: None,
+                    delivered_ms: None,
+                    state: "queued".into(),
+                },
+            )
+            .unwrap();
+        let db = Connection::open(state.join("core.db")).unwrap();
+        db.execute(
+            "INSERT INTO agent_questions(id,conversation_id,turn_id,request_key,question,state,answer)
+             VALUES('req-1',?1,?2,'topic','Which approach?','answered','Use option A')",
+            params![&conv_orch, &first_turn.id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agent_answer_receipts(request,conversation,signature,result,resume_pending)
+             VALUES('req-1',?1,'sig-1','{\"state\":\"delivered\"}',1)",
+            [&conv_orch],
+        )
+        .unwrap();
+    }
+
+    // Active barrier for interrupted orchestrator turn #1.
+    scripted.hold("orch-1");
+    client
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: conv_orch.clone(),
+            operation_id: None,
+            text: "second-orch-unfinished".into(),
+            to: None,
+            images: vec![],
+        }))
+        .unwrap();
+    common::wait_until("orchestrator did not reach active barrier", || {
+        root.join("entered-orch-1").exists()
+    });
+    let interrupted_upto = {
+        let turn = store
+            .last_turn(&conv_orch, "orchestrator")
+            .unwrap()
+            .unwrap();
+        assert_eq!(turn.status, TurnStatus::Running);
+        assert_eq!(turn.session_id.as_deref(), Some("ORCH-S1"));
+        assert_eq!(
+            store
+                .last_session_delivered_upto(&conv_orch, "orchestrator")
+                .unwrap(),
+            turn.upto_message
+        );
+        turn.upto_message
+    };
+    scripted.force_stop(daemon);
+
+    // Restart (Startup::Hold): no invocation until continue.
+    let launches_before_continue = scripted.launches().len();
+    let daemon = scripted.start();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        scripted.launches().len(),
+        launches_before_continue,
+        "held restart must not launch any agent before continue"
+    );
+    {
+        assert!(store.paused(&conv_orch).unwrap());
+        assert_eq!(
+            store
+                .last_session_delivered_upto(&conv_orch, "orchestrator")
+                .unwrap(),
+            interrupted_upto
+        );
+        assert_eq!(
+            store.pending_interruption_claims(&conv_orch).unwrap().len(),
+            1
+        );
+    }
+
+    // Concurrent continue requests while successor enters barrier #2 -> only one successor launches.
+    scripted.hold("orch-2");
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let state = state.clone();
+        let conv = conv_orch.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            let client = Client::at(&state);
+            barrier.wait();
+            client
+                .call(&Request::Conversation(ConversationRequest::Pause {
+                    conversation: conv,
+                    paused: false,
+                }))
+                .unwrap();
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    common::wait_until("successor orchestrator did not reach barrier", || {
+        root.join("entered-orch-2").exists()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let launches_after_concurrent = scripted.launches();
+    assert_eq!(
+        launches_after_concurrent.len(),
+        launches_before_continue + 1,
+        "concurrent continue requests must launch only one successor"
+    );
+    let successor_argv: Vec<String> =
+        serde_json::from_value(launches_after_concurrent.last().unwrap()["argv"].clone()).unwrap();
+    assert!(
+        successor_argv.iter().any(|arg| arg == "resume")
+            && successor_argv.iter().any(|arg| arg == "ORCH-S1"),
+        "successor must resume original session ID: {successor_argv:?}"
+    );
+    assert!(
+        launches_after_concurrent.last().unwrap()["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("second-orch-unfinished"),
+        "the resumed prompt must state the unfinished request"
+    );
+
+    // Interrupt the successor itself and verify the same recovery remains possible!
+    scripted.force_stop(daemon);
+    scripted.release();
+    let launches_before_second_continue = scripted.launches().len();
+    let daemon = scripted.start();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        scripted.launches().len(),
+        launches_before_second_continue,
+        "second held restart must not launch before continue"
+    );
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conv_orch.clone(),
+            paused: false,
+        }))
+        .unwrap();
+    common::wait_until(
+        "second recovered orchestrator turn did not complete",
+        || {
+            store
+                .last_turn(&conv_orch, "orchestrator")
+                .unwrap()
+                .is_some_and(|turn| {
+                    turn.status == TurnStatus::Done && turn.upto_message == interrupted_upto
+                })
+                && store
+                    .pending_interruption_claims(&conv_orch)
+                    .unwrap()
+                    .is_empty()
+        },
+    );
+    {
+        let launches = scripted.launches();
+        assert_eq!(launches.len(), launches_before_second_continue + 1);
+        let last = launches.last().unwrap();
+        let argv: Vec<String> = serde_json::from_value(last["argv"].clone()).unwrap();
+        assert!(
+            argv.iter().any(|arg| arg == "resume") && argv.iter().any(|arg| arg == "ORCH-S1"),
+            "second recovery must reuse ORCH-S1: {argv:?}"
+        );
+        assert!(
+            last["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("pending-mail-survives-force-stop"),
+            "pending mail must be preserved across repeated force-stops"
+        );
+        let first_answers = store
+            .messages_by(&conv_orch, "orchestrator", 0)
+            .unwrap()
+            .into_iter()
+            .filter(|message| message.text.contains("answer: first-orch"))
+            .count();
+        assert_eq!(
+            first_answers, 1,
+            "prior completed answer must remain exactly once"
+        );
+        common::wait_until("delivered answer receipt did not clear", || {
+            let db = Connection::open(state.join("core.db")).unwrap();
+            let pending: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM agent_answer_receipts WHERE conversation=?1 AND resume_pending=1",
+                    [&conv_orch],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            pending == 0
+        });
+    }
+
+    // --- 2. Planner: saved ID + delivered floor == interrupted boundary,
+    // prior plan publication remains once, original role & ID resumed ---
+    let conv_plan = client
+        .call(&Request::Control(ControlRequest::Start))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    {
+        let req = store
+            .add_message(&conv_plan, "user", "Plan the feature")
+            .unwrap();
+        store
+            .interview_summary(&conv_plan, "Plan the feature", req.seq)
+            .unwrap();
+        let db = Connection::open(state.join("core.db")).unwrap();
+        db.execute(
+            "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
+            [&conv_plan],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO teams(conversation_id,team,reason,origin,version,updated_ms)
+             VALUES(?1,'small-change','direct planner test','user',1,1)",
+            [&conv_plan],
+        )
+        .unwrap();
+        drop(db);
+        let tasks = store
+            .add_plan(
+                &conv_plan,
+                &[json!({
+                    "id": "p1",
+                    "title": "Prior plan task",
+                    "goal": "Existing plan",
+                    "kind": "analysis",
+                    "change_kind": "none",
+                    "acceptance_criteria": [{"id": "C1", "text": "verified"}],
+                })],
+            )
+            .unwrap();
+        let plan_id = tasks[0].plan_id.clone();
+        store
+            .add_message(&conv_plan, "planner-draft", "# Prior plan draft")
+            .unwrap();
+        store
+            .append_event(
+                &conv_plan,
+                None,
+                Some(&plan_id),
+                "plan_proposed",
+                &json!({"plan": plan_id, "review": {"approved": true, "findings": []}}),
+            )
+            .unwrap();
+        // Run a real first planner turn (no barrier) so PLAN-S1 and its execution
+        // signature are persisted naturally before the interrupted REPLAN turn.
+        store
+            .add_message(&conv_plan, REPLAN, "Initial planner calibration")
+            .unwrap();
+    }
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conv_plan.clone(),
+            paused: false,
+        }))
+        .unwrap();
+    common::wait_until("initial planner turn did not complete", || {
+        store
+            .last_turn(&conv_plan, PLANNER)
+            .unwrap()
+            .is_some_and(|turn| {
+                turn.status == TurnStatus::Done && turn.session_id.as_deref() == Some("PLAN-S1")
+            })
+    });
+    let plan_upto = {
+        store
+            .add_message(&conv_plan, REPLAN, "Refine the existing plan")
+            .unwrap()
+            .seq
+    };
+
+    scripted.hold("plan-1");
+    // Pause->Continue wakes the queued REPLAN for the planner.
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conv_plan.clone(),
+            paused: false,
+        }))
+        .unwrap();
+    common::wait_until("planner did not reach active barrier", || {
+        root.join("entered-plan-1").exists()
+    });
+    {
+        let turn = store.last_turn(&conv_plan, PLANNER).unwrap().unwrap();
+        assert_eq!(turn.status, TurnStatus::Running);
+        assert_eq!(turn.upto_message, plan_upto);
+        assert_eq!(turn.session_id.as_deref(), Some("PLAN-S1"));
+        assert_eq!(
+            store
+                .last_session_delivered_upto(&conv_plan, PLANNER)
+                .unwrap(),
+            plan_upto
+        );
+    }
+    scripted.force_stop(daemon);
+
+    scripted.release();
+    let launches_before_plan_continue = scripted.launches().len();
+    let daemon = scripted.start();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        scripted.launches().len(),
+        launches_before_plan_continue,
+        "held planner must not launch before continue"
+    );
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conv_plan.clone(),
+            paused: false,
+        }))
+        .unwrap();
+    common::wait_until("recovered planner turn did not complete", || {
+        store
+            .last_turn(&conv_plan, PLANNER)
+            .unwrap()
+            .is_some_and(|turn| turn.status == TurnStatus::Done && turn.upto_message == plan_upto)
+            && store
+                .pending_interruption_claims(&conv_plan)
+                .unwrap()
+                .is_empty()
+    });
+    {
+        let launches = scripted.launches();
+        assert_eq!(launches.len(), launches_before_plan_continue + 1);
+        let argv: Vec<String> =
+            serde_json::from_value(launches.last().unwrap()["argv"].clone()).unwrap();
+        assert!(
+            argv.iter().any(|arg| arg == "resume") && argv.iter().any(|arg| arg == "PLAN-S1"),
+            "planner recovery must reuse PLAN-S1: {argv:?}"
+        );
+        assert!(
+            launches.last().unwrap()["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("Refine the existing plan"),
+            "the resumed planner prompt must state the unfinished request"
+        );
+        let drafts = store
+            .messages_by(&conv_plan, "planner-draft", 0)
+            .unwrap()
+            .len();
+        assert_eq!(
+            drafts, 1,
+            "prior completed plan publication must remain once"
+        );
+        let proposed = store
+            .events_since(&conv_plan, 0, 500)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "plan_proposed")
+            .count();
+        assert_eq!(proposed, 1, "plan_proposed event must remain once");
+    }
+
+    // --- 3. Explicit cancel is not selected as an unfinished request ---
+    let conv_cancel = client
+        .call(&Request::Control(ControlRequest::Start))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    scripted.hold("cancel-1");
+    client
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: conv_cancel.clone(),
+            operation_id: None,
+            text: "cancel-me".into(),
+            to: None,
+            images: vec![],
+        }))
+        .unwrap();
+    common::wait_until("cancellable turn did not reach barrier", || {
+        root.join("entered-cancel-1").exists()
+    });
+    client
+        .call(&Request::Conversation(ConversationRequest::Cancel {
+            conversation: conv_cancel.clone(),
+            operation_id: None,
+            revision_token: None,
+        }))
+        .unwrap();
+    scripted.release();
+    scripted.force_stop(daemon);
+    let launches_after_cancel = scripted.launches().len();
+    let daemon = scripted.start();
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conv_cancel.clone(),
+            paused: false,
+        }))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        scripted.launches().len(),
+        launches_after_cancel,
+        "explicitly cancelled turn must not be selected as an unfinished request"
+    );
+    {
+        assert!(
+            store
+                .pending_interruption_claims(&conv_cancel)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    scripted.force_stop(daemon);
+}
+
+#[test]
+fn force_stop_continues_proposal_and_revision_reviews() {
+    use antislop::lean::{
+        REPLAN,
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::Store,
+    };
+
+    let scripted = ScriptedDaemon::new(
+        r##"
+contract = {"id": "p1", "title": "Inspect", "goal": "Inspect the project", "kind": "analysis",
+            "change_kind": "none", "deferred": True,
+            "acceptance_criteria": [{"id": "C1", "text": "verified"}]}
+if "REVIEW-S1" in argv or "independent plan reviewer" in prompt:
+    refused = "was refused" in prompt
+    severity = "bogus" if os.path.exists(hold) and not refused else None
+    if refused:
+        barrier()
+    findings = [{"severity": severity, "issue": "x", "where": "p1"}] if severity else []
+    verdict = {"approved": not findings, "findings": findings}
+    reply("REVIEW-S1", "```verdict\n" + json.dumps(verdict) + "\n```")
+elif "You are the planner" in prompt:
+    reply("PLAN-S1", "# Plan\n```plan\n" + json.dumps({"tasks": [contract]}) + "\n```")
+else:
+    reply("ORCH-S1", "noted")
+"##,
+    );
+    let state = &scripted.state;
+    let daemon = scripted.start();
+    let client = Client::at(state);
+    let store = Store::open(&state.join("core.db")).unwrap();
+    let conversation = client
+        .call(&Request::Control(ControlRequest::Start))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let asked = store
+        .add_message(&conversation, "user", "Inspect the project")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Inspect the project", asked.seq)
+        .unwrap();
+    {
+        let db = Connection::open(state.join("core.db")).unwrap();
+        db.execute(
+            "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
+            [&conversation],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO teams(conversation_id,team,reason,origin,version,updated_ms)
+             VALUES(?1,'no-quality-gates','direct planner test','user',1,1)",
+            [&conversation],
+        )
+        .unwrap();
+    }
+    store
+        .add_message(&conversation, REPLAN, "Plan the inspection")
+        .unwrap();
+    let resume = || {
+        client
+            .call(&Request::Conversation(ConversationRequest::Pause {
+                conversation: conversation.clone(),
+                paused: false,
+            }))
+            .unwrap();
+    };
+    let events = |kind: &str| -> Vec<Value> {
+        store
+            .events_since(&conversation, 0, 2_000)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == kind)
+            .map(|event| event.payload)
+            .collect()
+    };
+    let claimed = |kind: &str| {
+        store
+            .pending_interruption_claims(&conversation)
+            .unwrap()
+            .iter()
+            .any(|claim| claim.owner_kind == kind)
+    };
+    let held_review = |tag: &str| {
+        common::wait_until("the reviewer did not reach the barrier", || {
+            scripted.root.join(format!("entered-{tag}")).exists()
+                && store
+                    .last_turn(&conversation, "plan-reviewer")
+                    .unwrap()
+                    .is_some_and(|turn| turn.session_id.as_deref() == Some("REVIEW-S1"))
+        });
+        scripted.launches().len()
+    };
+    let restart_and_continue = |daemon, done: &dyn Fn() -> bool| {
+        scripted.force_stop(daemon);
+        scripted.release();
+        let before = scripted.launches().len();
+        let daemon = scripted.start();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(scripted.launches().len(), before, "held work must not run");
+        assert!(store.paused(&conversation).unwrap());
+        resume();
+        common::wait_until("the held review was not concluded", done);
+        let launched = scripted.launches().split_off(before);
+        let reviews: Vec<Vec<String>> = launched
+            .iter()
+            .filter(|launch| {
+                let argv = launch["argv"].to_string();
+                argv.contains("REVIEW-S1") || argv.contains("independent plan reviewer")
+            })
+            .map(|launch| serde_json::from_value(launch["argv"].clone()).unwrap())
+            .collect();
+        assert_eq!(reviews.len(), 1, "{launched:?}");
+        assert!(
+            reviews[0].iter().any(|arg| arg == "resume")
+                && reviews[0].iter().any(|arg| arg == "REVIEW-S1"),
+            "the review must continue its session: {reviews:?}"
+        );
+        assert!(
+            !launched.iter().any(|launch| launch["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("You are the planner")),
+            "nothing is planned again: {launched:?}"
+        );
+        daemon
+    };
+
+    scripted.hold("proposal");
+    resume();
+    held_review("proposal");
+    let plan = store.latest_plan(&conversation).unwrap()[0].plan_id.clone();
+    assert!(events("plan_proposed").is_empty());
+    let daemon = restart_and_continue(daemon, &|| !events("plan_proposed").is_empty());
+
+    let published = events("plan_proposed");
+    assert_eq!(published.len(), 1, "{published:?}");
+    assert_eq!(published[0]["plan"], plan.as_str());
+    assert_eq!(published[0]["review"]["approved"], true);
+    assert_eq!(store.latest_plan(&conversation).unwrap()[0].plan_id, plan);
+    assert!(events("plan_rejected").is_empty());
+    assert_eq!(store.accepted_plan(&conversation).unwrap(), None);
+    common::wait_until("the proposal claim did not settle", || !claimed("proposal"));
+    common::wait_until("the conversation did not settle", || {
+        store
+            .last_turn(&conversation, "orchestrator")
+            .unwrap()
+            .is_none_or(|turn| turn.status != TurnStatus::Running)
+    });
+
+    store.queue_plan(&conversation, &plan).unwrap();
+    scripted.hold("revision");
+    let revision_key = "6f9d2c1a-3b4e-4a7d-9c55-0d2f8a1b7e31";
+    let receipt = client
+        .call(&Request::Conversation(ConversationRequest::RevisePlan {
+            conversation: conversation.clone(),
+            operation_id: Some(revision_key.into()),
+            revision: serde_json::from_value(json!({
+                "plan": plan, "base_revision": 0, "reason": "narrow the goal", "retire": [],
+                "scope": "Inspect only storage",
+                "tasks": [{"id": "p1", "title": "Inspect", "goal": "Inspect only storage",
+                    "kind": "analysis", "change_kind": "none", "deferred": true,
+                    "acceptance_criteria": [{"id": "C1", "text": "verified"}]}],
+            }))
+            .unwrap(),
+            request_ai_review: true,
+        }))
+        .unwrap();
+    let request = receipt["request"].as_str().unwrap().to_owned();
+    held_review("revision");
+    assert_eq!(store.revision_job(&request).unwrap()["state"], "reviewing");
+    let daemon = restart_and_continue(daemon, &|| {
+        store.revision_job(&request).unwrap()["state"] != "interrupted"
+            && store.revision_job(&request).unwrap()["state"] != "reviewing"
+    });
+
+    let job = store.revision_job(&request).unwrap();
+    assert_eq!(job["state"], "awaiting_acceptance", "{job}");
+    let (request_key, submitted) = store.retained_revision(&request).unwrap();
+    assert_eq!(request_key, revision_key);
+    assert_eq!(submitted.reason, "narrow the goal");
+    let db = Connection::open(state.join("core.db")).unwrap();
+    let count = |query: &str| -> i64 { db.query_row(query, [], |row| row.get(0)).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM plan_revision_jobs"), 1);
+    assert_eq!(count("SELECT count(*) FROM plan_heads WHERE revision>0"), 0);
+    assert_eq!(
+        store.plan(&plan).unwrap()[0].spec["goal"],
+        "Inspect the project"
+    );
+    assert!(
+        !store
+            .messages_after(&conversation, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.contains("rejected"))
+    );
+    common::wait_until("the revision claim did not settle", || {
+        !claimed("revision_job")
+    });
+    scripted.force_stop(daemon);
 }
 
 #[test]

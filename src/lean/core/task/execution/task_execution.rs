@@ -1,8 +1,10 @@
+use crate::lean::core::integration::RepairContext;
 use crate::lean::core::worktree::cleanup::WorktreeLease;
 use crate::lean::mcp::CANCELLED;
 use crate::lean::prompts;
 use crate::lean::store::parked_turns::{Continuation, ParkedTurn};
 use crate::lean::*;
+use rusqlite::params;
 use std::collections::BTreeSet;
 
 mod review;
@@ -36,6 +38,37 @@ struct RoundState {
     dependents_invalidated: bool,
 }
 
+pub(in crate::lean) enum ContinuationPhase {
+    ApprovedIntegration,
+    Repair(RepairContext),
+    InterruptedRound(InterruptedRound),
+    NewRound,
+}
+
+pub(in crate::lean) enum InterruptedRound {
+    SettleVerdict {
+        worker_result: Option<store::TaskTurnResult>,
+        review: store::TaskTurnResult,
+    },
+    ContinueReviewer {
+        origin: String,
+        worker_result: Option<store::TaskTurnResult>,
+    },
+    ContinueWorker {
+        origin: String,
+    },
+    FinishWorkerResult(store::TaskTurnResult),
+}
+
+impl InterruptedRound {
+    fn running_status(&self) -> &'static str {
+        match self {
+            Self::SettleVerdict { .. } | Self::ContinueReviewer { .. } => status::REVIEWING,
+            Self::ContinueWorker { .. } | Self::FinishWorkerResult(_) => status::WORKING,
+        }
+    }
+}
+
 struct Prepared {
     spec: TaskContract,
     config: Arc<Config>,
@@ -56,7 +89,7 @@ impl Prepared {
         let worktree = worker::writer_worktree(core, task, &spec, &project)?;
         let (workdir, add_dirs) = worker::task_directories(core, task, &spec, &project, &worktree)?;
         if git::is_repository(&workdir) {
-            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",rusqlite::params![task.id,task.input_generation,git::head(&workdir)?])?;
+            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",params![task.id,task.input_generation,git::head(&workdir)?])?;
         }
         let mut upstream = if spec.integration_batch {
             String::new()
@@ -212,11 +245,49 @@ impl<'a> Execution<'a> {
         if self.spec.integration_batch {
             return self.run_batch_integration();
         }
-        if self.resume_approved_writer()? {
-            return self.integrate_approved();
-        }
+        let interrupted = match continuation_phase(self.core, self.conversation, self.task)? {
+            ContinuationPhase::ApprovedIntegration => {
+                self.drop_superseded_resume_hints()?;
+                return self.approve_round();
+            }
+            ContinuationPhase::Repair(context) => {
+                self.drop_superseded_resume_hints()?;
+                return self.resume_repair(&context);
+            }
+            ContinuationPhase::InterruptedRound(interrupted) => Some(interrupted),
+            ContinuationPhase::NewRound => None,
+        };
         let mut state = self.round_state()?;
+        if let Some(interrupted) = interrupted
+            && !self.continue_round(interrupted, &mut state)?
+        {
+            return Ok(());
+        }
         self.run_rounds(state.first_round, &mut state)
+    }
+
+    fn drop_superseded_resume_hints(&mut self) -> Result<()> {
+        self.task.remove_feedback("interrupted_result");
+        self.task.remove_feedback("resume_role");
+        self.core.store.update_task(self.task)
+    }
+
+    fn resume_repair(&mut self, context: &RepairContext) -> Result<()> {
+        let worktree = self
+            .worktree
+            .clone()
+            .ok_or_else(|| Error::Invalid("conflict repair has no writer worktree".into()))?;
+        self.core.repair_integration(
+            self.conversation,
+            self.task,
+            &self.spec,
+            &worktree,
+            &context.onto,
+            &context.change,
+            context.outcome,
+            &context.files,
+            self.cancel,
+        )
     }
 
     fn run_batch_integration(&mut self) -> Result<()> {
@@ -369,7 +440,8 @@ impl<'a> Execution<'a> {
                             outcome,
                             &files,
                         )?;
-                        if self.task.status != status::WORKING {
+                        // A forced stop leaves the status alone, with this delta unrepaired.
+                        if self.core.fenced() || self.task.status != status::WORKING {
                             return Ok(false);
                         }
                     }
@@ -419,27 +491,6 @@ impl<'a> Execution<'a> {
             self.cancel,
         )?;
         Ok(())
-    }
-
-    fn resume_approved_writer(&self) -> Result<bool> {
-        let verdict = self
-            .task
-            .verdict
-            .as_ref()
-            .and_then(|v| serde_json::from_value::<Verdict>(v.clone()).ok());
-        Ok(verdict.is_some_and(|v| v.approved) && self.worktree.is_some())
-    }
-
-    fn integrate_approved(&mut self) -> Result<()> {
-        self.core.integrate(
-            self.conversation,
-            self.task,
-            &self.spec,
-            &self.project,
-            self.worktree.as_ref().expect("approved writer worktree"),
-            &self.config,
-            self.cancel,
-        )
     }
 
     fn round_state(&self) -> Result<RoundState> {
@@ -492,6 +543,74 @@ impl<'a> Execution<'a> {
     }
 }
 
+pub(in crate::lean) fn continuation_phase(
+    core: &Core,
+    conversation: &str,
+    task: &Task,
+) -> Result<ContinuationPhase> {
+    if let Some(context) = RepairContext::of(task)
+        && core.store.pending_repair_recovery(task)?.is_some()
+    {
+        return Ok(ContinuationPhase::Repair(context));
+    }
+    let verdict = task
+        .verdict
+        .as_ref()
+        .and_then(|v| serde_json::from_value::<Verdict>(v.clone()).ok());
+    let verdict_round = task
+        .verdict
+        .as_ref()
+        .and_then(|v| v["round"].as_u64())
+        .map(|r| r as u32);
+    if verdict.as_ref().is_some_and(|v| v.approved) {
+        return Ok(ContinuationPhase::ApprovedIntegration);
+    }
+    if task.round == 0 || (verdict.is_some() && verdict_round == Some(task.round)) {
+        return Ok(ContinuationPhase::NewRound);
+    }
+    let recovery = core.store.load_attempt_recovery(task)?;
+    let worker_mail_empty = core
+        .store
+        .pending_mail(conversation, &format!("worker:{}", task.id))?
+        .is_empty();
+    if worker_mail_empty {
+        if let Some(review) = recovery.reviewer_result {
+            return Ok(ContinuationPhase::InterruptedRound(
+                InterruptedRound::SettleVerdict {
+                    worker_result: recovery.worker_result,
+                    review,
+                },
+            ));
+        }
+        if let Some(origin) = recovery.reviewer_origin {
+            return Ok(ContinuationPhase::InterruptedRound(
+                InterruptedRound::ContinueReviewer {
+                    origin,
+                    worker_result: recovery.worker_result,
+                },
+            ));
+        }
+    }
+    if let Some(origin) = recovery.worker_origin {
+        return Ok(ContinuationPhase::InterruptedRound(
+            InterruptedRound::ContinueWorker { origin },
+        ));
+    }
+    let interrupted = task
+        .feedback
+        .as_ref()
+        .and_then(|feedback| feedback["interrupted_result"].as_str());
+    if worker_mail_empty
+        && let Some(worker_result) = recovery.worker_result
+        && interrupted == Some(worker_result.turn_id.as_str())
+    {
+        return Ok(ContinuationPhase::InterruptedRound(
+            InterruptedRound::FinishWorkerResult(worker_result),
+        ));
+    }
+    Ok(ContinuationPhase::NewRound)
+}
+
 enum BatchDelta {
     Applied,
     Conflict(Outcome, Vec<String>),
@@ -508,6 +627,8 @@ fn apply_batch_delta(worktree: &Path, base: &str, result: &str) -> Result<BatchD
 #[cfg(test)]
 mod integration_batch_tests {
     use super::*;
+    use serde_json::Map;
+    use std::process::Command;
 
     #[test]
     fn generated_batch_task_lands_the_accepted_producer_after_its_dependency() {
@@ -574,6 +695,9 @@ mod integration_batch_tests {
             "writer-two".into(),
             "writer-no-change".into(),
         ];
+        let mut late_producer = producer.clone();
+        late_producer.id = "writer-late".into();
+        late_producer.title = "Write a later file".into();
         let mut rows = core
             .store
             .add_plan(
@@ -583,6 +707,7 @@ mod integration_batch_tests {
                     serde_json::to_value(&second_producer).unwrap(),
                     serde_json::to_value(&no_change_producer).unwrap(),
                     serde_json::to_value(&finalizer).unwrap(),
+                    serde_json::to_value(&late_producer).unwrap(),
                 ],
             )
             .unwrap();
@@ -614,16 +739,8 @@ mod integration_batch_tests {
         let mut finalizer = rows.remove(0);
         finalizer.status = status::WORKING.into();
         core.store.update_task(&finalizer).unwrap();
-        Execution::new(
-            &core,
-            &conversation.id,
-            &mut finalizer,
-            &AtomicBool::new(false),
-            None,
-        )
-        .unwrap()
-        .run()
-        .unwrap();
+        core.run_task(&conversation.id, &mut finalizer, &AtomicBool::new(false))
+            .unwrap();
 
         assert_eq!(finalizer.status, status::APPROVED);
         let session = core.session_worktree(&conversation.id, &project).unwrap();
@@ -645,6 +762,345 @@ mod integration_batch_tests {
             status::APPROVED,
             "producer acceptance remains available while final integration lands its result"
         );
+
+        // Running the approved batch again writes what the user discarded.
+        std::fs::remove_file(session.join("delivered.txt")).unwrap();
+        let mut repeated = finalizer.clone();
+        repeated.status = status::WORKING.into();
+        core.store.update_task(&repeated).unwrap();
+        core.run_task(&conversation.id, &mut repeated, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(repeated.status, status::APPROVED);
+        assert!(session.join("delivered.txt").exists());
+
+        // A revision adds a producer to the landed batch: the same writes as
+        // its task reset, which keeps the earlier landing in the feedback.
+        prepare_writer(rows.remove(0), "late.txt");
+        let mut reopened = finalizer.clone();
+        reopened.spec["depends_on"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("writer-late"));
+        core.store
+            .db()
+            .execute(
+                "UPDATE tasks SET spec=?2,status='queued',verdict=NULL WHERE id=?1",
+                params![reopened.id, reopened.spec.to_string()],
+            )
+            .unwrap();
+        core.store
+            .db()
+            .execute(
+                "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",
+                [&reopened.id],
+            )
+            .unwrap();
+        let mut reopened = core
+            .store
+            .task_in_plan_by_id(&finalizer.plan_id, "final-integration")
+            .unwrap()
+            .unwrap();
+        assert!(reopened.feedback.is_some());
+        core.run_task(&conversation.id, &mut reopened, &AtomicBool::new(false))
+            .unwrap();
+
+        assert_eq!(reopened.status, status::APPROVED);
+        assert_eq!(
+            std::fs::read_to_string(session.join("late.txt")).unwrap(),
+            "late.txt\n"
+        );
+        let landings = core
+            .store
+            .events_since(&conversation.id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "integration")
+            .count();
+        assert_eq!(landings, 3, "each landing that wrote is reported once");
+    }
+
+    #[test]
+    fn a_second_stop_before_review_finishes_the_interrupted_round() {
+        let directory = tempfile::tempdir().unwrap();
+        let (core, conversation, mut task) = reader_task(directory.path());
+        task.round = 1;
+        task.status = status::WORKING.into();
+        core.store.update_task(&task).unwrap();
+        finished_turn(&core, &conversation, &task, "worker", "task", |_| {
+            completed_work()
+        });
+        let stop = || {
+            core.store.interrupt_unfinished_tasks().unwrap();
+            core.store
+                .task_in_plan_by_id(&task.plan_id, "reader")
+                .unwrap()
+                .unwrap()
+        };
+        let cancel = AtomicBool::new(false);
+
+        let mut held = stop();
+        assert_eq!(held.round, 1);
+        let ContinuationPhase::InterruptedRound(
+            interrupted @ InterruptedRound::FinishWorkerResult(_),
+        ) = continuation_phase(&core, &conversation, &held).unwrap()
+        else {
+            panic!("the stopped round does not finish its worker result");
+        };
+        Execution::new(&core, &conversation, &mut held, &cancel, None)
+            .unwrap()
+            .consume_interruption_marker_as(interrupted.running_status())
+            .unwrap();
+
+        let held = stop();
+        assert_eq!(held.round, 1);
+        assert!(matches!(
+            continuation_phase(&core, &conversation, &held).unwrap(),
+            ContinuationPhase::InterruptedRound(InterruptedRound::FinishWorkerResult(_))
+        ));
+    }
+
+    fn reader_task(directory: &Path) -> (Arc<Core>, String, Task) {
+        let project = directory.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let config =
+            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap()
+            .id;
+        let task = core
+            .store
+            .add_plan(
+                &conversation,
+                &[json!({
+                    "id":"reader", "title":"Read files", "goal":"Report the layout",
+                    "kind":"analysis", "change_kind":"none",
+                    "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
+                })],
+            )
+            .unwrap()
+            .remove(0);
+        (core, conversation, task)
+    }
+
+    fn finished_turn(
+        core: &Core,
+        conversation: &str,
+        task: &Task,
+        role: &str,
+        kind: &str,
+        result: impl FnOnce(&str) -> turn_result::TurnResult,
+    ) -> String {
+        let turn = core
+            .store
+            .start_turn_with_assignment(
+                conversation,
+                &format!("{role}:{}", task.id),
+                "codex",
+                0,
+                Some(&task.plan_id),
+                Some(store::WorkflowAssignment::for_task(kind, &task.id)),
+                None,
+            )
+            .unwrap();
+        core.store
+            .save_turn_result(&turn.id, &result(&turn.id))
+            .unwrap();
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
+        turn.id
+    }
+
+    fn completed_work() -> turn_result::TurnResult {
+        turn_result::TurnResult::Completed {
+            summary: "Wrote greeting".into(),
+            report: "Original report".into(),
+            commit_message: "feat: greet".into(),
+            selection: None,
+        }
+    }
+
+    #[test]
+    fn a_stopped_repair_that_parks_the_task_does_not_replay_the_earlier_worker_result() {
+        for asks in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let project = directory.path().join("project");
+            std::fs::create_dir(&project).unwrap();
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q", "-b", "main"])
+                    .current_dir(&project)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            std::fs::write(project.join("hello.txt"), "base\n").unwrap();
+            let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
+            let config =
+                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+            let core = Core::open(&directory.path().join("state"), config).unwrap();
+            let conversation = core
+                .store
+                .create_conversation(project.to_str().unwrap())
+                .unwrap()
+                .id;
+            let mut task = core
+                .store
+                .add_plan(
+                    &conversation,
+                    &[json!({
+                        "id":"writer", "title":"Add greeting", "goal":"Create hello.txt",
+                        "kind":"implementation", "change_kind":"code",
+                        "acceptance_criteria":[{"id":"C1","text":"The file exists"}]
+                    })],
+                )
+                .unwrap()
+                .remove(0);
+            let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+            let worktree = worker::writer_worktree(&core, &mut task, &spec, &project)
+                .unwrap()
+                .unwrap();
+            std::fs::write(worktree.join("hello.txt"), "greeting\n").unwrap();
+            task.round = 1;
+            task.status = status::WORKING.into();
+            core.store.update_task(&task).unwrap();
+            finished_turn(&core, &conversation, &task, "worker", "task", |_| {
+                completed_work()
+            });
+            finished_turn(&core, &conversation, &task, "worker", "repair", |turn| {
+                if asks {
+                    turn_result::TurnResult::NeedsInput {
+                        request: core
+                            .store
+                            .ask_agent_question(&conversation, turn, "greeting", "Which wins?")
+                            .unwrap(),
+                        checkpoint: "Both sides differ".into(),
+                    }
+                } else {
+                    turn_result::TurnResult::Blocked {
+                        report: "Both sides differ".into(),
+                        resume_condition: "choose a greeting".into(),
+                    }
+                }
+            });
+            task.verdict =
+                Some(json!({"approved": true, "findings": [], "coverage": {}, "round": 1}));
+            task.feedback = Some(json!({"round": 1, "integration_repairs": 1, "repair": {
+                "onto": base, "change": base, "files": ["hello.txt"],
+                "outcome": "conflict", "base": base, "after": 0, "repaired": null
+            }}));
+            core.store.update_task(&task).unwrap();
+            core.store.interrupt_running_turns().unwrap();
+            core.store.interrupt_unfinished_tasks().unwrap();
+            let load = || {
+                core.store
+                    .task_in_plan_by_id(&task.plan_id, "writer")
+                    .unwrap()
+                    .unwrap()
+            };
+
+            let mut held = load();
+            assert!(held.feedback.as_ref().unwrap()["interrupted_result"].is_string());
+            Execution::new(
+                &core,
+                &conversation,
+                &mut held,
+                &AtomicBool::new(false),
+                None,
+            )
+            .unwrap()
+            .run()
+            .unwrap();
+            if asks {
+                assert_eq!(held.status, status::WAITING);
+                let request = held.feedback.as_ref().unwrap()["waiting_request"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                core.store
+                    .answer_agent_question(&conversation, &request, "Keep both")
+                    .unwrap();
+            } else {
+                assert_eq!(held.status, status::COORDINATING);
+                core.store
+                    .requeue_plan(&conversation, &task.plan_id)
+                    .unwrap();
+            }
+
+            let requeued = load();
+            assert_eq!(requeued.status, status::QUEUED);
+            assert!(matches!(
+                continuation_phase(&core, &conversation, &requeued).unwrap(),
+                ContinuationPhase::NewRound
+            ));
+            assert!(
+                !worker::is_recheck(
+                    &core,
+                    &conversation,
+                    &requeued,
+                    &format!("worker:{}", requeued.id),
+                    &format!("reviewer:{}", requeued.id),
+                )
+                .unwrap(),
+                "asks={asks}: the next round must run the worker"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rejected_continued_round_does_not_repeat_its_dependent_invalidation() {
+        for worker_round in [2, 1] {
+            let directory = tempfile::tempdir().unwrap();
+            let (core, conversation, mut task) = reader_task(directory.path());
+            let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+            let risks = core.pin_review_risks(&task, &spec).unwrap();
+            let coverage = tasks::review_obligations(&spec, &risks)
+                .into_iter()
+                .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
+                .collect::<Map<_, _>>();
+            task.status = status::REVIEWING.into();
+            task.round = worker_round;
+            core.store.update_task(&task).unwrap();
+            finished_turn(&core, &conversation, &task, "worker", "task", |_| {
+                completed_work()
+            });
+            task.round = 2;
+            core.store.update_task(&task).unwrap();
+            finished_turn(&core, &conversation, &task, "reviewer", "task", |_| {
+                serde_json::from_value(json!({
+                    "type": "review", "report": "Rejected",
+                    "verdict": {"approved": false, "findings": [], "coverage": coverage}
+                }))
+                .unwrap()
+            });
+            core.store.interrupt_unfinished_tasks().unwrap();
+            let mut held = core
+                .store
+                .task_in_plan_by_id(&task.plan_id, "reader")
+                .unwrap()
+                .unwrap();
+            assert_eq!(held.round, 2);
+            let ContinuationPhase::InterruptedRound(
+                interrupted @ InterruptedRound::SettleVerdict { .. },
+            ) = continuation_phase(&core, &conversation, &held).unwrap()
+            else {
+                panic!("the recorded verdict is not settled");
+            };
+            let cancel = AtomicBool::new(false);
+            let mut execution =
+                Execution::new(&core, &conversation, &mut held, &cancel, None).unwrap();
+            let mut state = execution.round_state().unwrap();
+
+            assert!(execution.continue_round(interrupted, &mut state).unwrap());
+            assert_eq!(
+                state.dependents_invalidated,
+                worker_round == 2,
+                "only a round with its own worker turn has invalidated already"
+            );
+        }
     }
 
     #[test]

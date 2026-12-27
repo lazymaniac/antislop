@@ -1,10 +1,12 @@
 use super::RoundState;
+use super::{ContinuationPhase, continuation_phase};
 use crate::lean::core::plan::helpers::resume_scratch;
 use crate::lean::core::task::verification;
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::*;
 mod completion;
 pub(in crate::lean) use completion::commit_round;
+pub(in crate::lean) use completion::committed_changes;
 pub(in crate::lean) use completion::complete_report;
 
 pub(in crate::lean) fn writer_worktree(
@@ -38,23 +40,61 @@ pub(in crate::lean) fn writer_worktree(
         task.base.get_or_insert(base);
         return Ok(Some(path));
     }
+    let path = worktree_path(&core.state, task)?;
+    let continuation_review = task
+        .feedback
+        .as_ref()
+        .is_some_and(|f| f["continuation_review"] == true);
+    let saved_delta_valid = match (spec.change_kind(), &task.base, &task.result) {
+        (tasks::ChangeKind::Artifact, Some(base), Some(result)) => {
+            git::changed_files(project, base, result)
+                .is_ok_and(|files| spec.validate_change_paths(&files).is_ok())
+        }
+        _ => true,
+    };
+    let phase = if !continuation_review && task.base.is_some() && path.exists() && saved_delta_valid
+    {
+        continuation_phase(core, &core.store.plan_conversation(&task.plan_id)?, task)?
+    } else {
+        ContinuationPhase::NewRound
+    };
+    if matches!(phase, ContinuationPhase::Repair(_)) {
+        return Ok(Some(path));
+    }
+    if !matches!(phase, ContinuationPhase::NewRound) {
+        let branch = worktree_branch(&core.state, task)?;
+        let start = task
+            .result
+            .clone()
+            .or_else(|| task.base.clone())
+            .expect("checked task base");
+        let compatible = git::ok(
+            project,
+            &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+        )
+        .is_ok_and(|tip| {
+            tip == start
+                || git::tree_identity(project, &tip).ok()
+                    == git::tree_identity(project, &start).ok()
+        });
+        if compatible {
+            git::add_worktree(project, &path, &branch, &start)?;
+            return Ok(Some(path));
+        }
+    }
     let artifacts = if spec.delivery == Some(tasks::DeliveryMode::Untracked) {
         core.prepare_artifact_outputs(task, spec, project)?
     } else {
         Default::default()
     };
     let continuation = (spec.change_kind() == tasks::ChangeKind::Artifact && task.base.is_some())
-        || task
-            .feedback
-            .as_ref()
-            .is_some_and(|f| f["continuation_review"] == true);
+        || continuation_review;
     let base = if continuation || task.base.is_none() {
         core.writer_base(&task.plan_id, spec, project)?
     } else {
         task.base.clone().expect("checked task base")
     };
     let base = git::base_with_artifacts(project, &base, &artifacts)?;
-    let path = worktree_path(&core.state, task)?;
     if continuation {
         // A retired checkout leaves its branch intact. Reattach it before
         // reconciling, since add_worktree deliberately preserves that tip.
@@ -80,13 +120,7 @@ pub(in crate::lean) fn writer_worktree(
                     core.store.update_task(task)?;
                     return Ok(Some(path));
                 }
-                if let Some(fields) = task
-                    .feedback
-                    .as_mut()
-                    .and_then(serde_json::Value::as_object_mut)
-                {
-                    fields.remove("checkpoint_merge");
-                }
+                task.remove_feedback("checkpoint_merge");
                 task.base = Some(base.clone());
                 task.result = Some(combined);
                 // Make the checkpoint pair durable before preparation is
@@ -414,6 +448,9 @@ pub(super) fn is_recheck(
     if !completed {
         return Ok(false);
     }
+    if !core.store.pending_mail(conversation, worker)?.is_empty() {
+        return Ok(false);
+    }
     if task
         .feedback
         .as_ref()
@@ -421,13 +458,11 @@ pub(super) fn is_recheck(
     {
         return Ok(true);
     }
-    let reviewer_work = core
+    Ok(core
         .store
         .pending_mail(conversation, reviewer)?
         .iter()
-        .any(|mail| mail.kind == "agent_work");
-    let worker_empty = core.store.pending_mail(conversation, worker)?.is_empty();
-    Ok(reviewer_work && worker_empty)
+        .any(|mail| mail.kind == "agent_work"))
 }
 
 pub(super) struct WorkerRound<'a> {
@@ -444,6 +479,7 @@ pub(super) struct WorkerRound<'a> {
     pub round: u32,
     pub state: &'a RoundState,
     pub recheck: bool,
+    pub recovery_origin: Option<String>,
     /// Failed project checks the worker must fix in this same round.
     pub failure: Option<&'a str>,
 }
@@ -462,7 +498,7 @@ pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
 }
 
 fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
-    let setup = worker_setup(&input);
+    let setup = worker_setup(&input)?;
     run_worker_turn(
         input.core,
         input.cancel,
@@ -507,8 +543,8 @@ fn announced_checks(core: &Core, spec: &TaskContract) -> String {
     verification::announced_checks(&core.config_snapshot().verification.commands)
 }
 
-fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
-    TurnSetup {
+fn worker_setup<'a>(input: &WorkerRound<'a>) -> Result<TurnSetup<'a>> {
+    Ok(TurnSetup {
         session_policy: SessionPolicy::TaskRound {
             task: input.task.id.clone(),
             round: input.round,
@@ -523,8 +559,10 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
+        recovery_origin: input.recovery_origin.clone(),
+        assignment: Some(store::WorkflowAssignment::for_task("task", &input.task.id)),
         review_generation: None,
-    }
+    })
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {

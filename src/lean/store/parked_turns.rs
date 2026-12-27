@@ -317,6 +317,17 @@ impl Store {
         Ok(())
     }
 
+    /// The provider refused the resumed session before it read the prompt, so
+    /// the prompt may be written once more, to a new session.
+    pub(in crate::lean) fn withdraw_refused_prompt(&self, turn: &str) -> Result<()> {
+        self.db().execute(
+            "UPDATE turn_submissions SET phase=0,evidence='[]',updated_ms=?2
+             WHERE turn_id=?1 AND attempt=0 AND phase=1",
+            params![turn, now_ms()],
+        )?;
+        Ok(())
+    }
+
     /// Keeps a continuation prompt and returns its attempt number. An attempt
     /// that was never written is reused.
     pub(in crate::lean) fn prepare_continuation(&self, turn: &str, prompt: &str) -> Result<u32> {

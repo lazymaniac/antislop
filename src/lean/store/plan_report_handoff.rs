@@ -25,6 +25,18 @@ impl Store {
         let text = self.content.encode(text)?;
         let mut db = self.db();
         let tx = db.transaction()?;
+        if let Some(audit_seq) = audit {
+            let already: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events
+                 WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_published'
+                   AND json_extract(payload,'$.audit')=?3)",
+                params![conversation, plan, audit_seq as i64],
+                |row| row.get(0),
+            )?;
+            if already {
+                return Ok(());
+            }
+        }
         let message = insert_message(&tx, conversation, crate::lean::RUNTIME, &text)?;
         tx.execute(
             "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms)
@@ -38,6 +50,26 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Whether all of `plan` is approved and its report followed event `floor`.
+    /// Without a floor nothing counts as reported: a new report is due.
+    pub(in crate::lean) fn plan_reported_since(
+        &self,
+        conversation: &str,
+        plan: &str,
+        floor: Option<u64>,
+    ) -> Result<bool> {
+        let Some(floor) = floor else {
+            return Ok(false);
+        };
+        let published: bool = self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2
+             AND kind='plan_report_published' AND seq>?3)",
+            params![conversation, plan, floor as i64],
+            |row| row.get(0),
+        )?;
+        Ok(published && Task::all_approved(&self.plan(plan)?))
     }
 
     pub(in crate::lean) fn plan_report_handoff(
@@ -117,6 +149,30 @@ impl Store {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         Ok((published || replied).then_some(replied))
+    }
+
+    pub(in crate::lean) fn unpublished_automatic_plan_audit(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<Option<Event>> {
+        if self.workflow_cancellation_exists("audit", plan)? {
+            return Ok(None);
+        }
+        let Some(event) = self.newest_audit_event(conversation, Some(plan))? else {
+            return Ok(None);
+        };
+        if event.payload["automatic"] != true || event.payload["cancelled"] == true {
+            return Ok(None);
+        }
+        let published: bool = self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events
+             WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_published'
+               AND (json_extract(payload,'$.audit')=?3 OR seq>?3))",
+            params![conversation, plan, event.seq as i64],
+            |row| row.get(0),
+        )?;
+        Ok((!published).then_some(event))
     }
 
     pub(in crate::lean) fn audit_handoffs(

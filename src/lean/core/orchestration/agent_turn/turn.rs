@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::prompt_context::SessionContext;
 use std::cell::{Cell, RefCell};
+use std::sync::MutexGuard;
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -22,6 +23,8 @@ pub(super) struct TurnState<'a> {
 
     pub(super) provider: String,
     pub(super) resume: Option<String>,
+    /// Set for recovery launches and whenever an earlier session was dropped.
+    pub(super) decision: Option<rounds::ResumeDecision>,
     /// This turn continues a recorded reframing in a new or its own session.
     pub(super) handoff: bool,
     /// The live CLI must not take this turn: its session is not resumed.
@@ -48,6 +51,19 @@ impl TurnState<'_> {
     /// included even when it is the last.
     fn has_fallback(&self) -> bool {
         self.profile.as_ref().is_ok_and(|chain| chain.has_fallback)
+    }
+
+    /// Why this turn starts a new session although an earlier one existed.
+    fn fresh_reason(&self) -> Option<&str> {
+        match &self.decision {
+            Some(rounds::ResumeDecision::Fresh { reason }) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// Whether the live CLI must end before this turn's agent is prepared.
+    fn replaces_cli(&self) -> bool {
+        self.replace_session || self.fresh_reason().is_some()
     }
 }
 
@@ -78,6 +94,14 @@ impl<'a> TurnEvents<'a> {
     }
 
     pub(super) fn announce(&self, kind: &str, payload: serde_json::Value) {
+        match self.store.turn_interrupted(&self.turn.id) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                self.persistence_error.borrow_mut().get_or_insert(error);
+                return;
+            }
+        }
         if let Err(error) = self.store.append_event(
             &self.conversation,
             Some(&self.turn.id),
@@ -111,15 +135,9 @@ impl Core {
             return Ok(answer);
         }
         let lock = self.turn_lock(setup.conversation, &setup.role);
-        let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
+        let Some(_guard) = self.lock_role(&lock, &setup, cancel)? else {
             return Ok(None);
         };
-        require(
-            self.store
-                .park_owner(setup.conversation, &setup.role)?
-                .is_none(),
-            "this agent has a turn parked on a provider limit; cancel it before starting another",
-        )?;
         let Some(mut state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
@@ -158,6 +176,29 @@ impl Core {
             self.store.finish_continuation(&state.turn.id)?;
         }
         Ok(answer)
+    }
+
+    /// Takes the role for a new turn. The recovery of a parked turn is registered
+    /// before its thread holds `lock`; a turn that comes in between lets it go first.
+    fn lock_role<'a>(
+        &self,
+        lock: &'a Mutex<()>,
+        setup: &TurnSetup<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<MutexGuard<'a, ()>>> {
+        let (conversation, role) = (setup.conversation, setup.role.as_str());
+        while let Some(guard) = mail::lock_cancellable(lock, cancel) {
+            if self.store.park_owner(conversation, role)?.is_none() {
+                return Ok(Some(guard));
+            }
+            require(
+                self.park_recovering(conversation, role),
+                "this agent has a turn parked on a provider limit; cancel it before starting another",
+            )?;
+            drop(guard);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        Ok(None)
     }
 }
 

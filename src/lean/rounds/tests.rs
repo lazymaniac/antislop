@@ -2,9 +2,12 @@ use super::*;
 use crate::config::ProviderKind;
 use crate::invalid;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
-use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
+use crate::lean::store::provider_blocks::{Learned, SwitchOutcome, SwitchRequest};
 use crate::lean::store::runtime_moves::rewrite_stored_paths;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+#[path = "tests/session_loss.rs"]
+mod session_loss;
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
@@ -303,6 +306,8 @@ echo '{"type":"turn.completed"}'
                     add_dirs: vec![],
 
                     upto_message: 0,
+                    recovery_origin: None,
+                    assignment: None,
                     review_generation: None,
                 };
                 assert_eq!(
@@ -597,6 +602,23 @@ fn execute(
     profile: ResolvedProfile,
     reviewer: bool,
 ) -> Option<String> {
+    run_turn(core, conversation, task, profile, reviewer)
+        .unwrap()
+        .map(|s| {
+            serde_json::from_str::<turn_result::TurnResult>(&s)
+                .unwrap()
+                .text()
+                .to_owned()
+        })
+}
+
+fn run_turn(
+    core: &Arc<Core>,
+    conversation: &str,
+    task: &Task,
+    profile: ResolvedProfile,
+    reviewer: bool,
+) -> Result<Option<String>> {
     core.turn(
         TurnSetup {
             session_policy: SessionPolicy::TaskRound {
@@ -615,6 +637,8 @@ fn execute(
 
             profile: Ok(profile.into()),
             upto_message: 0,
+            recovery_origin: None,
+            assignment: None,
             review_generation: None,
         },
         &AtomicBool::new(false),
@@ -629,13 +653,6 @@ fn execute(
             .into())
         },
     )
-    .unwrap()
-    .map(|s| {
-        serde_json::from_str::<turn_result::TurnResult>(&s)
-            .unwrap()
-            .text()
-            .to_owned()
-    })
 }
 
 /// The prompt typed into the fixture CLI for `turn` (the fixture records what
@@ -878,6 +895,8 @@ fn an_orchestration_cli_is_never_kept_for_another_profile() {
             add_dirs: vec![],
             profile: Ok(profile.clone().into()),
             upto_message: 0,
+            recovery_origin: None,
+            assignment: None,
             review_generation: None,
         };
         let cancel = AtomicBool::new(false);
@@ -911,6 +930,8 @@ fn a_prompt_error_fails_the_turn_once_with_its_raw_text() {
                 cwd: dir.path().into(),
                 add_dirs: vec![],
                 upto_message: 0,
+                recovery_origin: None,
+                assignment: None,
                 review_generation: None,
             },
             &AtomicBool::new(false),
@@ -1504,4 +1525,342 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
             assert!(!prompt.contains("Task role:"), "{prompt}");
         }
     }
+}
+
+struct Origin<'a> {
+    conversation: &'a str,
+    role: &'a str,
+    plan: &'a str,
+    profile: &'a ResolvedProfile,
+    cwd: &'a Path,
+    assignment: Option<store::WorkflowAssignment>,
+    session: Option<&'a str>,
+}
+
+fn interrupted_origin(core: &Core, origin: Origin<'_>) -> String {
+    let provider = agent::name(origin.profile.provider);
+    let turn = core
+        .store
+        .start_turn_with_assignment(
+            origin.conversation,
+            origin.role,
+            provider,
+            0,
+            Some(origin.plan),
+            origin.assignment,
+            None,
+        )
+        .unwrap();
+    core.store
+        .record_run_context(&store::RunContext {
+            turn_id: turn.id.clone(),
+            conversation: origin.conversation.into(),
+            role: origin.role.into(),
+            provider: provider.into(),
+            profile: origin.profile.profile.clone(),
+            cwd: origin.cwd.into(),
+            add_dirs: vec![],
+            provider_thread_id: None,
+            provider_session_id: None,
+        })
+        .unwrap();
+    core.store
+        .append_event(
+            origin.conversation,
+            Some(&turn.id),
+            Some(origin.plan),
+            "turn_started",
+            &json!({"execution_signature":execution_signature(origin.profile).unwrap()}),
+        )
+        .unwrap();
+    if let Some(session) = origin.session {
+        core.store.set_session(&turn.id, session).unwrap();
+    }
+    core.store.interrupt_running_turns().unwrap();
+    turn.id
+}
+
+#[test]
+fn interrupted_session_fallback_preserves_context() {
+    let (dir, core, conversation, mut task) = fixture();
+    let binary = fake_cli(dir.path());
+    task.round = 1;
+    task.report = Some("RETAINED ROUND ONE REPORT".into());
+    core.store.update_task(&task).unwrap();
+    task.round = 2;
+    task.report = None;
+    core.store.update_task(&task).unwrap();
+    let profile = fake_profile(&core, &binary);
+    let role = format!("worker:{}", task.id);
+    let cwd = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
+    let assignment = store::WorkflowAssignment::for_task("task", &task.id);
+
+    let run = |profile: ResolvedProfile, session: Option<&str>, mail: &str| {
+        let origin = interrupted_origin(
+            &core,
+            Origin {
+                conversation: &conversation,
+                role: &role,
+                plan: &task.plan_id,
+                profile: &fake_profile(&core, &binary),
+                cwd: &cwd,
+                assignment: Some(assignment.clone()),
+                session,
+            },
+        );
+        let mail = core
+            .store
+            .add_mail(
+                &conversation,
+                &role,
+                &store::Mail {
+                    id: 0,
+                    sender: "user".into(),
+                    recipient: role.clone(),
+                    kind: "agent_work".into(),
+                    text: mail.into(),
+                    created_ms: 0,
+                    delivered_turn: None,
+                    delivered_ms: None,
+                    state: "queued".into(),
+                },
+            )
+            .unwrap();
+        core.store
+            .db()
+            .execute(
+                "UPDATE mail SET delivered_turn=?2 WHERE id=?1",
+                params![mail.id as i64, origin],
+            )
+            .unwrap();
+        core.turn(
+            TurnSetup {
+                session_policy: SessionPolicy::TaskRound {
+                    task: task.id.clone(),
+                    round: 2,
+                },
+                conversation: &conversation,
+                plan_id: Some(task.plan_id.clone()),
+                role: role.clone(),
+                profile: Ok(profile.into()),
+                cwd: cwd.clone(),
+                add_dirs: vec![],
+                upto_message: 0,
+                recovery_origin: Some(origin),
+                review_generation: None,
+                assignment: Some(assignment.clone()),
+            },
+            &AtomicBool::new(false),
+            |_, _| Ok("You are a worker on a team.".into()),
+        )
+        .unwrap()
+        .expect("recovery turn completes");
+        core.store.last_turn(&conversation, &role).unwrap().unwrap()
+    };
+    let notices = || {
+        core.store
+            .events_since(&conversation, 0, 1000)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "notice")
+            .map(|event| event.payload["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let resumed = run(
+        fake_profile(&core, &binary),
+        Some("session-exact"),
+        "UNFINISHED MAIL A",
+    );
+    assert_eq!(resumed.session_id.as_deref(), Some("session-exact"));
+    let prompt = turn_prompt(dir.path(), &resumed.id);
+    assert!(prompt.contains(prompts::RESUMED_RECOVERY));
+    assert!(prompt.contains("UNFINISHED MAIL A"), "{prompt}");
+    assert!(notices().is_empty());
+
+    let mut changed = fake_profile(&core, &binary);
+    changed.model = Some("another-model".into());
+    for (profile, session, mail, reason) in [
+        (
+            changed,
+            Some("session-changed"),
+            "UNFINISHED MAIL B",
+            "execution settings changed",
+        ),
+        (
+            profile,
+            None,
+            "UNFINISHED MAIL C",
+            "no provider session identifier",
+        ),
+    ] {
+        let fresh = run(profile, session, mail);
+        assert_ne!(fresh.session_id.as_deref(), session.or(Some("")));
+        let prompt = turn_prompt(dir.path(), &fresh.id);
+        assert!(prompt.contains(prompts::FRESH_RECOVERY));
+        assert!(prompt.contains(mail), "{prompt}");
+        assert!(prompt.contains("Round handoff"), "{prompt}");
+        assert!(
+            notices().last().unwrap().contains(reason),
+            "{:?}",
+            notices()
+        );
+    }
+}
+
+#[test]
+fn an_interrupted_fallback_continues_on_its_profile_unless_that_is_blocked() {
+    let (dir, core, conversation, task) = fixture();
+    let primary = fake_profile(&core, &fake_cli(dir.path()));
+    let mut fallback = primary.clone();
+    fallback.profile = "fallback".into();
+    let role = format!("worker:{}", task.id);
+    let cwd = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
+    let assignment = store::WorkflowAssignment::for_task("task", &task.id);
+    let recover = || {
+        let origin = interrupted_origin(
+            &core,
+            Origin {
+                conversation: &conversation,
+                role: &role,
+                plan: &task.plan_id,
+                profile: &fallback,
+                cwd: &cwd,
+                assignment: Some(assignment.clone()),
+                session: Some("session-exact"),
+            },
+        );
+        let setup = TurnSetup {
+            session_policy: SessionPolicy::TaskRound {
+                task: task.id.clone(),
+                round: task.round,
+            },
+            conversation: &conversation,
+            plan_id: Some(task.plan_id.clone()),
+            role: role.clone(),
+            profile: Ok(ProfileChain {
+                primary: primary.clone(),
+                fallbacks: vec![fallback.clone()],
+                has_fallback: true,
+            }),
+            cwd: cwd.clone(),
+            add_dirs: vec![],
+            upto_message: 0,
+            recovery_origin: Some(origin),
+            review_generation: None,
+            assignment: Some(assignment.clone()),
+        };
+        core.turn(setup, &AtomicBool::new(false), |_, _| Ok("Work.".into()))
+            .unwrap()
+            .expect("recovery turn completes");
+        let turn = core.store.last_turn(&conversation, &role).unwrap().unwrap();
+        let context = core.store.run_context(&conversation, &turn.id).unwrap();
+        (turn, context.unwrap().profile)
+    };
+
+    let (turn, profile) = recover();
+    assert_eq!(turn.session_id.as_deref(), Some("session-exact"));
+    assert_eq!(profile, "fallback");
+    assert!(!core.store.is_switch_successor(&turn.id).unwrap());
+
+    let signature = execution_signature(&fallback).unwrap();
+    let learned = Learned {
+        signature: &signature,
+        at_ms: store::now_ms(),
+    };
+    let block = ProviderBlock {
+        cause: BlockCause::Quota,
+        reason: "usage limit reached".into(),
+        resets_at_ms: None,
+    };
+    core.store.save_provider_block(learned, &block).unwrap();
+    let (turn, profile) = recover();
+    assert_ne!(turn.session_id.as_deref(), Some("session-exact"));
+    assert_eq!(profile, primary.profile);
+    assert!(core.store.is_switch_successor(&turn.id).unwrap());
+    let prompt = turn_prompt(dir.path(), &turn.id);
+    assert!(prompt.contains(prompts::FRESH_RECOVERY), "{prompt}");
+    let events = core.store.events_since(&conversation, 0, 1000).unwrap();
+    let told = events.iter().any(|event| {
+        let text = event.payload["text"].as_str().unwrap_or_default();
+        event.kind == "notice" && text.contains("profile fallback is blocked: usage limit reached")
+    });
+    assert!(told, "{events:?}");
+}
+
+#[test]
+fn interrupted_independent_review_resumes_only_matching_assignment() {
+    let (dir, core, conversation, task) = fixture();
+    let profile = core
+        .config_snapshot()
+        .resolve(WorkKind::Implementation, RoleKind::Executor)
+        .unwrap();
+    let provider = agent::name(profile.provider);
+    let role = format!("code-review:{}", task.id);
+    let cwd = dir.path().to_path_buf();
+    let assignment = store::WorkflowAssignment::for_task("code_review", &task.id);
+    let origin = interrupted_origin(
+        &core,
+        Origin {
+            conversation: &conversation,
+            role: &role,
+            plan: &task.plan_id,
+            profile: &profile,
+            cwd: &cwd,
+            assignment: Some(assignment.clone()),
+            session: Some("review-session"),
+        },
+    );
+    let decide = |assignment: Option<&store::WorkflowAssignment>, role: &str, cwd: &Path| {
+        core.interrupted_session(
+            &origin,
+            &RecoveryScope {
+                conversation: &conversation,
+                role,
+                provider,
+                plan_id: Some(&task.plan_id),
+                policy: &SessionPolicy::Independent,
+                assignment,
+                profile: Some(&profile),
+                cwd,
+                add_dirs: &[],
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        decide(Some(&assignment), &role, &cwd),
+        ResumeDecision::Reuse {
+            session: "review-session".into()
+        }
+    );
+    let other = store::WorkflowAssignment::for_task("code_review", "other");
+    for (decision, reason) in [
+        (decide(Some(&other), &role, &cwd), "assignment"),
+        (decide(None, &role, &cwd), "assignment"),
+        (decide(Some(&assignment), "auditor", &cwd), "role"),
+        (
+            decide(Some(&assignment), &role, &cwd.join("moved")),
+            "working directory",
+        ),
+    ] {
+        assert!(
+            matches!(&decision, ResumeDecision::Fresh { reason: actual } if actual.contains(reason)),
+            "{reason}: {decision:?}"
+        );
+    }
+    assert_eq!(
+        core.session_for_turn(&SessionQuery {
+            conversation: &conversation,
+            role: &role,
+            provider,
+            policy: &SessionPolicy::Independent,
+            chain: Some(&profile.into()),
+            cwd: &cwd,
+            add_dirs: &[],
+        })
+        .unwrap(),
+        None,
+        "an ordinary independent review stays fresh"
+    );
 }

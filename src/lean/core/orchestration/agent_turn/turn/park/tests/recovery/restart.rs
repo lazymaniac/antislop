@@ -34,7 +34,7 @@ impl Harness {
         self.core.store.paused(&self.conversation).unwrap()
     }
 
-    fn turns(&self, role: &str) -> i64 {
+    pub(super) fn turns(&self, role: &str) -> i64 {
         self.core
             .store
             .db()

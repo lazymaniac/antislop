@@ -169,6 +169,7 @@ fn take_over(
             chain.fallbacks.push(from.clone());
         }
     }
+    state.decision = decision_after(state.decision.take(), launched, &from.profile, &block);
     if tried {
         state.blocked.push(BlockedProfile {
             profile: from.profile,
@@ -183,10 +184,32 @@ fn take_over(
     Ok(Some(Next::Attempt { launched }))
 }
 
+/// What the next agent is told about an earlier session. An agent that follows
+/// a stopped CLI is told of the switch instead.
+fn decision_after(
+    decision: Option<rounds::ResumeDecision>,
+    launched: bool,
+    profile: &str,
+    block: &ProviderBlock,
+) -> Option<rounds::ResumeDecision> {
+    match decision.filter(|_| !launched)? {
+        rounds::ResumeDecision::Reuse { .. } => Some(rounds::ResumeDecision::fresh(format!(
+            "profile {profile} is blocked: {}",
+            block.reason
+        ))),
+        fresh => Some(fresh),
+    }
+}
+
 /// Gives the profile that follows one which started no CLI the session it would
 /// continue at a normal turn start. Any other CLI of the role ends before this
-/// one is prepared, not now: it may be passed over in turn.
+/// one is prepared, not now: it may be passed over in turn. Interrupted work
+/// whose session is not resumed starts a new one instead.
 pub(super) fn continue_own_session(core: &Core, state: &mut TurnState<'_>) -> Result<()> {
+    if state.turn.recovery_origin.is_some() {
+        state.replace_session = true;
+        return Ok(());
+    }
     let query = rounds::SessionQuery {
         conversation: state.conversation,
         role: &state.role,
@@ -196,7 +219,9 @@ pub(super) fn continue_own_session(core: &Core, state: &mut TurnState<'_>) -> Re
         cwd: &state.cwd,
         add_dirs: &state.add_dirs,
     };
-    (state.resume, state.handoff, state.replace_session) = setup::resumable_session(core, &query)?;
+    let session = setup::resumable_session(core, &query)?;
+    (state.resume, state.decision) = (session.resume, session.decision);
+    (state.handoff, state.replace_session) = (session.handoff, session.replace_session);
     state.replace_session |=
         !core
             .native

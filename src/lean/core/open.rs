@@ -1,7 +1,9 @@
 use super::*;
+use crate::lean::daemon::activation;
 use daemon::lock_record::{self, StartPhase};
 #[cfg(test)]
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 
 mod hold;
@@ -77,15 +79,23 @@ impl Core {
     }
 
     /// Starts the work a paused conversation holds back: the interrupted
-    /// plan, unanswered orchestration, pending agent mail and delivered
-    /// answers. Each step is a no-op when its work already runs.
+    /// plan, unfinished automatic final audit, unanswered orchestration,
+    /// pending agent mail and delivered answers. Each step is a no-op when
+    /// its work already runs.
     pub(in crate::lean) fn resume_held_work(self: &Arc<Self>, conversation: &str) -> Result<()> {
+        let _restarting = self.locks.restarting.lock().expect("restart mutex");
+        self.resume_interrupted_reviews(conversation)?;
         if let Some(plan) = self.store.accepted_plan(conversation)?
-            && self.has_runnable_dependents(&plan)?
+            && !self.continue_interrupted_plan(conversation, &plan, || {
+                self.has_continuable_work(conversation, &plan)
+            })?
         {
-            self.maybe_continue_plan(conversation, &plan)?;
+            // No runner will start to find the plan blocked.
+            self.drop_blocked_audit(conversation, &self.store.plan(&plan)?);
         }
-        if self.unanswered(conversation)?.is_some() {
+        if self.pending_orchestration(conversation)?.is_some()
+            || self.store.committed_reply(conversation)?.is_some()
+        {
             self.wake(conversation);
         }
         if self
@@ -218,7 +228,7 @@ fn spawn_native_reaper(core: &Arc<Core>) {
 }
 
 fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Startup) -> Result<()> {
-    crate::lean::daemon::activation::recover(core)?;
+    activation::recover(core)?;
     // Restoring session branches and releasing settled views wait for the
     // worktree lock without a cancel signal: the socket is not bound yet, so no
     // stop request can arrive and no work runs that could be cancelled. Only
@@ -236,14 +246,13 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     finish_interviews(core)?;
     // Confirm a runtime handoff before registering any plan runner. Otherwise
     // a runner can exit on the pending marker just as confirmation resumes it.
-    let accepting =
-        !crate::lean::daemon::activation::pending(core) && !core.state.join("stopped").exists();
+    let accepting = !activation::pending(core) && !core.state.join("stopped").exists();
     let runnable = if accepting {
         requeue_interrupted(core, &interrupted.plans)
     } else {
         Vec::new()
     };
-    if accepting && startup == Startup::Hold {
+    if startup == Startup::Hold && !activation::pending(core) {
         hold::hold_interrupted_work(core, &interrupted, &runnable)?;
     }
     if accepting {
@@ -251,14 +260,24 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     }
     wake_where(core, awaits_planning)?;
     if accepting {
+        let _restarting = core.locks.restarting.lock().expect("restart mutex");
+        resume_reviews(core)?;
         resume_cut_off(core, &interrupted.cut_off)?;
         resume_interrupted(core, &runnable)?;
+        resume_unfinished_final_audits(core)?;
         // The fresh session a recorded reframing still waits for.
         wake_where(core, |core, conversation| {
             Ok(core.reframing_handoff_due(conversation)?.is_some())
         })?;
         answer_pending_mail(core)?;
         core.replay_delivered_answers()?;
+    }
+    Ok(())
+}
+
+fn resume_reviews(core: &Arc<Core>) -> Result<()> {
+    for conversation in core.store.conversations()? {
+        core.resume_interrupted_reviews(&conversation.id)?;
     }
     Ok(())
 }
@@ -297,9 +316,20 @@ fn wake_where(core: &Arc<Core>, due: impl Fn(&Arc<Core>, &str) -> Result<bool>) 
 }
 
 fn resume_cut_off(core: &Arc<Core>, conversations: &[String]) -> Result<()> {
-    for conversation in conversations {
-        if !core.store.paused(conversation)? {
-            core.wake(conversation);
+    let mut wake: BTreeSet<String> = conversations.iter().cloned().collect();
+    for claim in core.store.pending_interruption_claims_all()? {
+        if claim.owner_kind == "turn"
+            && claim
+                .role
+                .as_deref()
+                .is_some_and(|role| ORCHESTRATION_ROLES.contains(&role))
+        {
+            wake.insert(claim.conversation_id);
+        }
+    }
+    for conversation in wake {
+        if !core.store.paused(&conversation)? {
+            core.wake(&conversation);
         }
     }
     Ok(())
@@ -339,11 +369,34 @@ fn resume_interrupted(core: &Arc<Core>, plans: &[(String, String)]) -> Result<()
         if core.store.paused(conversation)? {
             continue;
         }
-        if let Err(error) = core.maybe_continue_plan(conversation, plan) {
+        if let Err(error) = core.continue_interrupted_plan(conversation, plan, || {
+            core.has_continuable_work(conversation, plan)
+        }) {
             core.notice(
                 conversation,
                 &format!("could not resume plan {plan}: {error}"),
             );
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::lean::core) fn resume_unfinished_final_audits(core: &Arc<Core>) -> Result<()> {
+    for conversation in core.store.conversations()? {
+        if core.store.paused(&conversation.id)? {
+            continue;
+        }
+        if let Some(plan) = core.unfinished_final_audit_plan(&conversation.id)? {
+            if let Err(error) = core.continue_interrupted_plan(&conversation.id, &plan, || {
+                core.has_continuable_work(&conversation.id, &plan)
+            }) {
+                core.notice(
+                    &conversation.id,
+                    &format!("could not resume final audit for plan {plan}: {error}"),
+                );
+            }
+        } else if core.unfinished_plan_report_wake(&conversation.id)? {
+            core.wake(&conversation.id);
         }
     }
     Ok(())

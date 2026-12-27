@@ -1,8 +1,9 @@
 use super::*;
 use crate::config::ProviderKind;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
-use std::cell::LazyCell;
+use std::cell::{Cell, LazyCell};
 mod detection;
+mod identity;
 pub(super) mod kept;
 
 pub(crate) mod fallback {
@@ -78,6 +79,13 @@ pub(crate) mod fallback {
         spawn_block(provider, binary, error, &launch::setup_ready)
             .unwrap_or_else(|| ProviderBlock::new(BlockCause::StartFailed, &error.to_string()))
     }
+}
+
+#[derive(Default)]
+struct Watch {
+    readiness: Mutex<readiness::Tracker>,
+    activity: Cell<u64>,
+    lookups: Cell<identity::Lookups>,
 }
 impl Session {
     pub(super) fn start(
@@ -837,7 +845,7 @@ impl Session {
                 }
                 match self.spec.provider {
                     ProviderKind::Opencode => {
-                        self.opencode_session(&registry.claimed(), Some(cancel))
+                        self.opencode_session(&registry.claimed(), cancel).found()
                     }
                     ProviderKind::Codex => {
                         let ran_in = TurnDirectory::unmoved(&self.spec.cwd);
@@ -912,7 +920,7 @@ impl Session {
         cancel: &AtomicBool,
     ) -> Result<agent::Outcome> {
         let recorded = self.submit_turn(turn, prompt, cancel)?;
-        let finish = self.wait_for_result(turn, cancel, recorded)?;
+        let finish = self.wait_for_result(registry, turn, cancel, recorded)?;
         if self.pi.is_some() {
             *self.finished_pi_turn.lock().map_err(invalid)? = Some(turn.to_owned());
         }
@@ -924,7 +932,7 @@ impl Session {
             // A serial successor must wait for Pi's explicit idle acknowledgement.
             self.wait_ready(cancel)?;
         }
-        self.learn_identity(registry);
+        self.learn_identity(registry, cancel);
         Ok(agent::Outcome {
             session: self.identity(),
             text: finish.text,
@@ -1050,22 +1058,18 @@ impl Session {
 
     fn wait_for_result(
         &self,
+        registry: &Registry,
         turn: &str,
         cancel: &AtomicBool,
         recorded: bool,
     ) -> Result<mcp::Finish> {
-        let readiness = Mutex::new(readiness::Tracker::default());
-        let activity = std::cell::Cell::new(0);
+        let watch = Watch::default();
         let result = self
             .gateway
             .wait(turn, cancel, || {
-                self.observe_transport()?;
-                if recorded {
-                    self.record_pi_activity(turn, &activity)?;
-                }
-                self.check_alive_for_wait()?;
+                self.poll_turn(registry, turn, cancel, recorded.then_some(&watch))?;
                 self.serve_approval(cancel)
-                    .and_then(|()| self.remind_if_ready(turn, cancel, &readiness))
+                    .and_then(|()| self.remind_if_ready(turn, cancel, &watch.readiness))
             })
             .and_then(|finish| {
                 let receipt = self
@@ -1075,11 +1079,31 @@ impl Session {
                     .unwrap_or_else(|| finish.text.clone());
                 self.complete_submission(receipt)?;
                 if recorded {
-                    self.record_pi_activity(turn, &activity)?;
+                    self.record_pi_activity(turn, &watch.activity)?;
                 }
                 Ok(finish)
             })
             .map_err(|error| self.describe_result_error(error));
+        self.interrupt_cancelled(turn, &result)?;
+        result
+    }
+
+    fn poll_turn(
+        &self,
+        registry: &Registry,
+        turn: &str,
+        cancel: &AtomicBool,
+        recorded: Option<&Watch>,
+    ) -> Result<()> {
+        self.observe_transport()?;
+        if let Some(watch) = recorded {
+            self.record_pi_activity(turn, &watch.activity)?;
+            self.bind_identity(registry, turn, cancel, &watch.lookups)?;
+        }
+        self.check_alive_for_wait()
+    }
+
+    fn interrupt_cancelled(&self, turn: &str, result: &Result<mcp::Finish>) -> Result<()> {
         if result
             .as_ref()
             .is_err_and(|error| error.to_string() == mcp::CANCELLED)
@@ -1090,10 +1114,15 @@ impl Session {
                 terminal::Session::interrupt(&self.screen)?;
             }
         }
-        result
+        Ok(())
     }
 
-    fn record_pi_activity(&self, turn: &str, seen: &std::cell::Cell<u64>) -> Result<()> {
+    /// Whether the agent called a tool in the latest turn.
+    pub(crate) fn used_tools(&self) -> bool {
+        self.gateway.used_tools()
+    }
+
+    fn record_pi_activity(&self, turn: &str, seen: &Cell<u64>) -> Result<()> {
         let (Some(pi), Some(core)) = (&self.pi, self.core.upgrade()) else {
             return Ok(());
         };
@@ -1196,92 +1225,6 @@ impl Session {
         } else {
             error
         }
-    }
-
-    /// Records the CLI's session identifier once it has shown one. Nothing
-    /// is held while the others' identifiers are read.
-    fn learn_identity(&self, registry: &Registry) {
-        if self.identity().is_some() {
-            return;
-        }
-        let found = self.gateway.session().or_else(|| {
-            (self.spec.provider == ProviderKind::Opencode)
-                .then(|| self.opencode_session(&registry.claimed(), None))
-                .flatten()
-        });
-        self.remember_identity(found);
-    }
-
-    /// Keeps the first identity learned: a later one never replaces it.
-    fn remember_identity(&self, found: Option<String>) {
-        if let Some(id) = found
-            && let Ok(mut identity) = self.identity.lock()
-        {
-            identity.get_or_insert(id);
-        }
-    }
-
-    /// OpenCode does not announce its session. The one created in this
-    /// directory since the process started, and not owned by another live
-    /// session, is ours; with several candidates none is guessed.
-    fn opencode_session(&self, claimed: &[String], cancel: Option<&AtomicBool>) -> Option<String> {
-        use std::io::{Read, Seek};
-        let directory = self.spec.cwd.join(".antislop/sessions");
-        std::fs::create_dir_all(&directory).ok()?;
-        let mut capture = tempfile::tempfile_in(directory).ok()?;
-        let mut child = std::process::Command::new(&self.spec.binary)
-            .args(&self.spec.args)
-            .args(["session", "list", "--format", "json", "-n", "40"])
-            .current_dir(&self.spec.cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(capture.try_clone().ok()?)
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => break,
-                Ok(Some(_)) => return None,
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                Ok(None) => {}
-            }
-            if Instant::now() >= deadline
-                || self.stop.load(Ordering::SeqCst)
-                || cancel.is_some_and(|cancel| cancel.load(Ordering::SeqCst))
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        capture.rewind().ok()?;
-        let mut output = Vec::new();
-        capture.take(256 * 1024).read_to_end(&mut output).ok()?;
-        let sessions: serde_json::Value = serde_json::from_slice(&output).ok()?;
-        let cwd = self.spec.cwd.canonicalize().ok()?;
-        let mut candidates = sessions.as_array()?.iter().filter(|session| {
-            session["created"]
-                .as_i64()
-                .is_some_and(|at| at >= self.started_ms - 1_000)
-                && session["directory"].as_str().is_some_and(|directory| {
-                    Path::new(directory).canonicalize().ok().as_deref() == Some(&cwd)
-                })
-                && session["id"]
-                    .as_str()
-                    .is_some_and(|id| !claimed.iter().any(|known| known == id))
-        });
-        let first = candidates.next()?;
-        candidates
-            .next()
-            .is_none()
-            .then(|| first["id"].as_str().map(str::to_owned))
-            .flatten()
     }
 }
 

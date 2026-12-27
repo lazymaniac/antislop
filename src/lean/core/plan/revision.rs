@@ -1,10 +1,11 @@
 //! Reviewed revisions are applied behind a short scheduler barrier.
 use crate::lean::prompts;
-use crate::lean::store::PlanRevision;
+use crate::lean::store::{InterruptionClaim, PlanRevision};
 use crate::lean::*;
 use rusqlite::OptionalExtension;
 
 mod acceptance;
+mod resume;
 mod review;
 mod scope;
 
@@ -12,6 +13,13 @@ struct PreparedRevision {
     baseline: Vec<Task>,
     specs: Vec<TaskContract>,
     receipt: serde_json::Value,
+    interrupted: Option<InterruptionClaim>,
+    held: Option<review::RevisionBarrier>,
+}
+
+enum Reservation<'a> {
+    Submitted(&'a [(u64, u64)]),
+    Interrupted,
 }
 
 struct RevisionRegistration<'a> {
@@ -152,11 +160,22 @@ impl Core {
     ) -> Result<serde_json::Value> {
         self.include_scope_sources(conversation, &mut revision)?;
         self.supersede_scope_revision(conversation, &revision.plan, request_key)?;
-        let registration = self.reserve_revision(conversation, request_key, &revision, claims)?;
+        let registration = self.reserve_revision(
+            conversation,
+            request_key,
+            &revision,
+            Reservation::Submitted(claims),
+        )?;
         if !registration.fresh {
             return self.store.revision_job(&registration.request);
         }
-        self.process_fresh_revision(conversation, revision, registration, reply_to_planner)
+        self.process_fresh_revision(conversation, revision, registration, reply_to_planner, None)
+    }
+
+    fn conclude_revision_job(&self, request: &str, outcome: &Result<()>) -> Result<()> {
+        self.store
+            .settle_workflow_interruption("revision_job", request)?;
+        self.store.finish_revision_job(request, outcome)
     }
 
     pub(in crate::lean) fn apply_user_revision(
@@ -197,7 +216,12 @@ impl Core {
             self.revised_specs(&revision, &baseline)?
         };
         self.store.revision_checkpoints(conversation, &revision)?;
-        let registration = self.reserve_revision(conversation, request_key, &revision, &[])?;
+        let registration = self.reserve_revision(
+            conversation,
+            request_key,
+            &revision,
+            Reservation::Submitted(&[]),
+        )?;
         if !registration.fresh {
             return self.store.revision_job(&registration.request);
         }
@@ -309,17 +333,25 @@ impl Core {
         revision: PlanRevision,
         registration: RevisionRegistration<'_>,
         reply_to_planner: bool,
+        interrupted: Option<InterruptionClaim>,
     ) -> Result<serde_json::Value> {
         let request = registration.request.clone();
         let prepared = self.prepare_revision(conversation, &request, &revision);
-        let prepared = match prepared {
+        let mut prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.store
-                    .finish_revision_job(&request, &Err(Error::Invalid(error.to_string())))?;
+                self.conclude_revision_job(&request, &Err(Error::Invalid(error.to_string())))?;
                 return Err(error);
             }
         };
+        let resumed = interrupted.is_some();
+        prepared.interrupted = interrupted;
+        // Held from the review on: a task the revision changes would start on
+        // the contract it is about to lose and be cancelled when it applies.
+        prepared.held = Some(review::RevisionBarrier::new(
+            self,
+            review::affected_tasks(&prepared.baseline, &prepared.specs, &revision.redo),
+        ));
         let cancel = Arc::new(AtomicBool::new(false));
         let receipt = prepared.receipt.clone();
         let worker = self.spawn_revision_worker(
@@ -330,7 +362,7 @@ impl Core {
             cancel,
             reply_to_planner,
         );
-        if worker.is_ok() && reply_to_planner && receipt["state"] == "reviewing" {
+        if worker.is_ok() && !resumed && reply_to_planner && receipt["state"] == "reviewing" {
             let text = format!(
                 prompts::template!(REVISION_SUBMITTED_TO_ORCHESTRATOR),
                 request
@@ -347,8 +379,7 @@ impl Core {
         }
         drop(registration);
         if let Err(error) = worker {
-            self.store
-                .finish_revision_job(&request, &Err(Error::Invalid(error.to_string())))?;
+            self.conclude_revision_job(&request, &Err(Error::Invalid(error.to_string())))?;
             return Err(error);
         }
         if reply_to_planner {
@@ -362,7 +393,7 @@ impl Core {
         conversation: &str,
         request_key: &str,
         revision: &PlanRevision,
-        claims: &[(u64, u64)],
+        reservation: Reservation<'_>,
     ) -> Result<RevisionRegistration<'_>> {
         // Keep the graph lock order used by plan execution, then serialize
         // durable reservation and worker registration against session deletion.
@@ -382,16 +413,17 @@ impl Core {
                 revision.plan.chars().take(40).collect::<String>()
             ),
         )?;
-        let (request, fresh) = if claims.is_empty() {
-            self.store
-                .reserve_revision_job(conversation, request_key, revision)?
-        } else {
-            self.store.reserve_revision_job_with_comments(
+        let (request, fresh) = match reservation {
+            Reservation::Submitted(claims) => self.store.reserve_revision_job_with_comments(
                 conversation,
                 request_key,
                 revision,
                 claims,
-            )?
+            )?,
+            Reservation::Interrupted => {
+                self.store
+                    .resume_interrupted_revision_job(conversation, request_key, revision)?
+            }
         };
         if !fresh {
             return Ok(RevisionRegistration::existing(
@@ -456,7 +488,15 @@ impl Core {
         outcome: Result<()>,
         reply_to_planner: bool,
     ) {
-        if let Err(error) = self.store.finish_revision_job(request, &outcome) {
+        if self.fenced() {
+            self.revisions
+                .jobs
+                .lock()
+                .expect("revision jobs mutex")
+                .remove(owner);
+            return;
+        }
+        if let Err(error) = self.conclude_revision_job(request, &outcome) {
             self.notice(
                 owner,
                 &format!("could not record revision {request} outcome: {error}"),
@@ -658,6 +698,8 @@ impl Core {
             baseline,
             specs,
             receipt,
+            interrupted: None,
+            held: None,
         })
     }
 }
@@ -690,8 +732,13 @@ fn run_revision_worker(
     request: String,
     reply_to_planner: bool,
 ) {
+    let held = prepared.held;
+    if prepared.interrupted.is_some() {
+        drop(core.locks.restarting.lock().expect("restart mutex"));
+    }
     let outcome = core.store.conversation(&owner).and_then(|conversation| {
         let context = review::ReviewContext {
+            interrupted: prepared.interrupted.as_ref(),
             conversation: &owner,
             revision: &revision,
             baseline: &prepared.baseline,
@@ -707,6 +754,7 @@ fn run_revision_worker(
             },
         )
     });
+    drop(held);
     core.finish_revision_worker(&owner, &revision, &request, outcome, reply_to_planner);
 }
 
