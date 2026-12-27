@@ -345,22 +345,34 @@ cancel or pause, stopping or restarting the daemon, a crash in mid-work without 
 recognised provider message, and agent text or code that only mentions a quota or
 login.
 
-**After a switch** the blocked CLI is stopped and the fallback starts a fresh
-session. Edits in the worktree stay, and the fallback is told to inspect them
-before going on. Pending messages and comments move to it. The transcript shows
-the switch. An orchestrator or planner whose new session has none of the earlier
-history, after a switch or when the main profile returns, is also told the
-earlier messages and answers.
+**After a switch** the blocked CLI is stopped. A fallback that takes over from a
+CLI that was refused starts a fresh session. Edits in the worktree stay, and it
+is told to inspect them before going on. Pending messages and comments move to
+it. The transcript shows the switch. An orchestrator or planner in such a
+session is also told the earlier messages and answers, as context. When the main
+profile returns, it also starts fresh, and an orchestrator or planner is told
+them too, as long as the profile still has its `fallback` list. If you remove the
+list to use it sooner, an orchestrator, planner or plan reviewer can instead
+continue its session from before the block, without what the fallback answered.
 
 **Blocked profiles are remembered** for the whole project. Every conversation and
 role whose profile has the same name, provider, binary, arguments, model and
 effort passes it over and starts with a fallback that is not blocked. A role
-routed to a profile without a `fallback` list tries it anyway. The block lasts
-until the reset time the provider announced, when antislop can read it (a clock
-time in your local zone, up to about a day away), otherwise 5 minutes.
-Restarting the daemon keeps it. When every profile is blocked, each is tried
-again; if all are refused, the turn fails with `[all_profiles_blocked]` and each
-profile's reason, and a task waits for you. Retrying tries the providers again.
+routed to a profile without a `fallback` list tries it anyway.
+
+While the block is only remembered, a role keeps the fallback's own session from
+message to message. Workers and reviewers do so only within the same round, and
+the auditor always starts fresh. An orchestrator, planner or plan reviewer also
+starts fresh if a daemon restart cut off its turn. A session is never handed to
+another profile or provider.
+
+The block lasts until the reset time that the CLI's own limit message names, when
+antislop can read it (a clock time in your local zone, up to about a day away),
+otherwise 5 minutes. A time in a server's or proxy's text does not count.
+Restarting the daemon keeps the block. When every profile is blocked, each is
+tried again; if all are refused, the turn fails with `[all_profiles_blocked]`
+and each profile's reason, and a task waits for you. Retrying tries the
+providers again.
 
 To use a blocked profile's provider sooner, for example after buying more usage,
 do one of these in the configuration editor and save with `Ctrl+S`:
@@ -411,6 +423,10 @@ in or have quota left.
 - Output that repeats a whole message can be mistaken for the CLI's own: with its
   leading mark (such as `⎿` or `■`), or alone on its line for messages that have
   none.
+- So a complete limit message quoted in tool output right before the CLI exits
+  can still be taken for a real one. The profile is then passed over until the
+  quoted time, or for 5 minutes if antislop cannot read one. See **To use a
+  blocked profile's provider sooner** above.
 - Older antislop versions reject a configuration file that uses `fallback`.
 
 [docs/provider-blocks.md](docs/provider-blocks.md) lists every recognised message
