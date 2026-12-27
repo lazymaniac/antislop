@@ -121,6 +121,27 @@ fn project_holds_every_text_file_of_the_working_tree() {
 }
 
 #[test]
+fn a_file_that_only_forbids_edits_is_reviewed() {
+    let dir = init();
+    let risks = "src/config/review_risks.toml";
+    write(
+        dir.path(),
+        risks,
+        include_str!("../../../config/review_risks.toml"),
+    );
+    write(
+        dir.path(),
+        "Cargo.lock",
+        include_str!("../../../../Cargo.lock"),
+    );
+    commit(dir.path(), "a");
+    let found = resolved(dir.path(), paths(&["src/config", "Cargo.lock"]));
+    let reviewed: Vec<&str> = found.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(reviewed, [risks]);
+    assert_eq!(skipped(&found), [("Cargo.lock", "generated file")]);
+}
+
+#[test]
 fn paths_take_files_and_directories() {
     let dir = project();
     let some = resolved(dir.path(), paths(&["docs/", "./src/../src/lib.rs"]));
