@@ -6,7 +6,9 @@ use crate::config::ProviderKind;
 use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
-use layout::{Judged, judge, last_messages, server_text_at_end};
+use layout::{
+    closing_limit, judge, last_messages, limit_menu_open, server_text_at_end, without_limit_rows,
+};
 use std::thread;
 
 mod layout;
@@ -20,11 +22,69 @@ impl Session {
         self.fallback_available.load(Ordering::SeqCst)
     }
 
+    /// Whether another profile can take the turn and none of its prompt is typed,
+    /// or the last one is answered.
+    pub(super) fn between_turns_with_fallback(&self, state: agent::SubmissionState) -> bool {
+        use agent::SubmissionState::{Completed, ProvenUnsubmitted};
+        self.detects_blocks() && matches!(state, ProvenUnsubmitted | Completed)
+    }
+
+    /// Before a prompt, with a fallback, a limit that `stops` reports counts
+    /// only when the output ends with its message, and is taken from that
+    /// message: any other row may be text of the last answer. A login screen or
+    /// dialog below a dropped row still counts.
+    pub(super) fn heed_only_closing_message(
+        &self,
+        state: agent::SubmissionState,
+        screen: &str,
+        (stop, limit): (Option<StopCause>, Option<stops::LimitBlock>),
+        baseline: Option<&stops::StopLines>,
+    ) -> (Option<StopCause>, Option<stops::LimitBlock>) {
+        if stop != Some(StopCause::ProviderLimit) || !self.between_turns_with_fallback(state) {
+            return (stop, limit);
+        }
+        match self.idle_at_limit() {
+            Some(limit) => (stop, Some(limit)),
+            None => {
+                let rest = without_limit_rows(self.spec.provider, screen);
+                let buffer = || terminal::buffer(&self.screen);
+                let other = stops::fresh_stop(self.spec.provider, &rest, baseline, buffer);
+                (other, None)
+            }
+        }
+    }
+
+    /// The limit message that ends the output of a CLI that is not working.
+    fn idle_at_limit(&self) -> Option<stops::LimitBlock> {
+        let visible = self.redacted_rows(usize::MAX);
+        let judged = judge(self.spec.provider, &visible);
+        if judged.state == ScreenState::Working {
+            return None;
+        }
+        let now = store::now_ms();
+        let block = closing_limit(self.spec.provider, &judged, now)?.with_reset_as_of(now);
+        Some(stops::LimitBlock {
+            raw_line: block.reason,
+            reset_at_ms: block.resets_at_ms,
+        })
+    }
+
+    /// Whether a limit menu's row on `screen` may count. With a fallback only an
+    /// open menu does.
+    pub(super) fn menu_may_count(&self, screen: &str) -> bool {
+        !self.detects_blocks() || limit_menu_open(self.spec.provider, screen)
+    }
+
     fn halted(&self, cancel: &AtomicBool) -> bool {
         cancel.load(Ordering::SeqCst) || self.stop.load(Ordering::SeqCst)
     }
 
     pub(super) fn forget_block(&self) {
+        // With a fallback no turn parks. A flag an earlier check left on a row
+        // the next one drops would keep reminders off.
+        if self.detects_blocks() {
+            self.parked.store(false, Ordering::SeqCst);
+        }
         if let Ok(mut block) = self.block.lock() {
             *block = None;
         }
@@ -96,30 +156,30 @@ impl Session {
     fn screen_block(&self, last_only: bool, exited: bool) -> Option<ProviderBlock> {
         let provider = self.spec.provider;
         let visible = self.redacted_rows(usize::MAX);
-        let Judged {
-            output,
-            screen_end,
-            state,
-        } = judge(provider, &visible);
-        if !exited && state == ScreenState::Working {
+        let judged = judge(provider, &visible);
+        if !exited && judged.state == ScreenState::Working {
             return None;
         }
-        let last = self.last_shown(&output, &screen_end);
+        let last = self.last_shown(&judged.output, &judged.screen_end);
         if last_only && last.is_empty() {
             return None;
         }
         let fresh = self.fresh_output();
         let submitted = fresh.is_some();
-        let retrying = output.lines().any(readiness::is_retry_status);
-        printed_blocks(provider, fresh.as_deref().unwrap_or(&output))
+        let retrying = judged.output.lines().any(readiness::is_retry_status);
+        let block = printed_blocks(provider, fresh.as_deref().unwrap_or(&judged.output))
             .into_iter()
             .find(|block| {
                 let is_last = last.contains(&block.reason);
                 (submitted || block.cause == BlockCause::Login)
                     && (is_last || !last_only)
                     && (block.cause != BlockCause::Unavailable
-                        || is_last && !retrying && state == ScreenState::Ready)
-            })
+                        || is_last && !retrying && judged.state == ScreenState::Ready)
+            })?;
+        let together = (last_only && block.cause == BlockCause::Quota)
+            .then(|| closing_limit(provider, &judged, store::now_ms()))
+            .flatten();
+        Some(together.unwrap_or(block))
     }
 
     /// The block of a Pi run, from the error its adapter reports as final. Pi's

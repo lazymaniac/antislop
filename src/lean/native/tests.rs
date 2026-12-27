@@ -4274,3 +4274,5 @@ mod network;
 #[path = "tests/raw_error.rs"]
 mod raw_error;
 use raw_error::assert_raw_errors;
+#[path = "tests/before_prompt.rs"]
+mod before_prompt;

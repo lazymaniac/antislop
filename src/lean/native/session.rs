@@ -275,6 +275,9 @@ impl Session {
                     })
                 })
                 .flatten();
+            let found = (stop, limit);
+            let (stop, limit) =
+                self.heed_only_closing_message(record.state, &screen, found, baseline.as_ref());
             drop(baseline);
             // A process that exited cannot be parked: its quota line reports
             // the exit. Login and dialog causes keep their own marker.
@@ -296,7 +299,9 @@ impl Session {
             }
             // An active limit menu would take the keys of a prompt not yet
             // typed, however often its line was already reported.
-            if record.state == agent::SubmissionState::ProvenUnsubmitted
+            if (record.state == agent::SubmissionState::ProvenUnsubmitted
+                || self.between_turns_with_fallback(record.state))
+                && self.menu_may_count(&screen)
                 && let Some((limit, status)) = stops::live_limit(
                     self.spec.provider,
                     &screen,
@@ -341,7 +346,7 @@ impl Session {
         // prompt back: any other limit shown here may be replayed history, and
         // the prompt finds out.
         if let Some(limit) = observation.limit
-            && (!self.detects_blocks() || stops::live_status(self.spec.provider, &screen).is_some())
+            && self.menu_may_count(&screen)
         {
             let block = self.parked_from_limit(limit, screen, observation.evidence)?;
             return Ok(Alive::Parked(block));

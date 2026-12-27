@@ -14,6 +14,7 @@ use reset::reset_at_ms;
 use reset::{machine_iana_zone, reset_in_zone};
 use shapes::Rule;
 use std::iter;
+use std::ops::RangeInclusive;
 pub(super) use unrecognised::unrecognised_error;
 
 /// The longest message that is matched, in characters after spacing is
@@ -98,6 +99,27 @@ pub(super) fn screen_blocks(
     provider: ProviderKind,
     fresh_lines: &str,
 ) -> impl Iterator<Item = (ProviderBlock, usize)> {
+    matched_blocks(provider, fresh_lines).map(|(block, rows)| (block, *rows.end()))
+}
+
+/// The quota messages that stand together at the end of `rows`, the last one
+/// first. `rows` holds no blank rows, so nothing stands between them.
+pub(super) fn closing_quotas(provider: ProviderKind, rows: &str) -> Vec<ProviderBlock> {
+    let lines: Vec<&str> = rows.lines().collect();
+    let mut end = lines.len();
+    iter::from_fn(|| {
+        let (block, rows) = matched_blocks(provider, &lines[..end].join("\n"))
+            .find(|(block, rows)| block.cause == BlockCause::Quota && *rows.end() + 1 == end)?;
+        end = *rows.start();
+        Some(block)
+    })
+    .collect()
+}
+
+fn matched_blocks(
+    provider: ProviderKind,
+    fresh_lines: &str,
+) -> impl Iterator<Item = (ProviderBlock, RangeInclusive<usize>)> {
     let lines: Vec<&str> = fresh_lines.lines().collect();
     let messages: Vec<Vec<Reading>> = (0..lines.len())
         .map(|index| readings_of_a_message_within_limit(provider, &lines[index..]))
@@ -106,18 +128,19 @@ pub(super) fn screen_blocks(
         .iter()
         .filter_map(move |Rule(cause, shapes)| {
             let (first, others) = shapes.split_first()?;
-            let (message, mut end) = newest_match_and_end_line(&messages, first)?;
+            let (message, mut rows) = newest_match_and_its_lines(&messages, first)?;
             for shape in others {
-                end = end.max(newest_match_and_end_line(&messages, shape)?.1);
+                let other = newest_match_and_its_lines(&messages, shape)?.1;
+                rows = *rows.start().min(other.start())..=*rows.end().max(other.end());
             }
-            Some((ProviderBlock::new(*cause, message), end))
+            Some((ProviderBlock::new(*cause, message), rows))
         })
 }
 
-fn newest_match_and_end_line<'a>(
+fn newest_match_and_its_lines<'a>(
     messages: &'a [Vec<Reading>],
     shape: &str,
-) -> Option<(&'a str, usize)> {
+) -> Option<(&'a str, RangeInclusive<usize>)> {
     messages
         .iter()
         .enumerate()
@@ -127,7 +150,7 @@ fn newest_match_and_end_line<'a>(
                 .iter()
                 .position(|reading| matches_whole_shape(shape, &reading.matched))?;
             let end = start + readings.len() - 1 - shorter;
-            Some((readings[shorter].shown.as_str(), end))
+            Some((readings[shorter].shown.as_str(), start..=end))
         })
 }
 

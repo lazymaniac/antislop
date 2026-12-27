@@ -1,7 +1,7 @@
 // Executes the shipped extension with a small Pi API fixture. HTTP is real:
 // discovery, scoped schemas and accepted results come from the Rust Gateway.
 import assert from 'node:assert/strict';
-import { existsSync, realpathSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync, appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const argv = process.argv.slice(2);
 if (argv.includes('--fixture-start-failure')) { console.error('Pi startup failed: missing backend'); process.exit(13); }
@@ -223,6 +223,8 @@ if (lifecycle) {
             const accepted = await request('tools/call', completion);
             assert.equal(JSON.parse(accepted.content[0].text).recorded, true);
             idle = true;
+            // What a test wants printed below the result.
+            if (existsSync('after_result.txt')) process.stdout.write(readFileSync('after_result.txt', 'utf8'));
         }
         handlers.get('agent_end')({}, ctx);
     }

@@ -2898,3 +2898,6 @@ fn changed_settings_of_the_fallback_start_it_afresh() {
     assert_eq!(skips_of(&fixture, "claude-primary"), 1);
     assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
 }
+
+#[path = "lean_fallback/before_prompt.rs"]
+mod before_prompt;

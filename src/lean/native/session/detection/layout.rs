@@ -3,8 +3,9 @@
 
 use super::SCREEN_LINES;
 use crate::config::ProviderKind;
-use crate::lean::native::blocks;
+use crate::lean::native::blocks::{self, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
+use crate::lean::native::stops;
 
 pub(super) struct Judged {
     pub(super) output: String,
@@ -112,6 +113,58 @@ pub(super) fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String>
         .filter(|(_, end)| end + 1 == lines.len())
         .map(|(block, _)| block.reason)
         .collect()
+}
+
+/// The limit message the CLI's output ends with. Claude prints several below each
+/// other and not each gives the reset, so of those that stand together the last
+/// one with a reset is taken, else the last. A message that ends the footer
+/// below an input box comes after them.
+pub(super) fn closing_limit(
+    provider: ProviderKind,
+    judged: &Judged,
+    now_ms: i64,
+) -> Option<ProviderBlock> {
+    let together: Vec<ProviderBlock> = [&judged.screen_end, &judged.output]
+        .into_iter()
+        .flat_map(|rows| {
+            let mut lines: Vec<&str> = rows.lines().collect();
+            drop_prompt_and_borders(provider, &mut lines);
+            blocks::closing_quotas(provider, &lines.join("\n"))
+        })
+        .collect();
+    let timed = together.iter().position(|block| {
+        block
+            .clone()
+            .with_reset_as_of(now_ms)
+            .resets_at_ms
+            .is_some()
+    });
+    together.into_iter().nth(timed.unwrap_or(0))
+}
+
+pub(super) fn without_limit_rows(provider: ProviderKind, screen: &str) -> String {
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter(|row| !stops::limit_showing(provider, row))
+        .collect();
+    rows.join("\n")
+}
+
+/// Whether the CLI waits for the answer to its limit menu: below the menu's row
+/// it has drawn neither an input box nor an empty prompt. A row of an answer
+/// that reads the same has one of them below it.
+pub(super) fn limit_menu_open(provider: ProviderKind, screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    lines
+        .iter()
+        .rposition(|line| stops::live_status(provider, line).is_some())
+        .map(|row| &lines[row + 1..])
+        .is_some_and(|below| {
+            input_box(provider, below).is_none()
+                && !below
+                    .iter()
+                    .any(|line| readiness::is_composer(provider, line))
+        })
 }
 
 /// The rows above the input box, or all of them without one, up to the last
