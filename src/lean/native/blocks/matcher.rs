@@ -79,6 +79,11 @@ fn leading_words(shape: &str) -> &str {
     shape.split(['<', '{']).next().unwrap_or_default()
 }
 
+/// Whether `text` begins with what `shape` says before its first variable part.
+pub(super) fn fixed_start_matches(shape: &str, text: &str) -> bool {
+    text.starts_with(leading_words(shape))
+}
+
 pub(super) fn hole_accepts(kind: &str, value: &str) -> bool {
     let only = |allowed: fn(char) -> bool| !value.is_empty() && value.chars().all(allowed);
     match kind {

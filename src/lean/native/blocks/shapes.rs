@@ -21,7 +21,7 @@ const CLAUDE: &[Rule] = &[
     Rule(
         Quota,
         &[
-            "⎿ You've hit your {optional_window_name}limit< · resets {possibly_dated_time}>< ({zone})>",
+            "⎿ You've hit your {optional_window_name}limit< · resets {possibly_dated_time}>< ({zone})><{limit_note}>",
         ],
     ),
     Rule(

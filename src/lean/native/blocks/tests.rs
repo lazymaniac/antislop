@@ -674,7 +674,7 @@ fn only_the_closing_advice_of_a_codex_sentence_with_a_variable_middle_gives_a_re
 
 /// The hour and minute each quota sample states; the other quota samples give no
 /// reset time.
-const STATED_RESETS: [(&str, i32, i32); 12] = [
+const STATED_RESETS: [(&str, i32, i32); 13] = [
     ("agy/quota-documented-limit.txt", 18, 0),
     ("claude/quota-documented-again.txt", 2, 30),
     (
@@ -689,6 +689,7 @@ const STATED_RESETS: [(&str, i32, i32); 12] = [
     ("claude/quota-real-limit-line.txt", 2, 30),
     ("claude/quota-real-org-spend-limit-reset-screen.txt", 0, 31),
     ("claude/quota-real-screen.txt", 2, 30),
+    ("claude/quota-synthetic-weekly-limit-note.txt", 2, 30),
     ("codex/quota-documented-model-limit.txt", 15, 45),
     ("codex/quota-documented-plus.txt", 15, 45),
 ];

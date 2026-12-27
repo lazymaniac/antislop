@@ -1,3 +1,4 @@
+use super::claude_quota::begins_with_limit_note;
 use super::collapse_spacing_and_apostrophes;
 use super::matcher::parse_leading_clock;
 use crate::lean::local_time::local_calendar;
@@ -39,7 +40,8 @@ pub(super) fn reset_in_zone(message: &str, now_ms: i64, local: Option<&str>) -> 
         }
         rest = after;
     }
-    if !(rest.is_empty() || rest == "." || rest.starts_with(" · ")) {
+    if !(rest.is_empty() || rest == "." || rest.starts_with(" · ") || begins_with_limit_note(rest))
+    {
         return None;
     }
     let reset = next_occurrence_ms(hour, minute, now_ms)?;
