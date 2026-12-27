@@ -289,17 +289,7 @@ fn parked_recovery_lifecycle_excludes_only_the_exact_scope() {
         Some(&tasks[1].plan_id),
     );
     let reviewer = harness.running(&parked("second"), None);
-    harness
-        .core
-        .store
-        .db()
-        .execute_batch(&format!(
-            "PRAGMA foreign_keys=OFF;
-             INSERT INTO agent_answer_receipts VALUES('request','{}','signature','{{}}',1);
-             PRAGMA foreign_keys=ON;",
-            harness.conversation
-        ))
-        .unwrap();
+    harness.owe_answer();
     harness.reopen(Startup::Resume);
     until("the answer is replayed", || {
         !harness
@@ -515,6 +505,19 @@ fn parked_recovery_identity_recovers_only_an_unambiguous_recorded_session() {
 }
 
 impl Harness {
+    fn owe_answer(&self) {
+        self.core
+            .store
+            .db()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO agent_answer_receipts VALUES('request','{}','signature','{{}}',1);
+                 PRAGMA foreign_keys=ON;",
+                self.conversation
+            ))
+            .unwrap();
+    }
+
     pub(super) fn queue_mail(&self, role: &str) -> u64 {
         let mail = store::Mail {
             id: 0,
@@ -1073,6 +1076,25 @@ impl Harness {
             .collect()
     }
 
+    fn fail_publication(&mut self) {
+        self.core
+            .store
+            .db()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='plan_report_published'
+                 BEGIN SELECT RAISE(ABORT,'injected store failure'); END;",
+            )
+            .unwrap();
+        self.reopen(Startup::Resume);
+        self.until_store_failure_shown();
+        self.idle();
+    }
+
+    fn allow_publication(&self) {
+        let db = self.core.store.db();
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
+    }
+
     fn until_store_failure_shown(&self) {
         until("the failure is shown", || {
             let events = self
@@ -1518,23 +1540,13 @@ fn parked_recovery_cancel_reaches_an_audit_that_could_not_be_published() {
     for cancelled in [false, true] {
         let mut harness = Harness::new(ProviderKind::Claude);
         harness.settled_audit();
-        let batch = |harness: &Harness, sql: &str| {
-            harness.core.store.db().execute_batch(sql).unwrap();
-        };
-        batch(
-            &harness,
-            "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='plan_report_published'
-             BEGIN SELECT RAISE(ABORT,'injected store failure'); END;",
-        );
-        harness.reopen(Startup::Resume);
-        harness.until_store_failure_shown();
-        harness.idle();
+        harness.fail_publication();
         assert_eq!(harness.owed(), 1);
         if cancelled {
             harness.core.cancel(&harness.conversation);
             assert_eq!(harness.owed(), 0);
         }
-        batch(&harness, "DROP TRIGGER refuse");
+        harness.allow_publication();
         harness.reopen(Startup::Resume);
         until("nothing is owed", || harness.owed() == 0);
         std::thread::sleep(Duration::from_millis(700));
@@ -1574,5 +1586,7 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/published.rs"]
+mod published;
 #[path = "recovery/restart.rs"]
 mod restart;

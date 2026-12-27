@@ -49,13 +49,13 @@ impl Core {
     pub(in crate::lean) fn resume_held_work(self: &Arc<Self>, conversation: &str) -> Result<()> {
         let _restarting = self.locks.restarting.lock().expect("restart mutex");
         self.resume_interrupted_reviews(conversation)?;
-        if let Some(plan) = self.store.accepted_plan(conversation)? {
-            if self.has_continuable_work(conversation, &plan)? {
-                self.maybe_continue_plan(conversation, &plan)?;
-            } else {
-                // No runner will start to find the plan blocked.
-                self.drop_blocked_audit(conversation, &self.store.plan(&plan)?);
-            }
+        if let Some(plan) = self.store.accepted_plan(conversation)?
+            && !self.continue_interrupted_plan(conversation, &plan, || {
+                self.has_continuable_work(conversation, &plan)
+            })?
+        {
+            // No runner will start to find the plan blocked.
+            self.drop_blocked_audit(conversation, &self.store.plan(&plan)?);
         }
         if self.pending_orchestration(conversation)?.is_some()
             || self.store.committed_reply(conversation)?.is_some()
@@ -333,7 +333,9 @@ fn resume_interrupted(core: &Arc<Core>, plans: &[(String, String)]) -> Result<()
         if core.store.paused(conversation)? {
             continue;
         }
-        if let Err(error) = core.maybe_continue_plan(conversation, plan) {
+        if let Err(error) = core.continue_interrupted_plan(conversation, plan, || {
+            core.has_continuable_work(conversation, plan)
+        }) {
             core.notice(
                 conversation,
                 &format!("could not resume plan {plan}: {error}"),
@@ -343,13 +345,15 @@ fn resume_interrupted(core: &Arc<Core>, plans: &[(String, String)]) -> Result<()
     Ok(())
 }
 
-fn resume_unfinished_final_audits(core: &Arc<Core>) -> Result<()> {
+pub(in crate::lean::core) fn resume_unfinished_final_audits(core: &Arc<Core>) -> Result<()> {
     for conversation in core.store.conversations()? {
         if core.store.paused(&conversation.id)? {
             continue;
         }
         if let Some(plan) = core.unfinished_final_audit_plan(&conversation.id)? {
-            if let Err(error) = core.maybe_continue_plan(&conversation.id, &plan) {
+            if let Err(error) = core.continue_interrupted_plan(&conversation.id, &plan, || {
+                core.has_continuable_work(&conversation.id, &plan)
+            }) {
                 core.notice(
                     &conversation.id,
                     &format!("could not resume final audit for plan {plan}: {error}"),

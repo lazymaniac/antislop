@@ -485,35 +485,47 @@ fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
         if item.cancelled || core.store.paused(&item.conversation)? {
             continue;
         }
-        let restarting = core.locks.restarting.lock().expect("restart mutex");
-        if let Err(error) = core.resume_interrupted_reviews(&item.conversation) {
-            core.notice(
-                &item.conversation,
-                &format!(
-                    "runtime activation settled; interrupted reviews could not resume: {error}"
-                ),
-            );
-        }
-        {
-            if let Some(plan) = item.plan
-                && core.store.accepted_plan(&item.conversation)?.as_deref() == Some(&plan)
-                && core.has_continuable_work(&item.conversation, &plan)?
-                && let Err(error) = core.maybe_continue_plan(&item.conversation, &plan)
-            {
-                core.notice(
-                    &item.conversation,
-                    &format!("runtime activated; plan could not resume: {error}"),
-                );
-            }
-        }
-        drop(restarting);
-        core.wake(&item.conversation);
-        if let Err(error) = core.resume_agent_reviews(&item.conversation) {
-            core.notice(
-                &item.conversation,
-                &format!("runtime activation settled; pending reviews could not resume: {error}"),
-            );
-        }
+        resume_conversation(core, &item.conversation, item.plan.as_deref())?;
+    }
+    Ok(())
+}
+
+pub(in crate::lean) fn resume_conversation(
+    core: &Arc<Core>,
+    conversation: &str,
+    plan: Option<&str>,
+) -> Result<()> {
+    let restarting = core.locks.restarting.lock().expect("restart mutex");
+    if let Err(error) = core.resume_interrupted_reviews(conversation) {
+        core.notice(
+            conversation,
+            &format!("runtime activation settled; interrupted reviews could not resume: {error}"),
+        );
+    }
+    if let Some(plan) = plan {
+        resume_activated_plan(core, conversation, plan)?;
+    }
+    drop(restarting);
+    core.wake(conversation);
+    if let Err(error) = core.resume_agent_reviews(conversation) {
+        core.notice(
+            conversation,
+            &format!("runtime activation settled; pending reviews could not resume: {error}"),
+        );
+    }
+    Ok(())
+}
+
+fn resume_activated_plan(core: &Arc<Core>, conversation: &str, plan: &str) -> Result<()> {
+    if core.store.accepted_plan(conversation)?.as_deref() == Some(plan)
+        && let Err(error) = core.continue_interrupted_plan(conversation, plan, || {
+            core.has_continuable_work(conversation, plan)
+        })
+    {
+        core.notice(
+            conversation,
+            &format!("runtime activated; plan could not resume: {error}"),
+        );
     }
     Ok(())
 }

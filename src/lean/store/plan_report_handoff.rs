@@ -52,6 +52,26 @@ impl Store {
         Ok(())
     }
 
+    /// Whether all of `plan` is approved and its report followed event `floor`.
+    /// Without a floor nothing counts as reported: a new report is due.
+    pub(in crate::lean) fn plan_reported_since(
+        &self,
+        conversation: &str,
+        plan: &str,
+        floor: Option<u64>,
+    ) -> Result<bool> {
+        let Some(floor) = floor else {
+            return Ok(false);
+        };
+        let published: bool = self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2
+             AND kind='plan_report_published' AND seq>?3)",
+            params![conversation, plan, floor as i64],
+            |row| row.get(0),
+        )?;
+        Ok(published && Task::all_approved(&self.plan(plan)?))
+    }
+
     pub(in crate::lean) fn plan_report_handoff(
         &self,
         conversation: &str,

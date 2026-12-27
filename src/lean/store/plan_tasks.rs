@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::status;
 
 type EncodedPlanTaskRow = (
     String,
@@ -44,6 +45,12 @@ fn task_generation(db: &rusqlite::Connection, task: &str) -> Result<i64> {
 mod checks;
 #[path = "plan_tasks/dependencies.rs"]
 mod dependencies;
+
+impl Task {
+    pub(in crate::lean) fn all_approved(tasks: &[Task]) -> bool {
+        !tasks.is_empty() && tasks.iter().all(|task| task.status == status::APPROVED)
+    }
+}
 
 impl Store {
     /// The latest plan of the conversation other than `except` that was

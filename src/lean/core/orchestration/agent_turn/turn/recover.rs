@@ -191,13 +191,10 @@ impl Core {
             });
     }
 
-    /// Whether the plan's report already carries the audit of `turn`.
-    fn audit_published(&self, conversation: &str, plan: &str, turn: &str) -> Result<bool> {
-        Ok(self.store.recorded_since_settling(turn, "audit", None)?
-            && self
-                .store
-                .unpublished_automatic_plan_audit(conversation, plan)?
-                .is_none())
+    /// The event at which `turn` settled; what a restart continues for it was
+    /// left to do then.
+    fn settlement_event(&self, turn: &str) -> Result<Option<u64>> {
+        Ok(self.store.park_receipt(turn)?.map(|receipt| receipt.event))
     }
 
     /// Leaves a result whose effects could not be stored to the next start.
@@ -658,11 +655,7 @@ fn hand_on(
     };
     let kept = !ended
         && match (&parked.continuation, &parked.task) {
-            (Continuation::Audit { plan }, _) => {
-                let turn = &parked.context.turn_id;
-                parked.attribution.inbox.is_empty()
-                    && !core.audit_published(&parked.context.conversation, plan, turn)?
-            }
+            (Continuation::Audit { plan }, _) => audit_left(core, parked, plan)?,
             (Continuation::PlanReview { .. }, _) => revision.is_some(),
             (_, Some(owner)) => continue_task(core, parked, owner, &settled, cancel)?,
             (_, None) => false,
@@ -677,14 +670,25 @@ fn hand_on(
     Ok(kept)
 }
 
+fn audit_left(core: &Core, parked: &ParkedTurn, plan: &str) -> Result<bool> {
+    let floor = core.settlement_event(&parked.context.turn_id)?;
+    let conversation = &parked.context.conversation;
+    Ok(parked.attribution.inbox.is_empty()
+        && !core.store.plan_reported_since(conversation, plan, floor)?)
+}
+
 fn drop_result(core: &Core, turn: &str) -> Result<()> {
+    forget_result(core, turn);
+    core.store.cancel_continuation(turn)?;
+    Ok(())
+}
+
+fn forget_result(core: &Core, turn: &str) {
     core.activity
         .recovered_results
         .lock()
         .expect("recovered results")
         .retain(|_, result| result.turn != turn);
-    core.store.cancel_continuation(turn)?;
-    Ok(())
 }
 
 /// Reaches a review or revision that registered after the cancellation passed.
@@ -692,7 +696,7 @@ fn cancel_started_followups(core: &Core, conversation: &str) {
     core.cancel(conversation);
 }
 
-fn start_followups(
+pub(super) fn start_followups(
     core: &Arc<Core>,
     parked: &ParkedTurn,
     revision: Option<(String, store::PlanRevision)>,
@@ -702,24 +706,54 @@ fn start_followups(
     if cancel.load(Ordering::SeqCst) {
         return Ok(());
     }
+    let floor = core.settlement_event(&parked.context.turn_id)?;
     if let Continuation::Audit { plan } = &parked.continuation
         && parked.attribution.inbox.is_empty()
     {
-        core.continue_plan_unless(conversation, plan, cancel)?;
+        continue_audit(core, parked, (plan, floor), cancel)?;
     }
     if let Some((request_key, revision)) = revision {
-        let from_planner = core
-            .store
-            .last_orchestration_turn(conversation)?
-            .is_some_and(|turn| turn.role == PLANNER);
-        core.submit_revision(conversation, &request_key, revision, &[], from_planner)?;
+        submit_followup_revision(core, conversation, &request_key, revision)?;
     }
     if let Some(plan) = core.store.accepted_plan(conversation)?
         && (core.has_runnable_dependents(&plan)?
             || (parked.task.is_some() && plan_ready_for_audit(core, &plan)?))
     {
-        core.continue_plan_unless(conversation, &plan, cancel)?;
+        core.continue_plan_unless(conversation, &plan, floor, cancel)?;
     }
+    wake_followups(core, conversation, cancel)
+}
+
+fn continue_audit(
+    core: &Arc<Core>,
+    parked: &ParkedTurn,
+    (plan, floor): (&str, Option<u64>),
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let conversation = parked.context.conversation.as_str();
+    let turn = parked.context.turn_id.as_str();
+    if core.store.plan_reported_since(conversation, plan, floor)? {
+        forget_result(core, turn);
+        return core.store.finish_continuation(turn);
+    }
+    core.continue_plan_unless(conversation, plan, floor, cancel)
+}
+
+fn submit_followup_revision(
+    core: &Arc<Core>,
+    conversation: &str,
+    request_key: &str,
+    revision: store::PlanRevision,
+) -> Result<()> {
+    let from_planner = core
+        .store
+        .last_orchestration_turn(conversation)?
+        .is_some_and(|turn| turn.role == PLANNER);
+    core.submit_revision(conversation, request_key, revision, &[], from_planner)?;
+    Ok(())
+}
+
+fn wake_followups(core: &Arc<Core>, conversation: &str, cancel: &AtomicBool) -> Result<()> {
     core.wake_unless(conversation, cancel);
     let reviews = [PLAN_REVIEWER, AUDITOR].into_iter().any(|role| {
         core.store
