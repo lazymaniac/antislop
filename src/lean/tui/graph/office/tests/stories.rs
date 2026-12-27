@@ -66,25 +66,23 @@ fn review(view: &mut View, round: u64, rejected: Option<&str>) {
 }
 
 #[test]
-fn a_story_goes_from_the_goal_over_what_was_there_to_the_part_and_its_reason() {
+fn a_story_goes_from_the_part_and_its_reason_to_what_was_there_before() {
     let mut view = planned();
-    let goal = "This is what we all work on: / \
-        The graph looks like an office at night. Whoever works there tells what for.";
-    let part = "My part in it: / Every room has walls and a door. Lamps need a wall to hang on.";
+    let part = "This is my part: / Every room has walls and a door. Lamps need a wall to hang on.";
     // What nobody finished yet is no basis.
-    assert_eq!(pages(&view, "worker:office"), [goal, part]);
+    assert_eq!(pages(&view, "worker:office"), [part]);
     set(&mut view, "map", "approved", false);
     set(&mut view, "office", "working", true);
     let basis = "I build on what was ready before me: / \
         Map of the rooms: We know where every room is.";
-    assert_eq!(pages(&view, "worker:office"), [goal, basis, part]);
+    assert_eq!(pages(&view, "worker:office"), [part, basis]);
     // A plan that gives no reason leaves who waits for the task.
-    let reason = "My part in it: / It is not dark any more. / \
+    let reason = "This is my part: / It is not dark any more. / \
         “Let them glow” cannot start without it.";
-    assert_eq!(pages(&view, "worker:lamps").last().unwrap(), reason);
-    let gate = "My part in it: / Checks the whole. / \
+    assert_eq!(pages(&view, "worker:lamps")[0], reason);
+    let gate = "This is my part: / Checks the whole. / \
         Every part was checked on its own. Together they can still go wrong.";
-    assert_eq!(pages(&view, "worker:quality").last().unwrap(), gate);
+    assert_eq!(pages(&view, "worker:quality")[0], gate);
 }
 
 #[test]
@@ -159,6 +157,38 @@ fn the_lead_tells_the_goal_the_way_there_and_what_is_ready() {
 }
 
 #[test]
+fn only_those_who_lead_the_session_tell_what_it_is_about() {
+    let mut view = planned();
+    // Also a task may be about planning; whoever has it leads nothing.
+    view.tasks[0].kind = "planning".into();
+    let started = |role: &str| {
+        json!({"seq": 9, "kind": "turn_started", "turn_id": role,
+            "payload": {"role": role, "provider": "claude"}})
+    };
+    let goal = "The graph looks like an office at night. Whoever works there tells what for.";
+    for (role, tells) in [
+        (crate::lean::PLANNER, true),
+        (PLAN_REVIEWER, false),
+        (AUDITOR, false),
+        ("worker:map", false),
+        ("worker:office", false),
+        ("reviewer:office", false),
+        ("worker:quality", false),
+    ] {
+        view.apply(&started(role));
+        let told = pages(&view, role).join("\n");
+        assert_eq!(told.contains(goal), tells, "{role}: {told}");
+        // The others begin with their own part, whoever has one.
+        let begins = told.is_empty() || told.starts_with("This is ");
+        assert!(begins, "{role}: {told}");
+        let finished = json!({"seq": 10, "kind": "turn_finished", "turn_id": role,
+            "payload": {"role": role, "status": "done"}});
+        view.apply(&finished);
+    }
+    assert!(pages(&view, ORCHESTRATOR)[0].ends_with(goal));
+}
+
+#[test]
 fn where_much_comes_together_it_is_told_in_pages_and_then_by_name() {
     let many = |count: usize| {
         let mut view = View::default();
@@ -181,11 +211,11 @@ fn where_much_comes_together_it_is_told_in_pages_and_then_by_name() {
         pages(&view, "worker:all")
     };
     let told = many(4);
-    assert!(told[0].ends_with("- Part 2: It is there."), "{told:?}");
-    assert_eq!(told[1], "And on this: / Part 3: It is there.");
+    assert!(told[1].ends_with("- Part 2: It is there."), "{told:?}");
+    assert_eq!(told[2], "And on this: / Part 3: It is there.");
     let told = many(7);
     assert_eq!(
-        told[0],
+        told[1],
         "7 parts are ready, and here they meet: / - Part 0 / - Part 1 / - Part 2 / and 4 more"
     );
 }
@@ -212,10 +242,7 @@ fn only_the_room_in_focus_shows_a_page_and_every_page_fits_its_bubble() {
         canvas.lines().join("\n")
     };
     let count = pages(&view, key).len() + 1;
-    for (page, words) in ["at night", "I build on", "My part in it"]
-        .iter()
-        .enumerate()
-    {
+    for (page, words) in ["This is my part", "I build on"].iter().enumerate() {
         let screen = shown(Some(page));
         assert!(screen.contains(words), "{page}: {screen}");
         assert!(

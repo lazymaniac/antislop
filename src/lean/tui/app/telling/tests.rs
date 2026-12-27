@@ -7,7 +7,6 @@ use serde_json::json;
 fn tale(reading: &[u64]) -> Tale {
     Tale {
         reading: reading.to_vec(),
-        opens_with_goal: true,
         urgent: false,
     }
 }
@@ -24,14 +23,13 @@ fn pages_turn_once_they_are_read_and_end_at_the_present() {
         at("a", &[100, 109, 110, 129, 130, 9_000]),
         [0, 0, 1, 1, 2, 2]
     );
-    // Everybody has the same goal: the next one begins with their own part.
-    assert_eq!(at("b", &[9_000, 9_019, 9_020]), [1, 1, 2]);
+    assert_eq!(at("b", &[9_000, 9_009, 9_010, 9_030]), [0, 0, 1, 2]);
     // Whoever told everything talks about now, also after a visit elsewhere.
     assert_eq!(at("a", &[9_100]), [2]);
     // Whoever was left in the middle begins again.
-    assert_eq!(at("c", &[9_200]), [1]);
-    assert_eq!(at("a", &[9_201]), [2]);
-    assert_eq!(at("c", &[9_300, 9_319]), [1, 1]);
+    assert_eq!(at("c", &[9_200, 9_210]), [0, 1]);
+    assert_eq!(at("a", &[9_211]), [2]);
+    assert_eq!(at("c", &[9_300, 9_309]), [0, 0]);
 }
 
 #[test]
@@ -68,10 +66,16 @@ fn comma_and_dot_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
     app.view.apply(
         &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
         "scope": {"summary": "The lamps glow at night."},
-        "tasks": [{"id": "t", "title": "Lamps", "goal": "g", "summary": "There are lamps.",
-            "kind": "implementation", "change_kind": "code"}]}}),
+        "tasks": [
+            {"id": "wall", "title": "Wall", "goal": "g", "summary": "A wall stands.",
+                "kind": "implementation", "change_kind": "code"},
+            {"id": "t", "title": "Lamps", "goal": "g", "summary": "There are lamps.",
+                "kind": "implementation", "change_kind": "code", "depends_on": ["wall"]}]}}),
     );
     app.view.plan = Some("p".into());
+    app.view
+        .apply(&json!({"seq": 2, "kind": "task", "plan_id": "p",
+        "payload": {"id": "wall", "task": "wall", "status": "approved", "round": 1}}));
     app.navigation.background_focus = Focus::Graph;
     app.office_view = true;
     let screen = |app: &mut App, key: Option<char>| {
@@ -89,10 +93,10 @@ fn comma_and_dot_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
     };
     screen(&mut app, None);
     app.select_node("worker:t".into());
-    assert!(screen(&mut app, None).contains("The lamps glow at night."));
-    assert!(screen(&mut app, Some('.')).contains("There are lamps."));
+    assert!(screen(&mut app, None).contains("There are lamps."));
+    assert!(screen(&mut app, Some('.')).contains("A wall stands."));
     assert!(screen(&mut app, Some('.')).contains("3/3"));
-    assert!(screen(&mut app, Some(',')).contains("There are lamps."));
+    assert!(screen(&mut app, Some(',')).contains("A wall stands."));
     // The cards tell no story; the keys say where it is told, and turn nothing.
     app.office_view = false;
     screen(&mut app, Some(','));
@@ -103,7 +107,7 @@ fn comma_and_dot_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
 }
 
 #[test]
-fn without_a_plan_there_is_no_story_yet() {
+fn without_a_plan_there_are_no_pages_to_turn() {
     let mut app = App::test_app();
     app.navigation.background_focus = Focus::Graph;
     app.office_view = true;
@@ -113,5 +117,8 @@ fn without_a_plan_there_is_no_story_yet() {
         .draw(|frame| app.draw_with_theme(frame, &theme))
         .unwrap();
     app.key(key_press(KeyCode::Char('.')));
-    assert_eq!(app.notice.as_deref(), Some("There is no story to tell yet"));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("There are no pages to turn here")
+    );
 }
