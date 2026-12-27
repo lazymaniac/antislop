@@ -2,7 +2,6 @@
 use super::*;
 use crate::hash;
 use crate::lean::core::plan::helpers::legacy_base_name;
-use crate::lean::core::worktree::paths::worktree_directory;
 use crate::lean::store::runtime_names::CheckoutIdentity;
 use std::collections::BTreeSet;
 
@@ -26,9 +25,13 @@ impl Resources {
 
     /// Where a view history of this session can be, whether or not one is.
     fn view_references(&self, core: &Core) -> Result<BTreeSet<String>> {
-        let directory = worktree_directory(&core.state)?;
         let names = self.checkout_names(&core.store)?;
-        let named = names.into_iter().map(|name| directory.join(name));
+        let mut states = core.store.former_paths(&core.state)?;
+        states.push(core.state.clone());
+        let named = states.iter().flat_map(|state| {
+            let directory = state.join("worktrees");
+            names.iter().map(move |name| directory.join(name))
+        });
         Ok(named
             .chain(self.paths().cloned())
             .map(|path| git::view_snapshot_ref(&path))

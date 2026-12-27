@@ -1,6 +1,6 @@
 //! The separate migrations on one old state, through a client and its daemon.
-use super::checks::{assert_migrated, assert_uncommitted, pending, reports, snapshot};
-use super::legacy_layout::{Legacy, antislop_branches};
+use super::checks::{assert_migrated, assert_uncommitted, pending, renamed, reports, snapshot};
+use super::legacy_layout::{Legacy, antislop_branches, history_ref};
 use super::*;
 use antislop::lean::daemon::{ConversationRequest, SessionRequest};
 use std::slice;
@@ -72,6 +72,34 @@ fn delete(client: &Client, state: &Path, conversation: &str) {
     }
 }
 
+fn view_histories(project: &Path) -> Vec<String> {
+    let format = "--format=%(refname)";
+    let listed = git(
+        project,
+        &["for-each-ref", format, "refs/antislop/view-history"],
+    );
+    listed.lines().map(str::to_owned).collect()
+}
+
+/// Deletes the session, which has histories below the former and the current
+/// state directory. Only the one of a path outside it stays.
+fn delete_with_histories(legacy: &Legacy, state: &Path, client: &Client) {
+    let kept = view_histories(&legacy.project);
+    for view in legacy.views() {
+        let former = legacy.state.join("worktrees").join(&view);
+        let current = state.join("worktrees").join(renamed(state, &view));
+        for path in [former, current] {
+            assert!(kept.contains(&history_ref(&path)), "{}", path.display());
+        }
+    }
+    let outside = history_ref(&legacy.project.join("outside"));
+    git(&legacy.project, &["update-ref", &outside, "HEAD"]);
+
+    delete(client, state, &legacy.conversation);
+
+    assert_eq!(view_histories(&legacy.project), [outside]);
+}
+
 #[test]
 fn a_combined_old_layout_migrates_once_and_its_session_can_be_deleted() {
     let _exclusive = exclusive();
@@ -94,7 +122,7 @@ fn a_combined_old_layout_migrates_once_and_its_session_can_be_deleted() {
     let migrated = snapshot(&legacy, &state);
     let client = restart(&fixture, &state);
     assert_eq!(snapshot(&legacy, &state), migrated);
-    delete(&client, &state, &legacy.conversation);
+    delete_with_histories(&legacy, &state, &client);
     restart(&fixture, &state);
     assert_eq!(pending(&state), Vec::<String>::new());
     assert_eq!(fixture.databases(), [state]);

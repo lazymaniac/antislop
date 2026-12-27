@@ -94,10 +94,14 @@ impl Migration<'_> {
     fn record_repairs(&mut self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {
         let repairs = self.checkouts_to_repair(former, reports)?;
         let scratch = self.state.join("task-state");
-        let moved: Vec<_> = entries(&scratch)?
-            .into_iter()
-            .map(|name| scratch.join(name))
-            .collect();
+        // The state directory's own row leads the deletion of a session to the
+        // view histories below former ones, also of views without a checkout.
+        let mut moved = vec![self.state.to_path_buf()];
+        moved.extend(
+            entries(&scratch)?
+                .into_iter()
+                .map(|name| scratch.join(name)),
+        );
         self.store.record_relocation(&Relocation {
             former,
             current: self.state,

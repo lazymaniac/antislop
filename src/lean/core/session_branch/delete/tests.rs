@@ -2,8 +2,13 @@ use super::*;
 use crate::lean::core::worktree::paths::{branch, worktree_path};
 
 mod history;
+mod renamed;
 
 const TREE: &str = "HEAD^{tree}";
+
+fn config() -> Config {
+    Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap()
+}
 
 struct Fixture {
     core: Arc<Core>,
@@ -22,14 +27,15 @@ impl Fixture {
         git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(project.join("source.txt"), "base\n").unwrap();
         git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
-        let core = Core::open(&directory.path().join("state"), config.unwrap()).unwrap();
+        let core = Core::open(&directory.path().join("state"), config()).unwrap();
         let conversation = core.start(&project).unwrap().id;
         core.store
             .interview_summary(&conversation, "Session that is deleted", 0)
             .unwrap();
         core.session_worktree(&conversation, &project).unwrap();
-        let spec = json!({"id":"t1","title":"Task","checkout_name":"task-checkout"});
+        let spec = json!({"id":"t1","title":"Task","checkout_name":"task-checkout",
+            "goal":"Write the result","kind":"implementation","change_kind":"code",
+            "acceptance_criteria":[{"id":"C1","text":"The result is written"}]});
         let task = core.store.add_plan(&conversation, &[spec]).unwrap();
         let task = task.into_iter().next().unwrap();
         let fixture = Self {

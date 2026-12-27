@@ -2,6 +2,7 @@
 //! go last, so an interrupted deletion can be repeated.
 use super::finish::FinishLease;
 use super::*;
+use crate::lean::paths::{RENAMED_FROM, present};
 
 mod files;
 mod history;
@@ -14,6 +15,7 @@ impl Core {
     /// else refuses the deletion and is named. Returns the session's branch
     /// when it is kept because `main` does not contain it.
     pub fn delete_session(&self, conversation: &str, discard: bool) -> Result<Option<String>> {
+        self.require_finished_rename()?;
         let _lease = self.reserve_deletion(conversation)?;
         let resources = Resources::load(self, conversation)?;
         if !discard {
@@ -31,6 +33,16 @@ impl Core {
         resources.remove_files(self)?;
         self.store.delete_session(conversation)?;
         Ok(kept)
+    }
+
+    /// Until then the former state directory may not be recorded and old view
+    /// names not registered, so their histories would be left without a trace.
+    fn require_finished_rename(&self) -> Result<()> {
+        require(
+            !present(&self.state.join(RENAMED_FROM))?,
+            "the rename of the project state directory is not finished; restarting antislop \
+             retries it, and the session can be deleted after that",
+        )
     }
 
     /// No work starts in a session while its resources are removed.

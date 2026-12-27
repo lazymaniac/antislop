@@ -7,7 +7,7 @@ use crate::lean::store::runtime_moves::{PendingName, RuntimeMove};
 use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Namespace};
 use std::{fs, slice};
 
-fn view_reference(fixture: &Fixture, name: &str) -> String {
+pub(super) fn view_reference(fixture: &Fixture, name: &str) -> String {
     git::view_snapshot_ref(&fixture.core.state.join("worktrees").join(name))
 }
 
@@ -15,7 +15,7 @@ fn keep(fixture: &Fixture, reference: &str) {
     git::ok(&fixture.project, &["update-ref", reference, "HEAD"]).unwrap();
 }
 
-fn keep_names(fixture: &Fixture, names: &[String]) {
+pub(super) fn keep_names(fixture: &Fixture, names: &[String]) {
     for name in names {
         keep(fixture, &view_reference(fixture, name));
     }
@@ -23,19 +23,19 @@ fn keep_names(fixture: &Fixture, names: &[String]) {
 
 /// Registers a checkout of `identity`; `present` adopts `name` as an earlier
 /// version's.
-fn register(fixture: &Fixture, identity: &str, name: &str, present: bool) -> String {
+pub(super) fn register(fixture: &Fixture, identity: &str, name: &str, present: bool) -> String {
     let request = NameRequest::new(Namespace::Checkout, identity, Some("checkout"));
     runtime_names::register(&fixture.core.store, &request, name, present).unwrap()
 }
 
-fn antislop_references(fixture: &Fixture) -> String {
+pub(super) fn antislop_references(fixture: &Fixture) -> String {
     let format = "--format=%(refname) %(objectname)";
     git::ok(&fixture.project, &["for-each-ref", format, "refs/antislop"]).unwrap()
 }
 
 /// Gives another session, and nobody, references and returns what
 /// `refs/antislop` then lists: what every deletion here has to leave.
-fn bystanders(fixture: &Fixture) -> String {
+pub(super) fn bystanders(fixture: &Fixture) -> String {
     let other = fixture.core.start(&fixture.project).unwrap().id;
     let spec = json!({"id":"t1","title":"Task","checkout_name":"other-checkout"});
     let task = fixture.core.store.add_plan(&other, &[spec]).unwrap();

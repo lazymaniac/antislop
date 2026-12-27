@@ -164,6 +164,8 @@ CREATE INDEX IF NOT EXISTS runtime_names_legacy ON runtime_names(namespace,legac
 -- `done` = 1 is a completed move; writers of a completed move set it
 -- explicitly. 0 means only that the directory has moved but its Git link
 -- still needs repair, which only a rename of the project directory writes.
+-- Such a rename also has a row for the state directory itself, by which
+-- deleting a session finds the view histories below former ones.
 CREATE TABLE IF NOT EXISTS runtime_moves(
  former TEXT PRIMARY KEY, current TEXT NOT NULL, repository TEXT,
  done INTEGER NOT NULL DEFAULT 0);
