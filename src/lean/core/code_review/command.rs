@@ -4,10 +4,8 @@
 use super::job::Job;
 use super::slot::Slot;
 use crate::lean::code_review::{CheckResult, CheckStatus, FindingState, NewFinding, Origin};
-use crate::lean::code_review::{Checkout, Place, Severity, places};
-use crate::lean::code_review::{
-    comparable_line, each_mention, is_span_or_source, names_only_a_place,
-};
+use crate::lean::code_review::{Checkout, Lookup, Place, Severity, places};
+use crate::lean::code_review::{comparable_line, is_span_or_source, names_only_a_place};
 use crate::lean::core::task::verification::Check;
 use crate::lean::store::{CodeReview, FindingText, PartDone, ReviewPart};
 use crate::lean::tui::sanitize;
@@ -126,13 +124,9 @@ fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
     let scope = job.review.files_in_full();
     let scope: HashSet<&str> = scope.map(|file| file.path.as_str()).collect();
     let snapshot = &job.review.snapshot;
-    let named = named_places(
-        &job.slot.core,
-        &job.repository,
-        snapshot,
-        &ran.output,
-        places,
-    )?;
+    let named = in_checkout(&job.slot.core, &job.repository, snapshot, |checkout| {
+        places(&ran.output, checkout)
+    })?;
     let finding = |place: &Place| placed(check, &lines, place, &scope);
     let mut findings: Vec<NewFinding> = named.iter().map(finding).collect();
     let states = findings.iter().map(|finding| finding.state);
@@ -151,14 +145,13 @@ fn failed(job: &Job, check: &str, ran: &Ran<'_>) -> Result<PartDone> {
     Ok(done(check, CheckStatus::Failed, note, findings))
 }
 
-/// The places that `find` reads from the output in the files of `commit`.
-fn named_places(
+/// Hands `read` the files of `commit` and where a command ran on it.
+fn in_checkout<T>(
     core: &Core,
     repository: &Path,
     commit: &str,
-    output: &str,
-    find: fn(&str, &Checkout<'_>) -> Vec<Place>,
-) -> Result<Vec<Place>> {
+    read: impl FnOnce(&Checkout<'_>) -> T,
+) -> Result<T> {
     let files = git::tree_regular_paths(repository, commit)?;
     let prefix = git::project_prefix(repository)?;
     let checkout = core.baseline_path();
@@ -170,7 +163,7 @@ fn named_places(
         prefix: &prefix,
         files: &files,
     };
-    Ok(find(output, &checkout))
+    Ok(read(&checkout))
 }
 
 /// A finding that named a place in a file.
@@ -189,23 +182,27 @@ pub(super) fn line_still_reported(
     ran: &Ran<'_>,
 ) -> Result<Option<usize>> {
     let lines: Vec<&str> = ran.output.lines().collect();
-    let named = named_places(&slot.core, repository, commit, &ran.output, each_mention)?;
-    let mut at_path = named.into_iter().filter(|place| place.path == finding.path);
-    let same = at_path.find(|place| same_message(finding, &lines, place.output_line));
-    Ok(same.map(|place| place.line))
+    in_checkout(&slot.core, repository, commit, |checkout| {
+        let lookup = Lookup::new(checkout);
+        let named = lookup.each_place(&ran.output).into_iter();
+        let mut at_path = named.filter(|place| place.path == finding.path);
+        let same = at_path.find(|place| same_message(finding, &lines, place.output_line, &lookup));
+        same.map(|place| place.line)
+    })
 }
 
 /// Whether `lines[at]` reports what `finding` did: the same line without what
 /// differs between runs and, where that line is the place alone, the same
 /// message above it.
-fn same_message(finding: &Reported<'_>, lines: &[&str], at: usize) -> bool {
-    let stable = |text: &str| comparable_line(text, finding.path);
+fn same_message(finding: &Reported<'_>, lines: &[&str], at: usize, lookup: &Lookup<'_>) -> bool {
+    let plain = |text: &str| lookup.unify_spellings(text, finding.path);
+    let stable = |text: &str| comparable_line(&plain(text), finding.path);
     let line = message(lines, at);
     let problem = finding.text.problem.as_str();
     if stable(&line) != stable(problem) {
         return false;
     }
-    if !names_only_a_place(&line, finding.path) {
+    if !names_only_a_place(&plain(&line), finding.path) {
         return true;
     }
     // The evidence of a finding holds the lines above the one it took.

@@ -13,6 +13,7 @@ use crate::{Result, invalid};
 pub use pending::{Pending, pending};
 pub use pin::Pin;
 pub(in crate::lean) use private::Private;
+pub(super) use select::collapse_dots;
 pub(in crate::lean) use select::unread;
 use serde::{Deserialize, Serialize};
 use std::fmt;

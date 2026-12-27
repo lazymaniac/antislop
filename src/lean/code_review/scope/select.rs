@@ -127,7 +127,7 @@ fn under(paths: &[String], taken: &Taken, entries: &[TreeFile]) -> Result<Wanted
     require(!paths.is_empty(), "no path is given")?;
     let mut roots = Vec::new();
     for path in paths {
-        let root = inside(path)
+        let root = collapse_dots(path)
             .ok_or_else(|| invalid(format!("path `{path}` is not inside the project")))?;
         let known = entries.iter().map(|entry| &entry.path);
         let mut known = known.chain(taken.unreadable.keys());
@@ -140,9 +140,9 @@ fn under(paths: &[String], taken: &Taken, entries: &[TreeFile]) -> Result<Wanted
     Ok(Wanted::Under(roots))
 }
 
-/// The path from the project root without `.` and `..`; `None` when it is
-/// empty or leaves the project.
-fn inside(path: &str) -> Option<String> {
+/// A relative path without `.` and `..`; `None` when it is empty or leaves the
+/// directory it is relative to.
+pub(in crate::lean::code_review) fn collapse_dots(path: &str) -> Option<String> {
     let mut parts = Vec::new();
     for part in Path::new(path).components() {
         match part {

@@ -81,6 +81,49 @@ fn findings_whose_problem_stays_end_as_failing_and_can_be_marked_again() {
         .unwrap();
 }
 
+/// The outcome and note of each finding of the command: the one told above its
+/// place and the one told on its line.
+fn command_outcomes(fixture: &Fixture) -> Vec<(Option<Outcome>, String)> {
+    let rows = fixture.project.findings(&fixture.review).into_iter();
+    let mut rows: Vec<_> = rows.filter(|row| row.check.starts_with("cmd:")).collect();
+    rows.sort_by_key(|row| row.line);
+    let store = &fixture.project.core.store;
+    let detail = |id: &str| store.code_review_finding(&fixture.review, id).unwrap();
+    let details = rows.iter().map(|row| detail(&row.id));
+    details
+        .map(|detail| {
+            assert_eq!(detail.finding.path.as_deref(), Some("src/cmd.rs"));
+            (detail.finding.outcome, detail.outcome_note)
+        })
+        .collect()
+}
+
+#[test]
+fn a_problem_still_reported_with_dots_in_its_path_keeps_its_finding_failing() {
+    let fixture = Fixture::with_dotted_places(moved());
+
+    let session = fixed(&fixture, Team::SmallChange);
+
+    let completed = fixture.event(&session, "session_completed").unwrap();
+    let branch = completed["branch"].as_str().unwrap();
+    let expected = [2, 4].map(|line| {
+        let note = format!("still reported at src/cmd.rs:{line} on `{branch}`");
+        (Some(Outcome::Failing), note)
+    });
+    assert_eq!(command_outcomes(&fixture), expected);
+}
+
+#[test]
+fn a_problem_gone_from_a_path_with_dots_ends_its_finding_as_fixed() {
+    let fixture = Fixture::with_dotted_places(solved());
+
+    fixed(&fixture, Team::SmallChange);
+
+    let outcomes = command_outcomes(&fixture).into_iter();
+    let outcomes: Vec<_> = outcomes.map(|found| found.0).collect();
+    assert_eq!(outcomes, [Some(Outcome::Fixed); 2]);
+}
+
 /// The other half of the rule: a session without final audit records no
 /// completion, so the report of its approved tasks ends it.
 #[test]

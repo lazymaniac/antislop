@@ -15,8 +15,29 @@ fn still_reported(output: &str, at: usize, later: &str) -> bool {
         text: &text,
     };
     let later: Vec<&str> = later.lines().collect();
-    let mut named = (0..later.len()).filter(|at| later[*at].contains(PATH));
-    named.any(|at| same_message(&finding, &later, at))
+    let files = HashSet::from([PATH.to_owned(), "src/x/b.rs".to_owned()]);
+    let checkout = Checkout {
+        roots: &[],
+        prefix: "",
+        files: &files,
+    };
+    let lookup = Lookup::new(&checkout);
+    let mut named = (0..later.len()).filter(|at| later[*at].contains("a.rs"));
+    named.any(|at| same_message(&finding, &later, at, &lookup))
+}
+
+#[test]
+fn a_finding_is_still_reported_by_another_spelling_of_its_path() {
+    let told = |name: &str, line| format!("{name}:{line}:1: two");
+    let alone = |name: &str, line| format!("error: two\n  --> {name}:{line}:1");
+    let (dotted, plain) = ("src/x/../a.rs", PATH);
+
+    for (before, after) in [(dotted, plain), (plain, dotted), (dotted, "./src/a.rs")] {
+        assert!(still_reported(&told(before, 3), 0, &told(after, 5)));
+        assert!(still_reported(&alone(before, 3), 1, &alone(after, 5)));
+    }
+    let other = format!("{plain}:5:1: three");
+    assert!(!still_reported(&told(dotted, 3), 0, &other));
 }
 
 #[test]

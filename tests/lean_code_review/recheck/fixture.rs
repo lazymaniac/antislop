@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 /// BROKEN, in the shape a compiler uses: the message above the place.
 const COMMAND: &str = r#"awk '/BROKEN/ {for (i = 3; i <= NF; i++) printf "error: %s\n  --> src/cmd.rs:%d:1\n", $i, NR; bad = 1} END {exit bad}' src/cmd.rs"#;
 
+/// Like [`COMMAND`] for a path with `..`: the word `two` is told on the line of
+/// its place, the others above a line that holds only the place.
+const DOTTED: &str = r#"awk '/BROKEN/ {for (i = 3; i <= NF; i++) if ($i == "two") printf "src/../src/./cmd.rs:%d:1: two\n", NR; else printf "error: %s\n  --> src/../src/./cmd.rs:%d:1\n", $i, NR; bad = 1} END {exit bad}' src/cmd.rs"#;
+
 pub const FILES: [(&str, &str); 3] = [
     ("src/long.rs", LONG),
     ("src/cmd.rs", "// BROKEN one\n// fine\n// BROKEN two\n"),
@@ -52,7 +56,15 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new(writes: Value) -> Self {
-        let (project, cli) = installed();
+        Self::marked(installed(COMMAND), writes)
+    }
+
+    /// Like [`Fixture::new`], with a command that names its places with `..`.
+    pub fn with_dotted_places(writes: Value) -> Self {
+        Self::marked(installed(DOTTED), writes)
+    }
+
+    fn marked((project, cli): (Project, PathBuf), writes: Value) -> Self {
         let review = reviewed(&project, &cli, &Scope::Project);
         let review = mark_finished(&project, review, to_mark);
         Self::of(project, cli, review, writes)
@@ -61,7 +73,7 @@ impl Fixture {
     /// Like [`Fixture::new`], with a review of the commit, which gets a
     /// summary; `control` steers it from the start.
     pub fn of_commit(writes: Value, control: &str) -> Self {
-        let (project, cli) = installed();
+        let (project, cli) = installed(COMMAND);
         fs::write(control_file(&cli, control), "").unwrap();
         let commit = Scope::Commit("HEAD".into());
         let review = reviewed(&project, &cli, &commit);
@@ -72,7 +84,7 @@ impl Fixture {
     /// Like [`Fixture::new`], with a review that still runs: its gate agent
     /// waits until `.hold-gate` is gone.
     pub fn running(writes: Value) -> Self {
-        let (project, cli) = installed();
+        let (project, cli) = installed(COMMAND);
         fs::write(control_file(&cli, ".hold-gate"), "").unwrap();
         let review = reviewed(&project, &cli, &Scope::Project);
         let found = || project.findings(&review).into_iter().filter(to_mark);
@@ -204,12 +216,12 @@ impl Fixture {
     }
 }
 
-fn installed() -> (Project, PathBuf) {
+fn installed(command: &str) -> (Project, PathBuf) {
     let mut cli = PathBuf::new();
     let project = Project::holding(&FILES, |directory| {
         cli = directory.join("codex");
         common::install_probe_cli(&cli, include_str!("agents.py"));
-        config(&cli)
+        config(&cli, command)
     });
     (project, cli)
 }
@@ -247,7 +259,7 @@ fn wanted(finding: &ReviewFinding) -> Option<usize> {
 }
 
 /// One risk check besides the usual ones, and short functions only.
-fn config(cli: &Path) -> Config {
+fn config(cli: &Path, command: &str) -> Config {
     let base = common::fixture_config_toml(cli, None);
     let text = format!("{base}\n[code_size]\nmax_function_lines = 3\n");
     let mut config = Config::from_toml(&text).unwrap();
@@ -258,7 +270,7 @@ fn config(cli: &Path) -> Config {
     config.review_risks.insert(WorkKind::Implementation, risk);
     let log = cli.with_extension("runs");
     let logged = format!(
-        "echo \"$(pwd) $(git rev-parse HEAD)\" >> '{}'; {COMMAND}",
+        "echo \"$(pwd) $(git rev-parse HEAD)\" >> '{}'; {command}",
         log.display()
     );
     config.verification.commands = vec![logged];

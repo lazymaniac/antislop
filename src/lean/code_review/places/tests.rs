@@ -6,10 +6,14 @@ fn files() -> HashSet<String> {
     let files = [
         "src/a.rs",
         "src/b.ts",
+        "src/b.rs",
         "a.rs",
         "docs/Zażółć/żółw 🐢.md",
         "my dir/c.py",
         "app/(auth)/page.tsx",
+        "tests/support/resources.rs",
+        "tests/common/mod.rs",
+        "src/my dir/d.py",
     ];
     files.map(str::to_owned).into()
 }
@@ -138,6 +142,107 @@ fn a_project_below_the_checkout_is_named_from_either_place() {
     }
     let outside = format!("{ROOT}/src/a.rs:12");
     assert_eq!(found_below("app/", &outside), []);
+}
+
+#[test]
+fn a_name_with_dots_is_resolved_before_it_is_looked_up() {
+    let far = "common/../".repeat(20);
+    let spellings = [
+        "tests/common/../support/resources.rs".to_owned(),
+        "./tests/./support/resources.rs".to_owned(),
+        format!("tests/{far}support/resources.rs"),
+    ];
+    let expected = place("tests/support/resources.rs", 19);
+    for name in spellings {
+        let absolute = format!("{ROOT}/{name}");
+        let below = format!("{ROOT}/app/{name}");
+        let from_root = format!("app/{name}");
+        for output in [&name, &absolute] {
+            let told = format!("thread 't' panicked at {output}:19:5:");
+            assert_eq!(found(&told), expected, "{told}");
+        }
+        for output in [&name, &from_root, &below] {
+            assert_eq!(found_below("app/", &format!("{output}:19")), expected);
+        }
+    }
+}
+
+#[test]
+fn a_name_keeps_the_spelling_of_the_output_without_the_words_before_it() {
+    let roots = [ROOT.to_owned()];
+    let checkout = Checkout {
+        roots: &roots,
+        prefix: "",
+        files: &files(),
+    };
+    let names = [
+        ("at docs/../src/a.rs:3", "docs/../src/a.rs", "src/a.rs"),
+        ("(7) at tests/../a.rs:3", "tests/../a.rs", "a.rs"),
+        ("in my dir/../a.rs:3", "my dir/../a.rs", "a.rs"),
+        ("in my dir/./c.py:3", "my dir/./c.py", "my dir/c.py"),
+        ("app/(auth)/../../a.rs:3", "app/(auth)/../../a.rs", "a.rs"),
+        ("src/b.rs needs tests/../a.rs:3", "tests/../a.rs", "a.rs"),
+        ("src/b.rs, tests/../a.rs:3", "tests/../a.rs", "a.rs"),
+        ("src/b.rs,tests/../a.rs:3", "tests/../a.rs", "a.rs"),
+        ("files=src/b.rs|tests/../a.rs:3", "tests/../a.rs", "a.rs"),
+    ];
+    let lookup = Lookup::new(&checkout);
+    for (output, name, path) in names {
+        let named = lookup.named_in(output, 0);
+        let named: Vec<_> = named.map(|(name, place)| (name, place.path)).collect();
+        assert_eq!(named, [(name, path.to_owned())], "{output}");
+    }
+    let both = "src/b.rs(1) from tests/../a.rs:3";
+    let expected = [("src/b.rs", 1), ("a.rs", 3)].map(|(path, line)| (path.to_owned(), line));
+    assert_eq!(found(both), expected);
+}
+
+#[test]
+fn an_absolute_name_with_dots_can_hold_spaces() {
+    let output = format!("{ROOT}/src/my dir/../../a.rs:3");
+    assert_eq!(found(&output), place("a.rs", 3));
+}
+
+#[test]
+fn words_after_an_absolute_name_are_not_read_into_it() {
+    let outputs = [
+        format!("{ROOT}/src/b.rs needs tests/../a.rs:3"),
+        format!("at {ROOT}/src/b.rs, included by tests/../a.rs:3"),
+    ];
+    for output in outputs {
+        assert_eq!(found(&output), place("a.rs", 3), "{output}");
+    }
+}
+
+#[test]
+fn a_name_that_enters_the_project_and_leaves_it_is_none() {
+    for output in ["app/../a.rs:3", "./app/../a.rs:3", "app/../src/a.rs:3"] {
+        assert_eq!(found_below("app/", output), [], "{output}");
+    }
+    for stays in ["app/tests/../a.rs:3", "app/../app/a.rs:3"] {
+        assert_eq!(found_below("app/", stays), place("a.rs", 3), "{stays}");
+    }
+}
+
+#[test]
+fn a_name_that_leaves_its_directory_or_resolves_to_no_file_is_none() {
+    let outputs = [
+        "../other/src/a.rs:3".to_owned(),
+        "../src/a.rs:3".to_owned(),
+        "src/../../a.rs:3".to_owned(),
+        "see x/y src/../../a.rs:3".to_owned(),
+        "src/../../src/a.rs:3".to_owned(),
+        "tests/common/../missing.rs:3".to_owned(),
+        // No such directory to leave, also with the words after a space.
+        "src/x/../a.rs:3".to_owned(),
+        "lib/my dir/../a.rs:3".to_owned(),
+        format!("{ROOT}/../src/a.rs:3"),
+        format!("{ROOT}/src/../../baseline/a.rs:3"),
+    ];
+    for output in outputs {
+        assert_eq!(found(&output), [], "{output}");
+        assert_eq!(found_below("app/", &output), [], "{output}");
+    }
 }
 
 #[test]
