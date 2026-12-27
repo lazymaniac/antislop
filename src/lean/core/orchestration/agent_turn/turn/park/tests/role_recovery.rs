@@ -2443,3 +2443,6 @@ fn parked_role_recovery_resumes_an_independent_planning_consultation() {
 
 #[path = "role_recovery/revision.rs"]
 mod revision;
+
+#[path = "role_recovery/code_review.rs"]
+mod code_review;

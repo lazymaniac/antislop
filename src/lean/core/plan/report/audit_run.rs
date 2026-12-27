@@ -56,12 +56,8 @@ impl Core {
         let (owner_kind, payload) = if input.automatic {
             ("audit", None)
         } else {
-            let payload = json!({
-                "plan": input.plan_id,
-                "binding": binding,
-                "results": input.results,
-                "requests": self.pending_review_requests(input.conversation, AUDITOR)?,
-            });
+            let requests = self.pending_review_requests(input.conversation, AUDITOR)?;
+            let payload = json!({"requests": requests});
             ("queued_audit", Some(payload.to_string()))
         };
         Ok(store::WorkflowAssignment {
