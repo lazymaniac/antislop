@@ -9,7 +9,7 @@ use rusqlite::params;
 
 mod failures;
 mod payloads;
-mod superseded;
+pub(super) mod superseded;
 mod superseded_reviews;
 
 pub(super) fn restart(fixture: Fixture) -> Fixture {
@@ -51,6 +51,14 @@ pub(super) fn root(fixture: &Fixture) -> PathBuf {
     fixture.directory.path().canonicalize().unwrap()
 }
 
+/// Makes the project a git repository holding one source file.
+fn commit_source(fixture: &Fixture) -> String {
+    let project = root(fixture).join("project");
+    git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
+    std::fs::write(project.join("source.txt"), "base\n").unwrap();
+    git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap()
+}
+
 fn launches(fixture: &Fixture) -> Vec<String> {
     std::fs::read_to_string(root(fixture).join("launches"))
         .unwrap_or_default()
@@ -85,7 +93,7 @@ pub(super) fn events(fixture: &Fixture, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-fn notices(fixture: &Fixture, text: &str) -> usize {
+pub(super) fn notices(fixture: &Fixture, text: &str) -> usize {
     events(fixture, "notice")
         .iter()
         .filter(|notice| {
@@ -457,9 +465,7 @@ fn a_held_revision_of_a_graph_that_moved_on_says_so() {
 
 fn written_change(fixture: &Fixture) -> Task {
     let project = root(fixture).join("project");
-    git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
-    std::fs::write(project.join("source.txt"), "base\n").unwrap();
-    let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
+    let base = commit_source(fixture);
     std::fs::write(project.join("source.txt"), "changed\n").unwrap();
     let result = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
     let mut spec = contract("Change the source");

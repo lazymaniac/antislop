@@ -2,6 +2,8 @@ use super::review_resume::{confirm_interview, continue_session, events, restart,
 use super::*;
 use crate::lean::{PLANNER, PLANNER_BLOCKER};
 
+mod claims;
+
 /// Plans one inspection task and approves it in review. With `.consult` next to
 /// it, the planner first consults UI design itself and records what it saw.
 const PLANNER_CLI: &str = r###"#!/usr/bin/env python3
@@ -27,6 +29,8 @@ def consult():
         seen.write(result["state"] + "\n")
     if result["state"] == "interrupted":
         result = tool("consult_planning", refresh=True, **question)
+    if os.path.exists(__file__ + ".advisory"):
+        return
     while result["state"] == "running":
         time.sleep(0.02)
         result = tool("read_planning_result", reference=result["reference"])
@@ -53,15 +57,20 @@ fn lines(fixture: &Fixture, suffix: &str) -> Vec<String> {
         .collect()
 }
 
-/// Starts planning and returns while the consultation of `kind` is running.
-fn consulting(kind: &str, planner_consults: bool) -> Fixture {
-    let fixture = fixture(Team::Feature);
-    let script = beside_cli(&fixture, "");
+fn write_planner_cli(fixture: &Fixture) {
+    let script = beside_cli(fixture, "");
     std::fs::write(&script, PLANNER_CLI).unwrap();
     interactive(&script);
+}
+
+/// Starts planning with the consultation of `kind` held and the `switches` of
+/// the planner CLI set, and returns while that consultation is running.
+fn fixture_consulting(kind: &str, switches: &[&str]) -> Fixture {
+    let fixture = fixture(Team::Feature);
+    write_planner_cli(&fixture);
     std::fs::write(beside_cli(&fixture, ".hold_consultation"), kind).unwrap();
-    if planner_consults {
-        std::fs::write(beside_cli(&fixture, ".consult"), "").unwrap();
+    for switch in switches {
+        std::fs::write(beside_cli(&fixture, switch), "").unwrap();
     }
     confirm_interview(&fixture);
     fixture.core.wake(&fixture.conversation);
@@ -69,6 +78,11 @@ fn consulting(kind: &str, planner_consults: bool) -> Fixture {
         lines(&fixture, ".consultations").contains(&kind.to_owned())
     });
     fixture
+}
+
+fn consulting(kind: &str, planner_consults: bool) -> Fixture {
+    let switches: &[&str] = if planner_consults { &[".consult"] } else { &[] };
+    fixture_consulting(kind, switches)
 }
 
 fn blockers(fixture: &Fixture) -> Vec<String> {
@@ -87,17 +101,22 @@ fn failed_planner_turns(fixture: &Fixture) -> i64 {
     db.query_row(query, [PLANNER], |row| row.get(0)).unwrap()
 }
 
-/// Restarts the stopped core, presses Space and waits for the proposed plan.
+/// Presses Space, lets consultations finish and waits for the proposed plan.
+fn continued(fixture: &Fixture) {
+    let _ = std::fs::remove_file(beside_cli(fixture, ".hold_consultation"));
+    continue_session(fixture);
+    wait_for("no plan was proposed", || {
+        !events(fixture, "plan_proposed").is_empty()
+    });
+    settled(fixture);
+    assert_eq!(failed_planner_turns(fixture), 0);
+    assert!(blockers(fixture).is_empty(), "{:?}", blockers(fixture));
+}
+
+/// Restarts the stopped core and continues to the proposed plan.
 fn resumed(fixture: Fixture) -> Fixture {
     let fixture = restart(fixture);
-    std::fs::remove_file(beside_cli(&fixture, ".hold_consultation")).unwrap();
-    continue_session(&fixture);
-    wait_for("no plan was proposed", || {
-        !events(&fixture, "plan_proposed").is_empty()
-    });
-    settled(&fixture);
-    assert_eq!(failed_planner_turns(&fixture), 0);
-    assert!(blockers(&fixture).is_empty(), "{:?}", blockers(&fixture));
+    continued(&fixture);
     fixture
 }
 

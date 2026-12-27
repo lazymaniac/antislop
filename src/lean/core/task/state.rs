@@ -58,6 +58,16 @@ impl Core {
         task.status = status.into();
         record_stop_reason(task, reason);
         self.publish_task(conversation, task, reason)?;
+        // Such a task ran its last attempt; Retry and Restart begin another.
+        if matches!(
+            status,
+            status::APPROVED | status::FAILED | status::CANCELLED
+        ) && let Err(error) = self.store.settle_attempt_interruptions(&task.id)
+        {
+            // The task is stored by now, so its callers must not fail on this.
+            let told = format!("could not settle the task's interrupted attempt: {error}");
+            self.notice(conversation, &told);
+        }
         self.record_stop_progress(conversation, task, status)?;
         self.queue_worktree_cleanup(&task.id);
         Ok(())

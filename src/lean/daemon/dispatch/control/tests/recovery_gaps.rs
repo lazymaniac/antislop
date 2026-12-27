@@ -4,7 +4,13 @@ use crate::lean::turn_result::TurnResult;
 use crate::lean::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, TurnStatus};
 use rusqlite::params;
 
-fn turn(fixture: &Fixture, role: &str, upto: u64, plan: Option<&str>, kind: &str) -> Turn {
+pub(super) fn turn(
+    fixture: &Fixture,
+    role: &str,
+    upto: u64,
+    plan: Option<&str>,
+    kind: &str,
+) -> Turn {
     let assignment = (!kind.is_empty()).then(|| WorkflowAssignment {
         owner_kind: kind.into(),
         owner_id: plan.unwrap_or_default().into(),
@@ -37,7 +43,7 @@ fn plan(fixture: &Fixture) -> (String, String) {
     (task.plan_id, task.id)
 }
 
-fn pending(fixture: &Fixture) -> Vec<(String, Option<String>)> {
+pub(super) fn pending(fixture: &Fixture) -> Vec<(String, Option<String>)> {
     fixture
         .core
         .store

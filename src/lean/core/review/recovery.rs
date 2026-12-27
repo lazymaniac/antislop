@@ -28,18 +28,7 @@ impl Core {
             .map(|claim| ((claim.owner_kind.clone(), claim.owner_id.clone()), claim))
             .collect();
         for claim in newest.into_values() {
-            let resumed = match claim.owner_kind.as_str() {
-                "proposal" => {
-                    self.wake(conversation);
-                    Ok(())
-                }
-                "revision_job" => self.resume_interrupted_revision(&claim),
-                "code_review" => self.resume_interrupted_code_review(&claim),
-                "queued_audit" => self.resume_agent_reviews(conversation),
-                "manual_review" => self.resume_interrupted_manual_review(&claim),
-                _ => Ok(()),
-            };
-            if let Err(error) = resumed {
+            if let Err(error) = self.resume_interrupted_review(&claim) {
                 self.notice(
                     conversation,
                     &format!("could not resume an interrupted review: {error}"),
@@ -47,6 +36,41 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    fn resume_interrupted_review(self: &Arc<Self>, claim: &InterruptionClaim) -> Result<()> {
+        let conversation = claim.conversation_id.as_str();
+        match claim.owner_kind.as_str() {
+            "proposal" => {
+                self.wake(conversation);
+                Ok(())
+            }
+            "revision_job" => self.resume_interrupted_revision(claim),
+            "code_review" => self.resume_interrupted_code_review(claim),
+            "queued_review" => self.resume_queued_request(claim, PLAN_REVIEWER),
+            "queued_audit" => self.resume_queued_request(claim, AUDITOR),
+            "manual_review" => self.resume_interrupted_manual_review(claim),
+            _ => Ok(()),
+        }
+    }
+
+    /// Another turn of `role` can take a held request, such as an automatic
+    /// review; then only a recorded verdict is left to publish.
+    fn resume_queued_request(
+        self: &Arc<Self>,
+        claim: &InterruptionClaim,
+        role: &str,
+    ) -> Result<()> {
+        let conversation = claim.conversation_id.as_str();
+        if self.store.pending_mail(conversation, role)?.is_empty()
+            && matches!(
+                self.unchanged_review_continuation(claim)?,
+                ReviewContinuation::Run(_)
+            )
+        {
+            return self.retire_review_claim(claim, "another turn took its request");
+        }
+        self.resume_agent_reviews(conversation)
     }
 
     pub(in crate::lean) fn retire_review_claim(

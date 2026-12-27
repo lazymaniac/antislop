@@ -120,12 +120,14 @@ impl Core {
     }
 
     pub(in crate::lean) fn recovered_park_holds_orchestration(&self, conversation: &str) -> bool {
-        self.any_recovering(|owner, role| {
-            owner == conversation
-                && (ORCHESTRATION_ROLES.contains(&role)
-                    || role == PLAN_REVIEWER
-                    || role.starts_with("planning-"))
-        })
+        self.any_recovering(|owner, role| owner == conversation && Self::holds_orchestration(role))
+    }
+
+    /// Whether orchestration waits for a parked turn of `role`.
+    pub(in crate::lean) fn holds_orchestration(role: &str) -> bool {
+        ORCHESTRATION_ROLES.contains(&role)
+            || role == PLAN_REVIEWER
+            || role.starts_with("planning-")
     }
 
     pub(in crate::lean::core::orchestration::agent_turn) fn take_recovered_result(

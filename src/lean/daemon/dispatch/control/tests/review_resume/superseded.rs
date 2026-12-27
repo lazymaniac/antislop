@@ -1,14 +1,24 @@
 use super::*;
 use crate::lean::store::InterruptionClaim;
 
+mod failed;
+mod integrated;
 mod reset;
 
-const HELD: &str = "the daemon restarted while this session had work in progress";
+pub(in super::super) const HELD: &str =
+    "the daemon restarted while this session had work in progress";
 
 pub(super) fn spec(id: &str, goal: &str) -> Value {
     let mut spec = contract(goal);
     spec["id"] = json!(id);
     spec
+}
+
+fn writer_spec(id: &str) -> Value {
+    let mut writer = spec(id, "Change the source");
+    writer["kind"] = json!("implementation");
+    writer["change_kind"] = json!("code");
+    writer
 }
 
 fn two_tasks() -> Vec<Value> {
@@ -102,13 +112,28 @@ fn restart_again(fixture: Fixture) -> Fixture {
     restart(fixture)
 }
 
-fn assert_quiet_restart(fixture: Fixture) {
+pub(in super::super) fn assert_quiet_restart(fixture: Fixture) -> Fixture {
     assert!(!fixture.core.store.paused(&fixture.conversation).unwrap());
     let told = notices(&fixture, HELD);
     let fixture = restart_again(fixture);
     assert!(!fixture.core.store.paused(&fixture.conversation).unwrap());
     assert_eq!(notices(&fixture, HELD), told);
     assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
+    fixture
+}
+
+/// The runner reports a blocked plan to the orchestrator, which starts later.
+pub(super) fn answered(fixture: &Fixture) {
+    wait_for("the blocked plan was not answered", || {
+        let core = &fixture.core;
+        let conversation = &fixture.conversation;
+        let messages = core.store.messages_after(conversation, 0).unwrap();
+        messages
+            .iter()
+            .any(|message| message.text.starts_with("Tasks need coordination"))
+            && core.pending_orchestration(conversation).unwrap().is_none()
+            && !core.busy()
+    });
 }
 
 pub(super) fn pending_claims(fixture: &Fixture) -> Vec<InterruptionClaim> {

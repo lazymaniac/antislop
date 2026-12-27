@@ -416,6 +416,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     let conversation = support::fixture_conversation(&core, &project).unwrap().id;
     drop(core);
     let daemon = Daemon::start(&project, &config, &state, &registry);
+    support::continue_held_session(&daemon.client, &conversation);
     let _release_worker = common::ReleaseOnDrop(run.root.join("release-worker"));
     let proxy_state = run.root.join("proxy");
     let proxy = Proxy::start(&proxy_state, &state);

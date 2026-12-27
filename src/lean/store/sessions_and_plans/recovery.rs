@@ -107,38 +107,9 @@ pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>>
 pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
     reconcile_receipts(tx)?;
     for turn in running_turn_rows(tx)? {
-        if Store::cancellation_exists_tx(tx, "turn", &turn)? {
-            cancel_turn(tx, &turn)?;
-            continue;
-        }
-        let assignment = assignment_of(tx, &turn)?;
-        if let Some(assignment) = &assignment
-            && Store::cancellation_exists_tx(tx, &assignment.owner_kind, &assignment.owner_id)?
-        {
-            cancel_turn(tx, &turn)?;
-            continue;
-        }
-        let details = turn_details(tx, &turn)?;
-        if insert_interruption_claim(tx, details.claim(&turn, "turn", &turn, None))? {
-            tx.execute(
-                "UPDATE mail SET delivered_turn=NULL,delivered_ms=NULL WHERE delivered_turn=?1",
-                [&turn],
-            )?;
-            settle_successor(tx, &turn)?;
-            record_turn_interruption(tx, &turn, &details)?;
-        }
-
-        let assignment = match assignment {
-            Some(assignment) => Some(assignment),
-            None => infer_workflow_assignment(tx, &details)?,
-        };
-        if let Some(a) = &assignment {
-            insert_interruption_claim(
-                tx,
-                details.claim(&turn, &a.owner_kind, &a.owner_id, Some(a)),
-            )?;
-        }
+        record_running_turn(tx, &turn)?;
     }
+    settle_consultation_claims(tx)?;
     record_completed_workflow_assignments(tx)?;
     tx.execute(
         "UPDATE turns SET status='interrupted',finished_ms=?1
@@ -146,6 +117,47 @@ pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
            AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
            AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.turn_id=turns.id AND p.stage<>'settled')",
         [now_ms()],
+    )?;
+    Ok(())
+}
+
+fn record_running_turn(tx: &Transaction<'_>, turn: &str) -> Result<()> {
+    if Store::cancellation_exists_tx(tx, "turn", turn)? {
+        return cancel_turn(tx, turn);
+    }
+    let assignment = assignment_of(tx, turn)?;
+    if let Some(assignment) = &assignment
+        && Store::cancellation_exists_tx(tx, &assignment.owner_kind, &assignment.owner_id)?
+    {
+        return cancel_turn(tx, turn);
+    }
+    let details = turn_details(tx, turn)?;
+    if insert_interruption_claim(tx, details.claim(turn, "turn", turn, None))? {
+        tx.execute(
+            "UPDATE mail SET delivered_turn=NULL,delivered_ms=NULL WHERE delivered_turn=?1",
+            [turn],
+        )?;
+        settle_successor(tx, turn)?;
+        record_turn_interruption(tx, turn, &details)?;
+    }
+
+    let assignment = match assignment {
+        Some(assignment) => Some(assignment),
+        None => infer_workflow_assignment(tx, &details)?,
+    };
+    if let Some(a) = &assignment {
+        insert_interruption_claim(tx, details.claim(turn, &a.owner_kind, &a.owner_id, Some(a)))?;
+    }
+    Ok(())
+}
+
+/// Nothing continues a consultation: it is requested again as a new one. The
+/// claim row stays, so what its stopped turn delivers late is still rejected.
+fn settle_consultation_claims(tx: &Transaction<'_>) -> Result<()> {
+    settle_claims(
+        tx,
+        "owner_kind='turn' AND role LIKE 'planning-%' AND disposition='pending'",
+        &[],
     )?;
     Ok(())
 }
@@ -1169,6 +1181,8 @@ impl Store {
             &self.db(),
             "conversation_id=?2 AND disposition<>'settled' AND (
                (owner_kind='audit' AND owner_id=?3)
+               OR origin_turn_id IN (SELECT origin_turn_id FROM interruption_claims
+                                     WHERE owner_kind='audit' AND owner_id=?3)
                OR (?4 IS NOT NULL AND origin_turn_id=?4))",
             &[&conversation, &plan, &origin],
         )?;

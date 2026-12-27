@@ -76,6 +76,39 @@ pub fn fixture_conversation_with_requirements(
     Ok(conversation)
 }
 
+/// A daemon start holds the planning request a fixture conversation leaves
+/// unanswered. Continues it with the request Space sends.
+#[allow(dead_code)]
+pub fn continue_held_session(client: &antislop::lean::daemon::Client, conversation: &str) {
+    use antislop::lean::daemon::{ConversationRequest, HistoryRequest, Request};
+
+    let events = client
+        .call(&Request::History(HistoryRequest::Events {
+            conversation: conversation.into(),
+            after: 0,
+            wait_ms: 0,
+        }))
+        .unwrap();
+    let held = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| {
+            event["kind"] == "notice"
+                && event["payload"]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("the daemon restarted while"))
+        })
+        .count();
+    assert_eq!(held, 1, "the start must hold {conversation}: {events:#}");
+    client
+        .call(&Request::Conversation(ConversationRequest::Pause {
+            conversation: conversation.into(),
+            paused: false,
+        }))
+        .unwrap();
+}
+
 /// Locate the linked worktree for a conversation's durable integration branch.
 #[allow(dead_code)]
 pub fn session_worktree(

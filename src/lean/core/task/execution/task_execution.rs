@@ -440,7 +440,8 @@ impl<'a> Execution<'a> {
                             outcome,
                             &files,
                         )?;
-                        if self.task.status != status::WORKING {
+                        // A forced stop leaves the status alone, with this delta unrepaired.
+                        if self.core.fenced() || self.task.status != status::WORKING {
                             return Ok(false);
                         }
                     }

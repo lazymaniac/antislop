@@ -49,10 +49,13 @@ impl Core {
     pub(in crate::lean) fn resume_held_work(self: &Arc<Self>, conversation: &str) -> Result<()> {
         let _restarting = self.locks.restarting.lock().expect("restart mutex");
         self.resume_interrupted_reviews(conversation)?;
-        if let Some(plan) = self.store.accepted_plan(conversation)?
-            && self.has_continuable_work(conversation, &plan)?
-        {
-            self.maybe_continue_plan(conversation, &plan)?;
+        if let Some(plan) = self.store.accepted_plan(conversation)? {
+            if self.has_continuable_work(conversation, &plan)? {
+                self.maybe_continue_plan(conversation, &plan)?;
+            } else {
+                // No runner will start to find the plan blocked.
+                self.drop_blocked_audit(conversation, &self.store.plan(&plan)?);
+            }
         }
         if self.pending_orchestration(conversation)?.is_some()
             || self.store.committed_reply(conversation)?.is_some()

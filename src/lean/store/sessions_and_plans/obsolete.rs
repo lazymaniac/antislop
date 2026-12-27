@@ -7,6 +7,11 @@ impl Store {
         settle_task_claims(&self.db(), "?2", &[&task], true)
     }
 
+    /// The claims of the task's attempts; its held reviews stay.
+    pub(in crate::lean) fn settle_attempt_interruptions(&self, task: &str) -> Result<()> {
+        settle_task_claims(&self.db(), "?2", &[&task], false)
+    }
+
     pub(in crate::lean) fn advance_task_generation(db: &Connection, task: &str) -> Result<()> {
         db.execute(
             "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",

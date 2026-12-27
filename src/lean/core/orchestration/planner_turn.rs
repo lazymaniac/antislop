@@ -197,42 +197,8 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
         let setup = planner_setup(context);
-        // The runtime runs the planning DAG before the Planner when the active
-        // regime uses specialist consultations (`small-change` lets the Planner
-        // sketch the plan alone without external consultations).
-        let team = context
-            .team_guidance
-            .as_ref()
-            .map_or_else(tasks::Team::default, |guidance| guidance.team);
-        let reports = if context.revision.is_none() && team.planning_consultations() {
-            match self.collect_planning_reports(context.conversation, context.upto, cancel) {
-                Ok(reports) => reports,
-                // `Ok` would make the orchestration loop select the request again.
-                Err(error) if self.fenced() => return Err(error),
-                Err(_) if cancel.load(Ordering::SeqCst) => return Ok(None),
-                Err(error) => {
-                    let text = format!("Planning preparation failed: {error}");
-                    let provider = setup
-                        .profile
-                        .as_ref()
-                        .map_or("unconfigured", |profile| agent::name(profile.provider));
-                    let turn = self.store.start_turn(
-                        context.conversation,
-                        PLANNER,
-                        provider,
-                        context.upto,
-                        context.plan_id.as_deref(),
-                    )?;
-                    self.store
-                        .finish_turn(&turn.id, TurnStatus::Failed, Some(&text))?;
-                    record_planner_result(&self.store, context.conversation, false)?;
-                    self.store
-                        .add_message(context.conversation, PLANNER_BLOCKER, &text)?;
-                    return Ok(None);
-                }
-            }
-        } else {
-            String::new()
+        let Some(reports) = self.planning_reports(context, &setup, cancel)? else {
+            return Ok(None);
         };
         if context.revision.is_none() && !context.reviewed_draft {
             announce_planner_draft(&self.store, context.conversation)?;
@@ -249,6 +215,66 @@ impl Core {
             }
             Ok(prompt)
         })
+    }
+
+    /// The specialist reports the planner reads before it plans, or `None`
+    /// when the request ends without a planner turn.
+    fn planning_reports(
+        self: &Arc<Self>,
+        context: &PlannerTurnContext<'_>,
+        setup: &TurnSetup<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<String>> {
+        // The runtime runs the planning DAG before the Planner when the active
+        // regime uses specialist consultations (`small-change` lets the Planner
+        // sketch the plan alone without external consultations).
+        let team = context
+            .team_guidance
+            .as_ref()
+            .map_or_else(tasks::Team::default, |guidance| guidance.team);
+        if context.revision.is_some() || !team.planning_consultations() {
+            return Ok(Some(String::new()));
+        }
+        match self.collect_planning_reports(context.conversation, context.upto, cancel) {
+            Ok(reports) => Ok(Some(reports)),
+            // `Ok` would make the orchestration loop select the request again.
+            Err(error) if self.fenced() => Err(error),
+            Err(_) if cancel.load(Ordering::SeqCst) => Ok(None),
+            Err(error) => {
+                self.record_preparation_failure(context, setup, &error)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// The failed turn takes the request's place, also that of an interrupted
+    /// one, which would otherwise be asked again without end.
+    fn record_preparation_failure(
+        &self,
+        context: &PlannerTurnContext<'_>,
+        setup: &TurnSetup<'_>,
+        error: &Error,
+    ) -> Result<()> {
+        let text = format!("Planning preparation failed: {error}");
+        let provider = setup
+            .profile
+            .as_ref()
+            .map_or("unconfigured", |profile| agent::name(profile.provider));
+        let turn = self.store.start_turn(
+            context.conversation,
+            PLANNER,
+            provider,
+            context.upto,
+            context.plan_id.as_deref(),
+        )?;
+        self.store
+            .finish_turn(&turn.id, TurnStatus::Failed, Some(&text))?;
+        self.store
+            .supersede_interruptions(context.conversation, PLANNER, None)?;
+        record_planner_result(&self.store, context.conversation, false)?;
+        self.store
+            .add_message(context.conversation, PLANNER_BLOCKER, &text)?;
+        Ok(())
     }
 
     fn handle_planner_answer(
