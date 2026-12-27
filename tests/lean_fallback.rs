@@ -223,8 +223,12 @@ impl Fixture {
         self.path(&format!("{name}{suffix}"))
     }
 
+    /// Staged and renamed, so a running double that waits for the file never
+    /// reads it half written.
     fn leave(&self, name: &str, suffix: &str, text: &str) {
-        fs::write(self.beside(name, suffix), text).unwrap();
+        let staged = self.beside(name, ".staged");
+        fs::write(&staged, text).unwrap();
+        fs::rename(staged, self.beside(name, suffix)).unwrap();
     }
 
     fn take(&self, name: &str, suffix: &str) {
