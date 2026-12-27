@@ -1,5 +1,8 @@
 use super::*;
+use crate::config::ValidationIssue;
+use crate::config::validation::{same_provider_warnings, string_array_from_text};
 use std::cell::Cell;
+use std::collections::HashMap;
 
 /// Maximum distinct raw diagnostics retained per draft. Rendering and
 /// reload/conflict failures keep the current reason actionable without
@@ -62,6 +65,7 @@ pub struct ConfigEditor {
     /// The open model picker overlay, distinct from the section `adding`
     /// overlay whose payload is section-addition specific.
     pub(in crate::lean::tui) model_picker: Option<ModelPicker>,
+    pub(super) fallback_editor: Option<FallbackEditor>,
     /// Per-editor-session cache keyed by the full resolved target
     /// (provider, binary and merged args), so a listing fetched for one
     /// command is never reused for another.
@@ -154,6 +158,15 @@ pub(in crate::lean::tui) struct ModelPicker {
     pub(in crate::lean::tui) selected: usize,
 }
 
+#[derive(Debug)]
+pub(super) struct FallbackEditor {
+    pub(super) profile: String,
+    pub(super) entries: Vec<String>,
+    pub(super) selected: usize,
+    pub(super) adding: Option<usize>,
+    pub(super) note: Option<&'static str>,
+}
+
 /// A queued discovery fetch: everything the frontend thread needs to list
 /// models and label the reply.
 #[derive(Debug, Clone)]
@@ -185,6 +198,10 @@ impl Field {
             || (section == "routing" && matches!(leaf, "executor" | "reviewer"))
     }
 
+    pub(super) fn is_fallback_list(&self) -> bool {
+        matches!(&self.path[..], [section, _, leaf] if section == "profiles" && leaf == "fallback")
+    }
+
     pub(super) fn is_boolean(&self) -> bool {
         matches!(
             self.path.last().map(String::as_str),
@@ -203,12 +220,12 @@ impl Field {
 fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
     let key = path.last().ok_or("Missing field path")?.as_str();
     let value = match key {
-        "args" | "command" | "commands" if !text.is_empty() => {
+        "args" | "command" | "commands" | "fallback" if !text.is_empty() => {
             serde_json::from_str::<Vec<String>>(text)
                 .map(|v| serde_json::json!(v))
                 .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?
         }
-        "args" | "commands" => serde_json::json!([]),
+        "args" | "commands" | "fallback" => serde_json::json!([]),
         "local_commits" | "single_agent" => text
             .parse::<bool>()
             .map(Value::Bool)
@@ -293,6 +310,9 @@ impl ConfigEditor {
                 table.entry("binary").or_insert(Value::Null);
                 table.entry("args").or_insert(serde_json::json!([]));
                 table.entry("command").or_insert(Value::Null);
+                if section == "profiles" {
+                    table.entry("fallback").or_insert(serde_json::json!([]));
+                }
             }
         }
         if value["verification"].is_null() {
@@ -321,6 +341,7 @@ impl ConfigEditor {
             adding: None,
             discovery: None,
             model_picker: None,
+            fallback_editor: None,
             model_cache: BTreeMap::new(),
             discovery_queue: None,
             pending_discovery_retirement: false,
@@ -415,20 +436,50 @@ impl ConfigEditor {
             .collect()
     }
 
+    fn name_and_text_of_profile_fields(
+        &self,
+        wanted: &'static str,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        self.fields
+            .iter()
+            .filter_map(move |field| match &field.path[..] {
+                [section, name, leaf] if section == "profiles" && leaf == wanted => {
+                    Some((name.as_str(), field.input.text.as_str()))
+                }
+                _ => None,
+            })
+    }
+
+    pub(super) fn provider_by_entry(&self) -> HashMap<&str, ProviderKind> {
+        self.name_and_text_of_profile_fields("provider")
+            .filter_map(|(name, text)| {
+                let provider = serde_json::from_value(Value::String(text.to_owned())).ok()?;
+                Some((name, provider))
+            })
+            .collect()
+    }
+
+    pub(super) fn draft_warnings(&self) -> Vec<ValidationIssue> {
+        let providers = self.provider_by_entry();
+        self.name_and_text_of_profile_fields("fallback")
+            .filter_map(|(name, text)| Some((name, string_array_from_text(text)?)))
+            .flat_map(|(name, fallback)| {
+                same_provider_warnings(name, &fallback, |name| providers.get(name).copied())
+            })
+            .collect()
+    }
+
+    pub(super) fn draft_entry_names(&self) -> impl Iterator<Item = &str> {
+        self.name_and_text_of_profile_fields("provider")
+            .map(|(name, _)| name)
+    }
+
     /// Profile references are hybrid controls: Enter cycles configured
     /// profiles, while ordinary text editing still permits a custom reference
     /// so validation can report an unknown name without replacing the draft.
     pub(super) fn choices_for(&self, field: &Field) -> Vec<String> {
         if field.is_profile_reference() {
-            self.fields
-                .iter()
-                .filter(|candidate| {
-                    candidate.path.len() == 3
-                        && candidate.path[0] == "profiles"
-                        && candidate.path[2] == "provider"
-                })
-                .map(|candidate| candidate.path[1].clone())
-                .collect()
+            self.draft_entry_names().map(str::to_owned).collect()
         } else {
             field.choices.clone()
         }
@@ -806,7 +857,7 @@ fn placeholder_value(path: &[String], choices: &[String]) -> Value {
     let key = path.last().map(String::as_str).unwrap_or_default();
     match key {
         "local_commits" | "single_agent" => Value::Bool(false),
-        "args" => serde_json::json!([]),
+        "args" | "fallback" => serde_json::json!([]),
         "command" | "model" => Value::Null,
         "binary" if path.first().map(String::as_str) == Some("profiles") => Value::Null,
         "binary" if path.len() > 1 => Value::String(path[1].clone()),

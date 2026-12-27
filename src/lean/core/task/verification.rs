@@ -1,6 +1,8 @@
 //! Project checks the runtime runs itself on a worker's committed result.
 //! A failure goes back to the worker before any review; a passing result is
 //! kept by Git tree and command, so the same tree is never checked twice.
+mod baseline;
+
 use crate::lean::process_tree::{self, MARKER};
 use crate::lean::*;
 use rusqlite::OptionalExtension;
@@ -215,7 +217,10 @@ impl Core {
                     Some(check) => check,
                     None => {
                         announce(true, &base_tree);
-                        let checkout = self.baseline_checkout(project, base)?;
+                        let checkout = match self.baseline_checkout(project, base) {
+                            Err(Error::Cancelled) => return Ok(None),
+                            checkout => checkout?,
+                        };
                         match self.run_check(&base_tree, command, &checkout, cancel)? {
                             Some(check) => check,
                             None => return Ok(None),
@@ -227,25 +232,6 @@ impl Core {
             checks.push(check);
         }
         Ok(Some(Report { tree, checks }))
-    }
-
-    /// One checkout serves every baseline, so its build output is reused.
-    fn baseline_checkout(&self, project: &Path, base: &str) -> Result<PathBuf> {
-        let path = self.state.join("verification").join("baseline");
-        let target = path.to_string_lossy();
-        if path.exists() {
-            git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
-            // Ignored files, such as build output, stay.
-            git::ok(&path, &["clean", "--quiet", "--force", "-d"])?;
-        } else {
-            std::fs::create_dir_all(self.state.join("verification"))?;
-            git::ok(project, &["worktree", "prune"])?;
-            git::ok(
-                project,
-                &["worktree", "add", "--quiet", "--detach", &target, base],
-            )?;
-        }
-        Ok(path)
     }
 
     fn recorded_check(&self, tree: &str, command: &str) -> Result<Option<Check>> {

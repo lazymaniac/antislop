@@ -98,7 +98,7 @@ pub(in crate::lean) fn format_messages(messages: &[Message], inputs: &mut TurnIn
         .join("\n\n")
 }
 
-fn format_message(message: &Message) -> String {
+pub(super) fn format_message(message: &Message) -> String {
     match message.author.as_str() {
         RUNTIME | ORCHESTRATOR_EVENT => format!(
             prompts::template!(RUNTIME_MESSAGE),

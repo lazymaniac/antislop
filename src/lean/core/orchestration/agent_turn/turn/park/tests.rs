@@ -142,7 +142,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
             (self.core.clone(), conversation.to_owned(), role.to_owned());
         let profile = self
             .config
-            .resolve(WorkKind::Orchestration, RoleKind::Orchestrator);
+            .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator);
         let cwd = self.directory.path().to_path_buf();
         let flag = cancel.clone();
         let thread = std::thread::spawn(move || {
@@ -157,7 +157,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
                 upto_message: 0,
                 review_generation: None,
             };
-            core.turn(setup, &flag, |_, _| "Synthetic assignment".into())
+            core.turn(setup, &flag, |_, _| Ok("Synthetic assignment".into()))
                 .unwrap()
         });
         Running { cancel, thread }
@@ -179,6 +179,18 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
             .iter()
             .filter(|event| event.kind == kind)
             .count()
+    }
+
+    fn loss_reported(&self) -> bool {
+        self.core
+            .store
+            .events_since(&self.conversation, 0, 500)
+            .unwrap()
+            .iter()
+            .any(|event| {
+                let text = event.payload.to_string();
+                text.contains("could not be identified")
+            })
     }
 
     fn status(&self, role: &str) -> String {
@@ -586,20 +598,7 @@ fn parked_identity_late_ambiguity_never_resumes_and_keeps_the_lost_turn() {
         .unwrap()
         .unwrap();
     session.terminal.lock().unwrap().terminate().unwrap();
-    until("the loss is reported", || {
-        harness
-            .core
-            .store
-            .events_since(&harness.conversation, 0, 500)
-            .unwrap()
-            .iter()
-            .any(|event| {
-                event
-                    .payload
-                    .to_string()
-                    .contains("could not be identified")
-            })
-    });
+    until("the loss is reported", || harness.loss_reported());
     assert_eq!(harness.status(ORCHESTRATOR), "parked");
     assert_eq!(harness.turn(ORCHESTRATOR).unwrap().session_id, None);
     assert_eq!(harness.prompts().len(), 1);

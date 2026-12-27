@@ -156,6 +156,68 @@ fn shipped_adapter_reports_api_settings_and_session_errors_without_token() {
 }
 
 #[test]
+fn shipped_adapter_publishes_when_pi_settles_and_whether_the_run_was_aborted() {
+    let directory = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start().unwrap();
+    for (mode, aborted, gave_up) in [
+        ("settled", Some(false), true),
+        ("settled-aborted", Some(true), false),
+        ("settled-missing", None, true),
+    ] {
+        let (state, output) = run_adapter(&spec(directory.path()), &gateway, Some(mode));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let activity = state.status().unwrap().unwrap()["activity"].clone();
+        let settled = &activity["settled"];
+        assert_eq!(settled["aborted"].as_bool(), aborted, "{mode}");
+        if aborted.is_some() {
+            assert_eq!(settled["generation"], activity["error"]["generation"]);
+            assert!(settled["sequence"].as_u64() > activity["error"]["sequence"].as_u64());
+        }
+        assert_eq!(
+            final_error(&activity, 0, true).as_deref(),
+            gave_up.then_some("model unloaded"),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn a_pi_error_is_final_only_when_nothing_follows_it() {
+    let error = json!({"generation":2,"sequence":3,"error":"model unloaded"});
+    let settled = |sequence: u64| json!({"sequence":sequence,"aborted":false});
+    let reason = Some("model unloaded");
+    for (activity, idle, expected) in [
+        (json!({"error":error,"settled":settled(4)}), false, reason),
+        (json!({"error":error,"settled":settled(2)}), true, None),
+        (json!({"error":error}), true, reason),
+        (json!({"error":error}), false, None),
+        (
+            json!({"error":error,"retrying":{"sequence":4},"settled":settled(5)}),
+            true,
+            None,
+        ),
+        (
+            json!({"error":error,"recovered":{"sequence":4},"progress":{"sequence":5}}),
+            true,
+            None,
+        ),
+        (json!({"error":error,"progress":{"sequence":4}}), true, None),
+        (json!({}), true, None),
+    ] {
+        assert_eq!(
+            final_error(&activity, 1, idle).as_deref(),
+            expected,
+            "{activity}"
+        );
+    }
+    assert_eq!(final_error(&json!({"error":error}), 2, true), None);
+}
+
+#[test]
 fn stale_status_and_invalid_json_never_signal_readiness() {
     let directory = tempfile::tempdir().unwrap();
     let gateway = Gateway::start().unwrap();
@@ -178,6 +240,7 @@ fn installed_pi_mcp_executes_the_shipped_adapter() {
     let directory = tempfile::tempdir().unwrap();
     let gateway = Gateway::start().unwrap();
     gateway.set_role("worker:task").unwrap();
+    gateway.set_capability_inputs(false, true).unwrap();
     gateway
         .set_handler(Arc::new(|name, args| {
             if name == "get_images" {

@@ -30,19 +30,26 @@ pub fn activate(args: &[String]) -> Result<()> {
     )?;
     let project = std::env::current_dir()?;
     let state = match parsed.state {
-        Some(state) => project.join(state),
-        None => crate::lean::paths::project_state(&project)?,
+        Some(state) => Some(project.join(state)),
+        None => crate::lean::paths::find_project_state(&project)?,
     };
     if status {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&crate::lean::daemon::activation::status(
-                &state,
-                request_id.as_deref()
-            )?)?
-        );
+        let request_id = request_id.as_deref();
+        let recorded = match &state {
+            Some(state) => crate::lean::daemon::activation::status(state, request_id)?,
+            None if request_id.is_some() => {
+                return Err(crate::Error::Invalid(
+                    "unknown activation request ID".into(),
+                ));
+            }
+            None => serde_json::json!({"state": "none"}),
+        };
+        println!("{}", serde_json::to_string_pretty(&recorded)?);
         return Ok(());
     }
+    let state = state.ok_or_else(|| {
+        crate::Error::Invalid("daemon is not running: this project has no runtime state".into())
+    })?;
     let client = Client::at(&state);
     if cancel {
         let request_id = request_id

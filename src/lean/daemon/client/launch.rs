@@ -43,10 +43,11 @@ pub(super) fn wait_for_daemon(
     client: &Client,
     child: &mut std::process::Child,
     state: &Path,
+    limits: super::Limits,
 ) -> Result<()> {
     // A process that is still alive may only be slow on a busy machine; one
     // that exited is reported at once below.
-    let deadline = Instant::now() + super::DAEMON_START;
+    let mut patience = super::Patience::new(state, limits);
     loop {
         if client
             .call(&Request::Control(
@@ -59,7 +60,7 @@ pub(super) fn wait_for_daemon(
         if let Some(status) = child.try_wait()? {
             return Err(daemon_exit_error(status, state));
         }
-        require(Instant::now() < deadline, "the daemon did not start")?;
+        require(patience.keeps_waiting()?, "the daemon did not start")?;
         std::thread::sleep(Duration::from_millis(20));
     }
 }

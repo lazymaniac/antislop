@@ -31,6 +31,16 @@ pub(super) struct PromptContext<'a> {
     pub(super) handoff: Option<&'a serde_json::Value>,
 }
 
+/// The text of the scope section; an interview shows none.
+pub(super) fn scope_section<'a>(
+    interviewing: bool,
+    scope_context: Option<&'a str>,
+    summary: &'a str,
+) -> Option<&'a str> {
+    let scope = scope_context.unwrap_or(summary);
+    (!interviewing && !scope.is_empty()).then_some(scope)
+}
+
 pub(super) fn orchestrator_prompt_text(
     context: PromptContext<'_>,
     inputs: &mut TurnInputs,
@@ -85,8 +95,11 @@ pub(super) fn orchestrator_prompt_text(
             context.session.fresh(),
             inputs,
         );
-        let scope = context.scope_context.unwrap_or(&context.workflow.summary);
-        if !scope.is_empty() {
+        if let Some(scope) = scope_section(
+            context.interviewing,
+            context.scope_context,
+            &context.workflow.summary,
+        ) {
             prompt.push('\n');
             if context.session.fresh()
                 && scope.len() > crate::lean::agent_tools::turn_inputs::INLINE_BYTES
@@ -436,6 +449,7 @@ mod tests {
                             crate::lean::prompt_context::SessionStart::Resumed
                         },
                         restarted: false,
+                        switched: false,
                     },
                     answered: 1,
                     asked: &asked,
@@ -563,6 +577,7 @@ mod tests {
                 session: SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
                     restarted: false,
+                    switched: false,
                 },
                 answered: 1,
                 asked: &[],
@@ -616,6 +631,7 @@ mod tests {
                             session: SessionContext {
                                 start,
                                 restarted: false,
+                                switched: false,
                             },
                             answered: 1,
                             asked: &[],
@@ -678,6 +694,7 @@ mod tests {
                     session: SessionContext {
                         start: crate::lean::prompt_context::SessionStart::Initial,
                         restarted: false,
+                        switched: false,
                     },
                     answered: 1,
                     asked: &[],

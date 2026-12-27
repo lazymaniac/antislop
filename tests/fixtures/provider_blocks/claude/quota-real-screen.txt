@@ -1,0 +1,4 @@
+  ⎿  You've hit your 5-hour limit · resets 2:30am (Europe/Warsaw)
+
+∷ Usage limit reached · set to continue automatically at 2:30am
+  ⚠ Usage limit reached · limit resets 2:30am

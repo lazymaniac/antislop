@@ -165,6 +165,7 @@ fn command_resolution_preserves_precedence_and_argument_order() {
         command: None,
     };
     let mut profile = Profile {
+        fallback: vec![],
         provider: ProviderKind::Pi,
         binary: None,
         args: vec!["profile-arg".into()],
@@ -891,6 +892,23 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
 }
 
 #[test]
+fn model_discovery_creates_no_state_for_a_project_without_any() {
+    let project = tempfile::tempdir().unwrap();
+    let state = || crate::lean::paths::find_project_state(project.path()).unwrap();
+    assert_eq!(state(), None);
+    let script = discovery_script(project.path(), "list-models", "echo some-model\n");
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(state(), None);
+}
+
+#[test]
 fn discovery_resolves_relative_binary_against_owner_directory() {
     let project_a = tempfile::tempdir().unwrap();
     let project_b = tempfile::tempdir().unwrap();
@@ -1432,10 +1450,9 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
         Some(dir.path()),
     );
     assert_eq!(listing.source, ListingSource::Live);
-    let expected = crate::lean::paths::project_state(dir.path())
-        .unwrap()
-        .display()
-        .to_string();
+    // Without a state directory no daemon serves the project; the marker then
+    // names the project itself.
+    let expected = (dir.path().canonicalize()).unwrap().display().to_string();
     let tag = fs::read_to_string(&tag).unwrap();
     assert!(
         tag.starts_with(&expected),
@@ -1674,6 +1691,141 @@ else:
             .is_some_and(|f| f.contains("timed out after 8s")),
         "expected raw timeout reason, got {:?}",
         listing.failure
+    );
+}
+
+fn example_with_fallbacks(agent_list: &str, codex_profiles: &[(&str, &str)]) -> String {
+    let mut text = include_str!("../../examples/antislop.toml").replace(
+        "[profiles.agent]\n",
+        &format!("[profiles.agent]\nfallback = {agent_list}\n"),
+    );
+    for (name, fallback) in codex_profiles {
+        text.push_str(&format!(
+            "\n[profiles.{name}]\nprovider = \"codex\"\neffort = \"high\"\nfallback = {fallback}\n"
+        ));
+    }
+    text
+}
+
+#[test]
+fn bad_fallback_entries_are_rejected_on_load_naming_the_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("antislop.toml");
+    for (list, others, entry, problem) in [
+        (
+            r#"["ghost"]"#,
+            vec![],
+            r#"profiles."agent".fallback[0]"#,
+            r#""ghost" is not a profile"#,
+        ),
+        (
+            r#"["agent"]"#,
+            vec![],
+            r#"profiles."agent".fallback[0]"#,
+            "names its own profile",
+        ),
+        (
+            r#"["b", "b"]"#,
+            vec![("b", "[]")],
+            r#"profiles."agent".fallback[1]"#,
+            r#""b" is already listed"#,
+        ),
+        (
+            r#"["b"]"#,
+            vec![("b", r#"["agent"]"#)],
+            r#"profiles."b".fallback[0]"#,
+            "fallback cycle agent -> b -> agent",
+        ),
+    ] {
+        fs::write(&path, example_with_fallbacks(list, &others)).unwrap();
+        let error = Config::load(&path).unwrap_err().to_string();
+        assert!(error.contains(&format!("{entry}: {problem}")), "{error}");
+    }
+}
+
+#[test]
+fn a_fallback_cycle_is_reported_once_with_its_path() {
+    let mut config = Config::from_toml(&example_with_fallbacks(
+        r#"["b", "c"]"#,
+        &[("b", "[]"), ("c", "[]"), ("d", "[]")],
+    ))
+    .unwrap();
+    for (name, next) in [("b", "c"), ("c", "d"), ("d", "b")] {
+        config.profiles.get_mut(name).unwrap().fallback = vec![next.into()];
+    }
+    let issues = config.validation_issues();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].path, ["profiles", "d", "fallback"]);
+    assert_eq!(
+        issues[0].message,
+        r#"profiles."d".fallback[0]: fallback cycle b -> c -> d -> b; remove one of these entries"#
+    );
+    let chain = config.resolve_chain(WorkKind::Implementation, RoleKind::Executor);
+    assert_eq!(chain.unwrap_err().to_string(), issues[0].message);
+}
+
+#[test]
+fn a_fallback_chain_is_depth_first_without_repeats() {
+    let config = Config::from_toml(&example_with_fallbacks(
+        r#"["b", "c"]"#,
+        &[
+            ("b", r#"["d"]"#),
+            ("c", r#"["d", "e"]"#),
+            ("d", "[]"),
+            ("e", "[]"),
+        ],
+    ))
+    .unwrap();
+    for role in [RoleKind::Executor, RoleKind::Reviewer] {
+        let chain = config
+            .resolve_chain(WorkKind::Implementation, role)
+            .unwrap();
+        assert_eq!(
+            chain.primary,
+            config.resolve(WorkKind::Implementation, role).unwrap()
+        );
+        let names: Vec<_> = chain.fallbacks.iter().map(|p| &p.profile).collect();
+        assert_eq!(names, ["b", "d", "c", "e"]);
+        assert!(chain.fallbacks.iter().all(|resolved| {
+            resolved.work_kind == WorkKind::Implementation
+                && resolved.role == role
+                && resolved.provider == ProviderKind::Codex
+                && resolved.binary == Path::new("codex")
+        }));
+    }
+}
+
+#[test]
+fn a_version_6_file_without_fallback_loads_and_serializes_as_before() {
+    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    assert_eq!(config.schema_version, 6);
+    let serialized = serde_json::to_string(&config).unwrap();
+    assert!(!serialized.contains("fallback"), "{serialized}");
+    let resolved = config
+        .resolve(WorkKind::Implementation, RoleKind::Executor)
+        .unwrap();
+    assert_eq!(
+        config
+            .resolve_chain(WorkKind::Implementation, RoleKind::Executor)
+            .unwrap(),
+        ProfileChain::from(resolved)
+    );
+}
+
+#[test]
+fn a_same_provider_fallback_warns_without_blocking_the_load() {
+    let config = Config::from_toml(&example_with_fallbacks(
+        r#"["b"]"#,
+        &[("b", r#"["c"]"#), ("c", "[]")],
+    ))
+    .unwrap();
+    assert!(config.validate_with_issues().is_ok());
+    let warnings = config.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].path, ["profiles", "b", "fallback"]);
+    assert_eq!(
+        warnings[0].message,
+        r#"profiles."b".fallback[0]: "c" is also on provider codex; it may share the same quota or login"#
     );
 }
 

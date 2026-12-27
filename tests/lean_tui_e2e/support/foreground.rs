@@ -218,8 +218,6 @@ impl Foreground {
         self.display.find(text).unwrap()
     }
 
-    /// Advance frames and PTY reads without sending input, so negative
-    /// assertions can wait for real rendering to happen.
     /// Waits for `text` below the header, which repeats the session's subject.
     pub fn wait_body_text(&mut self, text: &str) -> (u16, u16) {
         const HEADER_ROWS: usize = 3;

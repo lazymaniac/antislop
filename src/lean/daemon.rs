@@ -4,10 +4,12 @@
 //! messages into ordered frames. `events` long-polls for newly recorded events.
 
 use super::Core;
+use super::paths::moved;
 use crate::{Error, Result, config::Config, require};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{BufReader, Write};
+use std::fs::DirBuilder;
+use std::io::{BufReader, ErrorKind, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +25,10 @@ pub(in crate::lean) const UNSAVED_WORK: &str = "work of this session is saved no
 mod dispatch;
 mod lease;
 mod lifecycle;
+pub(in crate::lean) mod lock_record;
 mod protocol;
+#[cfg(test)]
+mod state_subdirectory_tests;
 #[cfg(test)]
 use config_write::atomic_config_write;
 #[cfg(test)]
@@ -32,13 +37,18 @@ use config_write::{PreparedConfigWrite, cleanup_config_temporaries, config_tempo
 /// Creates `path` if needed and insists it is a real directory private to
 /// the current user.
 pub fn private_directory(path: &Path) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     if !path.exists() {
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(path)?;
     }
+    check_private_directory(path)
+}
+
+pub(in crate::lean) fn check_private_directory(path: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let metadata = std::fs::symlink_metadata(path)?;
     // SAFETY: geteuid has no arguments or failure modes.
     let uid = unsafe { libc::geteuid() };
@@ -54,10 +64,28 @@ pub fn private_directory(path: &Path) -> Result<()> {
     )
 }
 
+pub(in crate::lean) fn state_subdirectory(state: &Path, relative: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut path = state.to_path_buf();
+    for component in relative.components() {
+        path.push(component);
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) if !state.is_dir() => return Err(moved(state)),
+            Err(error) => return Err(error.into()),
+        }
+        check_private_directory(&path)?;
+    }
+    Ok(path)
+}
+
 /// The pid recorded by the process holding `<state>/core.lock`, if any.
 pub fn state_lock_owner(state: &Path) -> Option<u32> {
     std::fs::read_to_string(state.join("core.lock"))
         .ok()?
+        .lines()
+        .next()?
         .trim()
         .parse()
         .ok()

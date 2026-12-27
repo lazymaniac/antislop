@@ -1,8 +1,13 @@
 use super::*;
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::io::Write;
 use std::process::Stdio;
+
+mod checkout;
+mod restore;
+use checkout::{left_out, local_candidates, overwrite_refusal, tracked};
 
 /// Refs that keep the user's uncommitted files as they were before a merge
 /// combined them with the session's changes.
@@ -78,7 +83,7 @@ pub fn merge_session_into_main(
         });
     };
     if is_ancestor(project, &source, &main)? {
-        close_scratch(project, scratch)?;
+        entries::unless_cancelled(close_scratch(project, scratch))?;
         return Ok(SessionMergeOutcome::Succeeded {
             commit: main,
             combined: Vec::new(),
@@ -96,7 +101,7 @@ pub fn merge_session_into_main(
             });
         }
     };
-    let outcome = match checked_out_worktree(project, "refs/heads/main")? {
+    let outcome = match checked_out_branches(project)?.remove("refs/heads/main") {
         Some(worktree) => update_checkout(&worktree, scratch, &main, &commit)?,
         None => {
             let update = git(project, &["update-ref", "refs/heads/main", &commit, &main])?;
@@ -113,7 +118,7 @@ pub fn merge_session_into_main(
         }
     };
     if matches!(outcome, SessionMergeOutcome::Succeeded { .. }) {
-        close_scratch(project, scratch)?;
+        entries::unless_cancelled(close_scratch(project, scratch))?;
     }
     Ok(outcome)
 }
@@ -183,21 +188,7 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
             git_output(&output)
         ),
     )?;
-    close_scratch(project, scratch)?;
-    if let Some(parent) = scratch.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    ok(
-        project,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            &scratch.to_string_lossy(),
-            ours,
-        ],
-    )?;
+    open_scratch(project, scratch, ours)?;
     let merge = git(scratch, &["merge", "--no-ff", "--no-commit", theirs])?;
     let files = unmerged(scratch)?;
     crate::require(
@@ -208,6 +199,16 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
         return resolution(scratch);
     }
     Ok(Merged::Conflicts(files))
+}
+
+fn open_scratch(project: &Path, scratch: &Path, commit: &str) -> Result<()> {
+    close_scratch(project, scratch)?;
+    if let Some(parent) = scratch.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let target = scratch.to_string_lossy();
+    let args = ["worktree", "add", "--quiet", "--detach", &target, commit];
+    entries_ok(project, &args).map(|_| ())
 }
 
 fn holds_merge(scratch: &Path, ours: &str, theirs: &str) -> Result<bool> {
@@ -255,7 +256,7 @@ fn resolved_paths(dir: &Path) -> Result<BTreeSet<String>> {
 }
 
 fn has_conflict_markers(path: &Path) -> bool {
-    std::fs::read(path).is_ok_and(|bytes| {
+    fs::read(path).is_ok_and(|bytes| {
         bytes
             .split(|byte| *byte == b'\n')
             .any(|line| line.starts_with(b"<<<<<<< ") || line.starts_with(b">>>>>>> "))
@@ -263,13 +264,13 @@ fn has_conflict_markers(path: &Path) -> bool {
 }
 
 fn close_scratch(project: &Path, scratch: &Path) -> Result<()> {
-    if scratch.exists() {
-        ok(
+    if is_registered_worktree(project, scratch)? {
+        entries_ok(
             project,
             &["worktree", "remove", "--force", &scratch.to_string_lossy()],
         )?;
     }
-    prune_worktrees(project)
+    Ok(())
 }
 
 /// Move the checked-out `main` from `main` to `commit`, keeping every
@@ -280,45 +281,57 @@ fn update_checkout(
     main: &str,
     commit: &str,
 ) -> Result<SessionMergeOutcome> {
-    if !unmerged(worktree)?.is_empty() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!(
-                "The checkout of main at {} has an unfinished merge with conflicts; finish or abort it first.",
-                worktree.display()
-            ),
-        });
-    }
-    let incoming = names(
-        worktree,
-        &["diff", "--name-only", "--no-renames", "-z", main, commit],
-    )?;
-    let local = LocalFiles::read(worktree, main, &incoming)?;
-    if local.paths.is_empty() {
-        let update = fast_forward(worktree, commit)?;
-        return Ok(match update {
-            Ok(()) => merged(commit.to_owned()),
-            Err(details) => SessionMergeOutcome::Failed { details },
-        });
-    }
-    let combined = match merge_trees(worktree, scratch, commit, &local.commit)? {
-        Merged::Tree(tree) => tree,
-        Merged::Conflicts(files) => {
-            return Ok(SessionMergeOutcome::Conflicts {
-                checkout: scratch.to_owned(),
-                files,
-                local_changes: true,
-            });
-        }
-    };
-    let backup = format!("{LOCAL_CHANGES}/{}", &commit[..12]);
-    ok(worktree, &["update-ref", &backup, &local.commit])?;
-    place(worktree, main, &local.paths, true)?;
-    if let Err(details) = fast_forward(worktree, commit)? {
-        local.restore(worktree)?;
-        ok(worktree, &["update-ref", "-d", &backup])?;
+    if let Some(details) = unfinished_merge(worktree)? {
         return Ok(SessionMergeOutcome::Failed { details });
     }
-    place(worktree, &combined, &local.paths, false).map_err(|error| {
+    let arguments = ["diff", "--name-only", "--no-renames", "-z", main, commit];
+    let incoming = names(worktree, &arguments)?;
+    let local = LocalFiles::read(worktree, main, &incoming)?;
+    if let Some(details) = overwrite_refusal(worktree, main, commit, &incoming, &local)? {
+        return Ok(SessionMergeOutcome::Failed { details });
+    }
+    if local.paths.is_empty() {
+        let update = fast_forward(worktree, commit)?.map(|()| merged(commit.to_owned()));
+        return Ok(update.unwrap_or_else(|details| SessionMergeOutcome::Failed { details }));
+    }
+    match merge_trees(worktree, scratch, commit, &local.commit)? {
+        Merged::Tree(tree) => update_around(worktree, main, commit, local, &tree),
+        Merged::Conflicts(files) => Ok(SessionMergeOutcome::Conflicts {
+            checkout: scratch.to_owned(),
+            files,
+            local_changes: true,
+        }),
+    }
+}
+
+fn unfinished_merge(worktree: &Path) -> Result<Option<String>> {
+    Ok((!unmerged(worktree)?.is_empty()).then(|| {
+        format!(
+            "The checkout of main at {} has an unfinished merge with conflicts; finish or abort it first.",
+            worktree.display()
+        )
+    }))
+}
+
+/// Set the `local` files aside, move `main` to `commit` and put them back as
+/// they are in the `combined` tree.
+fn update_around(
+    worktree: &Path,
+    main: &str,
+    commit: &str,
+    local: LocalFiles,
+    combined: &str,
+) -> Result<SessionMergeOutcome> {
+    let backup = format!("{LOCAL_CHANGES}/{}", &commit[..12]);
+    ok(worktree, &["update-ref", &backup, &local.commit])?;
+    let updated = local
+        .set_aside(worktree, main)
+        .and_then(|()| fast_forward(worktree, commit))
+        .unwrap_or_else(|error| Err(error.to_string()));
+    if let Err(details) = updated {
+        return local.put_back(worktree, main, &backup, details);
+    }
+    local.write(worktree, combined, &local.paths).map_err(|error| {
         Error::Invalid(format!(
             "main is merged at {commit}, but your uncommitted changes could not be put back: {error}. They are kept in {backup}"
         ))
@@ -331,12 +344,21 @@ fn update_checkout(
 }
 
 fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(), String>> {
-    let output = git(worktree, &["merge", "--ff-only", "--quiet", commit])?;
+    // A clean status does not show ignored files, which Git would overwrite.
+    let arguments = [
+        "merge",
+        "--ff-only",
+        "--no-overwrite-ignore",
+        "--quiet",
+        commit,
+    ];
+    let output = git(worktree, &arguments)?;
     Ok(if output.status.success() {
         Ok(())
     } else {
         Err(format!(
-            "git merge --ff-only {commit}: {}",
+            "git {}: {}",
+            arguments.join(" "),
             git_output(&output)
         ))
     })
@@ -346,37 +368,18 @@ fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(),
 /// their current content on top of `main`. Its second parent is the index.
 struct LocalFiles {
     paths: Vec<String>,
+    /// Files the sparse checkout keeps off the disk.
+    left_out: BTreeSet<String>,
     commit: String,
     index: String,
 }
 
 impl LocalFiles {
     fn read(worktree: &Path, main: &str, incoming: &[String]) -> Result<Self> {
-        let directory = tempfile::tempdir()?;
-        let index = directory.path().join("index");
-        run_git(worktree, Some(&index), &["read-tree", main], &[])?;
-        // Unlike `git add`, this also takes ignored files the merge would
-        // overwrite, and records files that are missing as deleted.
-        run_git(
-            worktree,
-            Some(&index),
-            &["update-index", "--add", "--remove", "-z", "--stdin"],
-            incoming,
-        )?;
-        let tree = run_git(worktree, Some(&index), &["write-tree"], &[])?;
+        let left_out = left_out(worktree)?;
+        let tree = working_tree(worktree, main, incoming, &left_out)?;
         let staged = ok(worktree, &["write-tree"])?;
-        let incoming: BTreeSet<_> = incoming.iter().cloned().collect();
-        let mut paths = BTreeSet::new();
-        for changed in [&tree, &staged] {
-            paths.extend(
-                names(
-                    worktree,
-                    &["diff", "--name-only", "--no-renames", "-z", main, changed],
-                )?
-                .into_iter()
-                .filter(|path| incoming.contains(path)),
-            );
-        }
+        let paths = changed_paths(worktree, main, [&tree, &staged], incoming)?;
         let message = "Uncommitted changes before a merge into main";
         let index = ok(
             worktree,
@@ -396,53 +399,99 @@ impl LocalFiles {
             ],
         )?;
         Ok(Self {
-            paths: paths.into_iter().collect(),
+            paths,
+            left_out,
             commit,
             index,
         })
     }
 
-    /// Put the files and their staged versions back as they were read.
-    fn restore(&self, worktree: &Path) -> Result<()> {
-        place(worktree, &self.index, &self.paths, true)?;
-        place(worktree, &self.commit, &self.paths, false)
+    /// Make the index match `tree`.
+    fn stage(&self, worktree: &Path, tree: &str) -> Result<()> {
+        let (present, absent) = split(worktree, tree, &self.paths)?;
+        if !absent.is_empty() {
+            let arguments = ["update-index", "--force-remove", "-z", "--stdin"];
+            run_git(worktree, None, &arguments, &absent)?;
+        }
+        restore_paths(worktree, tree, "--staged", &present)?;
+        // Staging an entry drops its mark.
+        let mut unwritten = present;
+        unwritten.retain(|path| self.left_out.contains(path));
+        let arguments = ["update-index", "--skip-worktree", "-z", "--stdin"];
+        run_git(worktree, None, &arguments, &unwritten).map(drop)
+    }
+
+    /// Make `paths` in the checkout match `tree`. Files left out of the sparse
+    /// checkout are never written.
+    fn write(&self, worktree: &Path, tree: &str, paths: &[String]) -> Result<()> {
+        let (mut present, absent) = split(worktree, tree, paths)?;
+        Parent::remove_files(worktree, &absent)?;
+        present.retain(|path| !self.left_out.contains(path));
+        restore_paths(worktree, tree, "--worktree", &present)
     }
 }
 
-/// Make `paths` in the checkout match `tree`, and with `staged` also the index.
-fn place(worktree: &Path, tree: &str, paths: &[String], staged: bool) -> Result<()> {
-    let known: BTreeSet<_> = names(
+/// The `paths` that `tree` has, and those it does not have.
+fn split(worktree: &Path, tree: &str, paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let known = tracked(worktree, tree)?;
+    Ok(paths.iter().cloned().partition(|path| known.contains(path)))
+}
+
+/// The tree of `main` with the `incoming` files as they are in the checkout.
+fn working_tree(
+    worktree: &Path,
+    main: &str,
+    incoming: &[String],
+    left_out: &BTreeSet<String>,
+) -> Result<String> {
+    let directory = tempfile::tempdir()?;
+    let index = directory.path().join("index");
+    run_git(worktree, Some(&index), &["read-tree", main], &[])?;
+    // Unlike `git add`, this also takes ignored files the merge would
+    // overwrite, and records files that are missing as deleted.
+    run_git(
         worktree,
-        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree],
-    )?
-    .into_iter()
-    .collect();
-    let (present, absent): (Vec<_>, Vec<_>) =
-        paths.iter().cloned().partition(|path| known.contains(path));
-    if staged && !absent.is_empty() {
-        run_git(
-            worktree,
-            None,
-            &["update-index", "--force-remove", "-z", "--stdin"],
-            &absent,
-        )?;
+        Some(&index),
+        &["update-index", "--add", "--remove", "-z", "--stdin"],
+        &local_candidates(worktree, main, incoming, left_out)?,
+    )?;
+    run_git(worktree, Some(&index), &["write-tree"], &[])
+}
+
+/// The `incoming` paths that differ from `main` in one of the `trees`.
+fn changed_paths(
+    worktree: &Path,
+    main: &str,
+    trees: [&str; 2],
+    incoming: &[String],
+) -> Result<Vec<String>> {
+    let incoming: BTreeSet<_> = incoming.iter().collect();
+    let mut paths = BTreeSet::new();
+    for tree in trees {
+        let arguments = ["diff", "--name-only", "--no-renames", "-z", main, tree];
+        paths.extend(
+            names(worktree, &arguments)?
+                .into_iter()
+                .filter(|path| incoming.contains(path)),
+        );
     }
-    for path in &absent {
-        match std::fs::remove_file(worktree.join(path)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-    }
-    if present.is_empty() {
+    Ok(paths.into_iter().collect())
+}
+
+/// Restore `paths` from `tree` into the `target`: `--worktree` or `--staged`.
+fn restore_paths(worktree: &Path, tree: &str, target: &str, paths: &[String]) -> Result<()> {
+    if paths.is_empty() {
         return Ok(());
     }
-    let source = format!("--source={tree}");
-    let mut arguments = vec!["--literal-pathspecs", "restore", &source, "--worktree"];
-    if staged {
-        arguments.push("--staged");
-    }
-    arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    run_git(worktree, None, &arguments, &present).map(drop)
+    let arguments = [
+        "--literal-pathspecs",
+        "restore",
+        &format!("--source={tree}"),
+        target,
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ];
+    run_git(worktree, None, &arguments, paths).map(drop)
 }
 
 /// Run Git with NUL-separated paths on stdin and, optionally, another index.
@@ -471,20 +520,36 @@ fn run_git(dir: &Path, index: Option<&Path>, args: &[&str], paths: &[String]) ->
 
 /// NUL-separated names printed by a Git command.
 fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    name_bytes(dir, args)?
+        .into_iter()
+        .map(|name| {
+            String::from_utf8(name)
+                .map_err(|_| Error::Invalid("a changed file name is not valid UTF-8".into()))
+        })
+        .collect()
+}
+
+/// The printed names that are UTF-8, for listings that also hold files the
+/// merge does not change.
+fn utf8_names(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    Ok(name_bytes(dir, args)?
+        .into_iter()
+        .filter_map(|name| String::from_utf8(name).ok())
+        .collect())
+}
+
+fn name_bytes(dir: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>> {
     let output = git(dir, args)?;
     crate::require(
         output.status.success(),
         &format!("git {}: {}", args.join(" "), git_output(&output)),
     )?;
-    output
+    Ok(output
         .stdout
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
-        .map(|name| {
-            String::from_utf8(name.to_vec())
-                .map_err(|_| Error::Invalid("a changed file name is not valid UTF-8".into()))
-        })
-        .collect()
+        .map(<[u8]>::to_vec)
+        .collect())
 }
 
 fn resolve_ref(project: &Path, reference: &str) -> Result<Option<String>> {
@@ -526,27 +591,6 @@ fn is_ancestor(project: &Path, ancestor: &str, descendant: &str) -> Result<bool>
     }
 }
 
-fn checked_out_worktree(project: &Path, branch_ref: &str) -> Result<Option<PathBuf>> {
-    let output = git(project, &["worktree", "list", "--porcelain"])?;
-    if !output.status.success() {
-        return Err(Error::Invalid(format!(
-            "git worktree list --porcelain: {}",
-            stderr(&output)
-        )));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for entry in text.split("\n\n") {
-        let path = entry
-            .lines()
-            .find_map(|line| line.strip_prefix("worktree "));
-        let branch = entry.lines().find_map(|line| line.strip_prefix("branch "));
-        if branch == Some(branch_ref) {
-            return Ok(path.map(PathBuf::from));
-        }
-    }
-    Ok(None)
-}
-
 fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
 }
@@ -567,6 +611,12 @@ fn git_output(output: &std::process::Output) -> String {
 mod tests {
     use super::*;
 
+    mod in_the_way;
+    mod outside;
+    mod replaced;
+    mod restore;
+    mod sparse;
+
     fn repo() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path();
@@ -576,7 +626,7 @@ mod tests {
             path,
             &["config", "user.email", "session-merge@example.test"],
         );
-        std::fs::write(path.join("base.txt"), "base\n").unwrap();
+        fs::write(path.join("base.txt"), "base\n").unwrap();
         run(path, &["add", "base.txt"]);
         run(path, &["commit", "-m", "base"]);
         directory
@@ -593,7 +643,7 @@ mod tests {
         let base = run(path, &["rev-parse", "HEAD"]);
         run(path, &["branch", "antislop/session/test", &base]);
         run(path, &["checkout", "antislop/session/test"]);
-        std::fs::write(path.join("session.txt"), "session result\n").unwrap();
+        fs::write(path.join("session.txt"), "session result\n").unwrap();
         run(path, &["add", "session.txt"]);
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "-b", "user-work"]);
@@ -621,7 +671,7 @@ mod tests {
         let base = run(path, &["rev-parse", "HEAD"]);
         run(path, &["branch", "antislop/session/test", &base]);
         run(path, &["checkout", "antislop/session/test"]);
-        std::fs::write(path.join("session.txt"), "session result\n").unwrap();
+        fs::write(path.join("session.txt"), "session result\n").unwrap();
         run(path, &["add", "session.txt"]);
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "main"]);
@@ -637,11 +687,11 @@ mod tests {
         let base = run(conflict, &["rev-parse", "HEAD"]);
         run(conflict, &["branch", "antislop/session/conflict", &base]);
         run(conflict, &["checkout", "antislop/session/conflict"]);
-        std::fs::write(conflict.join("base.txt"), "session edit\n").unwrap();
+        fs::write(conflict.join("base.txt"), "session edit\n").unwrap();
         run(conflict, &["add", "base.txt"]);
         run(conflict, &["commit", "-m", "session edit"]);
         run(conflict, &["checkout", "main"]);
-        std::fs::write(conflict.join("base.txt"), "main edit\n").unwrap();
+        fs::write(conflict.join("base.txt"), "main edit\n").unwrap();
         run(conflict, &["add", "base.txt"]);
         run(conflict, &["commit", "-m", "main edit"]);
         let main_before = run(conflict, &["rev-parse", "HEAD"]);
@@ -657,7 +707,7 @@ mod tests {
         );
         assert_eq!(run(conflict, &["rev-parse", "HEAD"]), main_before);
         assert_eq!(
-            std::fs::read_to_string(conflict.join("base.txt")).unwrap(),
+            fs::read_to_string(conflict.join("base.txt")).unwrap(),
             "main edit\n"
         );
         assert!(run(conflict, &["status", "--porcelain"]).is_empty());
@@ -692,17 +742,22 @@ mod tests {
     fn diverged(session: impl FnOnce(&Path), local: impl FnOnce(&Path)) -> tempfile::TempDir {
         let directory = repo();
         let path = directory.path();
-        std::fs::write(path.join("lines.txt"), lines(&[])).unwrap();
-        std::fs::write(path.join("other.txt"), "other\n").unwrap();
+        fs::write(path.join("lines.txt"), lines(&[])).unwrap();
+        fs::write(path.join("other.txt"), "other\n").unwrap();
         run(path, &["add", "."]);
         run(path, &["commit", "-m", "lines"]);
+        branch_off(path, session, local);
+        directory
+    }
+
+    /// Commit `session` on its own branch, then apply `local` on main.
+    fn branch_off(path: &Path, session: impl FnOnce(&Path), local: impl FnOnce(&Path)) {
         run(path, &["checkout", "-b", BRANCH]);
         session(path);
         run(path, &["add", "--all"]);
         run(path, &["commit", "-m", "session"]);
         run(path, &["checkout", "main"]);
         local(path);
-        directory
     }
 
     const BRANCH: &str = "feat/session";
@@ -719,7 +774,13 @@ mod tests {
     }
 
     fn read(path: &Path, name: &str) -> String {
-        std::fs::read_to_string(path.join(name)).unwrap()
+        fs::read_to_string(path.join(name)).unwrap()
+    }
+
+    /// Have the checkout ignore files matching `pattern`.
+    fn exclude(path: &Path, pattern: &str) {
+        std::fs::create_dir_all(path.join(".git/info")).unwrap();
+        std::fs::write(path.join(".git/info/exclude"), format!("{pattern}\n")).unwrap();
     }
 
     fn scratch(project: &Path) -> PathBuf {
@@ -731,14 +792,60 @@ mod tests {
     }
 
     #[test]
-    fn changes_in_other_files_stay_exactly_as_they_are() {
+    fn a_merge_removes_only_its_own_merge_checkout() {
         let directory = diverged(
             |path| std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap(),
+            |path| std::fs::write(path.join("lines.txt"), lines(&[(1, "main")])).unwrap(),
+        );
+        let path = directory.path();
+        run(path, &["commit", "-am", "main"]);
+        let other = path.join(".git/other-checkout");
+        run(
+            path,
+            &["worktree", "add", "--detach", &other.to_string_lossy()],
+        );
+        std::fs::remove_dir_all(&other).unwrap();
+        let scratch = scratch(path);
+        let other_is_kept = || assert!(is_registered_worktree(path, &other).unwrap());
+        let conflicts = || {
+            let outcome = merge(path, BRANCH).unwrap();
+            assert!(
+                matches!(outcome, SessionMergeOutcome::Conflicts { .. }),
+                "{outcome:?}"
+            );
+        };
+
+        conflicts();
+        std::fs::remove_dir_all(&scratch).unwrap();
+        assert!(is_registered_worktree(path, &scratch).unwrap());
+        conflicts();
+        other_is_kept();
+
+        std::fs::write(scratch.join("lines.txt"), lines(&[(1, "both")])).unwrap();
+        run(&scratch, &["add", "lines.txt"]);
+        let outcome = merge(path, BRANCH).unwrap();
+
+        assert_eq!(outcome, merged(run(path, &["rev-parse", "main"])));
+        assert_eq!(read(path, "lines.txt"), lines(&[(1, "both")]));
+        assert!(!scratch.exists());
+        assert!(!is_registered_worktree(path, &scratch).unwrap());
+        other_is_kept();
+        assert!(matches!(
+            merge(path, BRANCH).unwrap(),
+            SessionMergeOutcome::Succeeded { .. }
+        ));
+        other_is_kept();
+    }
+
+    #[test]
+    fn changes_in_other_files_stay_exactly_as_they_are() {
+        let directory = diverged(
+            |path| fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap(),
             |path| {
-                std::fs::write(path.join("base.txt"), "staged\n").unwrap();
+                fs::write(path.join("base.txt"), "staged\n").unwrap();
                 run(path, &["add", "base.txt"]);
-                std::fs::write(path.join("other.txt"), "unstaged\n").unwrap();
-                std::fs::write(path.join("new.txt"), "untracked\n").unwrap();
+                fs::write(path.join("other.txt"), "unstaged\n").unwrap();
+                fs::write(path.join("new.txt"), "untracked\n").unwrap();
             },
         );
         let path = directory.path();
@@ -759,18 +866,18 @@ mod tests {
     fn changes_in_the_same_files_are_combined_and_backed_up() {
         let directory = diverged(
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
-                std::fs::write(path.join("other.txt"), "other\nsession\n").unwrap();
-                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                fs::write(path.join("other.txt"), "other\nsession\n").unwrap();
+                fs::write(path.join("same.txt"), "same\n").unwrap();
             },
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
                 run(path, &["add", "lines.txt"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
-                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                fs::write(path.join("same.txt"), "same\n").unwrap();
                 // Git itself would overwrite an ignored file silently.
-                std::fs::create_dir_all(path.join(".git/info")).unwrap();
-                std::fs::write(path.join(".git/info/exclude"), "same.txt\n").unwrap();
+                fs::create_dir_all(path.join(".git/info")).unwrap();
+                fs::write(path.join(".git/info/exclude"), "same.txt\n").unwrap();
             },
         );
         let path = directory.path();
@@ -804,13 +911,13 @@ mod tests {
         for (session, conflict) in [("line 1\n", false), ("session\n", true)] {
             let directory = diverged(
                 |path| {
-                    std::fs::write(path.join("base.txt"), "session\n").unwrap();
-                    std::fs::write(path.join("added.txt"), session).unwrap();
+                    fs::write(path.join("base.txt"), "session\n").unwrap();
+                    fs::write(path.join("added.txt"), session).unwrap();
                     if conflict {
-                        std::fs::write(path.join("lines.txt"), session).unwrap();
+                        fs::write(path.join("lines.txt"), session).unwrap();
                     }
                 },
-                |path| std::fs::remove_file(path.join("lines.txt")).unwrap(),
+                |path| fs::remove_file(path.join("lines.txt")).unwrap(),
             );
             let path = directory.path();
             let outcome = merge(path, BRANCH).unwrap();
@@ -826,8 +933,8 @@ mod tests {
     #[test]
     fn conflicting_local_changes_leave_main_alone_until_they_are_resolved() {
         let directory = diverged(
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap(),
         );
         let path = directory.path();
         let main = run(path, &["rev-parse", "main"]);
@@ -845,7 +952,7 @@ mod tests {
         assert_eq!(merge(path, BRANCH).unwrap(), conflict);
 
         let resolved = lines(&[(5, "session and local")]);
-        std::fs::write(scratch(path).join("lines.txt"), &resolved).unwrap();
+        fs::write(scratch(path).join("lines.txt"), &resolved).unwrap();
         run(&scratch(path), &["add", "lines.txt"]);
         let outcome = merge(path, BRANCH).unwrap();
         assert!(
@@ -863,11 +970,11 @@ mod tests {
     #[test]
     fn a_conflict_between_commits_and_then_with_local_changes_is_resolved_in_turn() {
         let directory = diverged(
-            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(5, "main")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(5, "main")])).unwrap();
                 run(path, &["commit", "-am", "main"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap();
             },
         );
         let path = directory.path();
@@ -877,7 +984,7 @@ mod tests {
                 matches!(outcome, SessionMergeOutcome::Conflicts { local_changes, .. } if local_changes == step),
                 "{outcome:?}"
             );
-            std::fs::write(scratch(path).join("lines.txt"), lines(&[(5, text)])).unwrap();
+            fs::write(scratch(path).join("lines.txt"), lines(&[(5, text)])).unwrap();
             run(&scratch(path), &["add", "lines.txt"]);
         }
         let outcome = merge(path, BRANCH).unwrap();
@@ -896,16 +1003,16 @@ mod tests {
     fn a_refused_update_puts_local_changes_back() {
         let directory = diverged(
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
-                std::fs::create_dir(path.join("blocked")).unwrap();
-                std::fs::write(path.join("blocked/file.txt"), "session\n").unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                fs::create_dir(path.join("blocked")).unwrap();
+                fs::write(path.join("blocked/file.txt"), "session\n").unwrap();
             },
             |path| {
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
                 run(path, &["add", "lines.txt"]);
-                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
                 // An untracked file where the session adds a directory.
-                std::fs::write(path.join("blocked"), "mine\n").unwrap();
+                fs::write(path.join("blocked"), "mine\n").unwrap();
             },
         );
         let path = directory.path();

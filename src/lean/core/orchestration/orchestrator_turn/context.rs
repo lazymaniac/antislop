@@ -1,7 +1,9 @@
-use super::prompt::{PromptContext, orchestrator_prompt_text};
+use super::prompt::{PromptContext, orchestrator_prompt_text, scope_section};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::core::orchestration::planning_context::planning_scope_context;
+use crate::lean::store::InterviewReframingRecord;
 use crate::lean::*;
+use std::cell::RefCell;
 
 #[path = "context/audit.rs"]
 mod audit;
@@ -10,6 +12,7 @@ mod plan_view;
 pub(super) use audit::PlanReportContext;
 
 use super::super::comment_helpers::{CommentContext, comment_context};
+use super::super::handled::{Shown, append_history};
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
@@ -31,6 +34,26 @@ pub(super) struct OrchestrationContext<'a> {
     pending_questions: Vec<serde_json::Value>,
     plan_report: Option<PlanReportContext>,
     handoff: Option<serde_json::Value>,
+    handled_after: Option<u64>,
+}
+
+impl OrchestrationContext<'_> {
+    fn shown(&self) -> Shown<'_> {
+        let summary = &self.workflow.summary;
+        let report = self.plan_report.as_ref();
+        Shown {
+            scope: scope_section(self.interviewing, self.scope_context.as_deref(), summary),
+            requirements: summary,
+            documents: &self.comments.documents,
+            decision: match &self.decision {
+                Some(ExecutionDecision::Answered(answer)) => Some(answer),
+                _ => None,
+            },
+            report: report
+                .filter(|report| report.retained_results.is_some())
+                .map(|report| report.handoff.message),
+        }
+    }
 }
 
 pub(super) enum ExecutionDecision {
@@ -44,10 +67,29 @@ pub(super) fn prepare<'a>(
     upto: u64,
     recovered: Option<&'a str>,
 ) -> Result<OrchestrationContext<'a>> {
-    let handoff = core
-        .reframing_handoff(conversation)?
-        .map(|record| record.payload);
-    let request = request_context(core, conversation, upto, handoff.as_ref(), recovered)?;
+    prepare_for(core, conversation, upto, recovered, false)
+}
+
+fn prepare_for<'a>(
+    core: &Core,
+    conversation: &'a str,
+    upto: u64,
+    recovered: Option<&'a str>,
+    lacks_history: bool,
+) -> Result<OrchestrationContext<'a>> {
+    let reframing = if lacks_history {
+        core.store.active_interview_reframing(conversation)?
+    } else {
+        core.reframing_handoff(conversation)?
+    };
+    let request = request_context(
+        core,
+        conversation,
+        upto,
+        reframing.as_ref(),
+        recovered,
+        lacks_history,
+    )?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
@@ -114,7 +156,8 @@ pub(super) fn prepare<'a>(
         decision,
         pending_questions,
         plan_report,
-        handoff,
+        handoff: reframing.map(|record| record.payload),
+        handled_after: request.handled_after,
     })
 }
 
@@ -149,14 +192,16 @@ fn execution_decision(
 struct RequestContext {
     answered: u64,
     asked: Vec<store::Message>,
+    handled_after: Option<u64>,
 }
 
 fn request_context(
     core: &Core,
     conversation: &str,
     upto: u64,
-    handoff: Option<&serde_json::Value>,
+    reframing: Option<&InterviewReframingRecord>,
     recovered: Option<&str>,
+    lacks_history: bool,
 ) -> Result<RequestContext> {
     let answered = match recovered {
         Some(turn) => core.store.delivered_before_turn(conversation, turn)?,
@@ -164,20 +209,33 @@ fn request_context(
     };
     // A fresh handoff session saw nothing: the record covers everything up to
     // its boundary and every later message is pasted.
-    if let Some(boundary) = handoff.and_then(|payload| payload["source_boundary"].as_u64()) {
+    if let Some(record) = reframing
+        && let Some(boundary) = record.payload["source_boundary"].as_u64()
+    {
+        let completed = record.state == "completed";
+        let after = if completed {
+            boundary.max(answered)
+        } else {
+            boundary
+        };
         return Ok(RequestContext {
             answered,
-            asked: core.asked_since(conversation, boundary, upto)?,
+            asked: core.asked_since(conversation, after, upto)?,
+            handled_after: completed.then_some(boundary),
         });
     }
     // A resumed orchestration session already saw everything its line of
     // turns delivered; pasting those messages again would duplicate history.
     let delivered = match recovered {
         Some(_) => answered,
-        None => answered.max(core.session_delivered_floor(conversation)?),
+        None => core.paste_floor(conversation, lacks_history)?,
     };
     let asked = core.asked_since(conversation, delivered, upto)?;
-    Ok(RequestContext { answered, asked })
+    Ok(RequestContext {
+        answered,
+        asked,
+        handled_after: Some(0),
+    })
 }
 
 fn turn_setup<'a>(
@@ -191,7 +249,7 @@ fn turn_setup<'a>(
         conversation,
         plan_id: None,
         role: ORCHESTRATOR.into(),
-        profile: config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+        profile: config.resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
         cwd: project.to_path_buf(),
         add_dirs: vec![],
 
@@ -231,23 +289,35 @@ fn render_prompt(
 
 pub(super) fn ask(
     core: &Core,
-    context: &OrchestrationContext<'_>,
+    answering: &RefCell<OrchestrationContext<'_>>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
-    let mut setup = turn_setup(
-        context.conversation,
-        context.upto,
-        &context.project,
-        &context.config,
-    );
-    setup.plan_id = context.graph.first().map(|task| task.plan_id.clone());
+    let (conversation, upto, setup) = {
+        let context = answering.borrow();
+        let mut setup = turn_setup(
+            context.conversation,
+            context.upto,
+            &context.project,
+            &context.config,
+        );
+        setup.plan_id = context.graph.first().map(|task| task.plan_id.clone());
+        (context.conversation, context.upto, setup)
+    };
     core.turn(setup, cancel, |session, inputs| {
+        let lacks_history = core.has_no_earlier_context(conversation, ORCHESTRATOR, session)?;
+        if lacks_history {
+            *answering.borrow_mut() = prepare_for(core, conversation, upto, None, true)?;
+        }
         // A read failure leaves the ordinary instructions; dispatch still
         // enforces the gate and reports the error.
-        let reframing = core
-            .reframing_eligible(context.conversation)
-            .unwrap_or(false);
-        render_prompt(context, session, inputs, reframing)
+        let reframing = core.reframing_eligible(conversation).unwrap_or(false);
+        let context = answering.borrow();
+        let mut prompt = render_prompt(&context, session, inputs, reframing);
+        if lacks_history && let Some(after) = context.handled_after {
+            let history = core.handled_since(conversation, after)?;
+            append_history(&history, &context.shown(), &mut prompt, inputs);
+        }
+        Ok(prompt)
     })
 }
 

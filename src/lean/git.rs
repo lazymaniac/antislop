@@ -7,19 +7,28 @@ mod recovery;
 pub(in crate::lean) use read::{blob_texts, check_text, output_text};
 pub use recovery::recovery_fingerprint;
 pub(crate) use recovery::repository_probe;
+mod arguments;
 mod artifact_update;
 mod artifacts;
 mod read;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
+mod common;
+mod entries;
 mod integration;
 mod session_merge;
 mod snapshots;
 mod untracked;
 mod worktree;
+pub(crate) use arguments::{ARGUMENT_BUDGET, argument_batches};
 pub(crate) use artifacts::{commit_artifacts, commit_artifacts_with_message};
 pub use changes::*;
+pub(crate) use common::common_directory;
+pub use common::worktree_project;
+#[cfg(test)]
+pub(crate) use entries::observed as worktree_lock;
+pub(crate) use entries::{cancelled_by, entries_git, entries_ok, wait_for};
 pub use integration::*;
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub use snapshots::*;
@@ -32,9 +41,13 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const KEEP_STALE_WORKTREES_THROUGH_AUTO_GC: &str = "gc.worktreePruneExpire=never";
+
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     #[cfg(test)]
     test_observation::arguments(args);
+    #[cfg(test)]
+    entries::observed::command(dir, args);
     Ok(command(dir).args(args).output()?)
 }
 
@@ -45,6 +58,7 @@ pub(super) fn command(dir: &Path) -> Command {
     command
         .arg("-C")
         .arg(dir)
+        .args(["-c", KEEP_STALE_WORKTREES_THROUGH_AUTO_GC])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
     command
@@ -59,6 +73,7 @@ pub(crate) mod test_observation {
         pub diffs: usize,
         pub probes: usize,
         pub resolutions: usize,
+        pub histories: usize,
     }
     thread_local! {
         static COUNTS: RefCell<Counts> = RefCell::default();
@@ -73,6 +88,7 @@ pub(crate) mod test_observation {
             c.diffs += usize::from(args.contains(&"diff"));
             c.probes += usize::from(args == ["rev-parse", "--is-inside-work-tree"]);
             c.resolutions += usize::from(args.starts_with(&["rev-parse", "--verify"]));
+            c.histories += usize::from(args.contains(&"refs/antislop/view-history/"));
         });
         if args.contains(&"diff") {
             let hook = DIFF_HOOK.with(|h| h.borrow_mut().take());
@@ -358,7 +374,7 @@ mod tests {
         );
     }
 
-    fn repo() -> tempfile::TempDir {
+    pub(super) fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         ok(path, &["init", "--quiet", "-b", "main"]).unwrap();

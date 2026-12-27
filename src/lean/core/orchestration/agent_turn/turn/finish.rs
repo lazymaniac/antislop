@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::provider_blocks::steered_requeued;
 use serde_json::Value;
 
 pub(super) fn finish(
@@ -84,25 +85,31 @@ fn finish_failure(
     events: TurnEvents<'_>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
+    let error = agent::persisted_error(&error.to_string());
+    fail(core, &error, events, cancel)
+}
+
+/// Ends the turn with `error`, which is stored as it is: the caller has
+/// redacted and bounded it.
+pub(super) fn fail(
+    core: &Core,
+    error: &str,
+    events: TurnEvents<'_>,
+    cancel: &AtomicBool,
+) -> Result<Option<String>> {
     let status = if cancel.load(Ordering::SeqCst) {
         TurnStatus::Cancelled
     } else {
         TurnStatus::Failed
     };
-    let error = agent::persisted_error(&error.to_string());
     let measured = json!({"prompt_bytes": events.prompt_bytes.get()});
-    settle(core, &events, status, Some(&error), measured)?;
-    record_failed_mail(&events, &error);
+    settle(core, &events, status, Some(error), measured)?;
+    record_failed_mail(&events, error);
     let steered = core.store.requeue_steered(&events.turn.id)?;
     if !steered.is_empty() {
         events.announce(
             "mail_delivery_failed",
-            json!({
-                "recipient": events.turn.role,
-                "ids": steered,
-                "reason": "typed into a turn that ended without a result; it goes again with the next turn",
-                "state": "queued",
-            }),
+            steered_requeued(&events.turn.role, &steered),
         );
     }
     if events.park_claim.borrow().is_none() {

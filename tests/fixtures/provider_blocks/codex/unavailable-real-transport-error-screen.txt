@@ -1,0 +1,12 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+■ stream disconnected before completion: Transport error: network error: error decoding response body
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

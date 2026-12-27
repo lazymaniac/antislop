@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 #[path = "store/agent_exchange.rs"]
 mod agent_exchange;
@@ -45,10 +46,16 @@ pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
 mod answer_waits;
 #[path = "store/plan_reviews.rs"]
 mod plan_reviews;
+#[path = "store/provider_blocks.rs"]
+pub(in crate::lean) mod provider_blocks;
 #[path = "store/review_dispositions.rs"]
 pub(super) mod review_dispositions;
 #[path = "store/revision_jobs.rs"]
 mod revision_jobs;
+#[path = "store/runtime_moves.rs"]
+pub(in crate::lean) mod runtime_moves;
+#[path = "store/runtime_names.rs"]
+pub(in crate::lean) mod runtime_names;
 #[path = "store/task_progress.rs"]
 mod task_progress;
 
@@ -61,6 +68,7 @@ pub struct Store {
     // Serializes idempotent requests so a concurrent retry waits for the
     // first attempt's recorded result.
     operations: Mutex<()>,
+    prune_blocked: AtomicBool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,12 +156,18 @@ pub struct SessionInfo {
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub switched_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanAgentInfo {
     pub role: String,
     pub provider: String,
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -241,6 +255,8 @@ pub struct Task {
     pub input_generation: i64,
     pub id: String,
     pub plan_id: String,
+    #[serde(skip)]
+    pub checkout: String,
     pub spec: Value,
     pub status: String,
     pub round: u32,

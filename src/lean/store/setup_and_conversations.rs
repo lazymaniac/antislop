@@ -21,6 +21,7 @@ impl Store {
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("review_risks.sql"))?;
+        migration.execute_batch(include_str!("provider_blocks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
         let approval_modes_schema: String = migration.query_row(
             "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
@@ -38,6 +39,7 @@ impl Store {
                  DROP TABLE previous_approval_modes;",
             )?;
         }
+        runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
@@ -49,6 +51,7 @@ impl Store {
             content,
             content_write: Mutex::new(()),
             operations: Mutex::new(()),
+            prune_blocked: Default::default(),
         })
     }
 
@@ -81,6 +84,7 @@ impl Store {
         Self::initialize_run_context(&transaction)?;
         transaction.execute_batch(include_str!("agent_runtime.sql"))?;
         transaction.execute_batch(include_str!("review_risks.sql"))?;
+        transaction.execute_batch(include_str!("provider_blocks.sql"))?;
         transaction.pragma_update(None, "user_version", SCHEMA)?;
         transaction.commit()?;
         Ok(())
@@ -310,6 +314,7 @@ impl Store {
         tx.execute("DELETE FROM mail_sources WHERE mail_id IN (SELECT id FROM mail WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM turn_scopes WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM run_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM moved_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_rounds WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute(
             "DELETE FROM checks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
@@ -336,6 +341,10 @@ impl Store {
             [conversation],
         )?;
         tx.execute("DELETE FROM conversations WHERE id=?1", [conversation])?;
+        // `runtime_names` has no foreign key and its rows are deliberately kept
+        // when a session is deleted, because the checkout or branch may still
+        // exist; the kept row reserves the name permanently and lets cleanup
+        // identify the resource.
         tx.commit()?;
         self.content.remove_unreferenced(&mut db)?;
         for image in images {

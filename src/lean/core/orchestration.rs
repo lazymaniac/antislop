@@ -3,6 +3,7 @@ pub(in crate::lean) mod approvals;
 pub(in crate::lean) mod comment_at;
 pub(in crate::lean) mod comment_helpers;
 pub(in crate::lean) mod config_snapshot;
+mod handled;
 pub(in crate::lean) mod orchestrator_turn;
 pub(in crate::lean) mod planner_turn;
 pub(in crate::lean) mod planning_context;

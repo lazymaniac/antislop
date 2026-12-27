@@ -9,7 +9,7 @@ pub(super) struct Tracker {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScreenState {
+pub(super) enum ScreenState {
     Working,
     Ready,
     Unknown,
@@ -60,7 +60,7 @@ impl Tracker {
     }
 }
 
-fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
+pub(super) fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
     let lines: Vec<&str> = screen
         .lines()
         .map(str::trim)
@@ -82,7 +82,7 @@ fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
     }
 }
 
-fn is_ready_prompt(provider: ProviderKind, line: &str) -> bool {
+pub(super) fn is_ready_prompt(provider: ProviderKind, line: &str) -> bool {
     let line = line.trim();
     match provider {
         ProviderKind::Claude | ProviderKind::Agy | ProviderKind::Opencode => line == "❯",
@@ -90,6 +90,77 @@ fn is_ready_prompt(provider: ProviderKind, line: &str) -> bool {
         ProviderKind::Gemini => line == ">",
         ProviderKind::Pi => false,
     }
+}
+
+/// A CLI's own retry status line: a status row that ends with the attempt or the
+/// wait it counts, before any key hint. CLIs indent wrapped messages and tool
+/// output and mark where each begins, so those are never status rows.
+pub(super) fn is_retry_status(line: &str) -> bool {
+    let line = line.trim_end().to_ascii_lowercase();
+    let text = line.trim_start();
+    let hint = ["esc to interrupt", "esc interrupt"]
+        .iter()
+        .find_map(|hint| text.split_once(hint));
+    if hint.is_none() && !is_status_row(&line) {
+        return false;
+    }
+    let mut status = hint.map_or(text, |(status, _)| status);
+    if let Some((before, elapsed)) = status.rsplit_once('(')
+        && elapsed
+            .chars()
+            .all(|c| c.is_ascii_digit() || "hms •·)".contains(c))
+    {
+        status = before;
+    }
+    let status = status.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+    ends_with_attempt(status) || ends_with_wait(status)
+}
+
+/// A spinner row, an API error that carries its own retry, or a line that starts
+/// at the left edge without the mark of a message, tool output or box.
+fn is_status_row(line: &str) -> bool {
+    let text = line.trim_start();
+    if let Some(output) = text.strip_prefix('⎿') {
+        return output.trim_start().starts_with("api error");
+    }
+    starts_with_spinner(text)
+        || !line.starts_with(char::is_whitespace)
+            && !text.starts_with(|c| {
+                "⏺●•◦✦✧└■∷⚠❯›>".contains(c) || ('\u{2500}'..='\u{257f}').contains(&c)
+            })
+}
+
+/// A braille frame, or OpenCode's bar of `■⬝` cells. A single `■` followed by
+/// text is Codex's error mark, not a bar.
+fn starts_with_spinner(text: &str) -> bool {
+    let frame = text.split_whitespace().next().unwrap_or_default();
+    frame.starts_with(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
+        || frame.chars().count() > 1 && frame.chars().all(|c| "■⬝".contains(c))
+}
+
+fn ends_with_attempt(status: &str) -> bool {
+    status.rsplit_once([' ', '#']).is_some_and(|(lead, count)| {
+        let lead = lead.trim_end();
+        let counted = count.starts_with(|c: char| c.is_ascii_digit())
+            && count.chars().all(|c| c.is_ascii_digit() || c == '/');
+        let attempt = lead.ends_with("attempt")
+            && ["retry", "reconnect", "trying to reach"]
+                .iter()
+                .any(|word| lead.contains(word));
+        counted && (attempt || lead.ends_with("reconnecting..."))
+    })
+}
+
+fn ends_with_wait(status: &str) -> bool {
+    ["retrying in ", "retry in "].iter().any(|phrase| {
+        status.rsplit_once(phrase).is_some_and(|(_, wait)| {
+            wait.starts_with(|c: char| c.is_ascii_digit())
+                && wait.split_whitespace().all(|word| {
+                    let unit = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+                    ["", "ms", "s", "m", "h", "second", "seconds", "minutes"].contains(&unit)
+                })
+        })
+    })
 }
 
 /// Whether `line` is the provider's empty composer, which it draws only below
@@ -175,6 +246,45 @@ mod tests {
             "codex" => ProviderKind::Codex,
             "gemini" => ProviderKind::Gemini,
             _ => ProviderKind::Opencode,
+        }
+    }
+
+    #[test]
+    fn only_a_retry_status_line_counts_as_retrying() {
+        for status in [
+            "Retrying in 5 seconds… (attempt 2/10)",
+            "  ⎿  API Error (529) · Retrying in 4s · attempt 3/10",
+            "✻ Waiting · will retry in 1m 5s (esc to interrupt)",
+            "• Reconnecting... 2/5 (12s • esc to interrupt)",
+            "⠦ Trying to reach gemini-2.5-pro (Attempt 2/10)",
+            "Rate limit reached. Cooling down... Retrying in 9s (Attempt 2/10)",
+            "Model unavailable (attempt 2/10), retrying in 12s",
+            "⠋ Provider is overloaded [retrying in 1m 5s attempt #3]   esc interrupt",
+            "Free usage exceeded, subscribe to Go [retrying in 2s attempt #1]",
+            "■⬝⬝ Provider is overloaded [retrying in 2s attempt #1]",
+            "  ■■⬝⬝⬝⬝⬝⬝ Provider is overloaded [retrying in 2s attempt #1]",
+        ] {
+            assert!(is_retry_status(status), "{status}");
+        }
+        for text in [
+            "⏺ I fixed the code path for retrying uploads.",
+            "⏺ The client now backs off, retrying in 5 seconds.",
+            "I fixed the code path for retrying uploads.",
+            "The upload keeps retrying in the background",
+            "The retrying test passed on 3/3",
+            "Retrying in 5 seconds is what the old client did",
+            "Added a second attempt 2",
+            "  sent again, retrying in 5 seconds.",
+            "  ⎿  WARN upload failed, retrying in 2s",
+            "     WARN upload failed, retrying in 2s",
+            "  └ WARN upload failed, retrying in 2s",
+            "• The client now backs off, retrying in 5 seconds.",
+            "✦ The client now backs off, retrying in 5 seconds.",
+            "● The client now backs off, retrying in 5 seconds.",
+            "■ The client now backs off, retrying in 5 seconds.",
+            "│ WARN upload failed, retrying in 2s │",
+        ] {
+            assert!(!is_retry_status(text), "{text}");
         }
     }
 

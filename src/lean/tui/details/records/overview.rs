@@ -1,5 +1,6 @@
-use super::super::super::view::{Agent, TaskRow};
+use super::super::super::view::{Agent, TaskRow, clean_line, profile_label};
 use super::*;
+use crate::lean::same_task_agent;
 
 pub(super) fn overview(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
     if details.key == "conversation" {
@@ -173,6 +174,7 @@ fn append_agent_records(details: &Details, view: &View, records: &mut Vec<Rc<Det
     if let Some(agent) = agent.filter(|agent| !agent.provider.is_empty()) {
         records.push(cli_record(agent));
     }
+    records.extend(switched_turns_record(details, view));
     let task = details
         .task_id()
         .and_then(|id| view.tasks.iter().find(|task| task.id == id));
@@ -228,6 +230,9 @@ fn cli_record(agent: &Agent) -> Rc<DetailRecord> {
         cli.push_str(&format!(" · effort {effort}"));
     }
     let mut lines = vec![plain(cli)];
+    if let Some(profile) = &agent.profile {
+        lines.push(plain(format!("Profile: {profile}")));
+    }
     if agent.turns > 0 {
         lines.push(plain(format!("Tokens: {}", agent.tokens())));
     }
@@ -239,6 +244,63 @@ fn cli_record(agent: &Agent) -> Rc<DetailRecord> {
         )));
     }
     record(lines, " ")
+}
+
+fn switched_turns_record(details: &Details, view: &View) -> Option<Rc<DetailRecord>> {
+    let listed = details.task.as_ref().map(|task| {
+        let field = if details.task_id().is_some() {
+            "turns"
+        } else {
+            "_runs"
+        };
+        task[field]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    });
+    let turns: Vec<(String, bool, &str)> = match listed {
+        Some(turns) => turns
+            .iter()
+            .filter(|turn| {
+                turn["role"]
+                    .as_str()
+                    .is_some_and(|role| same_task_agent(role, &details.key))
+            })
+            .map(|turn| {
+                let text = |field: &str| turn[field].as_str().unwrap_or_default();
+                (
+                    profile_label(turn["profile"].as_str(), text("provider")),
+                    turn["switched_to"].is_string(),
+                    text("status"),
+                )
+            })
+            .collect(),
+        None => details
+            .sessions
+            .iter()
+            .filter(|session| view.agent_key(&session.role) == details.key)
+            .map(|session| {
+                (
+                    profile_label(session.profile.as_deref(), &session.provider),
+                    session.switched_to.is_some(),
+                    session.status.as_str(),
+                )
+            })
+            .collect(),
+    };
+    if !turns.iter().any(|(_, switched, _)| *switched) {
+        return None;
+    }
+    let mut lines = vec![label("Turns")];
+    lines.extend(turns.into_iter().map(|(agent, switched, status)| {
+        let outcome = if switched {
+            "switched to another agent".to_owned()
+        } else {
+            clean_line(status)
+        };
+        plain(format!("{agent}: {outcome}"))
+    }));
+    Some(record(lines, " "))
 }
 
 fn task_record(view: &View, task: &TaskRow, reviewer: bool) -> Rc<DetailRecord> {

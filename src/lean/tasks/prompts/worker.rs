@@ -233,11 +233,15 @@ pub fn worker_resume(findings: &[Value]) -> String {
     }
 }
 
+/// Marks a turn every profile of whose chain was refused by its provider.
+pub const ALL_PROFILES_BLOCKED: &str = "[all_profiles_blocked]";
+
 /// Whether a CLI's error means it waits for the user (a login, a usage or
 /// rate limit) rather than that the task went wrong.
 pub fn needs_user_action(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     [
+        ALL_PROFILES_BLOCKED,
         "[provider_limit]",
         "[login_required]",
         "5-hour limit",

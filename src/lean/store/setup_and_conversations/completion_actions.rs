@@ -223,6 +223,10 @@ impl Store {
                     turn.capture(&pending, members, competing_comment, row.get(4)?);
                 }
                 "turn_finished" => {
+                    let payload: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                    if payload["switched_to"].is_string() {
+                        continue;
+                    }
                     let id: String = row.get(3)?;
                     if let Some(turn) = turns.get(&id) {
                         pending.retain(|request| {

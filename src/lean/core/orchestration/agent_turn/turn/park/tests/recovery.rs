@@ -113,7 +113,6 @@ impl Harness {
                     args: vec![],
                     model: None,
                     effort: None,
-                    runtime: self.core.state.clone(),
                     resume: None,
                 },
                 attribution: Attribution {
@@ -130,6 +129,24 @@ impl Harness {
             .unwrap();
     }
 
+    /// Parks the worker of `task`, as `base` otherwise describes it.
+    pub(super) fn park_worker(&self, task: &store::Task, base: Parked) -> (Parked, String) {
+        let mut working = task.clone();
+        working.status = "working".into();
+        self.core.store.update_task(&working).unwrap();
+        let record = Parked {
+            role: format!("worker:{}", task.id),
+            continuation: Continuation::TaskWorker {
+                task: task.id.clone(),
+                round: 0,
+            },
+            ..base
+        };
+        let turn = self.running(&record, Some(&task.plan_id));
+        self.park_record(&record, &turn, None);
+        (record, turn)
+    }
+
     pub(super) fn fabricate(&self, record: &Parked) -> String {
         let turn = self.running(record, None);
         self.park_record(record, &turn, None);
@@ -138,17 +155,23 @@ impl Harness {
 
     /// Stops this daemon and starts another on the same state.
     pub(super) fn reopen(&mut self, startup: Startup) {
+        let state = self.stop_daemon();
+        self.start_daemon(&state, startup);
+    }
+
+    /// Returns the state directory the stopped daemon used.
+    fn stop_daemon(&mut self) -> PathBuf {
         let other = Core::open(&self.directory.path().join("other"), self.config.clone()).unwrap();
         let old = std::mem::replace(&mut self.core, other);
         let weak = Arc::downgrade(&old);
+        let state = old.state.clone();
         drop(old);
         until("the old daemon is gone", || weak.upgrade().is_none());
-        self.core = Core::open_with(
-            &self.directory.path().join("state"),
-            self.config.clone(),
-            startup,
-        )
-        .unwrap();
+        state
+    }
+
+    fn start_daemon(&mut self, state: &Path, startup: Startup) {
+        self.core = Core::open_with(state, self.config.clone(), startup).unwrap();
         *self.core.native.park.timing.lock().unwrap() = Some(ParkTiming::new(
             Duration::from_millis(200),
             Duration::from_millis(300),
@@ -457,25 +480,12 @@ fn parked_recovery_identity_recovers_only_an_unambiguous_recorded_session() {
         };
         let turn = harness.running(&record, None);
         for (index, candidate) in candidates.iter().enumerate() {
-            harness
-                .core
-                .store
-                .db()
-                .execute(
-                    "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,0)",
-                    [
-                        &turn,
-                        &serde_json::to_string(&LaunchEvidence {
-                            invocation: index.to_string(),
-                            resume: None,
-                            pid: None,
-                            started_ms: 0,
-                            metadata: vec![format!("session:{candidate}")],
-                        })
-                        .unwrap(),
-                    ],
-                )
-                .unwrap();
+            let found = LaunchEvidence {
+                invocation: index.to_string(),
+                metadata: vec![format!("session:{candidate}")],
+                ..LaunchEvidence::default()
+            };
+            insert_launch(&harness, &turn, &found);
         }
         harness.park_record(&record, &turn, None);
         harness.reopen(Startup::Resume);
@@ -613,14 +623,14 @@ fn parked_recovery_cancel_is_available_while_the_daemon_accepts_no_work() {
                 role: ORCHESTRATOR.into(),
                 profile: harness
                     .config
-                    .resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+                    .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
                 cwd: harness.directory.path().into(),
                 add_dirs: vec![],
                 upto_message: 0,
                 review_generation: None,
             },
             &AtomicBool::new(false),
-            |_, _| "Synthetic assignment".into(),
+            |_, _| Ok("Synthetic assignment".into()),
         )
         .unwrap_err()
         .to_string();
@@ -656,47 +666,66 @@ fn parked_recovery_lifecycle_requeues_the_task_of_a_finished_worker() {
     assert_eq!(harness.prompts(), [(turn.clone(), true)]);
 }
 
-#[test]
-fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
-    let mut harness = Harness::new(ProviderKind::Codex);
+/// A parked Codex orchestrator turn whose session was not learned.
+fn park_unlearned_codex(harness: &Harness, cwd: Option<PathBuf>) -> String {
     let record = Parked {
         provider: ProviderKind::Codex,
         session: None,
+        cwd,
         ..parked(ORCHESTRATOR)
     };
     let turn = harness.running(&record, None);
+    record_earlier_launch(harness, &turn);
+    harness.park_record(&record, &turn, None);
+    turn
+}
+
+/// A launch by an earlier daemon that learned no session.
+fn record_earlier_launch(harness: &Harness, turn: &str) {
     harness
         .core
         .store
-        .record_launch(&turn, &LaunchEvidence::default())
+        .record_launch(turn, &LaunchEvidence::default())
         .unwrap_err();
+    let earlier = LaunchEvidence {
+        invocation: "earlier".into(),
+        ..LaunchEvidence::default()
+    };
+    insert_launch(harness, turn, &earlier);
+}
+
+/// Writes a launch as an earlier daemon recorded it.
+fn insert_launch(harness: &Harness, turn: &str, evidence: &LaunchEvidence) {
     harness
         .core
         .store
         .db()
         .execute(
             "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,0)",
-            [
-                &turn,
-                &serde_json::to_string(&LaunchEvidence {
-                    invocation: "earlier".into(),
-                    ..LaunchEvidence::default()
-                })
-                .unwrap(),
-            ],
+            [turn, &serde_json::to_string(evidence).unwrap()],
         )
         .unwrap();
-    harness.park_record(&record, &turn, None);
-    let home = harness.directory.path().join("codex-home");
+}
+
+/// The file Codex keeps below `home` for session `id`, run in `cwd`.
+fn write_rollout(home: &Path, id: &str, cwd: &Path, prompt: &str) {
     let sessions = home.join("sessions/2026/01/02");
     std::fs::create_dir_all(&sessions).unwrap();
-    let cwd = harness.directory.path().canonicalize().unwrap();
-    let meta = json!({"type":"session_meta","payload":{"id":"rollout-session","cwd":cwd}});
+    let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}});
     std::fs::write(
-        sessions.join("rollout-a.jsonl"),
-        format!("{meta}\n{turn}\n"),
+        sessions.join(format!("rollout-{id}.jsonl")),
+        format!("{meta}\n{prompt}\n"),
     )
     .unwrap();
+}
+
+#[test]
+fn parked_recovery_identity_finds_the_codex_rollout_holding_the_turn() {
+    let mut harness = Harness::new(ProviderKind::Codex);
+    let turn = park_unlearned_codex(&harness, None);
+    let home = harness.directory.path().join("codex-home");
+    let cwd = harness.directory.path().canonicalize().unwrap();
+    write_rollout(&home, "rollout-session", &cwd, &turn);
     harness.reopen(Startup::Resume);
     *harness.core.native.park.codex_home.lock().unwrap() = Some(home);
     until("the rollout identity is bound", || {
@@ -1572,5 +1601,11 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.prompts().is_empty());
 }
 
+#[path = "recovery/lock_wait.rs"]
+mod lock_wait;
+#[path = "recovery/refused.rs"]
+mod refused;
+#[path = "recovery/renamed.rs"]
+mod renamed;
 #[path = "recovery/restart.rs"]
 mod restart;

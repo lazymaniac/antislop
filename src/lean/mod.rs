@@ -18,8 +18,10 @@ mod feasibility;
 pub mod git;
 pub mod interview;
 mod launch;
+mod local_time;
 mod mail;
 pub mod mcp;
+pub mod names;
 pub mod native;
 pub mod paths;
 #[cfg(test)]
@@ -44,7 +46,7 @@ pub mod turn_result;
 
 use crate::{
     Error, Result,
-    config::{Config, ResolvedProfile, RoleKind, WorkKind},
+    config::{Config, ProfileChain, ResolvedProfile, RoleKind, WorkKind},
     require,
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +54,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::thread;
 use store::{
     Comment, Conversation, Mail, Message, PlanHistory, PlansPage, Store, Task, TurnStatus,
 };
@@ -64,6 +67,13 @@ pub(crate) fn task_role(key: &str) -> Option<(&str, bool)> {
     key.strip_prefix("reviewer:")
         .map(|id| (id, true))
         .or_else(|| key.strip_prefix("worker:").map(|id| (id, false)))
+}
+
+pub(crate) fn same_task_agent(role: &str, key: &str) -> bool {
+    role == key
+        || task_role(key)
+            .zip(task_role(role))
+            .is_some_and(|((_, wanted), (_, stored))| wanted == stored)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -258,6 +268,8 @@ pub const COMMENT_PREFIX: &str = "[user comment #";
 /// Checks each plan before the user sees it.
 const PLAN_REVIEWER: &str = "plan-reviewer";
 const PLAN_LINT: &str = "plan-lint";
+/// Events after which an earlier cleanup notice no longer describes the session.
+const CLEANUP_NOTICE_ENDS: [&str; 3] = ["workflow", "plan_proposed", "session_completed"];
 /// Checks, after a plan ran, that the user's request was fully delivered.
 const AUDITOR: &str = "auditor";
 
@@ -266,10 +278,11 @@ pub struct Core {
     pub(crate) native: native::Registry,
     pub(crate) weak: std::sync::OnceLock<std::sync::Weak<Core>>,
     /// One process owns a state directory at a time.
-    _lock: std::fs::File,
+    state_lock: std::fs::File,
     /// When this process took the state directory; a session last used
     /// before it may hold instructions of an older build.
     opened_ms: i64,
+    block_clock: OnceLock<Box<dyn Fn() -> i64 + Send + Sync>>,
     config: core::state::ConfigState,
     /// Private state directory; session and writer worktrees live under it.
     state: PathBuf,
@@ -336,7 +349,7 @@ fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
             .finishing
             .lock()
             .expect("session finish mutex")
-            .contains(conversation)
+            .contains_key(conversation)
         || core.recovered_park_holds_orchestration(conversation)
     {
         return;
@@ -350,7 +363,9 @@ fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     }
     let core = core.clone();
     let conversation = conversation.to_owned();
-    std::thread::spawn(move || core.orchestrate(&conversation, &cancel));
+    thread::spawn(move || {
+        git::cancelled_by(&cancel, || core.orchestrate(&conversation, &cancel));
+    });
 }
 
 /// Who runs a turn, where, and with what access.
@@ -386,7 +401,7 @@ struct TurnSetup<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 

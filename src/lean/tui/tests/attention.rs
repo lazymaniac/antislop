@@ -677,7 +677,7 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
 fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatched_or_missing_owner()
  {
     use crate::lean::daemon::{self, Client};
-    use crate::lean::paths::project_state;
+    use crate::lean::paths::open_project_state;
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
@@ -733,9 +733,9 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
     let wt2_canon = wt2.canonicalize().unwrap();
     let repo_b_canon = repo_b.canonicalize().unwrap();
 
-    let state_shared = project_state(&wt1_canon).unwrap();
-    let state_wt2 = project_state(&wt2_canon).unwrap();
-    let state_other = project_state(&repo_b_canon).unwrap();
+    let state_shared = open_project_state(&wt1_canon).unwrap().path;
+    let state_wt2 = open_project_state(&wt2_canon).unwrap().path;
+    let state_other = open_project_state(&repo_b_canon).unwrap().path;
     fs::create_dir_all(&state_shared).unwrap();
     fs::create_dir_all(&state_other).unwrap();
     let daemon_shared = daemon_key(&state_shared);

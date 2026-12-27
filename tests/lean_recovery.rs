@@ -754,7 +754,7 @@ fn test_recover_task_integrate_with_consent_and_dag_cascade() {
         let path = dir
             .path()
             .join("state/session-worktrees")
-            .join(antislop::hash(conversation.as_bytes()));
+            .join(&antislop::hash(conversation.as_bytes())[..12]);
         git(
             &project,
             &["worktree", "add", path.to_str().unwrap(), &branch],
@@ -1652,7 +1652,6 @@ fn missing_cli_during_restart_preserves_checkpoint_and_records_failure_before_re
 
 #[test]
 fn legacy_branch_bootstrap_reopens_and_retries_a_retained_checkpoint() {
-    use sha2::{Digest, Sha256};
     let dir = tempfile::tempdir().unwrap();
     let project = init_git_project(dir.path());
     let main = git(&project, &["rev-parse", "main"]);
@@ -1709,12 +1708,9 @@ fn legacy_branch_bootstrap_reopens_and_retries_a_retained_checkpoint() {
 
     // Model a legacy runtime: task evidence exists, but no session mapping or ref.
     let state = dir.path().join("state");
-    let record = state.join("session-branches").join(
-        Sha256::digest(conversation.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
-    );
+    let record = state
+        .join("session-branches")
+        .join(&antislop::hash(conversation.as_bytes())[..12]);
     std::fs::remove_file(record).unwrap();
     if let Some(session) = session {
         git(&project, &["worktree", "remove", session.to_str().unwrap()]);

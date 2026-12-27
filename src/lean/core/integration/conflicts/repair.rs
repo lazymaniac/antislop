@@ -171,7 +171,7 @@ impl<'a> Repair<'a> {
             self.cancel,
             |_, inputs| {
                 let spec = inputs.task_contract(self.spec, ReadFor::Work);
-                self.worker_prompt(prompt, &spec)
+                Ok(self.worker_prompt(prompt, &spec))
             },
         )?
         else {
@@ -192,7 +192,7 @@ impl<'a> Repair<'a> {
             profile: self
                 .core
                 .config_snapshot()
-                .resolve(self.spec.kind, RoleKind::Executor),
+                .resolve_chain(self.spec.kind, RoleKind::Executor),
             cwd: self.worktree.to_path_buf(),
             add_dirs: vec![],
 

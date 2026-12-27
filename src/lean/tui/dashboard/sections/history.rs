@@ -165,7 +165,7 @@ fn agent_lines(key: &str, agent: &Agent, theme: &Theme, width: usize) -> Vec<Lin
 fn agent_identity(agent: &Agent, theme: &Theme, width: usize) -> Vec<Line<'static>> {
     let text = theme.clean(&format!(
         "{} · {} · {}",
-        agent.provider,
+        agent.profiled_provider(),
         agent.model.as_deref().unwrap_or("default model"),
         agent.effort.as_deref().unwrap_or("default effort")
     ));

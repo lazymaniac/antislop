@@ -1,0 +1,14 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+• Reconnecting... waiting for network (3m 02s • esc to interrupt)
+  └ Connection failed: error sending request
+  └ Tip: Use /skills to list available skills or ask Codex to use one.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

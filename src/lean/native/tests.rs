@@ -1,6 +1,9 @@
 use super::*;
 use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
-use std::{env, fs, fs::Permissions, os::unix::fs::PermissionsExt, sync::mpsc, thread};
+use jiff::{ToSpan, Zoned};
+use std::{
+    env, fs, fs::Permissions, os::unix::fs::PermissionsExt, path::PathBuf, sync::mpsc, thread,
+};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -32,7 +35,7 @@ fn steering_keeps_the_runtime_directive_outside_the_untrusted_block() {
     assert!(!directive.contains("also check the README"), "{rendered}");
 }
 
-fn test_tempdir() -> crate::test_resources::TestDir {
+pub(super) fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
 }
 
@@ -68,7 +71,7 @@ print(json.dumps({"type": "text", "part": {"text": "opencode answer"}}))
     script.canonicalize().unwrap()
 }
 
-fn core(dir: &Path) -> Arc<Core> {
+pub(super) fn core(dir: &Path) -> Arc<Core> {
     let config =
         crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
     Core::open(&dir.join("state"), config).unwrap()
@@ -879,7 +882,7 @@ fn claude_double(
     binary.canonicalize().unwrap()
 }
 
-fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
+pub(super) fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
     agent::Spec {
         provider: crate::config::ProviderKind::Claude,
         binary,
@@ -1095,7 +1098,9 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
             conversation: &conversation,
             plan_id: None,
             role: role.into(),
-            profile: config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+            profile: config
+                .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
+                .map(Into::into),
             cwd: directory.path().into(),
             add_dirs: vec![],
 
@@ -1105,7 +1110,7 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
         let cancel = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let running = scope.spawn(|| {
-                core.turn(setup, &cancel, |_, _| "Synthetic limit probe".into())
+                core.turn(setup, &cancel, |_, _| Ok("Synthetic limit probe".into()))
                     .unwrap()
             });
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -2463,7 +2468,7 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
                     conversation: &conversation,
                     plan_id: Some(task.plan_id.clone()),
                     role: role.clone(),
-                    profile: Ok(profile.clone()),
+                    profile: Ok(profile.clone().into()),
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
@@ -2477,7 +2482,9 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
                             &body,
                             crate::lean::agent_tools::turn_inputs::ReadFor::Work,
                         );
-                        format!("Complete the fixture task. fixture-read-input\n{index}")
+                        Ok(format!(
+                            "Complete the fixture task. fixture-read-input\n{index}"
+                        ))
                     })
                     .unwrap()
                     .unwrap_or_else(|| {
@@ -3017,3 +3024,1305 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
     );
     core.native.shutdown().unwrap();
 }
+
+/// How one turn of a double ended and what the session says blocked it.
+struct Ended {
+    result: Result<agent::Outcome>,
+    block: Option<blocks::ProviderBlock>,
+    reminders: usize,
+}
+
+impl Ended {
+    fn error(&self) -> String {
+        match &self.result {
+            Err(error) => error.to_string(),
+            Ok(outcome) => panic!("the turn ended with {outcome:?}"),
+        }
+    }
+
+    fn cause(&self) -> Option<blocks::BlockCause> {
+        self.block.clone().map(|block| block.cause)
+    }
+}
+
+/// Runs one turn and cancels it if it has not ended after a minute.
+fn end_turn(core: &Arc<Core>, session: &Arc<Session>, prompt: &str) -> Result<agent::Outcome> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, receive) = mpsc::channel();
+    let (core, worker, worker_cancel) = (core.clone(), session.clone(), cancel.clone());
+    let prompt = prompt.to_owned();
+    thread::spawn(move || {
+        let _ = send.send(worker.run_completed(&core.native, "turn-1", &prompt, &worker_cancel));
+    });
+    receive
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| {
+            cancel.store(true, Ordering::SeqCst);
+            panic!(
+                "the turn did not end: {}",
+                terminal::tail(&session.screen, 40)
+            )
+        })
+}
+
+pub(super) fn double_session(
+    core: &Arc<Core>,
+    name: &str,
+    spec: &agent::Spec,
+    detect: bool,
+) -> Arc<Session> {
+    let session = core
+        .native
+        .prepare_scoped(core, name, "orchestrator", spec, "")
+        .unwrap();
+    session.set_fallback_available(detect);
+    session
+}
+
+/// A clock time too far ahead for a 5-hour limit, as Claude prints it.
+fn clock_past_five_hours() -> String {
+    let at = Zoned::now().checked_add(7.hours()).unwrap();
+    at.strftime("%-I:%M%P").to_string()
+}
+
+fn pi_session(core: &Arc<Core>, name: &str, spec: &agent::Spec, detect: bool) -> Arc<Session> {
+    let session = core
+        .native
+        .prepare_scoped(core, name, "worker:task", spec, "")
+        .unwrap();
+    session.set_fallback_available(detect);
+    pi_fixture_handler(&session);
+    session
+}
+
+fn retire_double(
+    core: &Arc<Core>,
+    name: &str,
+    session: &Session,
+    result: Result<agent::Outcome>,
+    reminders: usize,
+) -> Ended {
+    let block = session.take_block();
+    core.native.retire_role(name, "orchestrator").unwrap();
+    Ended {
+        result,
+        block,
+        reminders,
+    }
+}
+
+/// What a Claude double of this name shows: replayed `history`, then either a
+/// refusal of the prompt, or an answer whose turn stays open below `printed`.
+#[derive(Default)]
+struct Claude<'a> {
+    history: Option<&'static str>,
+    refusal: Option<&'static str>,
+    printed: Option<&'a str>,
+}
+
+impl Claude<'_> {
+    fn run(self, core: &Arc<Core>, root: &Path, name: &str, detect: bool) -> Ended {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let binary = claude_double(&dir, self.history, self.refusal);
+        if let Some(printed) = self.printed {
+            fs::write(binary.with_extension("wait_for_reminder"), "hold").unwrap();
+            fs::write(binary.with_extension("readiness_work_signal"), "✻ Thinking").unwrap();
+            fs::write(
+                binary.with_extension("final_output"),
+                format!("{printed}\n"),
+            )
+            .unwrap();
+        }
+        let spec = claude_spec(core, &dir, binary.clone());
+        let session = double_session(core, name, &spec, detect);
+        let result = end_turn(core, &session, "Report");
+        let reminders = fs::read_to_string(binary.with_extension("reminders"))
+            .map_or(0, |text| text.lines().count());
+        retire_double(core, name, &session, result, reminders)
+    }
+}
+
+const LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 4pm";
+const PROSE: &str = "You've hit your usage limit is the title, and the rest is the hint.";
+const AUTO_CONTINUE: &str = "∷ Usage limit reached · set to continue automatically at 2:30am";
+const OVERLOADED: &str =
+    "  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)";
+
+#[test]
+fn a_refused_prompt_is_a_typed_block_with_detection_on() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let refused = |name: &str, refusal, detect| {
+        Claude {
+            refusal: Some(refusal),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, detect)
+    };
+
+    let quota = refused("quota", LIMIT, true);
+    assert!(
+        quota.error().contains("[provider_limit]"),
+        "{}",
+        quota.error()
+    );
+    let block = quota.block.unwrap();
+    assert_eq!(block.cause, BlockCause::Quota);
+    assert_eq!(block.reason, LIMIT.trim());
+
+    let login = refused("login", "  ⎿  Not logged in · Please run /login", true);
+    assert!(
+        login.error().contains("[login_required]"),
+        "{}",
+        login.error()
+    );
+    assert_eq!(login.cause(), Some(BlockCause::Login));
+
+    let working = refused(
+        "working",
+        "  ⎿  You've hit your 5-hour limit · resets 4pm\r\n✻ Thinking",
+        true,
+    );
+    assert!(
+        working.error().contains("[provider_limit]"),
+        "{}",
+        working.error()
+    );
+    assert_eq!(working.block, None);
+}
+
+#[test]
+fn a_refused_prompt_parks_the_turn_without_a_fallback() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(dir.path(), None, Some(LIMIT));
+    let spec = claude_spec(&core, dir.path(), binary);
+    let session = double_session(&core, "off", &spec, false);
+    let cancel = AtomicBool::new(false);
+    let outcome = session.run(&core.native, "turn-1", "Report", &cancel);
+    let Ok(agent::RunOutcome::Parked(block)) = outcome else {
+        panic!("the turn did not park: {outcome:?}");
+    };
+    assert_eq!(block.raw_line, LIMIT.trim());
+    assert_eq!(session.take_block(), None);
+    core.native.retire_role("off", "orchestrator").unwrap();
+}
+
+#[test]
+fn an_open_quota_menu_moves_a_new_session_to_the_fallback() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let menu = format!("{LIMIT}\n❯ 1. Stop and wait for limit to reset");
+    let claude = ProviderKind::Claude;
+    let session = unconnected(&core, dir.path(), claude, "menu", &menu, None);
+    session.set_fallback_available(true);
+    let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+    assert!(error.contains("[provider_limit]"), "{error}");
+    let block = session.take_block().unwrap();
+    assert_eq!(block.cause, blocks::BlockCause::Quota);
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn a_final_error_ends_the_turn_before_a_reminder_only_with_detection_on() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let printed = |name: &str, printed, detect| {
+        Claude {
+            printed: Some(printed),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, detect)
+    };
+
+    for (name, text, message, cause, marker) in [
+        (
+            "overloaded",
+            OVERLOADED,
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-prose",
+            "⏺ I fixed the code path for retrying uploads.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-wrapped-prose",
+            "⏺ I updated the client. A failed request is now\r\n  sent again, retrying in 5 seconds.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-dot-message",
+            "● The client now backs off, retrying in 5 seconds.\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "below-tool-output",
+            "  ⎿  WARN upload failed, retrying in 2s\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+            OVERLOADED,
+            BlockCause::Unavailable,
+            "[provider_unavailable]",
+        ),
+        (
+            "continues",
+            AUTO_CONTINUE,
+            AUTO_CONTINUE,
+            BlockCause::Quota,
+            "[provider_limit]",
+        ),
+    ] {
+        let on = printed(name, text, true);
+        assert!(on.error().contains(marker), "{}", on.error());
+        assert!(on.error().contains(message.trim()), "{}", on.error());
+        assert_eq!(on.reminders, 0, "{name}");
+        let block = on.block.unwrap();
+        assert_eq!(
+            (block.cause, block.reason.as_str()),
+            (cause, message.trim())
+        );
+
+        let off = printed(&format!("{name}-off"), text, false);
+        assert_eq!(off.result.unwrap().text, "claude answer");
+        assert_eq!(off.reminders, 1, "{name}");
+        assert_eq!(off.block, None);
+    }
+}
+
+#[test]
+fn retries_prose_and_followed_errors_are_not_blocks() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for (name, printed) in [
+        (
+            "retrying",
+            "Retrying in 5 seconds… (attempt 2/10)\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+        ),
+        (
+            "retrying-status",
+            "  ⎿  API Error (529) · Retrying in 4s · attempt 3/10\r\n  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)",
+        ),
+        (
+            "followed",
+            "  ⎿  API Error: Server is temporarily limiting requests (not your usage limit)\r\n⏺ The request went through",
+        ),
+        (
+            "prose",
+            "The log said: You've hit your 5-hour limit · resets 4pm",
+        ),
+        (
+            "quoted",
+            "⏺ Usage limit reached · set to continue automatically at 2:30am",
+        ),
+    ] {
+        let ended = Claude {
+            printed: Some(printed),
+            ..Default::default()
+        }
+        .run(&core, dir.path(), name, true);
+        assert_eq!(ended.result.unwrap().text, "claude answer", "{name}");
+        assert_eq!(ended.reminders, 1, "{name}");
+        assert_eq!(ended.block, None, "{name}");
+    }
+}
+
+macro_rules! captured {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/provider_blocks/",
+            $name,
+            "-screen.txt"
+        ))
+    };
+}
+
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    provider: ProviderKind,
+    history: Option<&'a str>,
+    screen: &'a str,
+    detect: bool,
+    /// How long the drawn screen is watched before the turn is cancelled.
+    watch: Duration,
+}
+
+impl<'a> Shown<'a> {
+    fn new(provider: ProviderKind, screen: &'a str) -> Self {
+        Self {
+            provider,
+            history: None,
+            screen,
+            detect: true,
+            watch: Duration::from_secs(1),
+        }
+    }
+
+    fn of_single_profile(provider: ProviderKind, screen: &'a str) -> Self {
+        Self {
+            detect: false,
+            ..Self::new(provider, screen)
+        }
+    }
+
+    /// The output above the input box of `screen` is there before the prompt.
+    fn replayed(provider: ProviderKind, screen: &'a str) -> Self {
+        let (history, input_box) = split_at_input_box(screen);
+        Self {
+            history: Some(history),
+            ..Self::new(provider, input_box)
+        }
+    }
+
+    fn session(&self, core: &Arc<Core>, root: &Path, name: &str) -> (PathBuf, Arc<Session>) {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let binary = claude_double(&dir, self.history, Some(self.screen));
+        let mut spec = claude_spec(core, &dir, binary.clone());
+        spec.provider = self.provider;
+        (binary, double_session(core, name, &spec, self.detect))
+    }
+
+    fn run(self, core: &Arc<Core>, root: &Path, name: &str) -> Ended {
+        let (_, session) = self.session(core, root, name);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watcher = cancel_once_drawn(session.clone(), self.screen, cancel.clone(), self.watch);
+        let result = session.run_completed(&core.native, "turn-1", "Report", &cancel);
+        watcher.join().unwrap();
+        retire_double(core, name, &session, result, 0)
+    }
+}
+
+fn cancel_once_drawn(
+    session: Arc<Session>,
+    screen: &str,
+    cancel: Arc<AtomicBool>,
+    watch: Duration,
+) -> thread::JoinHandle<()> {
+    let last_line = screen.trim_end().lines().last().unwrap().trim().to_owned();
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !terminal::buffer(&session.screen).contains(&last_line) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(watch);
+        cancel.store(true, Ordering::SeqCst);
+    })
+}
+
+type BlockCase<'a> = (&'a str, ProviderKind, &'a str, blocks::BlockCause, &'a str);
+
+fn assert_blocks(cases: &[BlockCase]) {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for &(name, provider, screen, cause, reason) in cases {
+        let ended = Shown::new(provider, screen).run(&core, dir.path(), name);
+        let block = ended.block.clone().expect(name);
+        assert_eq!(block.cause, cause, "{name}");
+        assert!(block.reason.starts_with(reason), "{name}: {}", block.reason);
+        assert!(ended.error().contains(reason), "{name}: {}", ended.error());
+    }
+    core.native.shutdown().unwrap();
+}
+
+fn assert_no_blocks(cases: &[(&str, Shown)]) {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for &(name, shown) in cases {
+        let ended = shown.run(&core, dir.path(), name);
+        assert_eq!(ended.error(), mcp::CANCELLED, "{name}");
+        assert_eq!(ended.block, None, "{name}");
+    }
+    core.native.shutdown().unwrap();
+}
+
+pub(super) const RULE: &str = "────────────────────────────────────────";
+pub(super) const FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+const WRAPPED_GATEWAY_ERROR: &str = "∷ API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.\n  If it persists, check https://status.claude.com.";
+
+pub(super) fn boxed(output: &str, prompt: &str, footer: &str) -> String {
+    format!("{output}\n{RULE}\n{prompt}\n{RULE}\n{footer}")
+}
+
+const RECORDED_BLOCKS: [BlockCase; 10] = [
+    (
+        "refused",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-connection-refused"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Connection refused",
+    ),
+    (
+        "rate-limit",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-rate-limit"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Request rejected (429)",
+    ),
+    (
+        "proxy",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-proxy"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Couldn't connect through your proxy",
+    ),
+    (
+        "internal",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-internal"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: 500",
+    ),
+    (
+        "overloaded",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-overloaded"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: 529",
+    ),
+    (
+        "repeated",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-repeated-overloaded"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Repeated 529",
+    ),
+    (
+        "logged-out",
+        ProviderKind::Claude,
+        captured!("claude/login-real-not-logged-in"),
+        blocks::BlockCause::Login,
+        "⎿  Not logged in",
+    ),
+    (
+        "capacity",
+        ProviderKind::Codex,
+        captured!("codex/unavailable-real-capacity"),
+        blocks::BlockCause::Unavailable,
+        "■ Selected model is at capacity",
+    ),
+    (
+        "status-503",
+        ProviderKind::Codex,
+        captured!("codex/unavailable-real-503"),
+        blocks::BlockCause::Unavailable,
+        "■ unexpected status 503",
+    ),
+    (
+        "status-500",
+        ProviderKind::Codex,
+        captured!("codex/unavailable-real-500"),
+        blocks::BlockCause::Unavailable,
+        "■ We’re currently experiencing high demand",
+    ),
+];
+
+#[test]
+fn recorded_errors_above_the_input_box_are_blocks() {
+    assert_blocks(&RECORDED_BLOCKS);
+}
+
+#[test]
+fn a_recorded_codex_lost_connection_is_a_block_also_when_wrapped() {
+    let lost = |name, screen| {
+        let cause = blocks::BlockCause::Unavailable;
+        let reason = "■ stream disconnected before completion: ";
+        (name, ProviderKind::Codex, screen, cause, reason)
+    };
+    assert_blocks(&[
+        lost("closed", captured!("codex/unavailable-real-stream-closed")),
+        lost(
+            "narrow",
+            captured!("codex/unavailable-real-stream-closed-narrow"),
+        ),
+        lost("idle", captured!("codex/unavailable-real-idle-timeout-sse")),
+        lost("cut", captured!("codex/unavailable-real-transport-error")),
+    ]);
+}
+
+#[test]
+fn a_codex_lost_connection_that_is_not_the_end_of_the_turn_is_not_a_block() {
+    let codex = ProviderKind::Codex;
+    let screen = captured!("codex/unavailable-real-stream-closed");
+    let message =
+        "■ stream disconnected before completion: stream closed before response.completed";
+    let followed = boxed(&format!("{message}\nThe next answer."), "›", FOOTER);
+    let worked_on = boxed(&format!("{message}\n• Ran cargo test"), "›", FOOTER);
+    let waiting = captured!("codex/none-real-waiting-for-network");
+    let reason = "■ stream disconnected before completion: stream closed";
+    assert_raw_errors(&[("followed", Shown::new(codex, &followed), reason)]);
+    assert_no_blocks(&[
+        ("waiting-for-network", Shown::new(codex, waiting)),
+        ("worked-on", Shown::new(codex, &worked_on)),
+        ("replayed", Shown::replayed(codex, screen)),
+    ]);
+}
+
+#[test]
+fn what_the_footer_holds_does_not_hide_the_error_above_the_box() {
+    use blocks::BlockCause::{Quota, Unavailable};
+    let claude = ProviderKind::Claude;
+    let status_line = "  ╭─ ❯ ● working · retry in 5s\n  │ • thinking\n".repeat(8);
+    let tall = boxed(
+        WRAPPED_GATEWAY_ERROR,
+        "❯ Send a message to try again",
+        &format!("{status_line}{FOOTER}"),
+    );
+    let plain = boxed(WRAPPED_GATEWAY_ERROR, "❯", FOOTER);
+    let continues = boxed(AUTO_CONTINUE, "❯", FOOTER);
+    let warning = "  ⚠ Usage limit reached · limit resets 2:30am";
+    let warned = boxed("⏺ Stopped.", "❯", &format!("{FOOTER}\n{warning}"));
+    let reason = "∷ API Error: 529";
+    assert_blocks(&[
+        ("plain", claude, &plain, Unavailable, reason),
+        ("tall-footer", claude, &tall, Unavailable, reason),
+        ("auto-continue", claude, &continues, Quota, AUTO_CONTINUE),
+        ("footer-warning", claude, &warned, Quota, warning.trim()),
+    ]);
+}
+
+#[test]
+fn a_message_right_before_the_error_is_not_work() {
+    use blocks::BlockCause::{Quota, Unavailable};
+    let (claude, codex) = (ProviderKind::Claude, ProviderKind::Codex);
+    let throttled = "∷ API Error: Server is temporarily limiting requests (not your usage limit)";
+    let busy = boxed(&format!("● Read(src/lib.rs)\n{throttled}"), "❯", FOOTER);
+    let capacity = "■ Selected model is at capacity. Please try a different model.";
+    let full = boxed(&format!("• Ran cargo test\n{capacity}"), "›", FOOTER);
+    let limit = "■ You've hit your usage limit. Try again later.";
+    let limited = boxed(&format!("• I will run the tests.\n{limit}"), "›", FOOTER);
+    assert_blocks(&[
+        ("claude-bullet", claude, &busy, Unavailable, throttled),
+        ("codex-bullet", codex, &full, Unavailable, capacity),
+        ("codex-limit", codex, &limited, Quota, limit),
+    ]);
+}
+
+fn split_at_input_box(screen: &str) -> (&str, &str) {
+    screen.split_at(screen.find('─').unwrap())
+}
+
+fn with_error_above_box(screen: &str, error: &str) -> String {
+    let (output, input_box) = split_at_input_box(screen);
+    format!("{output}{error}\n{input_box}")
+}
+
+#[test]
+fn a_working_or_retrying_input_box_screen_is_not_a_block() {
+    let (claude, codex) = (ProviderKind::Claude, ProviderKind::Codex);
+    let capacity = "■ Selected model is at capacity. Please try a different model.";
+    let retrying = with_error_above_box(
+        captured!("claude/none-real-retrying"),
+        WRAPPED_GATEWAY_ERROR,
+    );
+    let reconnecting = with_error_above_box(captured!("codex/none-real-reconnecting"), capacity);
+    let working =
+        with_error_above_box(captured!("claude/none-real-working"), WRAPPED_GATEWAY_ERROR);
+    let retry = "✻ API error · retrying in 4s · attempt 3/10";
+    let below = boxed(&format!("{WRAPPED_GATEWAY_ERROR}\n{retry}"), "❯", FOOTER);
+    let above = boxed(&format!("{retry}\n{WRAPPED_GATEWAY_ERROR}"), "❯", FOOTER);
+    let interruptible = boxed(
+        WRAPPED_GATEWAY_ERROR,
+        "❯",
+        &format!("{FOOTER} · esc to interrupt"),
+    );
+    let warning = format!("{FOOTER}\n  ⚠ Usage limit reached · limit resets 2:30am");
+    let spinner = boxed("✻ Gesticulating…", "❯", &warning);
+    assert_no_blocks(&[
+        ("claude-retrying", Shown::new(claude, &retrying)),
+        ("codex-reconnecting", Shown::new(codex, &reconnecting)),
+        ("claude-working", Shown::new(claude, &working)),
+        ("retry-below", Shown::new(claude, &below)),
+        ("retry-above", Shown::new(claude, &above)),
+        ("interruptible", Shown::new(claude, &interruptible)),
+        ("work-above-box", Shown::new(claude, &spinner)),
+    ]);
+}
+
+#[test]
+fn an_input_box_screen_without_a_final_error_or_a_fallback_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let prose = format!("{WRAPPED_GATEWAY_ERROR}\n  is what the old client printed");
+    let followed = boxed(&prose, "❯", FOOTER);
+    let dialog = boxed(WRAPPED_GATEWAY_ERROR, "❯ 1. Yes", "  2. No");
+    let other_box = boxed(WRAPPED_GATEWAY_ERROR, "Choose a model", FOOTER);
+    let off = Shown::of_single_profile(claude, captured!("claude/unavailable-real-internal"));
+    let reason = "∷ API Error: 529 Overloaded.";
+    assert_raw_errors(&[("followed", Shown::new(claude, &followed), reason)]);
+    assert_no_blocks(&[
+        ("dialog", Shown::new(claude, &dialog)),
+        ("other-box", Shown::new(claude, &other_box)),
+        ("off", off),
+    ]);
+}
+
+#[test]
+fn an_error_from_before_the_prompt_above_an_input_box_is_not_a_block() {
+    let (claude, codex) = (ProviderKind::Claude, ProviderKind::Codex);
+    let internal = captured!("claude/unavailable-real-internal");
+    let busy = captured!("codex/unavailable-real-503");
+    let refused = captured!("claude/unavailable-real-connection-refused");
+    let limited = captured!("claude/unavailable-real-rate-limit");
+    assert_no_blocks(&[
+        ("claude-replayed", Shown::replayed(claude, internal)),
+        ("codex-replayed", Shown::replayed(codex, busy)),
+        ("refused-replayed", Shown::replayed(claude, refused)),
+        ("429-replayed", Shown::replayed(claude, limited)),
+    ]);
+}
+
+const REFUSED: &str =
+    "∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
+const CAPACITY_429: &str = "∷ API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check https://status.claude.com.";
+
+#[test]
+fn a_network_failure_claude_is_still_retrying_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let refused = captured!("claude/none-real-retrying-refused");
+    let limited = captured!("claude/none-real-retrying-rate-limit");
+    let refused_above = with_error_above_box(refused, REFUSED);
+    let limited_above = with_error_above_box(limited, CAPACITY_429);
+    assert_no_blocks(&[
+        ("refused", Shown::new(claude, refused)),
+        ("429", Shown::new(claude, limited)),
+        ("refused-above", Shown::new(claude, &refused_above)),
+        ("429-above", Shown::new(claude, &limited_above)),
+    ]);
+}
+
+#[test]
+fn a_followed_unprefixed_or_single_profile_network_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let followed = |error| boxed(&format!("{error}\n⏺ Connected again."), "❯", FOOTER);
+    let (refused, limited) = (followed(REFUSED), followed(CAPACITY_429));
+    let tool = boxed("  ⎿  Request timed out", "❯", FOOTER);
+    let off = |screen| Shown::of_single_profile(claude, screen);
+    assert_no_blocks(&[
+        ("refused-followed", Shown::new(claude, &refused)),
+        ("429-followed", Shown::new(claude, &limited)),
+        ("tool-timeout", Shown::new(claude, &tool)),
+        (
+            "off-refused",
+            off(captured!("claude/unavailable-real-connection-refused")),
+        ),
+        (
+            "off-429",
+            off(captured!("claude/unavailable-real-rate-limit")),
+        ),
+        ("off-proxy", off(captured!("claude/unavailable-real-proxy"))),
+    ]);
+}
+
+const BAD_GATEWAY: &str = "∷ API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8080).";
+const SLOW_ANSWER: &str = "∷ Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above 4000.";
+
+const GATEWAY_SCREENS: [(&str, &str, &str); 7] = [
+    (
+        "dropped",
+        captured!("claude/unavailable-real-gateway-dropped"),
+        "∷ API Error: Connection dropped",
+    ),
+    (
+        "timed-out",
+        captured!("claude/unavailable-real-request-timed-out"),
+        "∷ Request timed out. If the API is slow",
+    ),
+    (
+        "default-limit",
+        captured!("claude/unavailable-real-timed-out-default-limit"),
+        "∷ Request timed out. If the API is slow",
+    ),
+    (
+        "no-data",
+        captured!("claude/unavailable-real-no-data-arrived"),
+        "∷ Request timed out. No data arrived",
+    ),
+    (
+        "bad-gateway",
+        captured!("claude/unavailable-real-bad-gateway"),
+        "∷ API Error: 502",
+    ),
+    (
+        "no-upstream",
+        captured!("claude/unavailable-real-no-healthy-upstream"),
+        "∷ API Error: 503",
+    ),
+    (
+        "upstream-timeout",
+        captured!("claude/unavailable-real-upstream-timeout"),
+        "∷ API Error: 504",
+    ),
+];
+
+#[test]
+fn a_recorded_gateway_failure_above_the_input_box_is_a_block() {
+    let claude = ProviderKind::Claude;
+    let cases = GATEWAY_SCREENS.map(|(name, screen, reason)| {
+        let cause = blocks::BlockCause::Unavailable;
+        (name, claude, screen, cause, reason)
+    });
+    assert_blocks(&cases);
+}
+
+#[test]
+fn a_gateway_failure_claude_is_still_retrying_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let gateway = captured!("claude/none-real-retrying-bad-gateway");
+    let slow = captured!("claude/none-real-retrying-timed-out");
+    let gateway_above = with_error_above_box(gateway, BAD_GATEWAY);
+    let slow_above = with_error_above_box(slow, SLOW_ANSWER);
+    assert_no_blocks(&[
+        ("5xx", Shown::new(claude, gateway)),
+        ("timeout", Shown::new(claude, slow)),
+        ("5xx-above", Shown::new(claude, &gateway_above)),
+        ("timeout-above", Shown::new(claude, &slow_above)),
+    ]);
+}
+
+#[test]
+fn a_replayed_followed_or_tool_gateway_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let followed = |error| boxed(&format!("{error}\n⏺ Connected again."), "❯", FOOTER);
+    let (gateway, slow) = (followed(BAD_GATEWAY), followed(SLOW_ANSWER));
+    let tool = SLOW_ANSWER.replacen('∷', "  ⎿ ", 1);
+    let tool = boxed(&tool, "❯", FOOTER);
+    let gateway_screen = captured!("claude/unavailable-real-bad-gateway");
+    let slow_screen = captured!("claude/unavailable-real-request-timed-out");
+    assert_no_blocks(&[
+        ("5xx-followed", Shown::new(claude, &gateway)),
+        ("timeout-followed", Shown::new(claude, &slow)),
+        ("tool-timeout", Shown::new(claude, &tool)),
+        ("5xx-replayed", Shown::replayed(claude, gateway_screen)),
+        ("timeout-replayed", Shown::replayed(claude, slow_screen)),
+    ]);
+}
+
+#[test]
+fn a_single_profile_gateway_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let cases =
+        GATEWAY_SCREENS.map(|(name, screen, _)| (name, Shown::of_single_profile(claude, screen)));
+    assert_no_blocks(&cases);
+}
+
+const SERVER_429: &str = "∷ API Error: Request rejected (429) · rate limited";
+const PROXY_429: &str = "∷ API Error: Request rejected (429) · Too Many Requests";
+const CAP_429: &str = "∷ API Error: Request rejected (429) · spend limit reached · resets Dec 1";
+const WRAPPED_429: &str = "∷ API Error: Request rejected (429) · This request exceeds your group's budget. Ask your organization's admins\n  to raise it, or try again after it resets on November 1 at 00:00 UTC.";
+
+fn server_429_screens() -> [(&'static str, String); 4] {
+    let shown = |message| boxed(message, "❯", FOOTER);
+    let recorded = captured!("claude/unavailable-real-server-429");
+    [
+        ("recorded", recorded.to_owned()),
+        ("title", shown(PROXY_429)),
+        ("cap", shown(CAP_429)),
+        ("wrapped", shown(WRAPPED_429)),
+    ]
+}
+
+#[test]
+fn a_429_with_the_servers_own_text_above_the_input_box_is_a_block() {
+    let claude = ProviderKind::Claude;
+    let screens = server_429_screens();
+    let cases = screens.each_ref().map(|(name, screen)| {
+        let cause = blocks::BlockCause::Unavailable;
+        let reason = "∷ API Error: Request rejected (429) · ";
+        (*name, claude, screen.as_str(), cause, reason)
+    });
+    assert_blocks(&cases);
+}
+
+#[test]
+fn a_single_profile_429_with_the_servers_own_text_is_not_a_block() {
+    let screens = server_429_screens();
+    let claude = ProviderKind::Claude;
+    let cases = screens
+        .each_ref()
+        .map(|(name, screen)| (*name, Shown::of_single_profile(claude, screen)));
+    assert_no_blocks(&cases);
+}
+
+#[test]
+fn a_changed_status_line_below_the_box_is_not_part_of_the_server_text() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let status = |at| format!("{FOOTER}\n  status 12:0{at}");
+    let history = boxed("⏺ Ready.", "❯", &status(0));
+    for (name, message) in [("short", SERVER_429), ("wrapped", WRAPPED_429)] {
+        let screen = format!("\x1b[H\x1b[2J{}", boxed(message, "❯", &status(1)));
+        let shown = Shown {
+            history: Some(&history),
+            ..Shown::new(ProviderKind::Claude, &screen)
+        };
+        let block = shown.run(&core, dir.path(), name).block.expect(name);
+        assert_eq!(block.cause, blocks::BlockCause::Unavailable, "{name}");
+        let words: Vec<&str> = message.split_whitespace().collect();
+        assert_eq!(block.reason, words.join(" "), "{name}");
+    }
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn a_server_text_that_is_not_claudes_last_message_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let unmarked = SERVER_429.trim_start_matches("∷ ");
+    let screens = [
+        ("indented", format!("  {SERVER_429}")),
+        ("unmarked", unmarked.to_owned()),
+        ("bullet", format!("⏺ {unmarked}")),
+        ("dot", format!("● {unmarked}")),
+        ("quoted", format!("∷ \"{unmarked}\"")),
+        ("prose", format!("The log said {SERVER_429}")),
+        ("capacity", format!("{CAPACITY_429} Ask your provider.")),
+        ("blank", format!("{SERVER_429}\n\n  Try later.")),
+        ("followed", format!("{SERVER_429}\n\n⏺ Connected again.")),
+        ("indented-after", format!("{SERVER_429}\n\n  Connected.")),
+    ]
+    .map(|(name, output)| (name, boxed(&output, "❯", FOOTER)));
+    let cases = screens
+        .each_ref()
+        .map(|(name, screen)| (*name, Shown::new(claude, screen)));
+    assert_no_blocks(&cases);
+}
+
+#[test]
+fn a_replayed_or_still_retried_server_text_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let recorded = captured!("claude/unavailable-real-server-429");
+    let retrying = captured!("claude/none-real-retrying-rate-limit");
+    let retrying = with_error_above_box(retrying, SERVER_429);
+    assert_no_blocks(&[
+        ("replayed", Shown::replayed(claude, recorded)),
+        ("retrying", Shown::new(claude, &retrying)),
+    ]);
+}
+
+const EXPIRED_LOGIN: &str = "∷ Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing\n  token.";
+
+#[test]
+fn a_recorded_expired_or_rejected_login_ends_the_turn() {
+    use blocks::BlockCause::Login;
+    let claude = ProviderKind::Claude;
+    let expired = captured!("claude/login-real-expired");
+    let invalid = captured!("claude/login-real-invalid-credentials");
+    let reason = "∷ Please run /login · API Error: 401";
+    assert_blocks(&[
+        ("expired", claude, expired, Login, reason),
+        ("invalid", claude, invalid, Login, reason),
+    ]);
+}
+
+#[test]
+fn a_replayed_followed_or_single_profile_login_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let expired = captured!("claude/login-real-expired");
+    let below = |line| boxed(&format!("{EXPIRED_LOGIN}\n{line}"), "❯", FOOTER);
+    let (continued, followed) = (below("  is what it printed"), below("⏺ Signed in."));
+    let off = |screen| Shown::of_single_profile(claude, screen);
+    let reason = "∷ Please run /login · API Error: 401";
+    assert_raw_errors(&[("continued", Shown::new(claude, &continued), reason)]);
+    assert_no_blocks(&[
+        ("replayed", Shown::replayed(claude, expired)),
+        ("followed", Shown::new(claude, &followed)),
+        ("off-expired", off(expired)),
+        (
+            "off-invalid",
+            off(captured!("claude/login-real-invalid-credentials")),
+        ),
+    ]);
+}
+
+#[test]
+fn an_unmarked_or_quoted_login_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let message = "Please run /login · API Error: 401 Invalid authentication credentials";
+    let shown = |line: String| boxed(&line, "❯", FOOTER);
+    let unmarked = shown(message.into());
+    let tool = shown(format!("⏺ {message}"));
+    let dot = shown(format!("● {message}"));
+    let quoted = shown(format!("∷ \"{message}\""));
+    assert_no_blocks(&[
+        ("unmarked", Shown::new(claude, &unmarked)),
+        ("tool", Shown::new(claude, &tool)),
+        ("dot", Shown::new(claude, &dot)),
+        ("quoted", Shown::new(claude, &quoted)),
+    ]);
+}
+
+/// Runs a turn of a CLI that never connects and cancels it a second after
+/// `screen` is drawn.
+fn cancel_unconnected(core: &Arc<Core>, root: &Path, name: &str, screen: &str) -> Ended {
+    let session = unconnected(core, root, ProviderKind::Claude, name, screen, None);
+    session.set_fallback_available(true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let watch = Duration::from_secs(1);
+    let watcher = cancel_once_drawn(session.clone(), screen, cancel.clone(), watch);
+    let result = session.run_completed(&core.native, "turn-1", "Report", &cancel);
+    watcher.join().unwrap();
+    retire_double(core, name, &session, result, 0)
+}
+
+#[test]
+fn a_login_failure_replayed_before_the_cli_connects_does_not_end_the_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let marked = "∷ Login expired · Please run /login";
+    for (name, screen) in [("expired", EXPIRED_LOGIN), ("marked", marked)] {
+        let screen = format!("> earlier prompt\n{screen}");
+        let ended = cancel_unconnected(&core, dir.path(), name, &screen);
+        assert_eq!(ended.error(), mcp::CANCELLED, "{name}");
+        assert_eq!(ended.block, None, "{name}");
+    }
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn replayed_limits_and_unrecognized_exits_are_not_blocks() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let history = "> earlier prompt\n  ⎿  You've hit your 5-hour limit · resets 1:10pm";
+    let resumed = Claude {
+        history: Some(history),
+        ..Default::default()
+    }
+    .run(&core, dir.path(), "resumed", true);
+    assert_eq!(resumed.result.unwrap().text, "claude answer");
+    assert_eq!(resumed.block, None);
+
+    let crash = dir.path().join("crash");
+    fs::write(&crash, "#!/bin/sh\necho 'segmentation fault' >&2\nexit 7\n").unwrap();
+    fs::set_permissions(&crash, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture::interactive(&crash);
+    let mut history_path = crash.as_os_str().to_owned();
+    history_path.push(".history");
+    fs::write(history_path, format!("{history}\n")).unwrap();
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "crash",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), crash.canonicalize().unwrap()),
+            "",
+        )
+        .unwrap();
+    session.set_fallback_available(true);
+    let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+    assert!(error.contains("[process_exit]"), "{error}");
+    assert!(!session.failed_before_start());
+    assert_eq!(session.take_block(), None);
+}
+
+/// A CLI that never connects: it prints `screen` and, unless it `exits`, stays.
+fn unconnected(
+    core: &Arc<Core>,
+    root: &Path,
+    provider: ProviderKind,
+    name: &str,
+    screen: &str,
+    exits: Option<i32>,
+) -> Arc<Session> {
+    let dir = root.join(name);
+    fs::create_dir(&dir).unwrap();
+    let binary = dir.join(name);
+    let end = exits.map_or("exec sleep 60".into(), |code| format!("exit {code}"));
+    fs::write(
+        &binary,
+        format!("#!/bin/sh\ncat <<'END'\n{screen}\nEND\nprintf '%s\\n' \"$@\"\n{end}\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut spec = claude_spec(core, &dir, binary.canonicalize().unwrap());
+    spec.provider = provider;
+    core.native
+        .prepare_scoped(core, name, "orchestrator", &spec, "")
+        .unwrap()
+}
+
+#[test]
+fn a_cli_that_cannot_start_reports_a_login_screen_or_a_failed_start() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    for (name, provider, screen, shown) in [
+        (
+            "claude-login",
+            ProviderKind::Claude,
+            "Select login method:\n\n ❯ 1. Claude account with subscription · Pro, Max, Team, or Enterprise",
+            "Claude account",
+        ),
+        (
+            "codex-login",
+            ProviderKind::Codex,
+            include_str!(
+                "../../../tests/fixtures/provider_blocks/codex/login-documented-onboarding.txt"
+            ),
+            "usage-based billing",
+        ),
+    ] {
+        for drawn_before_run in [false, true] {
+            let name = format!("{name}-{drawn_before_run}");
+            let session = unconnected(&core, dir.path(), provider, &name, screen, None);
+            session.set_fallback_available(true);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while drawn_before_run && !terminal::tail(&session.screen, SCREEN_LINES).contains(shown)
+            {
+                assert!(Instant::now() < deadline, "{name}: the screen is not drawn");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+            assert!(error.contains("[login_required]"), "{name}: {error}");
+            assert!(session.failed_before_start(), "{name}");
+            let block = session.take_block().expect(&name);
+            assert_eq!(block.cause, BlockCause::Login, "{name}");
+        }
+    }
+
+    let session = unconnected(
+        &core,
+        dir.path(),
+        ProviderKind::Claude,
+        "broken",
+        "missing backend",
+        Some(13),
+    );
+    session.set_fallback_available(true);
+    let error = end_turn(&core, &session, "Report").unwrap_err().to_string();
+    assert!(session.failed_before_start());
+    let block = session.take_block().expect(&error);
+    assert_eq!(block.cause, BlockCause::StartFailed);
+    assert!(block.reason.contains("missing backend"), "{}", block.reason);
+    assert!(block.reason.contains("13"), "{}", block.reason);
+    assert!(
+        !block.reason.contains(session.gateway.token()),
+        "{}",
+        block.reason
+    );
+
+    let session = unconnected(
+        &core,
+        dir.path(),
+        ProviderKind::Claude,
+        "replayed",
+        LIMIT,
+        None,
+    );
+    session.set_fallback_available(true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let timer = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(1));
+        timer.store(true, Ordering::SeqCst);
+    });
+    let error = session
+        .run(&core.native, "turn-1", "Report", &cancel)
+        .unwrap_err();
+    assert_eq!(error.to_string(), mcp::CANCELLED);
+    assert_eq!(
+        session.take_block(),
+        None,
+        "a limit on the startup screen is replayed history"
+    );
+    core.native.shutdown().unwrap();
+}
+
+/// A setup check that finds the setup missing; the test run skips the real one.
+fn no_setup(_: ProviderKind) -> Result<()> {
+    Err(Error::Invalid("run `antislop setup` once".into()))
+}
+
+#[test]
+fn a_missing_setup_is_a_spawn_block_only_when_it_refused_the_launch() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let absent = dir.path().join("absent/agy");
+    let refused = no_setup(ProviderKind::Agy).unwrap_err();
+    let unrelated = Error::Invalid("task no longer exists".into());
+    for provider in [ProviderKind::Agy, ProviderKind::Gemini] {
+        let block = |binary: &Path, error| {
+            session::fallback::spawn_block(provider, binary, error, &no_setup)
+        };
+        let missing = block(&absent, &refused).unwrap();
+        assert_eq!(missing.cause, BlockCause::CliMissing);
+        assert!(missing.reason.contains("absent/agy"), "{}", missing.reason);
+
+        let unset = block(Path::new("sh"), &refused).unwrap();
+        assert_eq!(unset.cause, BlockCause::StartFailed);
+        assert_eq!(unset.reason, refused.to_string());
+
+        assert_eq!(block(Path::new("sh"), &unrelated), None);
+    }
+}
+
+#[test]
+fn only_a_missing_executable_is_a_spawn_block() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = claude_spec(&core, dir.path(), dir.path().join("absent/claude"));
+    let error = core
+        .native
+        .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+        .err()
+        .expect("nothing to spawn");
+    let block = |binary: &Path| {
+        let setup = &launch::setup_ready;
+        session::fallback::spawn_block(spec.provider, binary, &error, setup)
+    };
+    let missing = block(&spec.binary);
+    let block_of_sh = block(Path::new("sh"));
+    let block = missing.unwrap();
+    assert_eq!(block.cause, blocks::BlockCause::CliMissing);
+    assert!(block.reason.contains("absent/claude"), "{}", block.reason);
+    assert_eq!(block_of_sh, None);
+}
+
+#[test]
+fn a_command_that_cannot_run_is_refused_for_what_the_lookup_found() {
+    use session::fallback::{require_startable, spawn_block};
+    let dir = test_tempdir();
+    let present = dir.path().join("claude");
+    fs::write(&present, "#!/bin/sh\n").unwrap();
+    for binary in [present, dir.path().join("absent/claude")] {
+        let refusal = require_startable(ProviderKind::Claude, &binary).unwrap_err();
+        let setup = &launch::setup_ready;
+        let block = spawn_block(ProviderKind::Claude, &binary, &refusal, setup).unwrap();
+        assert_eq!(block.cause, blocks::BlockCause::CliMissing);
+        assert_eq!(
+            block.reason,
+            format!(
+                "cannot launch `{}`, which is not an executable file or on PATH",
+                binary.display()
+            )
+        );
+    }
+}
+
+#[test]
+fn dialogs_and_cancellation_are_never_blocks() {
+    let dir = test_tempdir();
+    let dialog = dialog_text(include_str!(
+        "../../../tests/fixtures/approvals/claude/command.txt"
+    ));
+    let (core, session, _) = session_with_dialog(dir.path(), "turn", &dialog);
+    session.set_fallback_available(true);
+    let error = run_turn(&core, &session).unwrap_err().to_string();
+    assert!(error.contains("[unexpected_dialog]"), "{error}");
+    assert_eq!(session.take_block(), None);
+
+    for (name, cancelled) in [("finished", false), ("cancelled", true)] {
+        let dir = dir.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        let binary = claude_double(&dir, None, None);
+        for (suffix, text) in [
+            ("wait_for_reminder", "hold".to_owned()),
+            ("hold_after_work", "hold".to_owned()),
+            ("readiness_work_signal", format!("{LIMIT}\r\n✻ Thinking")),
+            ("final_output", format!("{LIMIT}\n")),
+        ] {
+            fs::write(binary.with_extension(suffix), text).unwrap();
+        }
+        let session = core
+            .native
+            .prepare_scoped(
+                &core,
+                name,
+                "orchestrator",
+                &claude_spec(&core, &dir, binary.clone()),
+                "",
+            )
+            .unwrap();
+        session.set_fallback_available(true);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let timer = cancel.clone();
+        thread::spawn(move || {
+            let working = binary.with_extension("working");
+            while !working.exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            thread::sleep(Duration::from_millis(300));
+            timer.store(cancelled, Ordering::SeqCst);
+            fs::write(binary.with_extension("release_work"), "go").unwrap();
+        });
+        let error = session
+            .run(&core.native, "turn-2", "Report", &cancel)
+            .unwrap_err()
+            .to_string();
+        // The cancelled CLI still works below its limit line, so that line
+        // never ends the turn.
+        if cancelled {
+            assert_eq!(error, mcp::CANCELLED, "{name}");
+        } else {
+            assert!(error.contains("[provider_limit]"), "{name}: {error}");
+        }
+        assert_eq!(
+            session.take_block().map(|block| block.cause),
+            (!cancelled).then_some(blocks::BlockCause::Quota),
+            "{name}"
+        );
+    }
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn a_pi_error_is_a_block_once_pi_has_given_up() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = pi_lifecycle_spec(&core, dir.path(), false);
+    for (name, prompt, blocked) in [
+        ("settled", "fixture-provider-error", true),
+        ("older", "fixture-provider-error fixture-no-settled", true),
+        ("aborted", "fixture-provider-error fixture-aborted", false),
+        (
+            "recovered",
+            "fixture-provider-error fixture-recovered",
+            false,
+        ),
+    ] {
+        for detect in [true, false] {
+            let conversation = format!("{name}-{detect}");
+            let session = pi_session(&core, &conversation, &spec, detect);
+            let result = end_turn(&core, &session, prompt);
+            let history = fs::read_to_string(session.identity().unwrap()).unwrap();
+            let prompts = history.matches("\"role\":\"user\"").count();
+            if detect && blocked {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("ECONNREFUSED"), "{name}: {error}");
+                assert_eq!(prompts, 1, "{name}: no reminder is typed");
+                let block = session.take_block().expect(name);
+                assert_eq!(block.cause, blocks::BlockCause::Unavailable);
+                assert_eq!(
+                    block.reason,
+                    "Connection error.: connect ECONNREFUSED 127.0.0.1:8000"
+                );
+            } else {
+                result.unwrap();
+                assert_eq!(prompts, 2, "{name}: the reminder is typed as before");
+                assert_eq!(session.take_block(), None, "{name}");
+            }
+            core.native
+                .retire_role(&conversation, "worker:task")
+                .unwrap();
+        }
+    }
+}
+
+#[path = "tests/network.rs"]
+mod network;
+#[path = "tests/raw_error.rs"]
+mod raw_error;
+use raw_error::assert_raw_errors;
+#[path = "tests/before_prompt.rs"]
+mod before_prompt;
+#[path = "tests/running_turn.rs"]
+mod running_turn;

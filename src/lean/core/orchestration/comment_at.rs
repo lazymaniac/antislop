@@ -1,4 +1,5 @@
 use crate::lean::core::orchestration::comment_helpers::{comment_label, is_plan_target};
+use crate::lean::names::is_sha256_hex;
 use crate::lean::prompts;
 use crate::lean::*;
 
@@ -64,11 +65,7 @@ impl Core {
         let (plan, resolved_plan_id) = self.comment_plan(conversation, plan_id)?;
         let diff_author = diff_author(&plan, target)?;
         require(
-            diff_revision.is_none_or(|revision| {
-                diff_author.is_some()
-                    && revision.len() == 64
-                    && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }),
+            diff_revision.is_none_or(|revision| diff_author.is_some() && is_sha256_hex(revision)),
             "invalid diff comment revision",
         )?;
         let round = round.or_else(|| diff_author.map(|task| task.round));
@@ -258,19 +255,7 @@ impl Core {
     }
 
     pub fn cancel(&self, conversation: &str) {
-        if self
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .contains(conversation)
-            && let Err(error) = self.store.set_paused(conversation, true)
-        {
-            self.notice(
-                conversation,
-                &format!("could not stop session cleanup: {error}"),
-            );
-        }
+        self.cancel_session_cleanup(conversation);
         self.cancel_unwaited_parks(conversation);
         for (owner, flag) in self
             .activity
@@ -315,6 +300,27 @@ impl Core {
         }
     }
 
+    /// Pauses the session too, so that the cleanup does not start again.
+    fn cancel_session_cleanup(&self, conversation: &str) {
+        let cleanup = self
+            .activity
+            .finishing
+            .lock()
+            .expect("session finish mutex")
+            .get(conversation)
+            .cloned();
+        let Some(cleanup) = cleanup else {
+            return;
+        };
+        cleanup.store(true, Ordering::SeqCst);
+        if let Err(error) = self.store.set_paused(conversation, true) {
+            self.notice(
+                conversation,
+                &format!("could not stop session cleanup: {error}"),
+            );
+        }
+    }
+
     pub fn is_idle(&self, conversation: &str) -> bool {
         // A plan hands its report to the orchestrator while holding plans.
         // Read those two slots in the same order to observe that handoff atomically.
@@ -333,7 +339,7 @@ impl Core {
             .finishing
             .lock()
             .expect("session finish mutex")
-            .contains(conversation)
+            .contains_key(conversation)
             && !self
                 .activity
                 .operations

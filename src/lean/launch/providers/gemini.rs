@@ -7,6 +7,15 @@ pub(crate) const URL_ENV: &str = "ANTISLOP_MCP_URL";
 /// no inline settings flag. `antislop setup gemini` installs one static file
 /// there once; each launch only passes the gateway URL and token by environment.
 pub(super) fn gemini(command: &mut CommandBuilder, spec: &Spec, gateway: &Gateway) -> Result<()> {
+    gemini_ready()?;
+    command.env(URL_ENV, gateway.url());
+    command.env(TOKEN_ENV, gateway.token());
+    append_gemini_options(command, spec);
+    Ok(())
+}
+
+/// Whether Gemini reads antislop's system settings; the reason when it does not.
+pub(super) fn gemini_ready() -> Result<()> {
     let path = system_settings_path();
     crate::require(
         std::env::var_os("ANTISLOP_SKIP_GEMINI_SETTINGS_CHECK").is_some()
@@ -15,11 +24,7 @@ pub(super) fn gemini(command: &mut CommandBuilder, spec: &Spec, gateway: &Gatewa
             "gemini cannot reach antislop yet: run `sudo antislop setup gemini` once to install {}",
             path.display()
         ),
-    )?;
-    command.env(URL_ENV, gateway.url());
-    command.env(TOKEN_ENV, gateway.token());
-    append_gemini_options(command, spec);
-    Ok(())
+    )
 }
 
 /// Where Gemini reads its system (administrator) settings.

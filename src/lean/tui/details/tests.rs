@@ -1,4 +1,6 @@
 use super::*;
+use crate::lean::store::SessionInfo;
+use crate::lean::tui::WorkbenchTab;
 
 fn screen(terminal: &Terminal<TestBackend>) -> String {
     terminal
@@ -1200,4 +1202,121 @@ fn first_session_run_is_available_as_round_zero_but_pre_task_round_is_hidden() {
     let mut worker = Details::new("worker:t1".into());
     worker.load_task(metadata);
     assert_eq!(worker.available_rounds, [1]);
+}
+
+fn switched_session(
+    id: &str,
+    role: &str,
+    profile: &str,
+    provider: &str,
+    switched_to: Option<&str>,
+) -> SessionInfo {
+    let status = if switched_to.is_some() {
+        "failed"
+    } else {
+        "running"
+    };
+    SessionInfo {
+        turn_id: id.into(),
+        plan_id: None,
+        role: role.into(),
+        provider: provider.into(),
+        session_id: None,
+        status: status.into(),
+        error: None,
+        upto_message: 0,
+        started_ms: 0,
+        finished_ms: None,
+        pid: None,
+        profile: Some(profile.into()),
+        switched_to: switched_to.map(Into::into),
+    }
+}
+
+fn info_text(details: &mut Details, view: &View) -> String {
+    details.workbench_tab = Some(WorkbenchTab::Pty);
+    details.show_info = true;
+    details
+        .records(view)
+        .iter()
+        .flat_map(|record| record.lines.iter().map(|(_, line)| line.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn agent_details_name_the_profile_that_ran_and_each_switched_turn() {
+    use serde_json::json;
+
+    let mut view = View::default();
+    for event in [
+        json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p","tasks":[
+            {"id":"t1","title":"Task","change_kind":"code"},
+            {"id":"t2","title":"Other","change_kind":"code"}]}}),
+        json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"uuid1","status":"working","round":1}}),
+        json!({"seq":3,"kind":"task","payload":{"id":"t2","task":"uuid2","status":"working","round":1}}),
+        json!({"seq":4,"turn_id":"blocked","kind":"turn_queued","payload":{"role":"worker:uuid1","provider":"claude"}}),
+        json!({"seq":5,"turn_id":"blocked","kind":"turn_finished","payload":{"role":"worker:uuid1","status":"failed","switched_to":"next"}}),
+        json!({"seq":6,"turn_id":"blocked","kind":"agent_switched","payload":{
+            "role":"worker:uuid1","from_profile":"opus","from_provider":"claude",
+            "to_profile":"sonnet","to_provider":"codex","cause":"cli_missing",
+            "reason":"claude: command not found","to_turn":"next","launched":false}}),
+        json!({"seq":7,"turn_id":"next","kind":"turn_started","payload":{"role":"worker:uuid1","provider":"codex","model":"gpt"}}),
+    ] {
+        view.apply(&event);
+    }
+    let turns = json!([
+        {"turn_id":"blocked","role":"worker:uuid1","status":"failed","profile":"opus","provider":"claude","switched_to":"next"},
+        {"turn_id":"judged","role":"reviewer:uuid1","status":"done","profile":"judge","provider":"gemini"},
+        {"turn_id":"next","role":"worker:uuid1","status":"running","profile":"sonnet","provider":"codex"}
+    ]);
+    let mut from_round = Details::new("worker:t1".into());
+    from_round.task = Some(json!({"id":"uuid1","round":1,"turns":turns}));
+    let mut from_sessions = Details::new("worker:t1".into());
+    from_sessions.sessions = vec![
+        switched_session("blocked", "worker:uuid1", "opus", "claude", Some("next")),
+        switched_session("next", "worker:uuid1", "sonnet", "codex", None),
+        switched_session("judged", "reviewer:uuid1", "judge", "gemini", None),
+        switched_session(
+            "far",
+            "worker:uuid2",
+            "elsewhere",
+            "claude",
+            Some("farther"),
+        ),
+    ];
+    for mut details in [from_round, from_sessions] {
+        let text = info_text(&mut details, &view);
+        for expected in [
+            "CLI: codex · model gpt",
+            "Profile: sonnet",
+            "opus (claude): switched to another agent",
+            "sonnet (codex): running",
+        ] {
+            assert!(text.contains(expected), "{expected:?} missing from {text}");
+        }
+        for other in ["judge", "elsewhere"] {
+            assert!(!text.contains(other), "{other:?} listed in {text}");
+        }
+    }
+}
+
+#[test]
+fn run_agent_details_keep_switched_attempts_after_the_run_snapshot_loads() {
+    use serde_json::json;
+
+    let view = View::default();
+    let runs = json!([
+        {"turn_id":"blocked","role":"orchestrator","status":"failed","profile":"opus","provider":"claude","switched_to":"next"},
+        {"turn_id":"next","role":"orchestrator","status":"done","profile":"sonnet","provider":"codex"}
+    ]);
+    let mut details = Details::new("orchestrator".into());
+    details.load_task(json!({"round":1,"turns":[runs[1]],"_runs":runs}));
+    let text = info_text(&mut details, &view);
+    for expected in [
+        "opus (claude): switched to another agent",
+        "sonnet (codex): done",
+    ] {
+        assert!(text.contains(expected), "{expected:?} missing from {text}");
+    }
 }

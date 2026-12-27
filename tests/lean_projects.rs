@@ -53,10 +53,9 @@ struct Daemon {
 impl Daemon {
     fn start(project: &Path) -> Self {
         common::runtime_environment(project);
-        let state = antislop::lean::paths::project_state(project).unwrap();
-        std::fs::create_dir_all(&state).unwrap();
-        std::fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .unwrap();
+        let state = antislop::lean::paths::open_project_state(project)
+            .unwrap()
+            .path;
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
             .current_dir(project)
             .arg("__core")
@@ -252,7 +251,9 @@ fn opening_a_project_uses_global_state_without_consent_or_local_artifacts() {
     assert_eq!(app.projects.len(), 2);
     assert_eq!(
         selected,
-        antislop::lean::paths::project_state(&next).unwrap()
+        antislop::lean::paths::find_project_state(&next)
+            .unwrap()
+            .unwrap()
     );
     assert!(selected.join("core.db").exists());
     assert!(!selected.starts_with(&next));
@@ -278,10 +279,13 @@ fn configuration_precedence_and_errors_without_creating_state() {
     let global_file = global.join("antislop.toml");
     let valid = include_str!("../examples/antislop.toml");
     let runtime = root.path().join("runtime");
-    let state = runtime
-        .join("projects")
-        .join(antislop::lean::paths::project_identity(&project).unwrap());
+    let state = runtime.join("projects").join("project");
     std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join(".project-id"),
+        antislop::lean::paths::project_identity(&project).unwrap(),
+    )
+    .unwrap();
     let shadow = state.join("antislop.toml");
     std::fs::write(&shadow, "invalid stale runtime configuration").unwrap();
     let run = |args: &[&str]| {
@@ -431,7 +435,9 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
     git(&["worktree", "remove", "--force", checkout.to_str().unwrap()]);
     assert_eq!(
         state,
-        antislop::lean::paths::project_state(&primary).unwrap()
+        antislop::lean::paths::find_project_state(&primary)
+            .unwrap()
+            .unwrap()
     );
     let client = Client::connect(
         &primary,
@@ -484,4 +490,42 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
     assert!(state.join("core.db").exists());
     assert!(!state.join("antislop.toml").exists());
     assert!(!primary.join(".antislop").exists());
+}
+
+#[test]
+fn read_only_commands_create_no_state_for_a_project_without_any() {
+    let root = common::tempdir();
+    let project = project(root.path(), "stateless");
+    let runtime = root.path().join("runtime");
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+            .current_dir(&project)
+            .env("ANTISLOP_STATE_ROOT", &runtime)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let stopped = run(&["stop"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    assert!(String::from_utf8_lossy(&stopped.stdout).contains("daemon is not running"));
+
+    let status = run(&["activate", "--status"]);
+    assert!(status.status.success(), "{status:?}");
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["state"], "none");
+    for args in [
+        ["activate", "--cancel", "--request-id", "missing"],
+        ["activate", "--status", "--request-id", "missing"],
+        ["activate", "--binary", "codex", "--new"],
+        ["chat", "--config", "absent.toml", "hello"],
+    ] {
+        assert!(!run(&args).status.success(), "{args:?}");
+    }
+    let activated = run(&["activate", "--binary", "codex"]);
+    assert!(String::from_utf8_lossy(&activated.stderr).contains("daemon is not running"));
+
+    let doctor = run(&["doctor"]);
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains("state:   none yet"));
+    assert!(!runtime.exists());
 }

@@ -1,7 +1,7 @@
 // Executes the shipped extension with a small Pi API fixture. HTTP is real:
 // discovery, scoped schemas and accepted results come from the Rust Gateway.
 import assert from 'node:assert/strict';
-import { existsSync, realpathSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync, appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const argv = process.argv.slice(2);
 if (argv.includes('--fixture-start-failure')) { console.error('Pi startup failed: missing backend'); process.exit(13); }
@@ -100,6 +100,17 @@ if (mode === 'provider-activity') {
     handlers.get('agent_start')({}, ctx);
     handlers.get('message_end')({message: {role: 'assistant', stopReason: 'stop'}}, ctx);
 }
+if (mode?.startsWith('settled')) {
+    idle = false;
+    handlers.get('agent_start')({}, ctx);
+    handlers.get('message_end')({message: {
+        role: 'assistant', stopReason: 'error', errorMessage: 'model unloaded',
+    }}, ctx);
+    handlers.get('agent_end')({}, ctx);
+    idle = true;
+    if (mode === 'settled-missing') handlers.get('session_start')({}, ctx);
+    else handlers.get('agent_settled')({aborted: mode === 'settled-aborted'}, ctx);
+}
 if (mode) process.exit(0);
 async function request(method, params) {
     const response = await fetch(server.url, {
@@ -151,6 +162,34 @@ if (lifecycle) {
             assert(prompt.includes('is still open'));
             assert(prompt.includes('`mcp__antislop__complete`'));
         }
+        if (prompt.includes('fixture-provider-error')) {
+            idle = false;
+            handlers.get('message_end')({message: {role: 'assistant', stopReason: 'error',
+                errorMessage: `Connection error.: connect ECONNREFUSED 127.0.0.1:8000`}}, ctx);
+            if (prompt.includes('fixture-recovered')) {
+                handlers.get('agent_start')({}, ctx);
+                handlers.get('message_end')({message: {role: 'assistant', stopReason: 'stop'}}, ctx);
+            }
+            handlers.get('agent_end')({}, ctx);
+            idle = true;
+            if (!prompt.includes('fixture-no-settled'))
+                handlers.get('agent_settled')({aborted: prompt.includes('fixture-aborted')}, ctx);
+            continue;
+        }
+        // `during_turn.txt` is printed while Pi is still at work.
+        if (prompt.includes('fixture-quote')) {
+            process.stdout.write(readFileSync('during_turn.txt', 'utf8'));
+            await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+        // An error no rule knows, which Pi then gives up on.
+        if (prompt.includes('fixture-unknown-error')) {
+            handlers.get('message_end')({message: {role: 'assistant', stopReason: 'error',
+                errorMessage: 'The model gave no answer'}}, ctx);
+            handlers.get('agent_end')({}, ctx);
+            idle = true;
+            handlers.get('agent_settled')({aborted: false}, ctx);
+            continue;
+        }
         if (prompt.includes('fixture-exit')) process.exit(7);
         if (prompt.includes('fixture-disconnect')) console.log(`${expected.alias}: failed: connection reset by peer`);
         if (prompt.includes('fixture-malformed')) writeFileSync(process.env.ANTISLOP_PI_STATUS_PATH.replace(/status\.json$/, 'control.json'), '{');
@@ -198,6 +237,8 @@ if (lifecycle) {
             const accepted = await request('tools/call', completion);
             assert.equal(JSON.parse(accepted.content[0].text).recorded, true);
             idle = true;
+            // What a test wants printed below the result.
+            if (existsSync('after_result.txt')) process.stdout.write(readFileSync('after_result.txt', 'utf8'));
         }
         handlers.get('agent_end')({}, ctx);
     }

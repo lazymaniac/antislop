@@ -17,7 +17,10 @@ use controls::Filter;
 // Also used by foreground integration tests, without the provider session or filter.
 #[doc(hidden)]
 pub use emulator::GraphemeStream;
-pub(crate) use session::handles::{buffer, drain, quiet_for, tail};
+pub(crate) use session::handles::{
+    buffer, displayed_with_blank_lines, drain, quiet_for, scrollback_rows_text, tail,
+    without_blank_rows,
+};
 #[cfg(test)]
 pub(crate) use session::{disconnect_for_test, print_late_for_test};
 

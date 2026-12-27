@@ -9,12 +9,14 @@ mod execute;
 mod finish;
 #[path = "turn/setup.rs"]
 mod setup;
+#[path = "turn/switch.rs"]
+mod switch;
 
 pub(super) struct TurnState<'a> {
     pub(super) session_policy: SessionPolicy,
     pub(super) conversation: &'a str,
     pub(super) role: String,
-    pub(super) profile: Result<ResolvedProfile>,
+    pub(super) profile: Result<ProfileChain>,
     pub(super) cwd: PathBuf,
     pub(super) add_dirs: Vec<PathBuf>,
 
@@ -27,8 +29,26 @@ pub(super) struct TurnState<'a> {
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,
+    /// The profiles of the chain that their providers already refused, in the
+    /// order tried; `profile` starts with the one trying now.
+    pub(super) blocked: Vec<switch::BlockedProfile>,
     pub(super) upto_message: u64,
     pub(super) turn: store::Turn,
+}
+
+impl TurnState<'_> {
+    fn profile_name(&self) -> Option<&str> {
+        self.profile
+            .as_ref()
+            .ok()
+            .map(|chain| chain.primary.profile.as_str())
+    }
+
+    /// Whether the chain has more than one profile, the one trying now
+    /// included even when it is the last.
+    fn has_fallback(&self) -> bool {
+        self.profile.as_ref().is_ok_and(|chain| chain.has_fallback)
+    }
 }
 
 pub(super) struct TurnEvents<'a> {
@@ -75,7 +95,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     ) -> Result<Option<String>> {
         self.turn_as(TurnCaller::Role, setup, cancel, prompt)
     }
@@ -85,7 +105,7 @@ impl Core {
         caller: TurnCaller,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
+        mut prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     ) -> Result<Option<String>> {
         if let Some(answer) = self.take_recovered_result(&setup)? {
             return Ok(answer);
@@ -100,19 +120,42 @@ impl Core {
                 .is_none(),
             "this agent has a turn parked on a provider limit; cancel it before starting another",
         )?;
-        let Some(state) = TurnState::begin(self, setup, cancel)? else {
+        let Some(mut state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
-        let events = TurnEvents::new(self, &state);
-        events.announce(
-            "turn_queued",
-            json!({"role":state.role,"provider":state.provider}),
-        );
-        let (turn, role) = (state.turn.id.clone(), state.role.clone());
-        let outcome = execute::execute(self, state, cancel, prompt, &events, caller);
-        let answer = finish::finish(self, outcome, events, cancel)?;
-        if answer.is_none() || !reply_owed_until_stored(&role) {
-            self.store.finish_continuation(&turn)?;
+        let first = state.turn.id.clone();
+        let mut passed_over = false;
+        let answer = loop {
+            let taken_over = succeed(self, &mut state, &first, passed_over);
+            let events = TurnEvents::new(self, &state);
+            if let Err(error) = taken_over {
+                break finish::finish(self, Err(error), events, cancel)?;
+            }
+            announce_queued(&state, &events);
+            let context = execute::AttemptContext {
+                core: self,
+                cancel,
+                events: &events,
+                caller,
+            };
+            let attempt = execute::execute(&context, &mut state, &mut prompt);
+            let started_ms = attempt.started_ms;
+            match switch::settle(self, &mut state, attempt, &events, cancel) {
+                switch::Next::Attempt { launched } => passed_over = !launched,
+                switch::Next::Finish(outcome) => {
+                    let answer = finish::finish(self, outcome, events, cancel)?;
+                    if answer.is_some() {
+                        switch::clear_block_of(self, &state, started_ms);
+                    }
+                    break answer;
+                }
+                switch::Next::AllBlocked(error) => {
+                    break finish::fail(self, &error, events, cancel)?;
+                }
+            }
+        };
+        if answer.is_none() || !reply_owed_until_stored(&state.role) {
+            self.store.finish_continuation(&state.turn.id)?;
         }
         Ok(answer)
     }
@@ -129,6 +172,25 @@ impl TurnState<'_> {
     }
 }
 
+/// What a successor turn takes over from the one it follows.
+fn succeed(core: &Core, state: &mut TurnState<'_>, first: &str, passed_over: bool) -> Result<()> {
+    if state.turn.id == first {
+        return Ok(());
+    }
+    setup::take_over_pending(core, state)?;
+    if passed_over {
+        switch::continue_own_session(core, state)?;
+    }
+    Ok(())
+}
+
+fn announce_queued(state: &TurnState<'_>, events: &TurnEvents<'_>) {
+    events.announce(
+        "turn_queued",
+        json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
+    );
+}
+
 /// Orchestration callers store the reply themselves; every other caller runs
 /// its turn again when the daemon stops first.
 fn reply_owed_until_stored(role: &str) -> bool {
@@ -136,15 +198,17 @@ fn reply_owed_until_stored(role: &str) -> bool {
 }
 
 fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) -> Result<()> {
+    let profile = state.profile.as_ref().ok().map(|chain| &chain.primary);
     events.announce(
         "turn_started",
         json!({
             "role": state.role,
             "provider": state.provider,
-            "model": state.profile.as_ref().ok().and_then(|profile| profile.model.clone()),
-            "effort": state.profile.as_ref().ok().and_then(|profile| profile.native_effort.clone()),
+            "profile": profile.map(|profile| profile.profile.clone()),
+            "model": profile.and_then(|profile| profile.model.clone()),
+            "effort": profile.and_then(|profile| profile.native_effort.clone()),
             "comments": state.comments,
-            "execution_signature": state.profile.as_ref().ok().map(rounds::execution_signature).transpose()?,
+            "execution_signature": profile.map(rounds::execution_signature).transpose()?,
         }),
     );
     Ok(())

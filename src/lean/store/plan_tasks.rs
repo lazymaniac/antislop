@@ -5,6 +5,7 @@ type EncodedPlanTaskRow = (
     String,
     String,
     String,
+    String,
     i64,
     Option<String>,
     Option<String>,
@@ -239,10 +240,16 @@ impl Store {
         db: &rusqlite::Connection,
         plan_id: &str,
     ) -> Result<Vec<EncodedPlanTaskRow>> {
-        let mut statement = db.prepare(
-            "SELECT id,plan_id,spec,status,round,report,verdict,base,result,feedback FROM tasks
-             WHERE plan_id=?1 AND status<>'superseded' ORDER BY position",
-        )?;
+        let query = format!(
+            "SELECT t.id,t.plan_id,COALESCE(rn.name,''),t.spec,t.status,t.round,t.report,t.verdict,t.base,t.result,t.feedback
+             FROM tasks t
+             LEFT JOIN runtime_names rn
+               ON rn.namespace='checkout' AND rn.identity={}
+             WHERE t.plan_id=?1 AND t.status<>'superseded'
+             ORDER BY t.position",
+            runtime_names::TASK_IDENTITY_SQL
+        );
+        let mut statement = db.prepare(&query)?;
         Ok(statement
             .query_map([plan_id], |row| {
                 Ok((
@@ -256,17 +263,20 @@ impl Store {
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             })?
             .collect::<std::result::Result<_, _>>()?)
     }
 
     fn decode_plan_task(&self, db: &rusqlite::Connection, row: EncodedPlanTaskRow) -> Result<Task> {
-        let (id, plan_id, spec, status, round, report, verdict, base, result, feedback) = row;
+        let (id, plan_id, checkout, spec, status, round, report, verdict, base, result, feedback) =
+            row;
         Ok(Task {
             input_generation: task_generation(db, &id)?,
             id,
             plan_id,
+            checkout,
             spec: serde_json::from_str(&spec)?,
             status,
             round: round as u32,

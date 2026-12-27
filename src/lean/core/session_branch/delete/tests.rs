@@ -1,7 +1,14 @@
 use super::*;
 use crate::lean::core::worktree::paths::{branch, worktree_path};
 
+mod history;
+mod renamed;
+
 const TREE: &str = "HEAD^{tree}";
+
+fn config() -> Config {
+    Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap()
+}
 
 struct Fixture {
     core: Arc<Core>,
@@ -20,14 +27,15 @@ impl Fixture {
         git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(project.join("source.txt"), "base\n").unwrap();
         git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
-        let core = Core::open(&directory.path().join("state"), config.unwrap()).unwrap();
+        let core = Core::open(&directory.path().join("state"), config()).unwrap();
         let conversation = core.start(&project).unwrap().id;
         core.store
             .interview_summary(&conversation, "Session that is deleted", 0)
             .unwrap();
         core.session_worktree(&conversation, &project).unwrap();
-        let spec = json!({"id":"t1","title":"Task","checkout_name":"task-checkout"});
+        let spec = json!({"id":"t1","title":"Task","checkout_name":"task-checkout",
+            "goal":"Write the result","kind":"implementation","change_kind":"code",
+            "acceptance_criteria":[{"id":"C1","text":"The result is written"}]});
         let task = core.store.add_plan(&conversation, &[spec]).unwrap();
         let task = task.into_iter().next().unwrap();
         let fixture = Self {
@@ -56,11 +64,24 @@ impl Fixture {
     }
 
     fn work_files(&self) -> PathBuf {
-        self.core.state.join("task-state").join(&self.task.id)
+        self.core.state.join("task-state").join(&self.task.checkout)
     }
 
     fn session(&self) -> PathBuf {
-        self.core.session_worktree_path(&self.conversation)
+        self.core.session_worktree_path(&self.conversation).unwrap()
+    }
+
+    fn record_pi_session(&self, conversation: &str, session: &Path) {
+        let store = &self.core.store;
+        let turn = store
+            .start_turn(conversation, "worker", "pi", 0, None)
+            .unwrap();
+        store
+            .set_session(&turn.id, session.to_str().unwrap())
+            .unwrap();
+        store
+            .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
+            .unwrap();
     }
 
     fn commit(&self, path: &Path) {
@@ -95,8 +116,8 @@ impl Fixture {
             self.checkout(),
             self.work_files(),
             self.session(),
-            self.core.session_branch_path(&self.conversation),
-            self.core.plan_base_path(&self.task.plan_id),
+            self.core.session_branch_path(&self.conversation).unwrap(),
+            self.core.plan_base_path(&self.task.plan_id).unwrap(),
         ] {
             assert!(!path.exists(), "{} is left", path.display());
         }
@@ -109,7 +130,7 @@ impl Fixture {
 fn deleting_a_session_removes_everything_it_owned() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.work_files().join("g0")).unwrap();
-    let base = fixture.core.plan_base_path(&fixture.task.plan_id);
+    let base = fixture.core.plan_base_path(&fixture.task.plan_id).unwrap();
     std::fs::create_dir_all(base.parent().unwrap()).unwrap();
     std::fs::write(&base, "{}").unwrap();
     let session = crate::hash(fixture.conversation.as_bytes());
@@ -227,33 +248,39 @@ fn a_symlink_in_place_of_a_checkout_is_never_followed() {
     );
 }
 
+fn pi_session(runtime: &Path, name: &str) -> PathBuf {
+    runtime.join("sessions").join(format!("{name}.jsonl"))
+}
+
+fn write_launch(launch: &Path, status: &str) {
+    std::fs::create_dir_all(launch).unwrap();
+    std::fs::write(launch.join("status.json"), status).unwrap();
+}
+
 #[test]
 fn pi_sessions_of_the_deleted_conversation_go_with_it() {
     let fixture = Fixture::new();
     let runtime = fixture.core.state.join("pi");
-    let session = |name: &str| runtime.join("sessions").join(format!("{name}.jsonl"));
+    let former = fixture.core.state.with_file_name("former-state").join("pi");
     std::fs::create_dir_all(runtime.join("sessions")).unwrap();
     for name in ["own", "foreign"] {
-        std::fs::write(session(name), "{}\n").unwrap();
-        std::fs::create_dir_all(runtime.join(name)).unwrap();
-        let status = json!({"session_file": session(name)}).to_string();
-        std::fs::write(runtime.join(name).join("status.json"), status).unwrap();
+        std::fs::write(pi_session(&runtime, name), "{}\n").unwrap();
+        for (launch, root) in [(name, &runtime), (&format!("{name}-former"), &former)] {
+            let status = json!({"session_file": pi_session(root, name)});
+            write_launch(&runtime.join(launch), &status.to_string());
+        }
     }
-    let store = &fixture.core.store;
-    let turn = store
-        .start_turn(&fixture.conversation, "worker", "pi", 0, None)
-        .unwrap();
-    store
-        .set_session(&turn.id, session("own").to_str().unwrap())
-        .unwrap();
-    store
-        .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
-        .unwrap();
+    write_launch(&runtime.join("unreadable"), "{");
+    let other = fixture.core.start(&fixture.project).unwrap().id;
+    fixture.record_pi_session(&other, &pi_session(&runtime, "foreign"));
+    fixture.record_pi_session(&fixture.conversation, &pi_session(&runtime, "own"));
 
     fixture.delete(false).unwrap();
 
-    assert!(!session("own").exists() && !runtime.join("own").exists());
-    assert!(session("foreign").exists() && runtime.join("foreign").exists());
+    assert!(!pi_session(&runtime, "own").exists() && !runtime.join("own").exists());
+    assert!(pi_session(&runtime, "foreign").exists() && runtime.join("foreign").exists());
+    assert!(!runtime.join("own-former").exists());
+    assert!(runtime.join("foreign-former").exists() && runtime.join("unreadable").exists());
 }
 
 #[test]

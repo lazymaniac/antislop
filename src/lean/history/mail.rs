@@ -122,7 +122,10 @@ impl Store {
     /// a result: whether the agent acted on it is unknown, so its next turn
     /// gets it again.
     pub fn requeue_steered(&self, turn: &str) -> Result<Vec<u64>> {
-        let db = self.db();
+        Self::requeue_steered_tx(&self.db(), turn)
+    }
+
+    pub(in crate::lean) fn requeue_steered_tx(db: &Connection, turn: &str) -> Result<Vec<u64>> {
         let mut statement =
             db.prepare("UPDATE mail SET delivered_turn=NULL,delivered_ms=NULL WHERE delivered_turn=?1 RETURNING id")?;
         let ids = statement

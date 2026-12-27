@@ -9,6 +9,7 @@ type EncodedTaskRow = (
     String,
     String,
     String,
+    String,
     i64,
     Option<String>,
     Option<String>,
@@ -193,10 +194,15 @@ impl Store {
 
     pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
         let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT id,plan_id,spec,status,round,report,verdict,base,result,feedback FROM tasks
-             WHERE id=?1 LIMIT 1",
-        )?;
+        let query = format!(
+            "SELECT t.id,t.plan_id,COALESCE(rn.name,''),t.spec,t.status,t.round,t.report,t.verdict,t.base,t.result,t.feedback
+             FROM tasks t
+             LEFT JOIN runtime_names rn
+               ON rn.namespace='checkout' AND rn.identity={}
+             WHERE t.id=?1 LIMIT 1",
+            runtime_names::TASK_IDENTITY_SQL
+        );
+        let mut statement = db.prepare(&query)?;
         let task = statement
             .query_row([task_id], |row| {
                 Ok((
@@ -204,12 +210,13 @@ impl Store {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
                 ))
             })
             .optional()?;
@@ -219,13 +226,14 @@ impl Store {
     fn decode_task_row(
         &self,
         db: &rusqlite::Connection,
-        (id, plan_id, spec, status, round, report, verdict, base, result, feedback): EncodedTaskRow,
+        (id, plan_id, checkout, spec, status, round, report, verdict, base, result, feedback): EncodedTaskRow,
     ) -> Result<Task> {
         let input_generation = Self::task_input_generation(db, &id)?;
         Ok(Task {
             input_generation,
             id,
             plan_id,
+            checkout,
             spec: serde_json::from_str(&spec)?,
             status,
             round: round as u32,

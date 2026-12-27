@@ -23,6 +23,7 @@ mod presentation;
 mod projection;
 mod rounds;
 mod session_time;
+mod switch;
 pub use check_words::CheckWords;
 pub(super) use goals::{first_sentence, task_goal};
 pub use header::main_footer_hint;
@@ -39,6 +40,7 @@ pub use presentation::{
 };
 pub(super) use projection::session_action_message;
 pub use rounds::{Moment, Round, RoundEnd, Story};
+pub(in crate::lean) use switch::{AgentSwitch, profile_label};
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
@@ -555,6 +557,7 @@ pub struct View {
     /// Since when nothing new has come from an agent, once that takes longer.
     pub(super) quiet_since: HashMap<String, i64>,
     comment_turns: HashMap<String, Vec<u64>>,
+    successor_profiles: HashMap<String, String>,
     /// Recipient of each shown message to an agent, by mail id.
     mail: HashMap<u64, String>,
     /// Task row index by the task's database id.
@@ -958,6 +961,9 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::local_time::local_datetime;
+    use crate::lean::tui::theme::Tone;
+    use crate::lean::{PLANNER, Store};
     use serde_json::json;
 
     #[test]
@@ -1121,6 +1127,296 @@ mod tests {
 
     fn event(seq: u64, turn: Option<&str>, kind: &str, payload: Value) -> Value {
         json!({"seq": seq, "turn_id": turn, "kind": kind, "payload": payload})
+    }
+
+    const REASON: &str = "usage limit reached 👩‍💻 e\u{301}\u{1b}[31m, try later";
+    const SWITCHED_AT: i64 = 1_700_000_005_000;
+    const RESETS_AT: i64 = 1_700_003_600_000;
+
+    fn switched_turn(role: &str, started: Value) -> [Value; 4] {
+        let at = |ms: i64, turn: &str, kind: &str, payload: Value| json!({"turn_id": turn, "kind": kind, "created_ms": ms, "payload": payload});
+        let (from, to) = (format!("{role}/1"), format!("{role}/2"));
+        let mut started = started;
+        started["role"] = role.into();
+        started["provider"] = "claude".into();
+        started["profile"] = "opus".into();
+        [
+            at(
+                SWITCHED_AT - 4_000,
+                &from,
+                "turn_queued",
+                json!({"role": role, "provider": "claude"}),
+            ),
+            at(SWITCHED_AT - 3_000, &from, "turn_started", started),
+            at(
+                SWITCHED_AT,
+                &from,
+                "turn_finished",
+                json!({"role": role, "status": "failed", "error": REASON, "prompt_bytes": 40, "switched_to": to}),
+            ),
+            at(
+                SWITCHED_AT,
+                &from,
+                "agent_switched",
+                json!({
+                    "role": role, "from_profile": "opus", "from_provider": "claude",
+                    "to_profile": "sonnet", "to_provider": "codex", "cause": "quota",
+                    "reason": REASON, "resets_at_ms": RESETS_AT, "from_turn": from,
+                    "to_turn": to, "launched": true
+                }),
+            ),
+        ]
+    }
+
+    fn assert_names_the_switch(text: &str) {
+        for expected in [
+            "opus (claude) → sonnet (codex)",
+            "usage limit reached",
+            "usage limit reached 👩‍💻 e\u{301}, try later",
+            &local_datetime(RESETS_AT).unwrap(),
+        ] {
+            assert!(
+                text.contains(expected),
+                "{expected:?} missing from {text:?}"
+            );
+        }
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+    }
+
+    #[test]
+    fn a_switched_turn_is_a_step_and_not_a_failure_for_every_role() {
+        let tasks = [
+            event(
+                1,
+                None,
+                "plan_proposed",
+                json!({"plan":"p","tasks":[{"id":"t1","title":"Task","change_kind":"code"}]}),
+            ),
+            event(
+                2,
+                None,
+                "task",
+                json!({"id":"t1","task":"uuid","status":"working","round":1}),
+            ),
+        ];
+        let at = local_datetime(SWITCHED_AT).unwrap();
+        for (role, key) in [
+            ("worker:uuid", "worker:t1"),
+            ("reviewer:uuid", "reviewer:t1"),
+            (ORCHESTRATOR, ORCHESTRATOR),
+            (PLANNER, PLANNER),
+            (AUDITOR, AUDITOR),
+        ] {
+            let events: Vec<_> = tasks
+                .iter()
+                .cloned()
+                .chain(switched_turn(role, json!({"comments": [7]})))
+                .enumerate()
+                .map(|(index, mut event)| {
+                    event["seq"] = (index + 1).into();
+                    event
+                })
+                .collect();
+            let mut live = View::default();
+            for event in &events {
+                live.apply(event);
+            }
+
+            let cards: Vec<_> = live
+                .cards
+                .iter()
+                .filter_map(|card| match card {
+                    TranscriptCard::System {
+                        title,
+                        text,
+                        tone,
+                        sent_at,
+                        ..
+                    } => {
+                        assert_ne!(*tone, Tone::Failed, "{role}: {text}");
+                        (title == "Agent switched").then_some((text, *sent_at))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let [(card, sent_at)] = cards[..] else {
+                panic!("{role}: one switch card expected, got {cards:?}");
+            };
+            assert_eq!(sent_at, Some(SWITCHED_AT), "{role}");
+            assert!(card.starts_with(&agent_name(key)), "{card}");
+            assert_names_the_switch(card);
+
+            let activity = match role {
+                ORCHESTRATOR => live.activity.as_deref().unwrap(),
+                "worker:uuid" | "reviewer:uuid" => &live.tasks[0].activity,
+                _ => &live.agents[key].activity,
+            };
+            assert_names_the_switch(activity);
+            assert!(activity.contains(&at), "{activity}");
+
+            assert_eq!(live.audit_error, None, "{role}");
+            assert!(
+                live.comment_progress
+                    .values()
+                    .all(|progress| progress.state != "failed" && progress.error.is_none()),
+                "{role}: {:?}",
+                live.comment_progress
+            );
+            assert!(
+                live.transcript
+                    .iter()
+                    .all(|entry| !entry.text.contains('✗')),
+                "{role}"
+            );
+
+            let agent = &live.agents[key];
+            assert!(!agent.running, "{role}");
+            assert_eq!(agent.turns, 1, "{role}");
+            assert_eq!(agent.last_ms, Some(3_000), "{role}");
+            assert_eq!(agent.profiled_provider(), "sonnet (codex)", "{role}");
+
+            let mut replayed = View::default();
+            for event in &events {
+                replayed.apply(event);
+            }
+            assert_eq!(replayed.cards, live.cards);
+            assert_eq!(replayed.tasks, live.tasks);
+            assert_eq!(replayed.agents, live.agents);
+            assert_eq!(replayed.activity, live.activity);
+
+            let successor = format!("{role}/2");
+            live.apply(&event(
+                90,
+                Some(&successor),
+                "turn_started",
+                json!({"role": role, "provider": "codex", "profile": "opus", "comments": [7]}),
+            ));
+            assert_eq!(
+                live.agents[key].profiled_provider(),
+                "sonnet (codex)",
+                "{role}"
+            );
+            live.apply(&event(
+                91,
+                Some(&successor),
+                "turn_finished",
+                json!({"role": role, "status": "done"}),
+            ));
+            assert!(
+                live.comment_progress
+                    .values()
+                    .all(|progress| progress.state != "failed"),
+                "{role}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_switched_turn_clears_an_unadmitted_pr_turn_and_settles_nothing() {
+        use crate::lean::daemon::SessionActionKind::ContinueWork;
+        let mut view = View::default();
+        view.apply(&event(
+            1,
+            None,
+            "session_completed",
+            json!({"summary": "Finished"}),
+        ));
+        view.apply(&event(
+            2,
+            None,
+            "message",
+            json!({"author": "user", "seq": 7, "text": ContinueWork.request_text()}),
+        ));
+        let captured = json!({"role": "orchestrator", "action_messages": [7], "comments": []});
+        view.apply(&event(3, Some("blocked"), "turn_started", captured.clone()));
+        view.apply(&event(
+            4,
+            Some("blocked"),
+            "turn_finished",
+            json!({"role": "orchestrator", "status": "failed", "prompt_bytes": null, "switched_to": "successor"}),
+        ));
+        assert!(view.untagged_pr_turns.is_empty());
+        assert!(
+            view.session_action_origins[&ContinueWork]
+                .iter()
+                .all(|origin| origin.state == ActionRequestState::Pending)
+        );
+        view.apply(&event(5, Some("successor"), "turn_started", captured));
+        let settled = view
+            .project_event(
+                &event(
+                    6,
+                    Some("successor"),
+                    "session_action_result",
+                    json!({"action": ContinueWork, "result": {"status": "succeeded", "summary": "Continued"}}),
+                ),
+                ActionMessageOrigin::Latest,
+            )
+            .expect("the successor settles the pending request");
+        assert_eq!((settled.message, settled.completion), (7, 1));
+    }
+
+    #[test]
+    fn comments_of_a_switched_turn_settle_with_a_successor_that_never_announced() {
+        let mut view = View::default();
+        let events = switched_turn(ORCHESTRATOR, json!({"comments": [7]}));
+        for event in &events {
+            view.apply(event);
+        }
+        assert_eq!(view.comment_progress[&7].state, "addressing");
+        view.apply(&event(
+            9,
+            Some("orchestrator/2"),
+            "turn_finished",
+            json!({"role": "orchestrator", "status": "failed", "error": "no CLI"}),
+        ));
+        assert_eq!(view.comment_progress[&7].state, "failed");
+        assert_eq!(view.comment_progress[&7].error.as_deref(), Some("no CLI"));
+    }
+
+    #[test]
+    fn events_written_by_the_store_project_the_switch() {
+        use crate::lean::native::blocks::{BlockCause, ProviderBlock};
+        use crate::lean::store::provider_blocks::SwitchRequest;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("core.db")).unwrap();
+        let conversation = store.create_conversation("project").unwrap().id;
+        let blocked = store
+            .start_turn(&conversation, PLANNER, "claude", 0, None)
+            .unwrap();
+        let block = ProviderBlock {
+            cause: BlockCause::CliMissing,
+            reason: "claude: command not found".into(),
+            resets_at_ms: None,
+        };
+        store
+            .switch_turn(SwitchRequest {
+                blocked_turn: &blocked.id,
+                role: PLANNER,
+                from_profile: "opus",
+                from_provider: "claude",
+                to_profile: "sonnet",
+                to_provider: "codex",
+                block: &block,
+                learned: None,
+                launched: false,
+                prompt_bytes: None,
+                upto_message: 0,
+                plan_id: None,
+            })
+            .unwrap();
+        let mut view = View::default();
+        for stored in store.events_since(&conversation, 0, 100).unwrap() {
+            view.apply(&serde_json::to_value(stored).unwrap());
+        }
+        let [TranscriptCard::System { title, text, .. }] = &view.cards[..] else {
+            panic!("one card expected, got {:?}", view.cards);
+        };
+        assert_eq!(title, "Agent switched");
+        assert_eq!(
+            text,
+            "planner: opus (claude) → sonnet (codex)\nCause: CLI not installed\nReason: claude: command not found"
+        );
     }
 
     /// Result recorded for one action kind, so assertions follow the action

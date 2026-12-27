@@ -38,7 +38,11 @@ impl Core {
     fn spawn_agent_review_worker(self: &Arc<Self>, conversation: &str, cancel: Arc<AtomicBool>) {
         let core = self.clone();
         let conversation = conversation.to_owned();
-        std::thread::spawn(move || run_review_queue(core, conversation, cancel));
+        thread::spawn(move || {
+            git::cancelled_by(&cancel.clone(), || {
+                run_review_queue(core, conversation, cancel)
+            });
+        });
     }
 
     fn clear_agent_review(&self, conversation: &str) {
@@ -126,7 +130,11 @@ fn review_audit(
         project,
         cancel,
         |_, request, inputs| {
-            tasks::render_no_plan_audit(&project.to_string_lossy(), request, inputs)
+            Ok(tasks::render_no_plan_audit(
+                &project.to_string_lossy(),
+                request,
+                inputs,
+            ))
         },
     )?
     .map_err(Error::Invalid)?;
@@ -172,7 +180,7 @@ fn review_plan(
                 &mut prompt,
                 team_guidance.as_ref(),
             );
-            prompt
+            Ok(prompt)
         },
     )?
     .map_err(Error::Invalid)?;
@@ -208,7 +216,7 @@ mod tests {
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let review_core = Arc::clone(&core);
         let conversation = session.id.clone();
-        let review = std::thread::spawn(move || {
+        let review = thread::spawn(move || {
             started_tx.send(()).unwrap();
             review_core.resume_agent_reviews(&conversation)
         });

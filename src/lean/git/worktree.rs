@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 pub fn is_repository(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|output| output.status.success())
 }
@@ -41,29 +42,29 @@ pub fn common_base(dir: &Path, left: &str, right: &str) -> Result<String> {
     ok(dir, &["merge-base", left, right])
 }
 
+fn require_same_checkout(project: &Path, path: &Path, branch: &str) -> Result<()> {
+    let expected_project = worktree_project(project)?.canonicalize()?;
+    let actual_project = worktree_project(path)?.canonicalize()?;
+    if actual_project != expected_project {
+        return Err(Error::Invalid(format!(
+            "worktree {} belongs to a different project",
+            path.display()
+        )));
+    }
+    require_worktree_branch(path, branch)
+}
+
 /// A worktree on a new branch `branch` at `base`; reused if it exists.
 pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
     if path.exists() {
-        let expected_project = worktree_project(project)?.canonicalize()?;
-        let actual_project = worktree_project(path)?.canonicalize()?;
-        if actual_project != expected_project {
-            return Err(Error::Invalid(format!(
-                "worktree {} belongs to a different project",
-                path.display()
-            )));
-        }
-        require_worktree_branch(path, branch)?;
-        return Ok(());
+        return require_same_checkout(project, path, branch);
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let target = path.to_string_lossy();
-    let reference = format!("refs/heads/{branch}");
-    if git(project, &["show-ref", "--verify", "--quiet", &reference])?
-        .status
-        .success()
-    {
+    let _held = entries::lock_for_one_command(project)?;
+    if branch_exists(project, branch)? {
         // Reattach a preserved branch at its current tip. `git worktree add`
         // enforces that the branch is not already checked out elsewhere.
         ok(project, &["worktree", "add", "--quiet", &target, branch])?;
@@ -79,6 +80,9 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
 pub fn remove_worktree(project: &Path, path: &Path, branch: &str) -> Result<()> {
     require_worktree_branch(path, branch)?;
     let target = path.to_string_lossy();
+    // One hold, so that a cancelled wait cannot leave the branch behind for
+    // the next `add_worktree` to reattach at its old tip.
+    let _held = entries::lock_for_one_command(project)?;
     ok(project, &["worktree", "remove", "--force", &target])?;
     let _ = git(project, &["branch", "-D", branch]);
     Ok(())
@@ -99,7 +103,7 @@ pub(crate) fn remove_clean_view(project: &Path, path: &Path, branch: &str) -> Re
     let snapshot = view_snapshot_ref(path);
     let commit = head(path)?;
     ok(project, &["update-ref", &snapshot, &commit])?;
-    ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
+    entries_ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
     delete_branch(project, branch)
 }
 
@@ -113,7 +117,45 @@ pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
     add_worktree(project, path, &format!("antislop/{name}"), &commit)
 }
 
-fn view_snapshot_ref(path: &Path) -> String {
+pub(crate) fn view_history_commits(project: &Path) -> Result<BTreeMap<String, String>> {
+    Ok(ok(
+        project,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/antislop/view-history/",
+        ],
+    )?
+    .lines()
+    .filter_map(|line| line.split_once(' '))
+    .map(|(reference, commit)| (reference.to_owned(), commit.to_owned()))
+    .collect())
+}
+
+pub(crate) fn keep_view_history(project: &Path, path: &Path, commit: &str) -> Result<()> {
+    ok(project, &["update-ref", &view_snapshot_ref(path), commit]).map(|_| ())
+}
+
+pub(crate) fn checked_out_branches(project: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let list = entries_ok(project, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .split("\n\n")
+        .filter_map(|entry| {
+            let field = |prefix| entry.lines().find_map(|line| line.strip_prefix(prefix));
+            Some((
+                field("branch ")?.to_owned(),
+                PathBuf::from(field("worktree ")?),
+            ))
+        })
+        .collect())
+}
+
+pub(crate) fn move_worktree(project: &Path, from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    entries_ok(project, &["worktree", "move", &from, &to]).map(|_| ())
+}
+
+pub(crate) fn view_snapshot_ref(path: &Path) -> String {
     format!(
         "refs/antislop/view-history/{}",
         crate::hash(path.as_os_str().as_encoded_bytes())
@@ -131,10 +173,7 @@ pub(crate) fn remove_clean_writer(
     require_worktree_branch(path, branch)?;
     for output in outputs {
         crate::require(
-            !output.is_empty()
-                && Path::new(output)
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
+            Parent::is_below(output),
             "invalid artifact path; writer worktree preserved",
         )?;
         match path.join(output).symlink_metadata() {
@@ -148,27 +187,25 @@ pub(crate) fn remove_clean_writer(
             )));
         }
     }
-    ok(project, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
-}
-
-/// The repository a linked worktree belongs to, read from the worktree itself.
-pub fn worktree_project(path: &Path) -> Result<PathBuf> {
-    let common = PathBuf::from(ok(
-        path,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?);
-    match (common.file_name(), common.parent()) {
-        (Some(name), Some(project)) if name == ".git" => Ok(project.to_path_buf()),
-        _ => Err(Error::Invalid(format!(
-            "worktree {} belongs to no project checkout",
-            path.display()
-        ))),
-    }
+    entries_ok(project, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
 }
 
 /// Forgets worktrees whose directories are gone.
 pub fn prune_worktrees(project: &Path) -> Result<()> {
-    ok(project, &["worktree", "prune"]).map(|_| ())
+    entries_ok(project, &["worktree", "prune"]).map(|_| ())
+}
+
+pub(crate) fn is_registered_worktree(project: &Path, path: &Path) -> Result<bool> {
+    let resolved = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent.canonicalize().ok().map(|parent| parent.join(name)),
+        _ => None,
+    };
+    let list = entries_ok(project, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(Path::new)
+        .any(|listed| listed == path || resolved.as_deref() == Some(listed)))
 }
 
 /// Whether a checkout has no uncommitted change, ignored files aside.
@@ -181,26 +218,40 @@ pub fn branches(project: &Path, prefix: &str) -> Result<Vec<String>> {
     let pattern = format!("refs/heads/{prefix}");
     Ok(ok(
         project,
-        &["for-each-ref", "--format=%(refname:short)", &pattern],
+        &["for-each-ref", "--format=%(refname:lstrip=2)", &pattern],
     )?
     .lines()
     .map(str::to_owned)
     .collect())
 }
 
+/// Whether the branch exists; an unreadable repository is an error.
+pub fn branch_exists(project: &Path, branch: &str) -> Result<bool> {
+    let reference = format!("refs/heads/{branch}");
+    let found = git(project, &["show-ref", "--verify", "--quiet", &reference])?;
+    match found.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(Error::Invalid(format!(
+            "cannot inspect branch {branch}: {}",
+            String::from_utf8_lossy(&found.stderr).trim()
+        ))),
+    }
+}
+
 /// Deletes a branch no worktree has checked out.
 pub fn delete_branch(project: &Path, branch: &str) -> Result<()> {
-    ok(project, &["branch", "-D", branch]).map(|_| ())
+    entries_ok(project, &["branch", "-D", branch]).map(|_| ())
 }
 
 /// Renames a branch, so the work on it is kept when its name is needed again.
 pub fn rename_branch(project: &Path, from: &str, to: &str) -> Result<()> {
-    ok(project, &["branch", "-m", from, to]).map(|_| ())
+    entries_ok(project, &["branch", "-m", from, to]).map(|_| ())
 }
 
 pub fn remove_worktree_keep_branch(project: &Path, path: &Path) -> Result<()> {
     let target = path.to_string_lossy();
-    let _ = git(project, &["worktree", "remove", "--force", &target]);
+    let _ = entries_git(project, &["worktree", "remove", "--force", &target]);
     Ok(())
 }
 
@@ -290,8 +341,14 @@ fn combine_or_conflict_with_outputs(
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     );
-    if scratch.exists() {
-        let _ = remove_worktree(project, scratch, &branch);
+    if scratch.exists()
+        && let Err(Error::Cancelled) = remove_worktree(project, scratch, &branch)
+    {
+        // `add_worktree` would reuse the leftover checkout.
+        return Err(Error::Cancelled);
+    }
+    if branch_exists(project, &branch)? {
+        delete_branch(project, &branch)?;
     }
     add_worktree(project, scratch, &branch, onto)?;
     let file = scratch.with_extension("patch");
@@ -307,7 +364,7 @@ fn combine_or_conflict_with_outputs(
     let _ = std::fs::remove_file(&file);
     let cleanup = remove_worktree(project, scratch, &branch);
     if result.is_ok() {
-        cleanup?;
+        entries::unless_cancelled(cleanup)?;
     }
 
     result

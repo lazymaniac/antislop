@@ -18,7 +18,9 @@ fn parked_manual_review_blocks_nothing() {
     });
     deliver_artifact(&manual);
     let core = manual.harness.core.clone();
-    let retry = manual.request(&manual.other, RecoveryAction::RetryWithGuidance);
+    let retry = manual
+        .harness
+        .recovery_request(&manual.other, RecoveryAction::RetryWithGuidance);
     promptly("a retry of another task", move || {
         core.recover_task(retry).unwrap()
     });

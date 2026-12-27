@@ -292,8 +292,12 @@ impl App {
     pub(super) fn apply_project_ready(&mut self, update: Update) {
         match update {
             Update::ProjectReady { conn, conversation } => {
+                let notice = conn.client.notice.clone();
                 let index = self.register_project(*conn);
                 self.switch_project(index, conversation);
+                if notice.is_some() {
+                    self.notice = notice;
+                }
             }
             _ => unreachable!("update routed to wrong handler"),
         }

@@ -64,6 +64,7 @@ impl Details {
 
 mod conversation {
     use super::*;
+    use crate::lean::local_time::local_datetime;
     use crate::lean::tui::view::MessageEntry;
     use crate::lean::tui::view::TranscriptCard;
     use std::collections::HashSet;
@@ -332,7 +333,7 @@ mod conversation {
         body: &str,
         sent_at: Option<i64>,
     ) -> DetailRecord {
-        let date = sent_at.and_then(message_datetime).unwrap_or_default();
+        let date = sent_at.and_then(local_datetime).unwrap_or_default();
         let date_width = UnicodeWidthStr::width(date.as_str());
         let width = usize::from(details.text_area.width.saturating_sub(3));
         let heading = if details.text_area.width == 0 {
@@ -374,26 +375,6 @@ mod conversation {
             clipped.push('…');
         }
         clipped
-    }
-
-    fn message_datetime(milliseconds: i64) -> Option<String> {
-        let seconds = milliseconds.div_euclid(1000) as libc::time_t;
-        let mut calendar = std::mem::MaybeUninit::<libc::tm>::uninit();
-        // SAFETY: localtime_r writes to the initialized output buffer.
-        if unsafe { libc::localtime_r(&seconds, calendar.as_mut_ptr()) }.is_null() {
-            return None;
-        }
-        // SAFETY: localtime_r succeeded and initialized the structure.
-        let calendar = unsafe { calendar.assume_init() };
-        Some(format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            calendar.tm_year + 1900,
-            calendar.tm_mon + 1,
-            calendar.tm_mday,
-            calendar.tm_hour,
-            calendar.tm_min,
-            calendar.tm_sec
-        ))
     }
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::daemon::{CompletionActionReceipt, SessionActionKind};
+use crate::lean::git::worktree_lock::wait_until;
 use crate::test_resources::ChildGuard;
 use std::sync::Barrier;
 
@@ -200,14 +201,6 @@ fn send_without_reading(state: &Path, request: &Request) -> UnixStream {
     )
     .unwrap();
     stream
-}
-
-fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{description}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn install_orchestrator_fixture(directory: &Path) {

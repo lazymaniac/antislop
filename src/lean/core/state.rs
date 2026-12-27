@@ -2,7 +2,7 @@
 //! a restart rebuilds it from the store.
 
 use super::super::*;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::MutexGuard;
 use std::sync::atomic::AtomicU64;
 
@@ -70,7 +70,10 @@ pub(in crate::lean) struct Activity {
     /// Active task processes can be cancelled independently.
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
-    pub(in crate::lean) finishing: Mutex<HashSet<String>>,
+    /// Conversations removing their finished session's checkouts, and the flag.
+    pub(in crate::lean) finishing: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Set once the daemon stops; ends the waits of the task clean-up.
+    pub(in crate::lean::core) stopping: Arc<AtomicBool>,
     /// Finished sessions keep their checkouts while this is set.
     pub(in crate::lean::core) keep_finished: AtomicBool,
     pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
@@ -183,7 +186,7 @@ impl Core {
                 .finishing
                 .lock()
                 .expect("session finish mutex")
-                .contains(conversation),
+                .contains_key(conversation),
             "the session is finalizing its result; retry when cleanup finishes",
         )
     }
@@ -211,15 +214,25 @@ impl Core {
             })
             .count()
     }
+    /// The daemon stops: all work that may wait for a worktree is cancelled.
     pub(in crate::lean) fn cancel_operations(&self) {
-        for operation in self
-            .activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .values()
-        {
+        let activity = &self.activity;
+        activity.stopping.store(true, Ordering::SeqCst);
+        for operation in activity.operations.lock().expect("operations").values() {
             operation.cancel.store(true, Ordering::SeqCst);
+        }
+        for (_, cancel) in activity.task_cancels.lock().expect("tasks").values() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        for flags in [
+            &activity.plans,
+            &activity.running,
+            &activity.agent_reviews,
+            &activity.finishing,
+        ] {
+            for cancel in flags.lock().expect("flags mutex").values() {
+                cancel.store(true, Ordering::SeqCst);
+            }
         }
     }
     pub(in crate::lean) fn operation(&self, conversation: &str) -> Result<OperationLease<'_>> {

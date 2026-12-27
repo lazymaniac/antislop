@@ -5,6 +5,13 @@ use std::path::PathBuf;
 /// Deterministic launch failures use the existing non-retry startup path.
 pub(crate) const CONFIGURATION_ERROR: &str = "[pi_configuration]";
 
+/// What Pi reports about the submitted turn.
+pub(crate) struct PiTurn {
+    pub(crate) idle: bool,
+    /// The provider error Pi will not get past on its own.
+    pub(crate) final_error: Option<String>,
+}
+
 /// Per-process status, separate from Pi's durable JSONL session. Never contains credentials.
 pub(crate) struct PiLaunchState {
     status: PathBuf,
@@ -260,24 +267,31 @@ impl PiLaunchState {
     }
 
     /// None until Pi has observed an agent start after this prompt was submitted.
-    pub(crate) fn submitted_turn_idle(&self) -> Result<Option<bool>> {
+    pub(crate) fn submitted_turn(&self) -> Result<Option<PiTurn>> {
         let Some(status) = self.status()? else {
             return Ok(None);
         };
-        let submitted = self.submitted.lock().map_err(invalid)?;
-        let Some((_, generation)) = submitted.as_ref() else {
+        let Some(generation) = self
+            .submitted
+            .lock()
+            .map_err(invalid)?
+            .as_ref()
+            .map(|s| s.1)
+        else {
             return Ok(None);
         };
         if status["generation"]
             .as_u64()
-            .is_some_and(|current| current > *generation)
+            .is_none_or(|current| current <= generation)
         {
-            return status["idle"]
-                .as_bool()
-                .map(Some)
-                .ok_or_else(|| invalid("Pi status lacks an idle state"));
+            return Ok(None);
         }
-        Ok(None)
+        Ok(Some(PiTurn {
+            idle: status["idle"]
+                .as_bool()
+                .ok_or_else(|| invalid("Pi status lacks an idle state"))?,
+            final_error: final_error(&status["activity"], generation, self.acknowledged(&status)?),
+        }))
     }
 
     /// Whether the adapter has observed a later agent generation for this
@@ -330,9 +344,14 @@ impl PiLaunchState {
     }
 
     pub(crate) fn idle_confirmed(&self) -> Result<bool> {
-        let Some(status) = self.status()? else {
-            return Ok(false);
-        };
+        match self.status()? {
+            Some(status) => self.acknowledged(&status),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether `status` is idle and answers the last control request.
+    fn acknowledged(&self, status: &Value) -> Result<bool> {
         let pending = self.pending.lock().map_err(invalid)?;
         Ok(status["idle"] == true
             && pending
@@ -431,6 +450,29 @@ impl PiLaunchState {
             _ => Err(invalid("Pi extension status has an invalid state")),
         }
     }
+}
+
+/// The provider error of this turn that Pi gave up on: the run settled
+/// without an abort and nothing followed the error. A Pi without
+/// `agent_settled` never publishes `settled`; there a confirmed idle Pi whose
+/// last activity is the error has given up.
+fn final_error(activity: &Value, submitted: u64, idle: bool) -> Option<String> {
+    let error = &activity["error"];
+    let failed = error["sequence"].as_u64()?;
+    let of_this_turn = error["generation"]
+        .as_u64()
+        .is_some_and(|generation| generation > submitted);
+    let followed = ["retrying", "recovered", "progress"]
+        .iter()
+        .any(|kind| activity[kind]["sequence"].as_u64() > Some(failed));
+    let settled = &activity["settled"];
+    let gave_up = match settled["sequence"].as_u64() {
+        Some(at) => at > failed && settled["aborted"] != true,
+        None => idle,
+    };
+    (of_this_turn && !followed && gave_up)
+        .then(|| error["error"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 #[cfg(test)]
