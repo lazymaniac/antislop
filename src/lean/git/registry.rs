@@ -16,11 +16,12 @@ fn repository_lock(project: &Path) -> Result<Arc<Mutex<()>>> {
     Ok(locks.entry(repository).or_default().clone())
 }
 
-/// `git worktree <args>` while no other add or prune of the repository runs.
-fn change_worktrees(project: &Path, args: &[&str]) -> Result<()> {
+/// `git <settings> worktree <args>` while no other add or prune of the
+/// repository runs.
+fn change_worktrees(project: &Path, settings: &[&str], args: &[&str]) -> Result<()> {
     let lock = repository_lock(project)?;
     let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    ok(project, &[&["worktree"], args].concat()).map(drop)
+    ok(project, &[settings, &["worktree"], args].concat()).map(drop)
 }
 
 /// `git worktree add <options> <path> <commit-ish>`. Git does the checkout and
@@ -30,10 +31,8 @@ fn change_worktrees(project: &Path, args: &[&str]) -> Result<()> {
 pub(super) fn add(project: &Path, options: &[&str], path: &Path, commit_ish: &str) -> Result<()> {
     let target = path.to_string_lossy();
     let command = ["add", "--quiet"];
-    change_worktrees(
-        project,
-        &[&command[..], options, &[&target, commit_ish]].concat(),
-    )
+    let args = [&command[..], options, &[&target, commit_ish]].concat();
+    change_worktrees(project, &[], &args)
 }
 
 /// A worktree at `path` that checks out the existing `branch`.
@@ -41,20 +40,25 @@ pub(crate) fn add_branch_checkout(project: &Path, path: &Path, branch: &str) -> 
     add(project, &[], path, branch)
 }
 
-/// A detached worktree of `commit` at `path`. Forced twice, so that it
-/// replaces a registration left there.
+/// A detached worktree of `commit` at `path`, made without any hook. Forced
+/// twice, so that it replaces a registration left there.
 pub(crate) fn add_detached(project: &Path, path: &Path, commit: &str) -> Result<()> {
-    add(project, &["--detach", "--force", "--force"], path, commit)
+    let target = path.to_string_lossy();
+    let add = ["add", "--quiet", "--detach", "--force", "--force"];
+    let args = [&add[..], &[&target, commit]].concat();
+    change_worktrees(project, &NO_HOOKS, &args)
 }
 
 /// Forgets worktrees whose directories are gone.
 pub fn prune_worktrees(project: &Path) -> Result<()> {
-    change_worktrees(project, &["prune"])
+    change_worktrees(project, &[], &["prune"])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{add_detached, ok, prune_worktrees};
+    use super::{add_branch_checkout, add_detached, ok, prune_worktrees};
+    use crate::lean::git::hook_fixture::{HOOKS, HOOKS_PATH, commit_hooks, hooks_run};
+    use crate::lean::git::{add_worktree, reset_to_commit};
     use std::fs;
     use std::path::Path;
     use std::thread;
@@ -100,7 +104,37 @@ mod tests {
         assert!(checkout.join(".git").is_file());
     }
 
-    fn hook(project: &Path, script: &str) {
+    #[test]
+    fn a_detached_checkout_is_made_and_reset_without_a_hook_of_its_commit() {
+        let (directory, ran) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project = directory.path().join("project");
+        fs::create_dir(&project).unwrap();
+        repository(&project);
+        let commit = commit_hooks(&project, ran.path());
+        let checkout = directory.path().join("checkout");
+        let none: [&str; 0] = [];
+
+        add_detached(&project, &checkout, &commit).unwrap();
+        assert_eq!(hooks_run(ran.path()), none, "made");
+        fs::remove_dir_all(&checkout).unwrap();
+        add_detached(&project, &checkout, &commit).unwrap();
+        assert_eq!(hooks_run(ran.path()), none, "made again");
+        fs::write(checkout.join(".gitignore"), "changed\n").unwrap();
+        reset_to_commit(&checkout, &commit).unwrap();
+        assert_eq!(hooks_run(ran.path()), none, "reset");
+
+        // The hooks are live where git may run them. It looks for the
+        // `post-checkout` of a new worktree in the main one, which has none.
+        let writer = directory.path().join("writer");
+        add_worktree(&project, &writer, "writer", &commit).unwrap();
+        assert_eq!(hooks_run(ran.path()), HOOKS[1..]);
+        ok(&writer, &["checkout", "--quiet", "--detach"]).unwrap();
+        assert_eq!(hooks_run(ran.path()), HOOKS);
+        let configured = ok(&project, &["config", "core.hooksPath"]).unwrap();
+        assert_eq!(configured, HOOKS_PATH);
+    }
+
+    fn hook(project: &Path, script: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
         let hooks = project.join(".git/hooks");
         fs::create_dir_all(&hooks).unwrap();
@@ -111,6 +145,7 @@ mod tests {
         // hook of a new worktree is looked up from there.
         let hooks = hooks.to_str().unwrap();
         ok(project, &["config", "core.hooksPath", hooks]).unwrap();
+        hooks.to_owned()
     }
 
     #[test]
@@ -120,7 +155,8 @@ mod tests {
         repository(project);
         repository(other.path());
         let (ran, release) = (project.join("ran"), project.join("release"));
-        hook(
+        ok(project, &["branch", "held"]).unwrap();
+        let hooks = hook(
             project,
             &format!(
                 "echo \"$1 $3 ${{GIT_DIR-unset}} ${{GIT_WORK_TREE-unset}}\" > '{}'; \
@@ -130,7 +166,7 @@ mod tests {
             ),
         );
         thread::scope(|scope| {
-            let held = scope.spawn(|| add_detached(project, &project.join("held"), "HEAD"));
+            let held = scope.spawn(|| add_branch_checkout(project, &project.join("held"), "held"));
             let started = || fs::read_to_string(&ran).is_ok_and(|told| told.ends_with('\n'));
             while !started() && !held.is_finished() {
                 thread::sleep(Duration::from_millis(10));
@@ -141,5 +177,6 @@ mod tests {
         });
         let told = fs::read_to_string(ran).unwrap();
         assert_eq!(told, format!("{} 1 unset unset\n", "0".repeat(40)));
+        assert_eq!(ok(project, &["config", "core.hooksPath"]).unwrap(), hooks);
     }
 }

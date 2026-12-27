@@ -16,6 +16,8 @@ mod registry;
 pub(crate) use artifact_update::parent::Parent;
 pub(crate) use artifact_update::{artifact_file, prepare_owned_artifacts, require_owned_outputs};
 mod changes;
+#[cfg(test)]
+pub(crate) mod hook_fixture;
 mod integration;
 mod review_snapshot;
 mod session_merge;
@@ -41,6 +43,11 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Options before the git command that keep it from running any hook. A
+/// relative `core.hooksPath` is looked up in the checkout git works on, so a
+/// checkout of a reviewed commit would run the hooks of that commit.
+const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     #[cfg(test)]

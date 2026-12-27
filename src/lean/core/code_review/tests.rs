@@ -1,5 +1,6 @@
 //! Reviews with a dispatch of their own, which can hold a part or fail it.
 
+mod hooks;
 mod refusals;
 mod saving;
 mod slot;

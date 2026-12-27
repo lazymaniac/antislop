@@ -98,14 +98,13 @@ pub(crate) fn remove_clean_view(project: &Path, path: &Path, branch: &str) -> Re
     delete_branch(project, branch)
 }
 
-/// Puts a detached checkout back to `commit`. Ignored files, such as build
-/// output, stay.
+/// Puts a detached checkout back to `commit`, without any hook. Ignored files,
+/// such as build output, stay.
 pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
-    ok(
-        path,
-        &["checkout", "--quiet", "--force", "--detach", commit],
-    )?;
-    ok(path, &["clean", "--quiet", "--force", "-d"]).map(drop)
+    let checkout = ["checkout", "--quiet", "--force", "--detach", commit];
+    ok(path, &[&NO_HOOKS[..], &checkout].concat())?;
+    let clean = ["clean", "--quiet", "--force", "-d"];
+    ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
 pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
