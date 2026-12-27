@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::lean::turn_result::TurnResult;
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -56,7 +57,7 @@ fn others_go_on(fixture: &Fixture, save: impl FnOnce() -> Result<()> + Send) {
     let other = store.create_conversation("/q").unwrap().id;
     let saved = held_at_sync(store, save, || {
         store.add_message(&other, "user", "still here").unwrap();
-        let payload = serde_json::json!({"note": "still here"});
+        let payload = json!({"note": "still here"});
         let appended = store.append_event(&other, None, None, "notice", &payload);
         appended.unwrap();
     });

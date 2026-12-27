@@ -67,7 +67,7 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
         // enforces that the branch is not already checked out elsewhere.
         registry::add_branch_checkout(project, path, branch)
     } else {
-        registry::add(project, &["-b", branch], path, base)
+        registry::add(project, &[], &["-b", branch], path, base)
     }
 }
 

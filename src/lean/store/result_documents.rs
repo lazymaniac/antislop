@@ -31,10 +31,7 @@ impl Store {
     /// Publishes `text` and syncs its directory entry, so a caller may commit
     /// its reference. The returned lease protects the file from cleanup and
     /// must be held until that commit.
-    pub(in crate::lean) fn publish_durable_text(
-        &self,
-        text: &str,
-    ) -> Result<crate::lean::content::PublishedContent> {
+    pub(in crate::lean) fn publish_durable_text(&self, text: &str) -> Result<PublishedContent> {
         let prepared = self
             .content
             .prepare_text(text.as_bytes())?
@@ -106,11 +103,7 @@ impl Store {
         Ok(())
     }
 
-    fn collect_orphan<T>(
-        &self,
-        published: crate::lean::content::PublishedContent,
-        error: crate::Error,
-    ) -> Result<T> {
+    fn collect_orphan<T>(&self, published: PublishedContent, error: crate::Error) -> Result<T> {
         let _guard = self.content_write.lock().expect("content write mutex");
         let mut db = self.db();
         self.discard_after_error(published, &mut db, error)

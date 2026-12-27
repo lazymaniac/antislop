@@ -3,8 +3,7 @@ use super::setup_and_conversations::insert_message;
 use super::{Store, now_ms};
 use crate::lean::PLANNER_DECISION_PREFIX;
 use crate::{Result, require};
-use rusqlite::Transaction;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde_json::json;
 

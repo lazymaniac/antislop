@@ -1,15 +1,18 @@
 //! Raw reads for measurements: untrimmed output and blob contents.
 
 use super::*;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdout, Stdio};
+use crate::lean::agent::clip_tail;
+use crate::{invalid, require};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::process::{Child, ChildStdout, Output, Stdio};
 use std::string::FromUtf8Error;
 
-fn text(output: std::process::Output, what: &str) -> Result<String> {
+fn text(output: Output, what: &str) -> Result<String> {
     let reason = String::from_utf8_lossy(&output.stderr).into_owned();
-    crate::require(
+    require(
         output.status.success(),
-        &format!("{what}: {}", crate::lean::agent::clip_tail(&reason, 8000)),
+        &format!("{what}: {}", clip_tail(&reason, 8000)),
     )?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -42,23 +45,32 @@ pub(in crate::lean) fn require_commit(dir: &Path, commit: &str) -> Result<()> {
 /// sent only when its content is taken, so no writer can block. Dropping it
 /// stops Git.
 pub(in crate::lean) struct Blobs {
+    dir: PathBuf,
     git: Child,
     answers: BufReader<ChildStdout>,
+    /// What Git says went wrong. A file, since Git would block on a full pipe
+    /// that nobody reads.
+    errors: File,
 }
 
 impl Blobs {
     pub(in crate::lean) fn open(dir: &Path) -> Result<Self> {
+        let errors = tempfile::tempfile()?;
         let mut git = command(dir)
             .args(["cat-file", "--batch"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(errors.try_clone()?)
             .spawn()?;
         let Some(stdout) = git.stdout.take() else {
-            return Err(Error::Invalid("git cat-file: no pipes".into()));
+            return Err(invalid("git cat-file: no pipes"));
         };
-        let answers = BufReader::new(stdout);
-        Ok(Self { git, answers })
+        Ok(Self {
+            dir: dir.to_owned(),
+            git,
+            answers: BufReader::new(stdout),
+            errors,
+        })
     }
 
     /// The content of the blob `id`; `None` for a binary one.
@@ -71,7 +83,11 @@ impl Blobs {
 
     /// Fails when Git did.
     pub(in crate::lean) fn close(mut self) -> Result<()> {
-        self.exit()
+        if self.git.wait()?.success() {
+            return Ok(());
+        }
+        let dir = self.dir.display().to_string();
+        Err(self.failure(&dir))
     }
 
     fn content(&mut self, id: &str) -> Option<Vec<u8>> {
@@ -91,15 +107,25 @@ impl Blobs {
         Some(content)
     }
 
-    /// A failing Git explains a missing answer better than the id does.
-    fn failure(&mut self, id: &str) -> Error {
-        let missing = Error::Invalid(format!("git cat-file: cannot read {id}"));
-        self.exit().err().unwrap_or(missing)
+    /// Names what was not read and why, as far as Git tells.
+    fn failure(&mut self, unread: &str) -> Error {
+        let reason = self.reason().unwrap_or_else(|error| error.to_string());
+        let unread = format!("git cat-file: cannot read {unread}");
+        invalid(match reason.is_empty() {
+            true => unread,
+            false => format!("{unread}: {reason}"),
+        })
     }
 
-    /// Closes Git's input and waits for it to end.
-    fn exit(&mut self) -> Result<()> {
-        crate::require(self.git.wait()?.success(), "git cat-file failed")
+    /// What Git said until it ended, or how it ended when it failed silently.
+    fn reason(&mut self) -> Result<String> {
+        let status = self.git.wait()?;
+        let mut said = Vec::new();
+        self.errors.rewind()?;
+        self.errors.read_to_end(&mut said)?;
+        let said = clip_tail(&String::from_utf8_lossy(&said), 8000);
+        let silent = said.is_empty() && !status.success();
+        Ok(if silent { status.to_string() } else { said })
     }
 }
 

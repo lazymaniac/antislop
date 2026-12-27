@@ -24,29 +24,34 @@ fn change_worktrees(project: &Path, settings: &[&str], args: &[&str]) -> Result<
     ok(project, &[settings, &["worktree"], args].concat()).map(drop)
 }
 
-/// `git worktree add <options> <path> <commit-ish>`. Git does the checkout and
-/// runs its hook itself: a hook run separately would get `GIT_DIR`, which turns
-/// the hook's git commands against other repositories onto the new worktree. A
-/// slow hook therefore holds up the other changes of its own repository.
-pub(super) fn add(project: &Path, options: &[&str], path: &Path, commit_ish: &str) -> Result<()> {
+/// `git <settings> worktree add <options> <path> <commit-ish>`. Git does the
+/// checkout and runs its hook itself: a hook run separately would get
+/// `GIT_DIR`, which turns the hook's git commands against other repositories
+/// onto the new worktree. A slow hook therefore holds up the other changes of
+/// its own repository.
+pub(super) fn add(
+    project: &Path,
+    settings: &[&str],
+    options: &[&str],
+    path: &Path,
+    commit_ish: &str,
+) -> Result<()> {
     let target = path.to_string_lossy();
     let command = ["add", "--quiet"];
     let args = [&command[..], options, &[&target, commit_ish]].concat();
-    change_worktrees(project, &[], &args)
+    change_worktrees(project, settings, &args)
 }
 
 /// A worktree at `path` that checks out the existing `branch`.
 pub(crate) fn add_branch_checkout(project: &Path, path: &Path, branch: &str) -> Result<()> {
-    add(project, &[], path, branch)
+    add(project, &[], &[], path, branch)
 }
 
 /// A detached worktree of `commit` at `path`, made without any hook. Forced
 /// twice, so that it replaces a registration left there.
 pub(crate) fn add_detached(project: &Path, path: &Path, commit: &str) -> Result<()> {
-    let target = path.to_string_lossy();
-    let add = ["add", "--quiet", "--detach", "--force", "--force"];
-    let args = [&add[..], &[&target, commit]].concat();
-    change_worktrees(project, &NO_HOOKS, &args)
+    let options = ["--detach", "--force", "--force"];
+    add(project, &NO_HOOKS, &options, path, commit)
 }
 
 /// Forgets worktrees whose directories are gone.

@@ -1,5 +1,6 @@
-use super::{Blobs, blob_texts, ok};
+use super::{Blobs, Error, blob_texts, ok};
 use std::fs;
+use std::io;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -17,12 +18,33 @@ fn stored(dir: &Path, content: &[u8]) -> String {
     ok(dir, &["hash-object", "-w", "--no-filters", "content"]).unwrap()
 }
 
+/// Damages the middle of the stored object `id`; its header stays readable.
+fn damage(dir: &Path, id: &str) {
+    let (folder, name) = id.split_at(2);
+    let object = dir.join(".git/objects").join(folder).join(name);
+    let mut bytes = fs::read(&object).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..middle + 64]
+        .iter_mut()
+        .for_each(|byte| *byte = !*byte);
+    // Git stores its objects read-only.
+    fs::remove_file(&object).unwrap();
+    fs::write(object, bytes).unwrap();
+}
+
+/// What `error` gives as the reason why `unread` was not read.
+fn reason(error: &Error, unread: &str) -> String {
+    let error = error.to_string();
+    let reason = error.strip_prefix(&format!("git cat-file: cannot read {unread}: "));
+    reason.unwrap_or_else(|| panic!("{error}")).to_owned()
+}
+
 /// Whether the child `pid` of this process has ended and been waited for.
 fn reaped(pid: u32) -> bool {
     let mut status = 0;
     // SAFETY: `status` is writable and `WNOHANG` returns at once.
     let found = unsafe { libc::waitpid(pid.cast_signed(), &mut status, libc::WNOHANG) };
-    let error = std::io::Error::last_os_error().raw_os_error();
+    let error = io::Error::last_os_error().raw_os_error();
     found == -1 && error == Some(libc::ECHILD)
 }
 
@@ -70,10 +92,31 @@ fn a_missing_object_is_named() {
 fn a_failing_git_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = dir.path().join("absent");
-    for ids in [&[ABSENT][..], &[]] {
+    let shown = nowhere.to_str().unwrap();
+    for (ids, unread) in [(&[ABSENT][..], ABSENT), (&[], shown)] {
         let error = blob_texts(&nowhere, ids).unwrap_err();
-        assert_eq!(error.to_string(), "git cat-file failed");
+        assert!(reason(&error, unread).contains(shown), "{error}");
     }
+}
+
+#[test]
+fn a_damaged_object_is_named_with_what_git_says() {
+    let dir = repository();
+    let lines: String = (0..5_000).map(|line| format!("line {line}\n")).collect();
+    let id = stored(dir.path(), lines.as_bytes());
+    damage(dir.path(), &id);
+    let error = blob_texts(dir.path(), &[&id]).unwrap_err();
+    assert!(reason(&error, &id).contains("inflate"), "{error}");
+}
+
+#[test]
+fn a_git_that_ends_without_a_word_is_reported_by_its_status() {
+    let dir = repository();
+    let id = stored(dir.path(), b"one\n");
+    let mut blobs = Blobs::open(dir.path()).unwrap();
+    blobs.git.kill().unwrap();
+    let error = blobs.text(&id).unwrap_err();
+    assert!(reason(&error, &id).starts_with("signal: 9"), "{error}");
 }
 
 #[test]

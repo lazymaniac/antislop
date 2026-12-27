@@ -7,6 +7,7 @@ use crate::lean::store::TeamOrigin;
 use crate::lean::store::setup_and_conversations::insert_conversation;
 use crate::lean::store::workflow::begin_planning;
 use crate::lean::tasks::Team;
+use serde_json::json;
 
 /// A fix to start in a session of its own.
 pub(in crate::lean) struct NewFix<'a> {
@@ -75,7 +76,7 @@ fn take_findings(tx: &Transaction<'_>, fix: &NewFix<'_>, conversation: &str) -> 
 
 /// Kept to tell later whether a finding's file was gone before the fix.
 fn record_base(tx: &Transaction<'_>, fix: &NewFix<'_>, conversation: &str) -> Result<()> {
-    let payload = serde_json::json!({"review": fix.review, "base": fix.base});
+    let payload = json!({"review": fix.review, "base": fix.base});
     tx.execute(
         "INSERT INTO events(conversation_id,kind,payload,created_ms)
          VALUES(?1,'code_review_fix_started',?2,?3)",
