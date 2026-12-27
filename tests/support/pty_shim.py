@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import termios
@@ -545,6 +546,11 @@ def dialog(kind, fd):
     sys.stdout.write("\x1b[2J\x1b[H" + text)
     sys.stdout.flush()
     key = os.read(fd, 1)
+    # A cursor key is an escape sequence, and only Enter confirms the choice.
+    while key.startswith(b"\x1b") and not key.endswith(b"\r"):
+        if not select.select([fd], [], [], 5)[0]:
+            break
+        key += os.read(fd, 1)
     with open(here + ".keys", "ab") as record:
         record.write(key)
     sys.stdout.write("\x1b[2J\x1b[H")

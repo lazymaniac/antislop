@@ -16,6 +16,9 @@ const READ_LIVE: &str =
 const TRUST_WRAPPED_LIVE: &str =
     include_str!("../../../../../tests/fixtures/approvals/claude/trust_wrapped_live.txt");
 
+#[path = "repository_tests.rs"]
+mod repository;
+
 fn dialog(fixture: &str) -> Approval {
     approvals::detect(ProviderKind::Claude, fixture.split_once('\n').unwrap().1).unwrap()
 }

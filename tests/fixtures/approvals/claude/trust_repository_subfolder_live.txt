@@ -1,0 +1,13 @@
+# claude 2.1.358 — trust repository, started in a subfolder of the main folder
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ /private/tmp/claude358/main
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel

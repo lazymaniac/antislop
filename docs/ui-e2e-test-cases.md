@@ -658,7 +658,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.
   2. When an approval is held by the orchestrator (so it has no user row in the dock), the header's waiting count includes it (`2 decisions waiting`) while the dock's queue position counts only user-drawable items (`1 of 1`) — both numbers remain accurate by design.
-  3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; runtime-allocated worktree trust dialogs are answered automatically without nagging the user, while non-allocated directory dialogs go through approval.
+  3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; trust dialogs about a runtime-allocated directory are answered automatically without nagging the user, while non-allocated directory dialogs go through approval. Claude's `Trust this repository?`, shown in a linked worktree or a subfolder of a repository it has never trusted, asks about the repository's main folder rather than the allocated directory: it goes through approval unless that main folder is itself allocated. The approval names the main folder and, when the dialog shows `Opened from`, that folder too.
 
 ### `UI-DQ-003`: Interactive Interview & Scope Confirmation Flow
 - **Component / Surface:** Inline Interview Form & Bounded Scope Preview

@@ -1,0 +1,15 @@
+# claude 2.1.358 — trust repository, long path of the worktree
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ │ /private/tmp/claude358/main
+ │ Opened from /private/tmp/claude358/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+ │ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm/lane
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel

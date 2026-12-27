@@ -581,7 +581,13 @@ The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
 execution. Automatic mode selects recognized one-time permissions directly,
 which autonomous mode also does with `policy.single_agent = true`. Other dialogs
-follow the existing approval flow, including trust of runtime-allocated directories.
+follow the existing approval flow. The runtime answers a trust dialog itself, in
+every mode, only when the folder it asks about is one the runtime gave the agent
+to work in. In a linked Git worktree, or a subfolder, of a repository it has never
+trusted, Claude Code asks "Trust this repository?". A yes covers the whole
+repository, so the folder asked about is the repository's main folder, not the one
+the agent works in. The approval names the main folder and, in a worktree, the
+folder the agent was started in.
 
 Older configurations are never rewritten automatically; the launcher tells you
 what to change. A short guide for running antislop through Pi, optionally with

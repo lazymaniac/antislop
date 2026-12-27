@@ -5,6 +5,12 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- antislop now recognizes Claude Code's "Trust this repository?" dialog, which
+  Claude shows in a linked Git worktree, or a subfolder, of a repository it has
+  never trusted. Before, agents waited at it and nothing told you. It now
+  appears as an approval that names the repository's main folder and, when the
+  dialog shows it, the folder the agent was started in. A yes trusts the whole
+  repository.
 - A code review of the whole project, a path, a symbol, a commit, a range or
   your uncommitted changes, with a screen of its own. antislop measures sizes
   and runs your project's commands, agents judge the risks, the hygiene checks

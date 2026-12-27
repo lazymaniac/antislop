@@ -46,7 +46,8 @@ fn automatic_choice(seat: &ApprovalSeat, approval: &Approval) -> Option<String> 
     if approval.kind != Kind::Trust {
         return None;
     }
-    let target = parse_trust_target(&approval.summary)?;
+    let folder = approval.trust_folder.as_deref();
+    let target = parse_trust_target(folder.unwrap_or(&approval.summary))?;
     let ours = seat
         .directories
         .iter()
@@ -92,11 +93,10 @@ fn one_time_choice(approval: &Approval) -> Option<String> {
         .map(|choice| choice.id.clone())
 }
 
-/// Trust dialogs currently expose only the target path in `Approval.summary`.
-/// Reject multiline/relative summaries because they do not identify one
-/// unambiguous filesystem target.
-fn parse_trust_target(summary: &str) -> Option<PathBuf> {
-    let target = summary.trim();
+/// The one folder a trust dialog asks about. Reject multiline or relative text
+/// because it does not identify one unambiguous filesystem target.
+fn parse_trust_target(folder: &str) -> Option<PathBuf> {
+    let target = folder.trim();
     if target.is_empty() || target.contains('\n') || target.contains('\r') {
         return None;
     }
