@@ -3512,6 +3512,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             decision_queue::QueueId::Approval(request) => format!("approval:{request}"),
             decision_queue::QueueId::Question(event) => format!("question:{event}"),
             decision_queue::QueueId::Completion(_) => "completion".to_owned(),
+            decision_queue::QueueId::Offer => "offer".to_owned(),
         }),"flow_editor":app.flow_editor.is_some(),
         "unblock":app.unblock.is_some(),
         "task_integration":app.view.tasks.first().and_then(|task| task.integration.clone())});

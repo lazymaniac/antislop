@@ -84,6 +84,9 @@ impl App {
         {
             return true;
         }
+        if owner == InputOwner::Composer && self.tab_focuses_offer(key) {
+            return true;
+        }
         if owner == InputOwner::Composer
             && let Some(result) = self.route_head_keys(key)
         {
@@ -782,7 +785,7 @@ impl App {
             return self.run_global(command);
         }
         if key.code == KeyCode::Esc {
-            self.prompt_focus = decision_queue::PromptFocus::Dismissed;
+            self.give_up_prompt_focus();
         } else {
             self.route_head_keys(key);
         }

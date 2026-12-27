@@ -143,6 +143,16 @@ fn seed_code_task(
     (plan, uuid)
 }
 
+/// The rows of the first-open offer would leave a 24-row canvas without the
+/// task card. The first click focuses the offer, the second declines it.
+fn decline_offer(tui: &mut Foreground) {
+    let (x, y) = tui.wait_text("2. No, do not offer this again");
+    tui.click(x, y);
+    tui.wait_text("> 2. No");
+    tui.click(x, y);
+    gone(tui, "Review the whole project?");
+}
+
 fn open_task_diff(tui: &mut Foreground, title: &str) {
     tui.wait_text(title);
     let (x, y) = tui.display.find(title).expect("task card visible");
@@ -387,6 +397,7 @@ fn states_and_long_unicode_wrap() {
         cmd.env("NO_COLOR", "1");
         cmd.env("ANTISLOP_ASCII", "1");
     });
+    decline_offer(&mut tui);
     open_task_diff(&mut tui, "Unicode diff task");
     tui.wait_text("UNICODE-TAIL-MARKER");
     // Continuation gutter marker in ASCII mode (`|`) and zero broken UTF-8.

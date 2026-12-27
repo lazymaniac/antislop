@@ -24,6 +24,14 @@ impl App {
         self.read_code_review();
     }
 
+    /// What accepting the first-open offer opens.
+    pub(in crate::lean::tui) fn accept_offered_scope(&mut self) {
+        self.open_code_review();
+        let screen = self.review.get_or_insert_default();
+        let act = screen.check_entire_project(Instant::now());
+        self.perform_review(act);
+    }
+
     pub(in crate::lean::tui) fn review_visible(&self) -> bool {
         ReviewScreen::on_display(self.review.as_ref())
     }

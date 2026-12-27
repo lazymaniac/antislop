@@ -123,6 +123,8 @@ impl App {
             Plan
         } else if self.details.as_ref().is_some_and(|details| details.editing) {
             DetailsInput
+        } else if self.offer_holds_keys() {
+            Decision
         } else if composer_covers_search {
             Composer
         } else if self
@@ -131,7 +133,8 @@ impl App {
             .is_some_and(|details| details.searching)
         {
             DetailsInput
-        } else if self.prompt_focus == decision_queue::PromptFocus::Focused {
+        } else if self.prompt_focus == decision_queue::PromptFocus::Focused && !self.offer_is_head()
+        {
             Decision
         } else {
             Navigation

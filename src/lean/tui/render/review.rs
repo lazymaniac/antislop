@@ -14,7 +14,8 @@ use super::chrome::{LONG_BADGE_FROM, attention_badge};
 use super::direction::{Head, paint_head_line};
 use crate::lean::store::ReviewState;
 use crate::lean::tui::theme::Theme;
-use rows::{Row, Rows, count};
+pub(super) use rows::count;
+use rows::{Row, Rows};
 use unicode_width::UnicodeWidthStr;
 
 /// Narrower than this, the long attention badge would cut the header's scope.

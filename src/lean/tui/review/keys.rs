@@ -1,6 +1,6 @@
 //! What a key or a click on the review screen means.
 
-use super::{Held, Hit, ReviewScreen, ScopeCheck, ScopeForm, Tab};
+use super::{Held, Hit, Kind, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::Scope;
 use crate::lean::store::ReviewState;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -86,6 +86,23 @@ impl ReviewScreen {
         if self.on_scope_step() && !self.starting() {
             self.edit(|form| form.paste(text));
         }
+    }
+
+    /// The scope step with the whole project chosen, checked at once. The key
+    /// that accepted the offer counts as an Enter, so that a held one does not
+    /// start the review.
+    pub fn check_entire_project(&mut self, now: Instant) -> Act {
+        if self.starting() {
+            return Act::None;
+        }
+        self.renewing = true;
+        self.scroll = 0;
+        self.last_enter = Some(now);
+        self.edit(|form| {
+            form.kind = Kind::Project;
+            form.focus = None;
+        });
+        self.begin_check()
     }
 
     /// The first Enter checks the scope, the second starts the review.

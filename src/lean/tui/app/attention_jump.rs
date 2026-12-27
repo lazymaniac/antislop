@@ -507,7 +507,7 @@ impl App {
     }
 
     /// An open text field ranks above a decision. Its text stays.
-    fn leave_text_fields(&mut self) {
+    pub(in crate::lean::tui) fn leave_text_fields(&mut self) {
         if let Some(details) = self.details.as_mut() {
             details.editing = false;
             details.searching = false;
@@ -555,8 +555,8 @@ impl App {
             &item.status,
             item.reason.as_deref(),
         );
-        if landed && self.prompt_focus == decision_queue::PromptFocus::Focused {
-            self.prompt_focus = decision_queue::PromptFocus::Dismissed;
+        if landed {
+            self.give_up_prompt_focus();
         }
         landed
     }
@@ -596,9 +596,7 @@ impl App {
     /// tab may hide the stop's reason there, so the notice shows it too.
     pub(in crate::lean::tui) fn open_landed_summary(&mut self, key: String, reason: Option<&str>) {
         self.suspend_overlays_for_landing(LandingEnd::Workbench);
-        if self.prompt_focus == decision_queue::PromptFocus::Focused {
-            self.prompt_focus = decision_queue::PromptFocus::Dismissed;
-        }
+        self.give_up_prompt_focus();
         self.graph_expanded = None;
         if key != "conversation" {
             self.select_node(key.clone());

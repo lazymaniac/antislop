@@ -371,6 +371,15 @@ pub(in crate::lean::tui) struct ProgressEntry {
     pub(in crate::lean::tui) agent: Option<String>,
 }
 
+/// The daemon's open offer to have the whole project reviewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewOffer {
+    /// Sequence of the `review_offered` event.
+    pub seq: u64,
+    pub files: u64,
+    pub lines: u64,
+}
+
 /// An approval dialog of an agent CLI that waits for a decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -517,6 +526,8 @@ pub struct View {
     pub autonomous: bool,
     /// Approval dialogs of agent CLIs that wait for a decision.
     pub approvals: Vec<PendingApproval>,
+    /// Until it is answered.
+    pub review_offer: Option<ReviewOffer>,
 
     /// Structured messages with observed actual states.
     pub messages: Vec<MessageEntry>,

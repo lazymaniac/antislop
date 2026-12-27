@@ -84,7 +84,10 @@ impl App {
         let latest_prompt = self.newest_prompt_arrival();
         if latest_prompt > previous_prompt {
             self.prompt_focus = decision_queue::PromptFocus::Focused;
-        } else if latest_prompt.is_none() && !self.explicit_selected_decision_live() {
+        } else if latest_prompt.is_none()
+            && !self.explicit_selected_decision_live()
+            && !self.offer_holds_keys()
+        {
             self.prompt_focus = decision_queue::PromptFocus::Idle;
         }
         self.sync_interview();
@@ -152,7 +155,7 @@ impl App {
         self.composer_autofocus_opened_at = None;
         let waiting = self.view.interview_question.is_some()
             || self.view.approvals.iter().any(|a| a.awaits_user())
-            || !self.decision_queue().is_empty();
+            || self.prompts_waiting() > 0;
         if !has_history && !waiting && opened == (self.generation, self.navigation_revision) {
             self.enter_composer();
         }
@@ -171,6 +174,9 @@ impl App {
                 && let Some(request) = event["payload"]["request"].as_str()
             {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
+            }
+            if event["kind"] == "review_offer_answered" {
+                self.retire_decision(&conversation, QueueId::Offer);
             }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
             let shown_completion = self.view.active_completion_seq();

@@ -61,6 +61,13 @@ pub enum Update {
         result: std::result::Result<(), String>,
         delivery_uncertain: bool,
     },
+    /// The daemon's reply to an answer to the review offer.
+    OfferAnswer {
+        conversation: ConversationKey,
+        operation_id: String,
+        accept: bool,
+        result: std::result::Result<(), String>,
+    },
     AgentMessage {
         conversation: ConversationKey,
         recipient: String,

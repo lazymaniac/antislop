@@ -13,9 +13,10 @@
 //! | 090-099 | first-open offer |
 
 use crate::support::helpers::{
-    ENTER, ESC, RIGHT, TAB, escape, git, gone, leave_autofocused_composer, quit, settle,
+    DOWN, ENTER, ESC, RIGHT, TAB, UP, escape, git, gone, leave_autofocused_composer, quit, settle,
 };
 use crate::support::{Fixture, Foreground, Keyboard, cases};
+use antislop::lean::daemon::{ConversationRequest, Request};
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,6 +34,11 @@ cases! {
     ui_rv_008_small_terminal => ("UI-RV-008", "small_terminal", ui_rv_008);
     ui_rv_009_keys_over_it => ("UI-RV-009", "help_actions_and_sessions_over_it", ui_rv_009);
     ui_rv_010_without_git => ("UI-RV-010", "second_review_without_git", ui_rv_010);
+    ui_rv_090_offer_accepted => ("UI-RV-090", "tab_then_accept_opens_the_scope", ui_rv_090);
+    ui_rv_091_offer_declined => ("UI-RV-091", "declined_is_not_back", ui_rv_091);
+    ui_rv_092_offer_and_typing => ("UI-RV-092", "typing_is_sent_not_answered", ui_rv_092);
+    ui_rv_093_offer_sizes => ("UI-RV-093", "small_and_plain_terminals", ui_rv_093);
+    ui_rv_094_offer_observer => ("UI-RV-094", "observer_cannot_answer", ui_rv_094);
 }
 
 /// Commits the sources and the config, then changes one file and adds one.
@@ -290,5 +296,138 @@ fn ui_rv_010() {
     tui.wait_text("1 Findings");
     tui.wait_text("complete");
     assert_eq!(reviews(&fixture), 2);
+    quit(tui, &mut fixture);
+}
+
+/// The fixture's session is the first of a repository with source code, so it
+/// holds the offer.
+fn offered(fixture: &mut Fixture, keyboard: Keyboard) -> Foreground {
+    let mut tui = fixture.foreground(120, 40, keyboard);
+    tui.assert_active();
+    tui.wait_text("Review the whole project?");
+    tui.wait_text("> 1. Show the scope and checks first");
+    tui.wait_text("2. No, do not offer this again");
+    tui.wait_text("tab offer");
+    tui
+}
+
+fn offer_state(fixture: &Fixture) -> String {
+    let db = fixture.db();
+    let state = db.query_row("SELECT state FROM review_offers", [], |row| row.get(0));
+    state.unwrap()
+}
+
+/// Tab focuses the offer, which the key row then tells.
+fn focus(tui: &mut Foreground) {
+    tui.key(TAB);
+    tui.wait_text("enter confirm");
+}
+
+/// A frontend started by the user clears the mark the shutdown left; the
+/// harness starts the daemon itself, so it has to be cleared here.
+fn restart(fixture: &mut Fixture) {
+    fixture.restart_daemon();
+    std::fs::remove_file(fixture.state.join("stopped")).unwrap();
+}
+
+fn ui_rv_090() {
+    let mut fixture = project();
+    let mut tui = offered(&mut fixture, Keyboard::Enhanced);
+    focus(&mut tui);
+    tui.key(ENTER);
+    tui.wait_text("Code review / scope");
+    tui.wait_text("< Whole project >");
+    tui.wait_text("[ Start review ]");
+    tui.wait_text("3 files,");
+    assert_eq!(offer_state(&fixture), "accepted");
+    assert_eq!((reviews(&fixture), turns(&fixture)), (0, 0));
+    escape(&mut tui);
+    gone(&mut tui, "Code review / scope");
+    gone(&mut tui, "Review the whole project?");
+    quit(tui, &mut fixture);
+}
+
+fn ui_rv_091() {
+    let mut fixture = project();
+    let mut tui = offered(&mut fixture, Keyboard::Degraded);
+    focus(&mut tui);
+    tui.key(DOWN);
+    tui.wait_text("> 2. No, do not offer this again");
+    tui.key(ENTER);
+    gone(&mut tui, "Review the whole project?");
+    assert_eq!(offer_state(&fixture), "declined");
+    quit(tui, &mut fixture);
+    restart(&mut fixture);
+    let mut tui = fixture.foreground(120, 40, Keyboard::Degraded);
+    tui.assert_active();
+    tui.wait_text("TXT");
+    settle(&mut tui);
+    gone(&mut tui, "Review the whole project?");
+    assert_eq!((reviews(&fixture), turns(&fixture)), (0, 0));
+    quit(tui, &mut fixture);
+}
+
+fn ui_rv_092() {
+    for keyboard in [Keyboard::Enhanced, Keyboard::Degraded] {
+        let mut fixture = project();
+        let mut tui = offered(&mut fixture, keyboard);
+        tui.key(b"1fix the login bug");
+        tui.wait_text("1fix the login bug");
+        tui.key(ENTER);
+        tui.wait_for("the sent message", |_| {
+            fixture.sent_count("1fix the login bug") == 1
+        });
+        assert_eq!(offer_state(&fixture), "open");
+        quit(tui, &mut fixture);
+    }
+}
+
+fn ui_rv_093() {
+    let mut fixture = project();
+    for plain in [("NO_COLOR", "1"), ("ANTISLOP_ASCII", "1")] {
+        let mut tui = fixture.foreground_with(80, 24, Keyboard::Degraded, |command| {
+            command.env(plain.0, plain.1);
+        });
+        tui.assert_active();
+        tui.wait_text("A full run");
+        focus(&mut tui);
+        for (columns, rows, first, second) in [
+            (12, 5, "Scope", "No"),
+            (120, 40, "1. Show the scope", "2. No, do not offer"),
+            (80, 24, "1. Show the scope", "2. No, do not offer"),
+        ] {
+            tui.resize(columns, rows);
+            tui.wait_text(&format!("> {first}"));
+            tui.wait_text(second);
+            tui.key(DOWN);
+            tui.wait_text(&format!("> {second}"));
+            tui.key(UP);
+            tui.wait_text(&format!("> {first}"));
+        }
+        escape(&mut tui);
+        tui.wait_text("tab offer");
+        quit(tui, &mut fixture);
+        restart(&mut fixture);
+    }
+    assert_eq!(offer_state(&fixture), "open", "Esc answered the offer");
+}
+
+fn ui_rv_094() {
+    let mut fixture = project();
+    let holder = fixture.client().clone().named();
+    holder
+        .call(&Request::Conversation(ConversationRequest::TakeControl {
+            conversation: fixture.conversation.clone(),
+        }))
+        .unwrap();
+    let mut tui = offered(&mut fixture, Keyboard::Degraded);
+    tui.wait_text("observer");
+    let (column, row) = tui.wait_text("2. No, do not");
+    tui.click(column, row);
+    tui.wait_text("> 2. No, do not");
+    tui.click(column, row);
+    tui.wait_text("observer: another frontend controls this conversation");
+    tui.wait_text("Review the whole project?");
+    assert_eq!(offer_state(&fixture), "open");
     quit(tui, &mut fixture);
 }

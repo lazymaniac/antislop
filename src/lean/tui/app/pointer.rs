@@ -257,6 +257,12 @@ impl App {
                 .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
                 .copied()
         {
+            if let render::direction::Action::Answer(index)
+            | render::direction::Action::Highlight(index) = action
+                && self.click_focuses_offer(index)
+            {
+                return true;
+            }
             match action {
                 render::direction::Action::Answer(index) if !highlight_only => {
                     self.click_head_option(index)
@@ -295,6 +301,17 @@ impl App {
             if let Some(form) = self.interview_forms.get_mut(&active) {
                 form.scroll_by(mouse.kind == MouseEventKind::ScrollDown, 3);
             }
+            return true;
+        }
+        // A click on the message field takes the keys back from the offer.
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && dock_uncovered
+            && self.offer_holds_keys()
+            && self
+                .composer_opener
+                .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            self.start_composer();
             return true;
         }
         if owner == InputOwner::Decision

@@ -97,7 +97,7 @@ impl Rows {
 }
 
 /// "1 file", "48,210 lines".
-pub(super) fn count(number: u64, noun: &str) -> String {
+pub(in crate::lean::tui::render) fn count(number: u64, noun: &str) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
     for (index, digit) in digits.chars().enumerate() {

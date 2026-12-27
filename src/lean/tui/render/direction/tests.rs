@@ -151,6 +151,7 @@ fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
         keys: HeadKeys::NONE,
         confirm_key: ENTER_CONFIRM,
         failure: None,
+        offer: false,
     };
     for (color, ascii) in [(true, false), (false, true)] {
         let theme = Theme::new(color, ascii);
@@ -200,6 +201,7 @@ fn a_long_summary_is_sanitized_only_as_far_as_the_row_shows() {
         keys: HeadKeys::NONE,
         confirm_key: ENTER_CONFIRM,
         failure: None,
+        offer: false,
     };
     let ascii = Theme::new(false, true);
     let narrow = head_line(&head, 10, &ascii);

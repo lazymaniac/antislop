@@ -86,6 +86,10 @@ impl App {
             self.native_send(crate::lean::terminal::Input::Paste { text: text.into() });
             return true;
         }
+        // Pasted text belongs to a field, so it takes the keys from the offer.
+        if self.offer_holds_keys() {
+            self.unfocus_offer();
+        }
         match self.input_owner(InputKind::Paste) {
             InputOwner::Confirm
             | InputOwner::History

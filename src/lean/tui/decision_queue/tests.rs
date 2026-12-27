@@ -50,11 +50,11 @@ fn raised(app: &App, id: &QueueId) -> usize {
         .unwrap_or(0)
 }
 
-fn event(seq: u64, kind: &str, payload: Value) -> Value {
+pub(super) fn event(seq: u64, kind: &str, payload: Value) -> Value {
     json!({"seq": seq, "kind": kind, "payload": payload})
 }
 
-fn approval_requested(seq: u64, request: &str, decider: &str, summary: &str) -> Value {
+pub(super) fn approval_requested(seq: u64, request: &str, decider: &str, summary: &str) -> Value {
     event(
         seq,
         "approval_requested",
@@ -72,7 +72,7 @@ fn approval_requested(seq: u64, request: &str, decider: &str, summary: &str) -> 
     )
 }
 
-fn question_requested(seq: u64) -> Value {
+pub(super) fn question_requested(seq: u64) -> Value {
     event(
         seq,
         "interview_question",
@@ -93,7 +93,7 @@ fn session_completed(seq: u64) -> Value {
     )
 }
 
-fn apply_page(app: &mut App, events: Vec<Value>) {
+pub(super) fn apply_page(app: &mut App, events: Vec<Value>) {
     apply_history_page(app, events, false);
 }
 
@@ -123,7 +123,7 @@ fn switched(app: &mut App, conversation: &str) {
     app.navigation.focus = NavigationFocus::Composer;
 }
 
-fn replay_app() -> (App, UpdateReceiver) {
+pub(super) fn replay_app() -> (App, UpdateReceiver) {
     replay_app_at(Path::new("/dev/null"))
 }
 
@@ -146,6 +146,7 @@ fn dispatch_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update>
             Update::ApprovalResult { .. }
                 | Update::SessionAction { .. }
                 | Update::InterviewResult { .. }
+                | Update::OfferAnswer { .. }
         ) {
             return Some(update);
         }
@@ -163,7 +164,7 @@ pub(in crate::lean::tui) fn assert_no_dispatch(updates: &UpdateReceiver) {
     );
 }
 
-fn frame_text(app: &mut App) -> String {
+pub(super) fn frame_text(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     terminal_text(&terminal)
@@ -3397,6 +3398,7 @@ fn all_three_kinds_share_one_queue() {
                 Subject::Approval(_) => "approval",
                 Subject::Question(_) => "question",
                 Subject::Completion(_) => "completion",
+                Subject::Offer(_) => "offer",
             })
             .collect::<Vec<_>>(),
         ["approval", "question", "completion"]
@@ -4308,6 +4310,7 @@ fn attention_items_carry_the_docks_identity_and_arrival() {
                 QueueId::Approval(_) => AttentionKind::Approval,
                 QueueId::Question(_) => AttentionKind::InterviewQuestion,
                 QueueId::Completion(_) => AttentionKind::SessionCompletion,
+                QueueId::Offer => unreachable!("the offer is no attention item"),
             };
             (kind, decision.seq)
         })

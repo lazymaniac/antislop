@@ -182,6 +182,12 @@ impl App {
             update @ Update::Diff { .. } => self.apply_diff(update),
             update @ Update::InterviewResult { .. } => self.apply_interview_result(update),
             update @ Update::ApprovalResult { .. } => self.apply_approval_result(update),
+            Update::OfferAnswer {
+                conversation,
+                operation_id,
+                accept,
+                result,
+            } => self.apply_offer_answer(conversation, operation_id, accept, result),
             update @ Update::SendResult { .. } => self.apply_send_result(update),
             update @ Update::CommentResult { .. } => self.apply_comment_result(update),
             update @ Update::PlanRevisionResult { .. } => self.apply_plan_revision_result(update),

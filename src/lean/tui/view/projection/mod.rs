@@ -117,6 +117,8 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("mail_rejected", mail_rejected),
     ("audit", reviews::on_audit),
     ("code_review", reviews::on_code_review),
+    ("review_offered", reviews::on_review_offered),
+    ("review_offer_answered", reviews::on_offer_answered),
     ("comment", comment),
 ];
 
