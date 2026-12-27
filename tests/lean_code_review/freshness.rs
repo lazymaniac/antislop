@@ -30,16 +30,16 @@ pub fn naming(places: &[&str]) -> Project {
 
 /// Reviews the whole project and marks the findings `wanted` picks.
 pub fn marked(project: &Project, wanted: impl Fn(&ReviewFinding) -> bool) -> String {
-    marked_of(project, &Scope::Project, wanted)
+    let review = project.review(&Scope::Project).unwrap();
+    mark_finished(project, review, wanted)
 }
 
-/// [`marked`], with a review of `scope`.
-pub fn marked_of(
+/// Waits for `review` to end and marks the `wanted` findings.
+pub fn mark_finished(
     project: &Project,
-    scope: &Scope,
+    review: String,
     wanted: impl Fn(&ReviewFinding) -> bool,
 ) -> String {
-    let review = project.review(scope).unwrap();
     project.finished();
     let findings = project.findings(&review).into_iter().filter(wanted);
     let ids: Vec<String> = findings.map(|finding| finding.id).collect();

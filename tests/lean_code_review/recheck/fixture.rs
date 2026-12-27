@@ -2,7 +2,7 @@
 //! and the fixture CLI that fixes them.
 
 use crate::common;
-use crate::freshness::{marked, marked_of, preview};
+use crate::freshness::{mark_finished, preview};
 use crate::project::{LONG, Project, control_file};
 use antislop::config::{Config, WorkKind};
 use antislop::lean::code_review::{Outcome, Scope};
@@ -53,7 +53,8 @@ pub struct Fixture {
 impl Fixture {
     pub fn new(writes: Value) -> Self {
         let (project, cli) = installed();
-        let review = marked(&project, to_mark);
+        let review = reviewed(&project, &cli, &Scope::Project);
+        let review = mark_finished(&project, review, to_mark);
         Self::of(project, cli, review, writes)
     }
 
@@ -63,7 +64,8 @@ impl Fixture {
         let (project, cli) = installed();
         fs::write(control_file(&cli, control), "").unwrap();
         let commit = Scope::Commit("HEAD".into());
-        let review = marked_of(&project, &commit, to_mark);
+        let review = reviewed(&project, &cli, &commit);
+        let review = mark_finished(&project, review, to_mark);
         Self::of(project, cli, review, writes)
     }
 
@@ -72,7 +74,7 @@ impl Fixture {
     pub fn running(writes: Value) -> Self {
         let (project, cli) = installed();
         fs::write(control_file(&cli, ".hold-gate"), "").unwrap();
-        let review = project.start(&project.resolved()).unwrap();
+        let review = reviewed(&project, &cli, &Scope::Project);
         let found = || project.findings(&review).into_iter().filter(to_mark);
         common::wait_until("the other parts report", || found().count() == 4);
         let ids: Vec<String> = found().map(|finding| finding.id).collect();
@@ -210,6 +212,21 @@ fn installed() -> (Project, PathBuf) {
         config(&cli)
     });
     (project, cli)
+}
+
+/// Starts a review whose judged finding is saved after those of the command.
+/// Their two tracks run side by side, and findings are checked again in the
+/// order they were saved.
+fn reviewed(project: &Project, cli: &Path, scope: &Scope) -> String {
+    let hold = control_file(cli, ".hold-risk");
+    fs::write(&hold, "").unwrap();
+    let review = project.review(scope).unwrap();
+    common::wait_until("the command reports", || {
+        let mut found = project.findings(&review).into_iter();
+        found.any(|finding| finding.check.starts_with("cmd:"))
+    });
+    fs::remove_file(hold).unwrap();
+    review
 }
 
 /// The three findings and the second one of the command.

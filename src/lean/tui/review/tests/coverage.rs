@@ -134,6 +134,12 @@ fn the_skipped_files_are_read_once_per_review() {
     press(&mut screen, KeyCode::Char('1'));
     press(&mut screen, KeyCode::Char('2'));
     assert_eq!(screen.follow(), Act::None);
+    let request = screen.next_read();
+    screen.apply(Reply::Read {
+        request,
+        result: Ok(Some(covered("complete", 1))),
+    });
+    press(&mut screen, KeyCode::Char('n'));
     screen.started(Ok(Some(covered("running", 1))));
     press(&mut screen, KeyCode::Char('2'));
     assert_eq!(screen.follow(), Act::Skipped);

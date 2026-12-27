@@ -97,7 +97,6 @@ impl<'a> Judged<'a> {
         prefix: &str,
         mut prompt: impl FnMut(&Brief<'_>, &mut TurnInputs) -> String,
     ) -> Result<String> {
-        require(!self.job.slot.was_stopped(), "the review was stopped")?;
         let core = &self.job.slot.core;
         let role = format!("{prefix}{}", self.part.position);
         let directory = self.directory()?;

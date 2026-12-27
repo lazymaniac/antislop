@@ -190,6 +190,32 @@ fn assert_stopped(stopped: &CodeReview) {
     }
 }
 
+/// As the lanes do that wait for another one's checkout when the stop comes.
+#[test]
+fn a_stopped_review_makes_no_further_checkout() {
+    let fixture = Fixture::new();
+    let (entered, held) = mpsc::channel();
+    let (asked, answers) = mpsc::channel();
+    let dispatch = move |job: &Job, part: &ReviewPart| {
+        if part.kind != PartKind::Judged {
+            return Ok(passed(part));
+        }
+        let _ = entered.send(());
+        wait_until(|| job.slot.was_stopped());
+        let made = [job.snapshot_checkout("late"), job.gates_checkout()];
+        let _ = asked.send(made.map(|checkout| checkout.is_ok()));
+        Err(Error::Invalid("interrupted".into()))
+    };
+    let review = fixture.start(Arc::new(dispatch)).unwrap();
+    held.recv_timeout(Duration::from_secs(120)).unwrap();
+
+    fixture.core.stop_code_review(&review).unwrap();
+
+    let made = answers.recv_timeout(Duration::from_secs(120)).unwrap();
+    assert_eq!(made, [false, false]);
+    assert_eq!(fixture.finished().state, ReviewState::Stopped);
+}
+
 #[test]
 fn stopping_a_held_review_keeps_its_findings_and_marks_and_continue_runs_the_rest() {
     let fixture = Fixture::new();

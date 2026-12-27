@@ -7,7 +7,8 @@ leaves, by path. `.hold` makes that writer wait until the file is gone, `.fail`
 makes it fail, `.fail-recheck` fails the agent that checks a finding again,
 `.hold-recheck` makes that agent wait, `.fail-summary` fails the agent that
 writes a summary and `.hold-summary` makes it wait, `.hold-gate` does so for the check agent
-of a gate and `.reject` makes the delivery auditor refuse the result.
+of a gate, `.hold-risk` for the one of the risk check and `.reject` makes the delivery auditor
+refuse the result.
 `.rechecks` lists the agents that checked a finding again."""
 import json
 import os
@@ -55,11 +56,14 @@ def recheck():
 
 
 def check():
-    while "gate:" in prompt and os.path.exists(here + ".hold-gate"):
+    gate = "gate:" in prompt
+    risk = "R900" in prompt and not gate
+    hold = here + (".hold-gate" if gate else ".hold-risk")
+    while (gate or risk) and os.path.exists(hold):
         time.sleep(0.01)
     checks = schemas()["report_findings"]["checks"]["required"]
     # The risk lane alone reports, so each problem is one finding.
-    paths = listed_files() if "R900" in prompt and "gate:" not in prompt else []
+    paths = listed_files() if risk else []
     findings = [
         {"check": checks[0], "severity": "high", "path": path, "line": planted(path),
          "end_line": planted(path), "problem": "planted in " + path, "evidence": "read",

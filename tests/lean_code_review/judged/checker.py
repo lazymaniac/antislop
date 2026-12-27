@@ -44,8 +44,11 @@ def agents_alive():
     """The agent CLIs of this test that run now, by command line: process ids
     are reused too soon to go by them."""
     shim = os.path.join(os.path.basename(os.path.dirname(here)), "codex.shim.py")
-    listed = subprocess.run(["ps", "-axww", "-o", "stat=,command="], capture_output=True, text=True).stdout
-    return sum(shim in line and not line.lstrip().startswith("Z") for line in listed.splitlines())
+    listed = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,stat=,command="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 3) for line in listed.splitlines() if shim in line]
+    parents = {pid: parent for pid, parent, state, _ in rows if not state.startswith("Z")}
+    # A forked child shows its parent's command line until it execs.
+    return sum(parent not in parents for parent in parents.values())
 
 
 def marks():

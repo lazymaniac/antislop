@@ -73,6 +73,18 @@ fn open(app: &mut App) {
     screen(app).held = Held::Nothing;
 }
 
+/// The daemon answers a read of the screen.
+fn read(app: &mut App, held: Option<ReviewInfo>) {
+    let request = screen(app).next_read();
+    app.apply_update(Update::Review {
+        conversation: app.active_conversation_key(),
+        reply: Reply::Read {
+            request,
+            result: Ok(held),
+        },
+    });
+}
+
 fn type_text(app: &mut App, text: &str) {
     for character in text.chars() {
         assert!(app.key(key_press(KeyCode::Char(character))));

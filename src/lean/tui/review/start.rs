@@ -29,9 +29,15 @@ impl ReviewScreen {
     /// The new review replaces whatever the screen showed. One that cannot be
     /// read back leaves the reason instead.
     pub fn started(&mut self, review: Read) {
+        // A read may have shown the new review before this reply: what the user
+        // chose on it since then stays.
+        if self.on_scope_step() {
+            self.tab = Tab::Findings;
+            self.coverage = Coverage::default();
+            self.fix = FixTab::default();
+            self.scroll = 0;
+        }
         self.held = Held::Unread;
-        self.coverage = Coverage::default();
-        self.fix = FixTab::default();
         match review {
             Err(reason) => {
                 let unread = format!("The review started but cannot be read: {reason}");
@@ -43,8 +49,6 @@ impl ReviewScreen {
         self.unshown = None;
         self.check = ScopeCheck::Unchecked;
         self.renewing = false;
-        self.tab = Tab::Findings;
-        self.scroll = 0;
     }
 
     /// Hides the screen of a session whose review starts in another one and

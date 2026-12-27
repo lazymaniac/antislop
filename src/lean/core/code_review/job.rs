@@ -10,7 +10,7 @@ use crate::lean::code_size::Report;
 use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
-use std::sync::OnceLock;
+use std::sync::{MutexGuard, OnceLock};
 use std::thread;
 
 const STOPPED: &str = "stopped by you";
@@ -96,16 +96,24 @@ impl Job {
     /// The checkout `name` of the reviewed commit, unchanged: one that an
     /// agent changed is made again. It is removed when the job ends.
     pub fn snapshot_checkout(&self, name: &str) -> Result<PathBuf> {
-        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
+        let _one = self.claim_checkouts()?;
         self.pin().checkout(name, &self.review.snapshot)
     }
 
     /// The checkout that gates build and test in: put back to the reviewed
     /// commit, while what git ignores stays.
     pub fn gates_checkout(&self) -> Result<PathBuf> {
-        let _one = self.slot.checkouts.lock().expect("review checkout mutex");
+        let _one = self.claim_checkouts()?;
         self.pin()
             .checkout_keeping_ignored(GATES_CHECKOUT, &self.review.snapshot)
+    }
+
+    /// Waits until no other track changes a checkout. A stopped review makes
+    /// none: the lanes in line would keep the daemon busy one after another.
+    fn claim_checkouts(&self) -> Result<MutexGuard<'_, ()>> {
+        let one = self.slot.checkouts.lock().expect("review checkout mutex");
+        require(!self.slot.was_stopped(), "the review was stopped")?;
+        Ok(one)
     }
 
     /// The name of the lane of a judged part, after its first part.

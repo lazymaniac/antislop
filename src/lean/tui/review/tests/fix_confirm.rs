@@ -45,6 +45,18 @@ fn a_started_fix_reads_the_review_and_cannot_be_confirmed_twice() {
 }
 
 #[test]
+fn a_late_start_reply_leaves_a_confirmed_fix_and_the_scroll() {
+    // As when a progress event showed the review before its start replied.
+    let mut screen = ready(1);
+    press(&mut screen, KeyCode::Enter);
+    screen.scroll = 3;
+
+    screen.started(Ok(Some(review_info("running", 1))));
+    assert!(matches!(screen.fix.confirm, Confirm::Sending(_)));
+    assert_eq!(screen.scroll, 3);
+}
+
+#[test]
 fn where_fixing_is_unavailable_the_reason_stands_instead_of_the_button() {
     let mut screen = listing(vec![row(1, "src/a.rs", true)]);
     letter(&mut screen, '3');

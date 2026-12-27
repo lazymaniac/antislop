@@ -1544,7 +1544,7 @@ fn canvas_pointer_matrix() {
     );
 
     let mut tui = fixture.foreground(140, 30, Keyboard::Enhanced);
-    tui.wait_text("Orchestration");
+    tui.wait_text("Active worker card");
     if tui.display.find(PLAN_MARKER).is_some() {
         escape(&mut tui);
         gone(&mut tui, PLAN_MARKER);

@@ -4,6 +4,7 @@
 use super::*;
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, HOLDS_REVIEW, Scope};
 use crate::lean::daemon::socket;
+use crate::lean::tui::review::findings::Grouping;
 use crate::lean::tui::review::{Failure, Kind, Started, Tab, daemon};
 use crate::transport;
 use serde_json::Value;
@@ -132,6 +133,12 @@ fn a_new_session_that_has_to_check_itself_waits_for_a_new_enter() {
 #[test]
 fn a_started_review_replaces_the_scope_step() {
     let mut app = opened();
+    started_reply(&mut app);
+    assert!(!screen(&mut app).on_scope_step());
+    assert_eq!(screen(&mut app).tab, Tab::Findings);
+}
+
+fn started_reply(app: &mut App) {
     let conversation = app.active_conversation_key();
     let started = Started {
         moved_to: None,
@@ -140,6 +147,38 @@ fn a_started_review_replaces_the_scope_step() {
         failed: None,
     };
     app.apply_review(conversation, Reply::Started(Ok(started)));
+}
+
+fn regroup_coverage(app: &mut App) -> Grouping {
+    app.key(key_press(KeyCode::Char('2')));
+    app.key(key_press(KeyCode::Char('g')));
+    let grouping = screen(app).coverage.grouping;
+    assert_ne!(grouping, Grouping::default());
+    grouping
+}
+
+#[test]
+fn a_new_review_started_from_an_old_one_opens_on_fresh_findings() {
+    let mut app = opened();
+    read(&mut app, Some(review_info("complete", 0)));
+    regroup_coverage(&mut app);
+    app.key(key_press(KeyCode::Char('n')));
+    assert!(screen(&mut app).on_scope_step());
+
+    started_reply(&mut app);
     assert!(!screen(&mut app).on_scope_step());
     assert_eq!(screen(&mut app).tab, Tab::Findings);
+    assert_eq!(screen(&mut app).coverage.grouping, Grouping::default());
+}
+
+#[test]
+fn a_late_start_reply_keeps_what_was_chosen_on_the_new_review() {
+    let mut app = opened();
+    // As a progress event reads it before the start replies.
+    read(&mut app, Some(review_info("running", 0)));
+    let grouping = regroup_coverage(&mut app);
+
+    started_reply(&mut app);
+    assert_eq!(screen(&mut app).tab, Tab::Coverage);
+    assert_eq!(screen(&mut app).coverage.grouping, grouping);
 }

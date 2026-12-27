@@ -208,12 +208,14 @@ impl Client {
 fn reply_timeout(request: &Request) -> Option<Duration> {
     match request {
         // Accepting/resuming can prepare and revalidate retained Git inputs,
-        // and a first start or resolving a review scope reads the whole
-        // project. A local read timeout cannot cancel any of these: it only
-        // loses the result and invites a repeat while the first still runs.
-        // Deleting a session removes its checkouts, which can be large.
+        // and a first start, resolving a review scope or previewing a fix reads
+        // the whole project. A local read timeout cannot cancel any of these:
+        // it only loses the result and invites a repeat while the first still
+        // runs. Deleting a session removes its checkouts, which can be large.
         Request::Conversation(
-            ConversationRequest::Resume { .. } | ConversationRequest::ResolveReviewScope { .. },
+            ConversationRequest::Resume { .. }
+            | ConversationRequest::ResolveReviewScope { .. }
+            | ConversationRequest::PreviewFix { .. },
         )
         | Request::Session(SessionRequest::DeleteSession { .. })
         | Request::Control(ControlRequest::Start | ControlRequest::StartIn { .. }) => None,
@@ -539,6 +541,7 @@ fn wait_unlocked_file(lock: &std::fs::File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::code_review::Scope;
     use crate::lean::daemon::SessionRequest;
     use serde_json::json;
     use std::os::unix::net::UnixListener;
@@ -742,6 +745,22 @@ mod tests {
         );
         assert_eq!(result.unwrap(), json!(20));
         delivered.unwrap();
+    }
+
+    #[test]
+    fn requests_that_read_the_whole_project_wait_for_their_reply() {
+        let conversation = || "conversation".to_owned();
+        let scope = ConversationRequest::ResolveReviewScope {
+            conversation: conversation(),
+            scope: Scope::Project,
+        };
+        let fix = ConversationRequest::PreviewFix {
+            conversation: conversation(),
+        };
+        for request in [scope, fix] {
+            let request = Request::Conversation(request);
+            assert_eq!(reply_timeout(&request), None, "{request:?}");
+        }
     }
 
     #[test]
