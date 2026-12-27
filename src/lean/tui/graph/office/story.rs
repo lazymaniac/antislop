@@ -1,8 +1,8 @@
 //! What led to where somebody stands, told from the beginning, a page at a
-//! time: what the session is about, what was there before, what their part
-//! is and why, and what the review changed. Every page uses only what the
-//! ones before it explained. What happens now is the last page, and [`talk`]
-//! tells it.
+//! time: what their part is and why, what was there before, and what the
+//! review changed. What the session is about is for those who lead it to
+//! tell: the orchestrator and the planner. What happens now is the last page,
+//! and [`talk`] tells it.
 
 use super::brief::Brief;
 use super::jobs::Job;
@@ -10,15 +10,15 @@ use super::talk::{self, Speech, listed, say};
 use super::*;
 use crate::lean::tui::view::{CheckWords, first_sentence};
 
+const MY_PART: &str = "This is my part:";
+const WHY_CHECK_ALL: &str = "Every part was checked on its own. Together they can still go wrong.";
+
 /// How long somebody in focus takes to tell their story, for whoever turns
 /// its pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean::tui) struct Tale {
     /// Ticks to read each page before the last one.
     pub(in crate::lean::tui) reading: Vec<u64>,
-    /// The first page tells what the session is about. That is the same for
-    /// everybody.
-    pub(in crate::lean::tui) opens_with_goal: bool,
     /// What happens now cannot wait until the story is over.
     pub(in crate::lean::tui) urgent: bool,
 }
@@ -34,7 +34,6 @@ impl Tale {
         };
         Self {
             reading: pages(brief).into_iter().map(reading).collect(),
-            opens_with_goal: !brief.view.goal.is_empty(),
             urgent: brief.attention().calls()
                 || brief.moment.is_some()
                 || brief.quiet_minutes().is_some(),
@@ -46,15 +45,19 @@ impl Tale {
 /// empty.
 pub(super) fn pages(brief: &Brief<'_>) -> Vec<Speech> {
     let view = brief.view;
-    let pages = match brief.job {
-        Job::TechLead => vec![goal(brief), way(view), so_far(view)],
-        Job::ProjectManager => vec![goal(brief), way(view)],
-        Job::Principal => vec![goal(brief), so_far(view)],
-        _ if brief.unit.task.is_none() => vec![goal(brief)],
+    let pages = match brief.stage {
+        ORCHESTRATOR => vec![
+            goal(view, "This is what we want to reach:"),
+            way(view),
+            so_far(view),
+        ],
+        crate::lean::PLANNER => vec![goal(view, "This is what we all work on:"), way(view)],
+        AUDITOR => vec![audit(), so_far(view)],
+        _ if brief.unit.task.is_none() => Vec::new(),
         _ => {
-            let mut pages = vec![goal(brief)];
+            let mut pages = vec![part(brief)];
             pages.extend(basis(brief));
-            pages.extend([part(brief), course(brief)]);
+            pages.push(course(brief));
             pages
         }
     };
@@ -74,16 +77,11 @@ pub(super) fn foot(page: usize, pages: usize) -> String {
     format!("{back}{}/{pages}   [.] {on}", page + 1)
 }
 
-fn goal(brief: &Brief<'_>) -> Speech {
-    let goal = brief.view.goal.as_str();
-    if goal.is_empty() {
+fn goal(view: &View, headline: &str) -> Speech {
+    if view.goal.is_empty() {
         return Speech::new();
     }
-    let headline = match brief.job {
-        Job::TechLead => "This is what we want to reach:",
-        _ => "This is what we all work on:",
-    };
-    say(headline, goal)
+    say(headline, view.goal.as_str())
 }
 
 /// Whether `task` is a part of the work the planner split it into, not a
@@ -222,7 +220,7 @@ fn part(brief: &Brief<'_>) -> Speech {
     let headline = match brief.job {
         Job::Reviewer => "This is the part I check:",
         Job::SolutionsEngineer => "I look for the best way to do this part:",
-        _ => "My part in it:",
+        _ => MY_PART,
     };
     let checks_all = brief
         .view
@@ -230,7 +228,7 @@ fn part(brief: &Brief<'_>) -> Speech {
         .get(&task.id)
         .is_some_and(|meta| meta.quality_gate);
     let why = if checks_all {
-        "Every part was checked on its own. Together they can still go wrong.".into()
+        WHY_CHECK_ALL.into()
     } else if brief.state == State::Done || sentence(&what) != clean_line(&what) {
         // The plan tells why, or it is said with what came of the task.
         String::new()
@@ -243,10 +241,16 @@ fn part(brief: &Brief<'_>) -> Speech {
     vec![headline.into(), what, why]
 }
 
+/// The part of the auditor, which no plan has as a task.
+fn audit() -> Speech {
+    let what = "I check whether all of it together is what we wanted to reach.";
+    vec![MY_PART.into(), what.into(), WHY_CHECK_ALL.into()]
+}
+
 /// The part somebody works on in a few words, for whoever only passes by.
 pub(super) fn part_in_short(brief: &Brief<'_>) -> Option<Speech> {
     let what = sentence(&what(brief)?);
-    Some(talk::cleaned(say("My part in it:", what)))
+    Some(talk::cleaned(say(MY_PART, what)))
 }
 
 /// The tasks that build on `task`, by their names.

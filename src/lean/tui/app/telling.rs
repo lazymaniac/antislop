@@ -13,8 +13,6 @@ pub(in crate::lean::tui) struct Telling {
     at: At,
     /// The cards whose stories were told to the end.
     told: HashSet<String>,
-    /// The user knows what the session is about.
-    knows_goal: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,14 +49,12 @@ impl Telling {
                 now
             }
             At::Turning(page, mut since) => {
-                let first = usize::from(tale.opens_with_goal && self.knows_goal);
-                let mut page = page.unwrap_or(first);
+                let mut page = page.unwrap_or(0);
                 while let Some(reading) = tale.reading.get(page) {
                     if tick.saturating_sub(since) < *reading {
                         self.at = At::Turning(Some(page), since);
                         return page;
                     }
-                    self.knows_goal |= page == 0 && tale.opens_with_goal;
                     since += reading;
                     page += 1;
                 }
@@ -111,7 +107,7 @@ impl App {
         if pages > 0 {
             self.telling.turn(page, pages, forward);
         } else {
-            self.notice = Some("There is no story to tell yet".into());
+            self.notice = Some("There are no pages to turn here".into());
         }
     }
 }

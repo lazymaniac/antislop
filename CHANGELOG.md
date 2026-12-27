@@ -156,10 +156,11 @@ from the commits since the last tag with `packaging/changelog.sh`.
   color and Unicode; `ANTISLOP_PIXELS=octant|quadrant` overrides the detected
   glyphs.
 - Whoever you select in the office view tells their story from the beginning: what
-  the session is about, what was ready before and what that brought, what their
-  part is and why the plan needs it, what the review sent back, and what happens
-  now or came of it. The pages turn by themselves at reading pace, `,` and `.`
-  turn them for you, and whoever needs you says so at once.
+  their part is and why the plan needs it, what was ready before and what that
+  brought, what the review sent back, and what happens now or came of it. The
+  orchestrator and the planner tell what the session is about and how the plan
+  gets there. The pages turn by themselves at reading pace, `,` and `.` turn them
+  for you, and whoever needs you says so at once.
 - The summary of a finished task begins with a paragraph for you: what is
   possible now and what that gives the rest of the plan, in plain words. The
   names and interfaces the next tasks need follow after it. The planner's summary
