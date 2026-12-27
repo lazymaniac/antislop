@@ -27,11 +27,29 @@ pub enum Act {
         scope: Scope,
         commit: String,
     },
+    /// The findings that changed after this revision and number.
+    Load {
+        after: (u64, u32),
+    },
+    /// The whole texts of a finding.
+    Open {
+        id: String,
+    },
+    Mark {
+        request: u64,
+        ids: Vec<String>,
+        marked: bool,
+    },
 }
 
 impl ReviewScreen {
     pub fn key(&mut self, key: KeyEvent, now: Instant, paused: bool) -> Act {
         self.hint = None;
+        if self.on_findings()
+            && let Some(act) = self.findings_key(key)
+        {
+            return act;
+        }
         if key.code == KeyCode::Esc {
             self.back();
         } else if self.on_scope_step() {
@@ -83,7 +101,9 @@ impl ReviewScreen {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.on_scope_step() && !self.starting() {
+        if self.on_findings() {
+            self.findings.paste(text);
+        } else if self.on_scope_step() && !self.starting() {
             self.edit(|form| form.paste(text));
         }
     }
@@ -172,6 +192,8 @@ impl ReviewScreen {
     fn show_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.scroll = 0;
+        self.findings.menu = None;
+        self.findings.searching = false;
     }
 
     fn renew(&mut self, paused: bool) {
@@ -187,7 +209,16 @@ impl ReviewScreen {
         self.scroll = 0;
     }
 
+    /// The wheel.
     pub fn scroll_by(&mut self, down: bool) {
+        if self.on_findings() {
+            let lines = if down { 1 } else { -1 };
+            match self.findings.menu.as_mut() {
+                Some(menu) => menu.step(down),
+                None => self.findings.vertical(lines),
+            }
+            return;
+        }
         self.follow_focus = false;
         self.scroll = if down {
             self.scroll.saturating_add(1)

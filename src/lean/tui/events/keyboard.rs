@@ -124,10 +124,7 @@ impl App {
     }
 
     fn route_text(&mut self, owner: InputOwner, key: KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('y')
-            && !self.selection_blocked()
-        {
+        if keymap::copy_chord(key) && !self.selection_blocked() {
             self.pending_clipboard = self.text_selection.text();
             return true;
         }

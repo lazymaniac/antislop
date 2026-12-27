@@ -1,13 +1,16 @@
 //! The requests of the review screen. Each blocks, so it runs off the draw
 //! loop.
 
-use super::{Failure, Preview, Read, Started};
+use super::{Failure, FindingText, Page, Preview, Read, Started};
 use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope, another_session_can};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request, SessionRequest};
 use crate::lean::tui::workspace::new_session;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::path::PathBuf;
+
+/// Findings in one reply.
+const PAGE: usize = 500;
 
 const UNSUPPORTED: &str =
     "this daemon does not offer code review (it lacks code_review_v1); restart the daemon";
@@ -27,6 +30,41 @@ pub fn check(client: &Client, conversation: &str, scope: Scope) -> Result<Previe
         scope,
     };
     parsed(call(client, request)?)
+}
+
+/// The next page of the findings that changed after `after`, the last listed
+/// pair of revision and number.
+pub fn findings(client: &Client, conversation: &str, after: (u64, u32)) -> Result<Page, String> {
+    let request = ConversationRequest::ReviewFindings {
+        conversation: conversation.into(),
+        after_revision: after.0,
+        after_number: after.1,
+        limit: Some(PAGE),
+    };
+    parsed(call(client, request)?)
+}
+
+pub fn finding(client: &Client, conversation: &str, id: &str) -> Result<FindingText, String> {
+    let request = ConversationRequest::ReviewFinding {
+        conversation: conversation.into(),
+        finding: id.into(),
+    };
+    parsed(call(client, request)?)
+}
+
+pub fn mark(
+    client: &Client,
+    conversation: &str,
+    ids: Vec<String>,
+    marked: bool,
+) -> Result<(), String> {
+    let request = ConversationRequest::MarkFindings {
+        conversation: conversation.into(),
+        operation_id: Some(crate::id()),
+        ids,
+        marked,
+    };
+    call(client, request).map(drop)
 }
 
 /// Starts in `conversation`, or in a new session when that one cannot take a

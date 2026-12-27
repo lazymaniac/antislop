@@ -21,6 +21,21 @@ pub enum Source {
     Gate(WorkKind),
 }
 
+impl Source {
+    pub const NAMES: [&str; 5] = ["size", "command", "risk", "hygiene", "gate"];
+
+    /// The source without the kind of work a risk or a gate belongs to.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Command => "command",
+            Self::Risk(_) => "risk",
+            Self::Hygiene => "hygiene",
+            Self::Gate(_) => "gate",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub id: String,

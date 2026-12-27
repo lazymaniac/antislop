@@ -58,6 +58,10 @@ impl Rows {
         self.rows.push(row);
     }
 
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Text wrapped under an indent.
     pub fn text(&mut self, indent: usize, text: &str, style: Style) {
         for line in wrap(text, self.width.saturating_sub(indent).max(1)) {
@@ -96,8 +100,8 @@ impl Rows {
     }
 }
 
-/// "1 file", "48,210 lines".
-pub(in crate::lean::tui::render) fn count(number: u64, noun: &str) -> String {
+/// "48,210".
+pub(super) fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
     for (index, digit) in digits.chars().enumerate() {
@@ -106,6 +110,11 @@ pub(in crate::lean::tui::render) fn count(number: u64, noun: &str) -> String {
         }
         grouped.push(digit);
     }
+    grouped
+}
+
+/// "1 file", "48,210 lines".
+pub(in crate::lean::tui::render) fn count(number: u64, noun: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
-    format!("{grouped} {noun}{plural}")
+    format!("{} {noun}{plural}", grouped(number))
 }

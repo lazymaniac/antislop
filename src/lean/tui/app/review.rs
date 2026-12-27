@@ -3,7 +3,7 @@
 
 use super::super::input_owner::Mode;
 use super::super::keymap;
-use super::super::review::{Act, Reply, ReviewScreen, Started, daemon};
+use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crossterm::event::{KeyEvent, MouseEvent};
 use std::path::Path;
@@ -24,6 +24,15 @@ impl App {
         self.read_code_review();
     }
 
+    /// What was answered while another session was shown asked no further, so
+    /// a held review is read again.
+    pub(in crate::lean::tui) fn refresh_code_review(&mut self) {
+        let holds = |review: &ReviewScreen| matches!(review.held, Held::Review(_));
+        if self.review.as_ref().is_some_and(holds) {
+            self.read_code_review();
+        }
+    }
+
     /// What accepting the first-open offer opens.
     pub(in crate::lean::tui) fn accept_offered_scope(&mut self) {
         self.open_code_review();
@@ -37,14 +46,40 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn review_key(&mut self, key: KeyEvent) -> bool {
-        if let Some(command) = self.command_over_review(key) {
-            return self.run_global(command);
-        }
-        if let Some(review) = self.review.as_mut() {
-            let act = review.key(key, Instant::now(), self.view.paused);
-            self.perform_review(act);
+        match self.command_over_review(key) {
+            Some(Command::Copy) => self.copy_on_review(),
+            Some(command) => return self.run_global(command),
+            None if keymap::copy_chord(key) => self.copy_on_review(),
+            None => {
+                if let Some(review) = self.review.as_mut() {
+                    review.observer = self.observer;
+                    let act = review.key(key, Instant::now(), self.view.paused);
+                    self.perform_review(act);
+                    self.follow_review();
+                }
+            }
         }
         true
+    }
+
+    /// The text selected with the pointer, else the finding under the cursor.
+    fn copy_on_review(&mut self) {
+        let selected = self.text_selection.text();
+        let review = self.review.as_ref().filter(|review| review.on_findings());
+        let text = selected.or_else(|| review.and_then(|review| review.findings.copy_text()));
+        if text.is_none() {
+            self.notice = Some("✗ nothing is selected to copy".into());
+        }
+        self.pending_clipboard = text;
+    }
+
+    /// Asks for the texts of the finding the screen shows. A frame may show one
+    /// that no input asked for, as after a resize.
+    pub(in crate::lean::tui) fn follow_review(&mut self) {
+        if let Some(review) = self.review.as_mut().filter(|review| review.visible) {
+            let act = review.follow();
+            self.perform_review(act);
+        }
     }
 
     /// The global key the review screen passes on; it is text while a field of
@@ -61,12 +96,14 @@ impl App {
     pub(in crate::lean::tui) fn review_paste(&mut self, text: &str) -> bool {
         if let Some(review) = self.review.as_mut() {
             review.paste(text);
+            self.follow_review();
         }
         true
     }
 
     /// The pointer on the review screen; nothing below it is reached.
     pub(in crate::lean::tui) fn review_mouse(&mut self, mouse: MouseEvent) {
+        self.text_selection.mouse(mouse);
         let Some(review) = self.review.as_mut() else {
             return;
         };
@@ -82,6 +119,7 @@ impl App {
             _ => {}
         }
         self.perform_review(act);
+        self.follow_review();
     }
 
     fn perform_review(&mut self, act: Act) {
@@ -95,21 +133,51 @@ impl App {
             Act::Start { scope, commit } => self.ask_review(move |client, conversation| {
                 Reply::Started(daemon::start(client, conversation, scope, commit))
             }),
+            Act::Load { after } => self.ask_review(move |client, conversation| {
+                Reply::Findings(daemon::findings(client, conversation, after))
+            }),
+            Act::Open { id } => self.ask_review(move |client, conversation| {
+                let result = daemon::finding(client, conversation, &id);
+                Reply::Finding { id, result }
+            }),
+            Act::Mark {
+                request,
+                ids,
+                marked,
+            } => self.send_marks(request, ids, marked),
         }
+    }
+
+    /// Marks leave one after another, so that the last wish is the one that
+    /// holds and its reply is the last one.
+    fn send_marks(&mut self, request: u64, ids: Vec<String>, marked: bool) {
+        let send = self.review_request(move |client, conversation| {
+            let result = daemon::mark(client, conversation, ids, marked);
+            Reply::Marked { request, result }
+        });
+        self.mark_sender.run(send);
     }
 
     /// Runs a request off the draw loop and sends its reply to this session.
     fn ask_review(&self, ask: impl FnOnce(&Client, &str) -> Reply + Send + 'static) {
+        std::thread::spawn(self.review_request(ask));
+    }
+
+    /// A request of this session, ready to run on another thread.
+    fn review_request(
+        &self,
+        ask: impl FnOnce(&Client, &str) -> Reply + Send + 'static,
+    ) -> impl FnOnce() + Send + 'static {
         let client = self.client.clone();
         let conversation = self.active_conversation_key();
         let updates = self.updates.clone();
-        std::thread::spawn(move || {
+        move || {
             let reply = ask(&client, &conversation.conversation);
             let _ = updates.send(Update::Review {
                 conversation,
                 reply,
             });
-        });
+        }
     }
 
     fn read_code_review(&mut self) {
@@ -141,8 +209,9 @@ impl App {
         let act = review.apply(reply);
         if origin == self.active_conversation_key() {
             self.perform_review(act);
+            self.follow_review();
         } else if let Some(review) = self.review_of(&origin) {
-            review.abandon_check();
+            review.abandon(&act);
         }
     }
 
@@ -174,20 +243,18 @@ impl App {
     }
 
     fn show_started_here(&mut self, origin: ConversationKey, started: Started) {
-        let unread = started.unread();
         if let Some(screen) = self.review_of(&origin) {
             screen.started(started.review);
         }
         // Another session may belong to another daemon, so its screen keeps
         // the reason instead of reading again.
-        if unread && origin == self.active_conversation_key() {
+        if origin == self.active_conversation_key() {
             self.read_code_review();
         }
     }
 
     fn show_started_review(&mut self, project: &Path, started: Started, next: ReviewScreen) {
         let failed = started.unsettled().cloned();
-        let unread = started.unread();
         self.open_created(project, started.conversation);
         let screen = self.review.insert(next);
         screen.visible = true;
@@ -196,7 +263,7 @@ impl App {
             None => {
                 screen.started(started.review);
                 screen.hint = Some("Started in a new session.".into());
-                if unread { Act::Read } else { Act::None }
+                Act::Read
             }
         };
         self.perform_review(act);

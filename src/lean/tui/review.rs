@@ -2,6 +2,7 @@
 //! no daemon and draws nothing.
 
 pub mod daemon;
+mod findings;
 mod keys;
 mod reply;
 mod scope;
@@ -9,6 +10,7 @@ mod scope;
 mod tests;
 
 use crate::lean::code_review::CHECK_SCOPE_AGAIN;
+pub use findings::{Choice, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line, Page};
 pub use keys::Act;
 pub use reply::{Failure, Preview, Read, Reply, ReviewInfo, SkippedFile, Started};
 pub use scope::{Field, Kind, ScopeForm};
@@ -93,6 +95,9 @@ pub struct ReviewScreen {
     pub hint: Option<String>,
     /// Where the last frame drew what a click can reach.
     pub hits: Vec<(Rect, Hit)>,
+    pub findings: Findings,
+    /// Another frontend controls the session.
+    pub observer: bool,
     last_enter: Option<Instant>,
     checks: u64,
     reads: u64,
@@ -110,15 +115,23 @@ impl ReviewScreen {
         self.renewing || !matches!(self.held, Held::Review(_))
     }
 
-    /// Whether a text field of the scope step takes what is typed.
-    pub fn typing(&self) -> bool {
-        self.on_scope_step() && self.form.focus.is_some()
+    pub fn on_findings(&self) -> bool {
+        !self.on_scope_step() && self.tab == Tab::Findings
     }
 
-    /// The marked findings of the session's review; `None` while unknown.
+    /// Whether a text field of the screen takes what is typed.
+    pub fn typing(&self) -> bool {
+        let field = self.on_scope_step() && self.form.focus.is_some();
+        field || (self.on_findings() && self.findings.searching)
+    }
+
+    /// The marked findings of the session's review; `None` while unknown. The
+    /// listed rows also know what was marked on this screen since the review
+    /// was read.
     pub fn marked(&self) -> Option<u64> {
         match &self.held {
             Held::Nothing => Some(0),
+            Held::Review(_) if self.findings.listing.loaded => Some(self.findings.index.marked),
             Held::Review(review) => Some(review.marked),
             Held::Unread | Held::Unavailable(_) | Held::StartedUnread(_) => None,
         }
@@ -135,7 +148,17 @@ impl ReviewScreen {
         match reply {
             Reply::Read { request, result } if request > self.answered => {
                 self.answered = request;
+                let found = matches!(result, Ok(Some(_)));
                 self.read(result);
+                if found {
+                    return self.load_findings();
+                }
+            }
+            Reply::Findings(result) => return self.listed(result),
+            Reply::Finding { id, result } => self.findings.detail.answered(id, result),
+            Reply::Marked { request, result } => {
+                self.findings.mark_answered(request, result.is_ok());
+                self.hint = result.err().or(self.hint.take());
             }
             Reply::Checked { request, result } if self.check == ScopeCheck::Checking(request) => {
                 self.checked(result);
@@ -147,10 +170,48 @@ impl ReviewScreen {
         Act::None
     }
 
+    /// Asks for the findings that changed, unless a request for them is out.
+    fn load_findings(&mut self) -> Act {
+        let after = self.findings.listing.ask();
+        after.map_or(Act::None, |after| Act::Load { after })
+    }
+
+    fn listed(&mut self, result: Result<Page, String>) -> Act {
+        let again = self.findings.listing.answered();
+        let more = match result {
+            Ok(page) => {
+                let more = page.more;
+                self.findings.merge(page);
+                more
+            }
+            Err(reason) => {
+                self.findings.listing.failed = Some(reason);
+                false
+            }
+        };
+        if again || more {
+            self.load_findings()
+        } else {
+            Act::None
+        }
+    }
+
+    /// The texts of the finding that is shown, when they have to be read.
+    pub fn follow(&mut self) -> Act {
+        if !self.on_findings() {
+            return Act::None;
+        }
+        let id = self.findings.follow();
+        id.map_or(Act::None, |id| Act::Open { id })
+    }
+
     /// A failed read keeps the review already shown.
     fn read(&mut self, result: Read) {
         match result {
-            Ok(Some(review)) => self.held = Held::Review(Box::new(review)),
+            Ok(Some(review)) => {
+                self.findings.set_checks(&review.results);
+                self.held = Held::Review(Box::new(review));
+            }
             Ok(None) => {
                 self.held = Held::Nothing;
                 self.renewing = false;
@@ -224,10 +285,15 @@ impl ReviewScreen {
         act
     }
 
-    /// Forgets a check whose follow-up cannot be asked from here.
-    pub fn abandon_check(&mut self) {
-        if matches!(self.check, ScopeCheck::Checking(_)) {
-            self.check = ScopeCheck::Unchecked;
+    /// Forgets a request that cannot be sent from here.
+    pub fn abandon(&mut self, act: &Act) {
+        match act {
+            Act::Check { .. } => self.check = ScopeCheck::Unchecked,
+            Act::Load { .. } => {
+                self.findings.listing.answered();
+            }
+            Act::Open { .. } => self.findings.detail.abandon(),
+            Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } => {}
         }
     }
 

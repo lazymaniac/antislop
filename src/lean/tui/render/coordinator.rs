@@ -129,7 +129,6 @@ impl App {
         }
         // Settings take the keys ahead of the review screen, so they come first.
         if super::review::draw_review(self, frame, theme, head) {
-            self.text_selection = Default::default();
             super::overlays::draw_over_review(self, frame, theme);
             return;
         }

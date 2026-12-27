@@ -38,6 +38,7 @@ impl App {
         self.activate_conversation(conversation.clone());
         let key = self.conversation_key(&conversation);
         self.restore_conversation(&key);
+        self.refresh_code_review();
         self.navigation
             .update_presentation(|presentation| presentation.native_input = false);
         self.schedule_output_document_fetch();

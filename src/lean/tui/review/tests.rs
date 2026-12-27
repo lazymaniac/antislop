@@ -1,5 +1,11 @@
 mod app;
 mod badge;
+mod findings;
+mod findings_loading;
+mod findings_marks;
+mod findings_panes;
+mod findings_replies;
+mod findings_view;
 mod over;
 mod rendering;
 mod start;
@@ -30,9 +36,10 @@ fn preview() -> Preview {
 fn review_info(state: &str, marked: u64) -> ReviewInfo {
     serde_json::from_value(json!({
         "scope": "project", "state": state, "reason": null, "marked": marked,
-        "results": [{"status": "passed", "findings": {"open": 2, "note": 1}},
-                    {"status": "not_reached", "findings": {}}],
-        "skipped": 0, "unreadable": 0, "missing": 1
+        "results": [{"check": "R053", "status": "passed",
+                     "findings": {"open": 2, "note": 1}},
+                    {"check": "R054", "status": "not_reached", "findings": {}}],
+        "files": 2, "skipped": 0, "unreadable": 0, "missing": 1
     }))
     .unwrap()
 }

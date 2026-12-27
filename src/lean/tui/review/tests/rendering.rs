@@ -16,7 +16,7 @@ pub(super) fn lines(app: &mut App, size: (u16, u16)) -> Vec<String> {
     themed(app, size, Theme::new(true, false))
 }
 
-fn themed(app: &mut App, (width, height): (u16, u16), theme: Theme) -> Vec<String> {
+pub(super) fn themed(app: &mut App, (width, height): (u16, u16), theme: Theme) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|frame| app.draw_with_theme(frame, &theme))
@@ -40,7 +40,7 @@ fn row_text(cells: &[Cell]) -> String {
     text
 }
 
-fn modes() -> [Theme; 3] {
+pub(super) fn modes() -> [Theme; 3] {
     [
         Theme::new(true, false),
         Theme::new(false, false),
@@ -192,13 +192,13 @@ fn a_long_scope_gives_way_to_the_state_and_the_checks_done() {
     for width in [40, 80, 100] {
         for theme in modes() {
             let header = themed(&mut app, (width, 24), theme).remove(0);
-            for part in ["paused", "1 check done", "marked 14"] {
+            for part in ["paused", "1/2 checks", "marked 14"] {
                 assert!(header.contains(part), "{part:?} at {width}: {header}");
             }
         }
     }
     let header = lines(&mut app, (80, 24)).remove(0);
-    assert!(header.contains("Code review / paths [src/lean"), "{header}");
+    assert!(header.contains("Code review / src/lean/daemon"), "{header}");
 }
 
 #[test]

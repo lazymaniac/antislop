@@ -1,5 +1,6 @@
 use super::app::confirm::Confirm;
 use super::app::follow::Follow;
+use super::app::requests::in_order::InOrder;
 use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
@@ -116,6 +117,8 @@ pub struct App {
     pub config_editor: Option<config::ConfigEditor>,
     /// The review screen of the active session, shown or hidden.
     pub(super) review: Option<ReviewScreen>,
+    /// Sends the marks of review findings.
+    pub(super) mark_sender: InOrder,
     pub(super) config_drafts: HashMap<String, config::ConfigEditor>,
     pub(super) agent_drafts: details::Drafts,
     pub client: Client,
@@ -402,6 +405,7 @@ macro_rules! initial_app {
             diff: None,
             plan_view: None,
             review: None,
+            mark_sender: Default::default(),
             editor: None,
             picker: None,
             picker_release_pending: false,

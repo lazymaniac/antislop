@@ -1,6 +1,7 @@
 //! The daemon's replies about a code review, as far as the screen reads them.
 
-use crate::lean::code_review::{Check, CheckStatus, Scope};
+use super::findings::{FindingText, Page};
+use crate::lean::code_review::{Check, CheckStatus, Scope, Source};
 use crate::lean::store::ReviewState;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -37,6 +38,8 @@ pub struct ReviewInfo {
     pub state: ReviewState,
     pub reason: Option<String>,
     pub results: Vec<CheckInfo>,
+    /// Reviewed files.
+    pub files: u64,
     pub skipped: u64,
     pub unreadable: u64,
     /// Parts that a continue would run.
@@ -46,12 +49,22 @@ pub struct ReviewInfo {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CheckInfo {
+    pub check: String,
+    /// `None` for a check the review's inventory does not list.
+    pub source: Option<Source>,
+    pub text: Option<String>,
     pub status: CheckStatus,
     /// Findings of this check by their state.
     pub findings: BTreeMap<String, u64>,
 }
 
 impl ReviewInfo {
+    /// The checks that are switched on.
+    pub fn checks_total(&self) -> usize {
+        let on = |result: &&CheckInfo| result.status != CheckStatus::SwitchedOff;
+        self.results.iter().filter(on).count()
+    }
+
     pub fn checks_done(&self) -> usize {
         let done = |result: &&CheckInfo| {
             matches!(
@@ -106,7 +119,7 @@ pub struct Started {
 
 impl Started {
     /// The review was not read back after the start.
-    pub fn unread(&self) -> bool {
+    fn unread(&self) -> bool {
         !matches!(self.review, Ok(Some(_)))
     }
 
@@ -127,4 +140,15 @@ pub enum Reply {
         result: Result<Preview, String>,
     },
     Started(Result<Started, Failure>),
+    /// A page of the findings that changed since the last listed one.
+    Findings(Result<Page, String>),
+    /// The whole texts of the finding `id`.
+    Finding {
+        id: String,
+        result: Result<FindingText, String>,
+    },
+    Marked {
+        request: u64,
+        result: Result<(), String>,
+    },
 }

@@ -13,10 +13,17 @@
 //! | 090-099 | first-open offer |
 
 use crate::support::helpers::{
-    DOWN, ENTER, ESC, RIGHT, TAB, UP, escape, git, gone, leave_autofocused_composer, quit, settle,
+    DOWN, ENTER, ESC, RIGHT, TAB, UP, escape, git, gone, leave_autofocused_composer, open_writable,
+    quit, settle,
 };
 use crate::support::{Fixture, Foreground, Keyboard, cases};
+use antislop::lean::code_review::{
+    Check, FindingState, NewFinding, Origin, Outcome, PartFile, Scope, Severity, Source,
+};
+use antislop::lean::code_size::Limits;
 use antislop::lean::daemon::{ConversationRequest, Request};
+use antislop::lean::store::{NewCodeReview, NewReviewPart, PartDone, PartKind, ReviewState, Store};
+use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
 
@@ -34,6 +41,11 @@ cases! {
     ui_rv_008_small_terminal => ("UI-RV-008", "small_terminal", ui_rv_008);
     ui_rv_009_keys_over_it => ("UI-RV-009", "help_actions_and_sessions_over_it", ui_rv_009);
     ui_rv_010_without_git => ("UI-RV-010", "second_review_without_git", ui_rv_010);
+    ui_rv_020_marks_stay => ("UI-RV-020", "marks_after_restart_and_session_switch", ui_rv_020);
+    ui_rv_021_arriving_finding => ("UI-RV-021", "finding_arrives_above_cursor", ui_rv_021);
+    ui_rv_022_refused_mark => ("UI-RV-022", "refused_mark_is_undone", ui_rv_022);
+    ui_rv_023_small_ascii => ("UI-RV-023", "findings_small_ascii_no_color", ui_rv_023);
+    ui_rv_024_widened => ("UI-RV-024", "detail_is_read_after_widening", ui_rv_024);
     ui_rv_090_offer_accepted => ("UI-RV-090", "tab_then_accept_opens_the_scope", ui_rv_090);
     ui_rv_091_offer_declined => ("UI-RV-091", "declined_is_not_back", ui_rv_091);
     ui_rv_092_offer_and_typing => ("UI-RV-092", "typing_is_sent_not_answered", ui_rv_092);
@@ -138,7 +150,7 @@ fn ui_rv_003() {
     assert_eq!(reviews(&fixture), 0, "the check alone started a review");
     tui.key(ENTER);
     tui.wait_text("1 Findings");
-    tui.wait_text("Code review / project ·");
+    tui.wait_text("Code review / project   ");
     assert_eq!(reviews(&fixture), 1);
     quit(tui, &mut fixture);
 }
@@ -296,6 +308,251 @@ fn ui_rv_010() {
     tui.wait_text("1 Findings");
     tui.wait_text("complete");
     assert_eq!(reviews(&fixture), 2);
+    quit(tui, &mut fixture);
+}
+
+const REVIEW: &str = "seeded-review";
+
+fn finding(check: &str, severity: Severity, path: &str, line: usize) -> NewFinding {
+    NewFinding {
+        check: check.into(),
+        origin: Origin::Measured,
+        severity,
+        state: FindingState::Open,
+        path: Some(path.into()),
+        line: Some(line),
+        end_line: Some(line),
+        function: None,
+        problem: "The function is too long.".into(),
+        evidence: "31 lines".into(),
+        suggestion: "Split it.".into(),
+    }
+}
+
+fn check_of(id: &str, source: Source, text: &str) -> Check {
+    Check {
+        id: id.into(),
+        source,
+        text: text.into(),
+        enabled: true,
+    }
+}
+
+fn part(kind: PartKind, check: &str) -> NewReviewPart {
+    NewReviewPart {
+        kind,
+        files: vec![PartFile {
+            path: "src/lib.rs".into(),
+            first_line: 1,
+            last_line: 3,
+        }],
+        checks: vec![check.into()],
+        reviewer: None,
+    }
+}
+
+/// A complete review with two findings; its second part is left for a finding
+/// that arrives later.
+fn seed_review(store: &Store, conversation: &str) {
+    let review = NewCodeReview {
+        id: REVIEW.into(),
+        scope: Scope::Project,
+        snapshot: "0".repeat(40),
+        base: None,
+        inventory: vec![
+            check_of("size:function_lines", Source::Size, "short functions"),
+            check_of("cmd:1", Source::Command, "cargo test"),
+        ],
+        limits: Limits::default(),
+        parts: vec![
+            part(PartKind::Size, "size:function_lines"),
+            part(PartKind::Command, "cmd:1"),
+        ],
+        skipped: Vec::new(),
+    };
+    store.create_code_review(conversation, &review).unwrap();
+    let done = PartDone {
+        findings: vec![
+            finding("size:function_lines", Severity::High, "src/lib.rs", 2),
+            finding("size:function_lines", Severity::Medium, "src/new.rs", 1),
+        ],
+        ..Default::default()
+    };
+    store.finish_code_review_part(REVIEW, 0, &done).unwrap();
+    let complete = ReviewState::Complete;
+    store.set_code_review_state(REVIEW, complete, None).unwrap();
+}
+
+/// A session holding the review, and a second session to switch to.
+fn reviewed() -> Fixture {
+    Fixture::configured(
+        |_, project| prepare_sources(project),
+        |store, conversation| {
+            store
+                .add_message(conversation, "user", "reviewed-session goal")
+                .unwrap();
+            let project = store.conversation(conversation).unwrap().project;
+            let other = store.create_conversation(&project).unwrap();
+            store
+                .add_message(&other.id, "user", "other-session goal")
+                .unwrap();
+            seed_review(store, conversation);
+        },
+    )
+}
+
+/// Opens the findings in a terminal started with `environment`.
+fn findings(fixture: &mut Fixture, environment: &[&str]) -> Foreground {
+    findings_sized(fixture, environment, (120, 40))
+}
+
+fn findings_sized(
+    fixture: &mut Fixture,
+    environment: &[&str],
+    (columns, rows): (u16, u16),
+) -> Foreground {
+    let mut tui = fixture.foreground_with(columns, rows, Keyboard::Degraded, |command| {
+        for name in environment {
+            command.env(name, "1");
+        }
+    });
+    tui.assert_active();
+    tui.wait_text("reviewed-session");
+    tui.wait_text("NAV");
+    tui.key(b":");
+    tui.key(b"Code review: choose");
+    tui.wait_text("Code review: choose the scope and start");
+    settle(&mut tui);
+    tui.key(ENTER);
+    tui.wait_text("src/new.rs:1");
+    tui
+}
+
+/// The numbers of the findings the store has as marked.
+fn marked(fixture: &Fixture) -> Vec<i64> {
+    let db = fixture.db();
+    let sql = "SELECT number FROM code_review_findings WHERE marked=1 ORDER BY number";
+    let mut statement = db.prepare(sql).unwrap();
+    let numbers = statement.query_map([], |row| row.get(0)).unwrap();
+    numbers.map(Result::unwrap).collect()
+}
+
+fn store(fixture: &Fixture) -> Store {
+    Store::open(&fixture.state.join("core.db")).unwrap()
+}
+
+fn switch_to(tui: &mut Foreground, session: &str) {
+    tui.key(b"o");
+    tui.wait_text("switch conversation");
+    tui.key(session.as_bytes());
+    tui.wait_text(session);
+    tui.key(ENTER);
+    gone(tui, "switch conversation");
+}
+
+fn ui_rv_020() {
+    let mut fixture = reviewed();
+    let mut tui = findings(&mut fixture, &[]);
+    tui.key(b" ");
+    tui.wait_text("marked 1");
+    tui.wait_for("the stored mark", |_| marked(&fixture) == [1]);
+    switch_to(&mut tui, "other-session");
+    gone(&mut tui, "Code review / project");
+    switch_to(&mut tui, "reviewed-session");
+    tui.wait_text("Code review / project");
+    tui.wait_text("marked 1");
+    tui.wait_text("[x] high");
+    quit(tui, &mut fixture);
+    restart(&mut fixture);
+    let mut tui = findings(&mut fixture, &[]);
+    tui.wait_text("marked 1");
+    tui.wait_text("[x] high");
+    quit(tui, &mut fixture);
+}
+
+/// A critical finding of the other check, announced as the runner does.
+fn add_critical_finding(fixture: &Fixture) {
+    let store = store(fixture);
+    let done = PartDone {
+        findings: vec![finding("cmd:1", Severity::Critical, "src/a.rs", 1)],
+        ..Default::default()
+    };
+    store.finish_code_review_part(REVIEW, 1, &done).unwrap();
+    let conversation = &fixture.conversation;
+    store
+        .append_event(conversation, None, None, "code_review_progress", &json!({}))
+        .unwrap();
+}
+
+fn ui_rv_021() {
+    let mut fixture = reviewed();
+    let mut tui = findings(&mut fixture, &[]);
+    let (_, before) = tui.wait_text("src/lib.rs:2");
+    add_critical_finding(&fixture);
+    let (_, above) = tui.wait_text("src/a.rs:1");
+    assert!(
+        above < before + 2,
+        "the new finding is not above the cursor"
+    );
+    tui.key(b" ");
+    tui.wait_text("marked 1");
+    tui.wait_for("the stored mark", |_| !marked(&fixture).is_empty());
+    assert_eq!(marked(&fixture), [1], "another finding was marked");
+    quit(tui, &mut fixture);
+}
+
+fn ui_rv_022() {
+    let mut fixture = reviewed();
+    let mut tui = findings(&mut fixture, &[]);
+    let id: String = open_writable(&fixture.state.join("core.db"))
+        .query_row(
+            "SELECT id FROM code_review_findings WHERE number=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let store = store(&fixture);
+    store
+        .set_code_review_outcome(REVIEW, &id, Outcome::Waiting, "")
+        .unwrap();
+    tui.key(b" ");
+    tui.wait_text("may not be marked");
+    tui.wait_text("marked 0");
+    gone(&mut tui, "[x]");
+    assert!(marked(&fixture).is_empty());
+    quit(tui, &mut fixture);
+}
+
+fn ui_rv_023() {
+    let mut fixture = reviewed();
+    let mut tui = findings(&mut fixture, &["NO_COLOR", "ANTISLOP_ASCII"]);
+    tui.resize(12, 5);
+    tui.wait_text("marked 0");
+    tui.key(b" ");
+    tui.wait_text("marked 1");
+    tui.wait_text("[x]H");
+    tui.key(ENTER);
+    tui.wait_text("[x] high");
+    escape(&mut tui);
+    tui.wait_text("[x]H");
+    tui.resize(80, 24);
+    tui.key(ENTER);
+    tui.wait_text("Suggested fix");
+    tui.wait_text("Split it.");
+    tui.key(RIGHT);
+    tui.wait_text("src/new.rs:1");
+    escape(&mut tui);
+    tui.wait_text("1 Findings");
+    quit(tui, &mut fixture);
+}
+
+/// Widening shows the detail pane, whose texts no key asked for.
+fn ui_rv_024() {
+    let mut fixture = reviewed();
+    let mut tui = findings_sized(&mut fixture, &[], (80, 24));
+    gone(&mut tui, "Split it.");
+    tui.resize(120, 40);
+    tui.wait_text("Split it.");
     quit(tui, &mut fixture);
 }
 

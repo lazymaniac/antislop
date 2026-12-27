@@ -34,6 +34,7 @@ pub(super) fn draw_remaining(
 /// A recovery consent arrives on its own and takes keys ahead of the review
 /// screen, so it is drawn over it.
 pub(super) fn draw_over_review(app: &mut App, frame: &mut Frame, theme: &Theme) {
+    draw_selection(app, frame);
     modal::draw_unblock(app, frame);
     draw_foreground(app, frame, theme);
 }

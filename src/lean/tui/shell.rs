@@ -119,6 +119,7 @@ fn run_loop(
         apply_pending(app, received);
         advance_frame(app);
         draw_frame(app, terminal, &rendering)?;
+        app.follow_review();
         copy_clipboard(app);
         if !handle_events(app)? {
             return Ok(());

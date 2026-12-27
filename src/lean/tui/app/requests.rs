@@ -1,6 +1,7 @@
 use super::super::*;
 
 pub(super) mod fetch;
+pub(in crate::lean::tui) mod in_order;
 pub(in crate::lean::tui) use fetch::ResultFetchCoordinator;
 
 impl App {

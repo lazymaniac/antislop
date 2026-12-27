@@ -98,9 +98,9 @@ repository, so only the session that previewed can start.
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
 state; a fixed one counts as `fixed` instead), `missing` (parts and failed or
-stopped rechecks a continue would run), the number of `skipped` and of
-`unreadable` files, the number of `marked` findings and `revision`. Read it
-again after each `code_review_progress` event.
+stopped rechecks a continue would run), the number of reviewed `files`, of
+`skipped` and of `unreadable` files, the number of `marked` findings and
+`revision`. Read it again after each `code_review_progress` event.
 
 `review_skipped` returns `{"skipped":[{path, reason, unreadable}],"more"}`
 after `after_path` (start with `""`). The list is fixed when the review starts.

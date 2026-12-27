@@ -34,17 +34,9 @@ fn paths(resolved: &Resolved) -> Vec<&str> {
 
 /// How many checks of each source are switched on.
 fn per_source(checks: &[Check]) -> BTreeMap<&'static str, usize> {
-    let sources = ["size", "command", "risk", "hygiene", "gate"];
-    let mut counts = BTreeMap::from(sources.map(|source| (source, 0)));
+    let mut counts = BTreeMap::from(Source::NAMES.map(|source| (source, 0)));
     for check in checks.iter().filter(|check| check.enabled) {
-        let source = match check.source {
-            Source::Size => "size",
-            Source::Command => "command",
-            Source::Risk(_) => "risk",
-            Source::Hygiene => "hygiene",
-            Source::Gate(_) => "gate",
-        };
-        *counts.entry(source).or_default() += 1;
+        *counts.entry(check.source.name()).or_default() += 1;
     }
     counts
 }
@@ -73,6 +65,7 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
         "base": review.base,
         "parts": parts,
         "results": results(review, &counts),
+        "files": review.files_in_full().count(),
         "missing": core.missing_review_work(review),
         "skipped": skipped,
         "unreadable": unreadable,
