@@ -1252,7 +1252,7 @@ summary and `090–099` first-open offer.
   2. Press `:`, then `Esc`.
   3. Press `o`, then `Esc`.
 - **Expected Design Results:**
-  1. `?` shows the help of the code review screen, `:` the actions menu and `o` the session switcher, each over the review screen.
+  1. `?` shows the help of the code review screen, `:` the actions menu and `o` the session switcher, each over the review screen. The help names the keys of all three tabs: Findings, Coverage and Fix.
   2. Every `Esc` returns to the scope step.
 
 ### Additional case `UI-RV-010`: A Second Review Without Git

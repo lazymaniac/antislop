@@ -27,7 +27,17 @@ const COVERAGE: &[&str] = &[
     "f / /            filter by state / by text",
     "Enter            open a file; findings of a failed check; else the whole reason",
     "i                the whole reason of any row, a failed one too",
-    "Ctrl+X / Ctrl+R  stop the review / continue what is missing",
+];
+
+const FIX: &[&str] = &[
+    "Fix:",
+    "Space            mark or unmark a finding, also one that failed again or was left",
+    "Enter            on the button create the fix plan; on a finding open the detail",
+    "t                next rigor, for this fix only",
+    "p                open the session of the fix under the cursor, or of the newest",
+    "r                read again after a failed read",
+    "Esc              close the detail",
+    "Ctrl+X / Ctrl+R  any tab: stop the review / continue what is missing, recheck a fix",
 ];
 
 const ANYWHERE: &[&str] = &[
@@ -42,6 +52,9 @@ const ANYWHERE: &[&str] = &[
 ];
 
 pub(super) fn lines() -> Vec<String> {
-    let parts = [SCREEN, FINDINGS, COVERAGE, ANYWHERE];
+    let parts = [SCREEN, FINDINGS, COVERAGE, FIX, ANYWHERE];
     parts.concat().into_iter().map(str::to_owned).collect()
 }
+
+#[cfg(test)]
+mod tests;
