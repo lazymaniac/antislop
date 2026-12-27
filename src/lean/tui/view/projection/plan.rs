@@ -23,6 +23,8 @@ pub(super) fn on_plan_proposed(
     let preserve_live_graph =
         payload["scope_revision"].is_string() && payload["plan"].as_str() == view.plan.as_deref();
     view.pending_scope_revision = payload["scope_revision"].is_string();
+    let scope = payload["scope"]["summary"].as_str();
+    view.learn_goal(scope.unwrap_or_default());
     view.plan = payload["plan"].as_str().map(str::to_owned);
     view.plan_head_revision = payload["base_revision"].as_i64().unwrap_or(0);
     view.plan_doc = payload["document"].as_str().unwrap_or_default().to_owned();

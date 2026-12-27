@@ -25,7 +25,8 @@ pub(super) fn on_agent_final(
     }
     match (result, key.strip_prefix("worker:")) {
         (TurnResult::Completed { summary, .. }, Some(task)) => {
-            let summary = crate::lean::tasks::bound(&clean_line(&summary), HANDOVER_LIMIT);
+            let told = crate::lean::tasks::told_to_user(&summary);
+            let summary = crate::lean::tasks::bound(&clean_line(told), HANDOVER_LIMIT);
             view.handovers.insert(task.to_owned(), summary);
         }
         (TurnResult::Plan { document, .. }, None) => {

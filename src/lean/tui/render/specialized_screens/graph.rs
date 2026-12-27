@@ -64,11 +64,15 @@ impl App {
         self.draw_graph_position_markers(frame, inner, margins, &graph, theme);
         let mut canvas =
             Canvas::new_window(self.offset.0, self.offset.1, inner.width, inner.height);
+        let page = self.told_page(&graph.work);
         graph.render_with(
             &self.view,
             &mut canvas,
             self.relations,
-            &self.selected,
+            graph::InFocus {
+                card: &self.selected,
+                page,
+            },
             theme,
             self.scene_tick(),
         );

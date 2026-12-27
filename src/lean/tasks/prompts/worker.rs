@@ -101,9 +101,19 @@ fn worker_prompt_opening(
         change_rules,
         project = project,
         continuation = continuation,
+        explanation = explanation(task),
         criteria = criteria,
         binding = binding
     )
+}
+
+/// How the plan tells the user about `task`: the worker goes on from there.
+fn explanation(task: &TaskContract) -> String {
+    let summary = task.summary.as_deref().unwrap_or_default().trim();
+    if summary.is_empty() {
+        return String::new();
+    }
+    format!(prompts::template!(WORKER_EXPLANATION), summary)
 }
 
 fn worker_prompt_closing(task: &TaskContract, continued: bool) -> String {

@@ -169,7 +169,7 @@ impl<'a> Brief<'a> {
 
     /// The task whose round and checks the room shows: the unit's own, also
     /// while somebody still compares the options for it.
-    fn subject(&self) -> Option<&'a TaskRow> {
+    pub(super) fn subject(&self) -> Option<&'a TaskRow> {
         let own = self.unit.task.as_deref();
         let own = own.and_then(|id| self.view.tasks.iter().find(|task| task.id == id));
         own.or(self.task)

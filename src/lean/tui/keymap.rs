@@ -66,6 +66,8 @@ pub(super) const GRAPH: Keys = &[
     ('f', "filters"),
     ('m', "menu of the selected card"),
     ('a', "follow who works; again: the next one"),
+    (',', "office: the agent's story, previous page"),
+    ('.', "office: the agent's story, next page"),
     ('z', "fold / unfold card"),
     ('1', "dependencies (or first card tab)"),
     ('2', "review (or second card tab)"),

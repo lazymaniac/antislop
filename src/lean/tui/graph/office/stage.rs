@@ -1,7 +1,7 @@
 //! The part of the building that is on screen, painted back to front as
 //! pixels and turned into cells once, with the words on top.
 
-use super::art::{Art, Paint};
+use super::art::{Art, Paint, mix};
 use super::pixmap::{CELL_H, CELL_W, Pixels, Rgb, dot};
 use super::*;
 
@@ -21,6 +21,9 @@ pub(super) struct Bubble {
     pub(super) at: (i32, i32),
     pub(super) mouth: i32,
     pub(super) rows: Vec<String>,
+    /// Stands below the words at the right, fainter; empty where there is
+    /// nothing to add.
+    pub(super) foot: String,
     /// Paper and ink.
     pub(super) colors: (Rgb, Rgb),
     /// How many characters were spoken so far.
@@ -84,8 +87,9 @@ impl Stage {
     /// and so does one behind the words of somebody else.
     pub(super) fn bubble(&mut self, bubble: Bubble) -> bool {
         const NIGHT: Rgb = colors::NIGHT;
-        let widest = bubble.rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
-        let rows = bubble.rows.len() as i32;
+        let words = bubble.rows.iter().chain([&bubble.foot]);
+        let widest = words.map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
+        let rows = bubble.rows.len() as i32 + i32::from(!bubble.foot.is_empty());
         let (Ok(left), Ok(top)) = (u16::try_from(bubble.at.0), u16::try_from(bubble.at.1)) else {
             return false;
         };
@@ -108,6 +112,11 @@ impl Stage {
             art.rect(tail, y + height + step - 1, wide, 1, paper);
         }
         let mut left_to_say = bubble.spoken;
+        if !bubble.foot.is_empty() {
+            let foot = format!("{:>1$} ", bubble.foot, widest as usize - 1);
+            let row = top + bubble.rows.len() as u16;
+            self.write((left, row), foot, style(mix(paper, ink, 0.6), paper));
+        }
         let ink = style(ink, paper);
         for (row, line) in (top..).zip(bubble.rows) {
             let shown: String = line.graphemes(true).take(left_to_say).collect();

@@ -31,6 +31,7 @@ mod rooms;
 mod screens;
 mod site;
 mod stage;
+mod story;
 mod talk;
 mod tubes;
 
@@ -48,6 +49,7 @@ use screens::Act;
 use stage::{Bubble, Stage};
 
 pub(in crate::lean::tui) use portrait::{RECEPTIONIST, Resident, receptionist, resident};
+pub(in crate::lean::tui) use story::Tale;
 
 /// The column of a room where the tubes of its dependencies meet it, clear of
 /// the people below and of what they say.
@@ -74,12 +76,21 @@ fn speech_columns(width: u16) -> usize {
 /// The most rows that whoever works on `unit` fills with words above a room
 /// `width` columns wide, once it is in focus.
 pub(super) fn speech_rows(view: &View, unit: &WorkUnit, width: u16) -> u16 {
-    let lines = talk::lines(&Brief::new(view, unit));
-    let rows = lines.iter().map(|speech| {
+    let brief = Brief::new(view, unit);
+    let pages = story::pages(&brief);
+    // The number of the page stands below the words.
+    let foot = usize::from(!pages.is_empty());
+    let now = talk::lines(&brief);
+    let rows = pages.iter().chain(&now).map(|speech| {
         let columns = talk::columns(speech, speech_columns(width));
-        talk::rows(speech, columns, talk::TALL).len()
+        talk::rows(speech, columns, talk::TALL - foot).len()
     });
-    rows.max().unwrap_or(0) as u16
+    (rows.max().unwrap_or(0) + foot) as u16
+}
+
+/// The story that whoever works on `unit` tells once it is in focus.
+pub(in crate::lean::tui) fn tale(view: &View, unit: &WorkUnit) -> Tale {
+    Tale::new(&Brief::new(view, unit))
 }
 
 /// What `unit` asks of the user right now.
@@ -267,6 +278,8 @@ pub(super) struct Room<'a> {
     theme: &'a Theme,
     tick: u64,
     selected: &'a str,
+    /// The page of the story that is on in the room in focus.
+    page: Option<usize>,
 }
 
 impl<'a> Room<'a> {
@@ -275,14 +288,15 @@ impl<'a> Room<'a> {
         view: &'a View,
         theme: &'a Theme,
         tick: u64,
-        selected: &'a str,
+        focus: InFocus<'a>,
     ) -> Self {
         Self {
             graph,
             view,
             theme,
             tick,
-            selected,
+            selected: focus.card,
+            page: focus.page,
         }
     }
 
@@ -668,6 +682,26 @@ impl<'a> Room<'a> {
         }
     }
 
+    /// What whoever is in focus says: the page of their story that is on, or
+    /// what happens now, with the foot of the page.
+    fn told(&self, brief: &Brief<'_>) -> (Vec<String>, String) {
+        let mut pages = match self.page {
+            Some(_) => story::pages(brief),
+            None => Vec::new(),
+        };
+        let now = pages.len();
+        let page = self.page.unwrap_or(0).min(now);
+        let foot = match now {
+            0 => String::new(),
+            _ => story::foot(page, now + 1),
+        };
+        if page < now {
+            (pages.swap_remove(page), foot)
+        } else {
+            (talk::speech(brief, self.tick), foot)
+        }
+    }
+
     /// Whoever needs the user, or is in focus, keeps talking; the others take
     /// turns, so that the building is lively and still readable. What was
     /// asked for gets the most room: who is in focus tells the whole story.
@@ -692,8 +726,16 @@ impl<'a> Room<'a> {
         if is_closed(node.height) || !(selected || urgent || excited || works && turn < STAYS) {
             return;
         }
-        let speech = talk::speech(brief, self.tick);
-        let rows = |columns, most| talk::rows(&speech, columns, most);
+        let (speech, foot) = if selected {
+            self.told(brief)
+        } else {
+            (talk::overheard(brief, self.tick), String::new())
+        };
+        let rows = |columns, most: usize| {
+            // A foot without words above it says nothing.
+            let foot = usize::from(!foot.is_empty() && most > 2);
+            talk::rows(&speech, columns, most - foot)
+        };
         let most = match (selected, urgent) {
             (true, _) => talk::TALL,
             (_, true) => 5,
@@ -720,11 +762,17 @@ impl<'a> Room<'a> {
                 continue;
             }
             let rows = rows(columns, most);
-            let widest = rows.iter().map(|row| row.width()).max().unwrap_or(0) as i32 + 2;
+            let foot = if most > 2 && foot.width() <= columns {
+                foot.clone()
+            } else {
+                String::new()
+            };
+            let words = rows.iter().chain([&foot]).map(|row| row.width());
+            let widest = words.max().unwrap_or(0) as i32 + 2;
             let last = i32::from(node.right()) - widest - 1;
             let x = ((head + 14) / 2 + 1).min(last).max(i32::from(node.x) + 1);
             let y = if above {
-                top - rows.len() as i32
+                top - rows.len() as i32 - i32::from(!foot.is_empty())
             } else {
                 top + 1
             };
@@ -732,6 +780,7 @@ impl<'a> Room<'a> {
                 at: (x, y),
                 mouth: head + 9,
                 rows,
+                foot,
                 colors: colors::bubble(brief.attention(), selected),
                 spoken,
             };

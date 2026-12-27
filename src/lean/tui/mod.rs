@@ -21,6 +21,7 @@ mod app {
     pub(super) mod presence;
     mod projects;
     pub(super) mod requests;
+    pub(in crate::lean::tui) mod telling;
     mod workflow;
 }
 #[cfg(test)]

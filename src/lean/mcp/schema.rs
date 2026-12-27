@@ -123,7 +123,7 @@ pub(super) fn planned_task() -> Value {
             "delivery":{"enum":["untracked"],"description":prompts::PLANNED_TASK_DELIVERY},
             "acceptance_criteria":{"type":"array","minItems":1,"items":object(json!({"id":{"type":"string","description":prompts::ACCEPTANCE_CRITERION_ID_DESCRIPTION},"text":{"type":"string"}}), &["id","text"])},
             "section":{"type":"string"},
-            "summary":{"type":"string"}
+            "summary":{"type":"string","description":prompts::PLANNED_TASK_SUMMARY}
         }),
         &[
             "id",
@@ -132,6 +132,7 @@ pub(super) fn planned_task() -> Value {
             "kind",
             "change_kind",
             "acceptance_criteria",
+            "summary",
         ],
     )
 }

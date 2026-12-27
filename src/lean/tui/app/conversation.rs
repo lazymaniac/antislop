@@ -150,6 +150,7 @@ impl App {
         self.graph_visibility_exception = None;
         self.graph_revealed = None;
         self.graph_follow = Default::default();
+        self.telling = Default::default();
         self.graph_resize_anchors.forget();
         self.graph_collapsed.clear();
         self.graph_grouping = graph::GroupingMode::default();

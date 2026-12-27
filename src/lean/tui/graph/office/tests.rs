@@ -6,6 +6,7 @@ mod building;
 mod closed;
 mod pictures;
 mod queue;
+mod stories;
 
 fn office() -> Theme {
     Theme::new(true, false).with_office(true)

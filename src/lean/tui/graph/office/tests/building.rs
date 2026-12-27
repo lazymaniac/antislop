@@ -9,7 +9,7 @@ const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (2
 fn stage(graph: &Graph, view: &View, selected: &str, tick: u64) -> Stage {
     let canvas = Canvas::new(graph.width, graph.height);
     let relations = Relations::default();
-    Room::new(graph, view, &office(), tick, selected).stage(&canvas, relations)
+    Room::new(graph, view, &office(), tick, selected.into()).stage(&canvas, relations)
 }
 
 #[test]
@@ -681,9 +681,10 @@ fn a_card_comes_into_view_with_what_is_said_above_it() {
     let shown = |node: &Node, rows| graph.shown_around(&view, node, rows);
     let below = lead.y + lead.height + 1;
     assert_eq!(shown(lead, 44), (0, below), "the roof as well");
-    assert_eq!(shown(lead, 24), (lead.y - 4, lead.height + 5));
+    // The longest page of the story counts, not what is said right now.
+    assert_eq!(shown(lead, 24), (lead.y - 7, lead.height + 8));
     let node = graph.node("worker:office").unwrap();
-    assert_eq!(shown(node, 44), (node.y - 3, node.height + 4));
+    assert_eq!(shown(node, 44), (node.y - 5, node.height + 6));
     assert_eq!(shown(node, node.height), (node.y, node.height));
     // Who has more to say gets the rows for it, as far as they go.
     let mut view = view;
