@@ -11,6 +11,8 @@ mod repair;
 use link::{Link, examine};
 
 const CHECKOUTS: [&str; 3] = ["worktrees", "session-worktrees", "session-merges"];
+/// The one checkout in `verification`, which also holds the check logs.
+pub(in crate::lean) const BASELINE: &str = "verification/baseline";
 
 fn entries(directory: &Path) -> Result<Vec<OsString>> {
     let listed = match fs::read_dir(directory) {
@@ -34,6 +36,11 @@ fn removed(directory: &Path) -> bool {
         && directory
             .parent()
             .is_some_and(|parent| matches!(present(parent), Ok(true)))
+}
+
+/// Whether something other than a directory, such as a symlink, is at `path`.
+fn not_a_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
 }
 
 impl Migration<'_> {
@@ -84,10 +91,29 @@ impl Migration<'_> {
     }
 
     fn record_repairs(&mut self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {
+        let repairs = self.checkouts_to_repair(former, reports)?;
+        let scratch = self.state.join("task-state");
+        let moved: Vec<_> = entries(&scratch)?
+            .into_iter()
+            .map(|name| scratch.join(name))
+            .collect();
+        self.store.record_relocation(&Relocation {
+            former,
+            current: self.state,
+            repairs: &repairs,
+            moved: &moved,
+        })
+    }
+
+    fn checkouts_to_repair(
+        &self,
+        former: &Path,
+        reports: &mut Vec<Report>,
+    ) -> Result<Vec<PathBuf>> {
         let mut repairs = Vec::new();
         for directory in CHECKOUTS {
             let root = self.state.join(directory);
-            if fs::symlink_metadata(&root).is_ok_and(|metadata| !metadata.is_dir()) {
+            if not_a_directory(&root) {
                 reports.push(self.untouched(&root, "it is not a real directory"));
                 continue;
             }
@@ -100,17 +126,36 @@ impl Migration<'_> {
                 }
             }
         }
-        let scratch = self.state.join("task-state");
-        let moved: Vec<_> = entries(&scratch)?
-            .into_iter()
-            .map(|name| scratch.join(name))
-            .collect();
-        self.store.record_relocation(&Relocation {
-            former,
-            current: self.state,
-            repairs: &repairs,
-            moved: &moved,
-        })
+        repairs.extend(self.baseline_repair(former));
+        Ok(repairs)
+    }
+
+    /// The baseline, if its link needs repair. Nothing else about it is
+    /// reported: the next check recreates it or says why it cannot.
+    fn baseline_repair(&self, former: &Path) -> Option<PathBuf> {
+        let path = self.state.join(BASELINE);
+        if path.parent().is_some_and(not_a_directory) {
+            return None;
+        }
+        let link = examine(&path, &former.join(BASELINE));
+        matches!(link, Link::Former(_) | Link::Unreachable).then_some(path)
+    }
+
+    /// Where a pending checkout's `.git` file leads; none once it is removed.
+    fn pending_link(&self, repair: &PendingRepair) -> Option<Link> {
+        let checkout = &repair.current;
+        if *checkout == self.state.join(BASELINE) {
+            let directory = checkout.parent()?;
+            if not_a_directory(directory) {
+                let why = format!("{} is not a real directory", directory.display());
+                return Some(Link::Foreign(why));
+            }
+            // The user may delete `verification` as a whole.
+            if matches!(present(directory), Ok(false)) {
+                return None;
+            }
+        }
+        (!removed(checkout)).then(|| examine(checkout, &repair.former))
     }
 
     fn move_session_records(&self, former: &Path, reports: &mut Vec<Report>) -> Result<()> {

@@ -2,6 +2,7 @@
 //! prune` can take its entry away and another worktree can then get the same
 //! one, so what is at its place is decided before any Git command runs there.
 
+use crate::lean::core::migration::relocation::BASELINE;
 use crate::lean::core::migration::relocation::link::{
     Entry, Link, entry_of, registered_checkout, require_directory,
 };
@@ -25,8 +26,7 @@ type Examined<T> = std::result::Result<T, String>;
 impl Core {
     /// One checkout serves every baseline, so its build output is reused.
     pub(super) fn baseline_checkout(&self, project: &Path, base: &str) -> Result<PathBuf> {
-        let directory = self.state.canonicalize()?.join("verification");
-        let path = directory.join("baseline");
+        let path = self.state.canonicalize()?.join(BASELINE);
         match found_at(project, &path, &self.store.former_paths(&path)?)? {
             Found::Usable => {
                 git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
@@ -35,7 +35,7 @@ impl Core {
                 return Ok(path);
             }
             Found::Stale => empty_stale(&path)?,
-            Found::Nothing => fs::create_dir_all(&directory)?,
+            Found::Nothing => fs::create_dir_all(directory_of(&path))?,
         }
         // A check never prunes, which could drop a checkout waiting for repair.
         // Forcing twice takes over this path's own registration, even one
@@ -49,10 +49,13 @@ impl Core {
     }
 }
 
+fn directory_of(baseline: &Path) -> &Path {
+    baseline.parent().expect("the baseline has a directory")
+}
+
 /// Reads the baseline's place without starting Git in it.
 fn found_at(project: &Path, path: &Path, former: &[PathBuf]) -> Result<Found> {
-    let directory = path.parent().expect("the baseline has a directory");
-    if !real_directory(directory)? || !real_directory(path)? {
+    if !real_directory(directory_of(path))? || !real_directory(path)? {
         return Ok(Found::Nothing);
     }
     let mut entries = fs::read_dir(path).map_err(|error| refused(path, &error.to_string()))?;
@@ -146,7 +149,7 @@ fn in_place(home: &Path, admin: &Path) -> Examined<bool> {
 /// A state directory moved by hand leaves the entry naming the former place.
 fn moved_by_hand(home: &Path) -> Examined<bool> {
     let there = present(home).map_err(|error| error.to_string())?;
-    Ok(!there && home.ends_with("verification/baseline"))
+    Ok(!there && home.ends_with(BASELINE))
 }
 
 /// Deletes the `.git` file last, so that after an interruption the directory is

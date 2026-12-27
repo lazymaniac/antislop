@@ -25,11 +25,11 @@ impl Migration<'_> {
     ) -> std::result::Result<Linked, Failure> {
         let mut linked = Linked::new();
         for repair in self.store.pending_repairs()? {
-            if removed(&repair.current) {
+            let Some(link) = self.pending_link(&repair) else {
                 self.store.forget_repair(&repair)?;
                 continue;
-            }
-            let why = match examine(&repair.current, &repair.former) {
+            };
+            let why = match link {
                 Link::Current(common) | Link::Former(common) => {
                     linked.entry(common).or_default().push(repair);
                     continue;

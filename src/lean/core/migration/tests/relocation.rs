@@ -38,10 +38,10 @@ fn compact(conversation: &str) -> String {
 
 fn checkout_to_repair(fixture: &Fixture, directory: &str, name: &str) -> (PathBuf, Vec<String>) {
     let path = dirty_checkout(fixture, directory, name);
-    let kept = if directory == "worktrees" {
-        name.to_owned()
-    } else {
+    let kept = if directory.starts_with("session-") {
         compact(&fixture.conversation)
+    } else {
+        name.to_owned()
     };
     (Path::new(directory).join(kept), work(&path))
 }
@@ -112,6 +112,7 @@ impl Renamed {
             ("worktrees", "one"),
             ("session-worktrees", &session),
             ("session-merges", &session),
+            ("verification", "baseline"),
         ]
         .into_iter()
         .map(|(directory, name)| checkout_to_repair(&fixture, directory, name))
