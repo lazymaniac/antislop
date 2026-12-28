@@ -2,6 +2,16 @@
 
 > **Purpose:** This document defines the expected user-facing design and black-box E2E test cases for the `antislop` Terminal UI (TUI). Every test case specifies preconditions, configuration matrices, user actions, and expected observable outcomes — independent of internal implementation details — to serve as a reviewable product specification and regression suite.
 
+## What is tested
+
+`antislop` runs coding agents, such as Claude Code or Codex, on a Git project and lets the user follow and steer them in a terminal. To read the test cases you need to know this much:
+
+- **Session.** One request and all work on it. The interface also calls it a *conversation*. In a session a **plan** splits the request into **tasks**, and a task goes through **rounds**: a worker does it, a reviewer checks it, and the worker corrects it until the reviewer approves.
+- **Agents.** The *orchestrator* talks to the user and leads the session. The *planner* writes the plan and the *plan reviewer* checks it. *Workers* and *reviewers* do the tasks. The *auditor* checks the whole result at the end.
+- **Rigor.** How much of this a session gets, from a small change to a security fix. The interface sometimes says *regime*, which is the same. Some rigors add an *options stage*, which compares solutions before the plan, and *quality gates*, which review the whole result.
+- **Screen.** The *Canvas* shows the agents and tasks as a graph. The *Workbench* shows one of them in detail: its summary, its terminal, its changes and its conversation. The *Direction Dock* at the bottom holds the *composer*, where the user writes, and the decisions that wait for an answer.
+- **Several windows.** Only one window at a time may change a session. It holds the *write lease*; every other window is an *observer* and can only read.
+
 ---
 
 ## Global Configuration Matrix
@@ -18,6 +28,8 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 | **Execution Mode / Rigor** | **Standard Rigors** (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) · **Direct Execution** (`/direct`) |
 | **Client Ownership** | **Active Controller** (exclusive write lease) · **Observer** (read-only until explicit `Take control`) |
 
+Run every case in a throwaway project with a state directory of its own (`ANTISLOP_STATE_ROOT`). Put stand-ins for the agent CLIs and for `gh` on `PATH`, and give the repository no remote that exists outside the test. Cases that merge, open a pull request, delete or cancel really do it.
+
 ## Input Modes
 
 The TUI is always in one of two modes, shown as a badge in the bottom-right corner.
@@ -30,7 +42,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
 
-Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` rigor, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` rigor, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
 
 ---
 
@@ -75,7 +87,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. Left header displays `> antislop <project> <branch>` (falling back to cached project branch before session branch exists, or `—` / `-` in ASCII if unavailable).
   2. Long project and branch names clip cleanly on grapheme boundaries before colliding with the right-hand status/clock area.
-  3. Right header displays `<status> · MM:SS` (`ready`, `running`, or `paused`; switches to `H:MM:SS` once total reaches 1 hour).
+  3. Right header displays `<status> · MM:SS` (`ready`, `running`, or `paused`; switches to `HH:MM:SS`, such as `01:00:00`, once total reaches 1 hour).
   4. The session clock **unions overlapping agent intervals**: 2 concurrent agents running for 10s count as `00:10` (not `00:20`), and idle gaps do not increment the clock.
   5. Reopening or switching back to the session restores the exact accumulated work time from the event log.
 
@@ -158,7 +170,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   3. Relaunch, open Plan View, press `q` (must close Plan View, not exit the application).
 - **Expected Design Results:**
   1. `q` exits only from top-level navigation mode (confirming first when unsent drafts exist); in Composer/Editor it types `q`; in modals/Plan View it closes that surface.
-  2. `Ctrl+C` exits cleanly from non-PTY surfaces.
+  2. `Ctrl+C` exits at once from non-PTY surfaces, without asking first: an unsent draft is lost.
   3. On exit, the terminal is fully restored: raw mode disabled, alternate screen exited, mouse reporting disabled, bracketed paste disabled, keyboard enhancement popped, cursor visible.
 
 ### `UI-SH-008`: Clickable Bottom Keybar & Dynamic Shortcut Reflection
@@ -268,22 +280,21 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. When a new message arrives while the user is reading scrolled content, the viewport stays anchored on the content being read (does not jump unexpectedly).
   3. Switching conversations and returning preserves the remembered scroll position without resetting during initial loading frames.
 
-### `UI-CV-007`: Expanded Work Card Mode
-- **Component / Surface:** Canvas Expanded Card
+### `UI-CV-007`: From a Task Card to Its Workbench
+- **Component / Surface:** Canvas Card & Workbench Tabs
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`; task with code delivery vs. report-only task; multi-round task.
 - **Preconditions:** Task with 2+ rounds and code changes; another task with report-only delivery.
 - **User Actions:**
-  1. Expand a code-delivery task card; cycle tabs with `←`/`→` and `1`–`3` (`Details`, `Results`, `Diff`).
-  2. Scroll tab content (`↑`/`↓`, `PgUp`/`PgDn`, mouse wheel).
-  3. Step to an earlier round with `,` and back with `.` while on `Diff`.
-  4. Expand a report-only task card and verify available tabs.
-  5. Resize terminal while card is expanded.
+  1. Select the card of the code-delivery task and press `Enter`; cycle the tabs with `←`/`→` and `1`–`4`.
+  2. Scroll the content of each tab (`↑`/`↓`, `PgUp`/`PgDn`, mouse wheel).
+  3. On `Diff`, step to an earlier round with `,` and back with `.`.
+  4. Return to the canvas with `Esc` and open the report-only task in the same way.
+  5. Resize the terminal while the Workbench is open.
 - **Expected Design Results:**
-  1. Code-delivery task exposes 3 tabs (`Details`, `Results`, `Diff`); report-only task exposes 2 tabs (`Details`, `Results`).
-  2. Historical round on `Diff` clearly states that no historical diff is retained for that round rather than showing the live round's diff.
-  3. Resizing reflows expanded card cleanly within viewport margins without text overflow.
-  4. Expanded card never silently attaches a live PTY.
+  1. The code-delivery task has 4 tabs (`1 Summary`, `2 PTY`, `3 Diff`, `4 Conversation`), the report-only task 3, without `Diff`. Both open on `Summary`; nothing opens the live PTY but its tab.
+  2. An earlier round on `Diff` says that its diff is not retained instead of showing the one of the live round.
+  3. Resizing reflows the content without text outside its area.
 
 ### `UI-CV-008`: Direct Dependency Linking Mode (`l`)
 - **Component / Surface:** Canvas Dependency Linking
@@ -416,12 +427,12 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Press `,` to step back to Round 2, then Round 1.
   2. Attempt to open composer (`i`) to send a message while viewing Round 1.
-  3. View `2 PTY` on Round 1, then press `L` to explicitly resume the historical round PTY (if retained).
+  3. View `2 PTY` on Round 1. Go to `1 Summary`, press `L` to explicitly resume the session of that round (if retained), and open `2 PTY` again.
   4. Press `.` until returning to the live round (Round 3).
 - **Expected Design Results:**
   1. Header clearly indicates the historical round (`Round 1 · history · return to current to send`); Round 0 is never shown once Round ≥ 1 exists.
   2. Sending messages is blocked on historical rounds with a clear notice (`Select the live round to send a message.`), never silently routed to the live agent.
-  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it shows read-only status until explicitly resumed (`L`) or displays that no retained snapshot is available.
+  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it shows read-only status until explicitly resumed (`L` on another tab; on the PTY tab it only says that it is not available there) or displays that no retained snapshot is available.
   4. Returning to the live round restores full live PTY and messaging capability.
 
 ### `UI-WB-008`: Native PTY Failure & Input Recovery
@@ -431,10 +442,12 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** User is focused in live PTY (`native_input` active) when the daemon rejects or drops terminal input (e.g., terminal detached/died mid-type).
 - **User Actions:**
   1. Type or paste text into the live PTY as the terminal connection fails.
+  2. Leave the terminal with `Ctrl+]` and open the composer of that agent.
+  3. Go to `1 Summary` and press `T`.
 - **Expected Design Results:**
-  1. Native input mode exits automatically and surfaces the raw terminal error visibly.
-  2. The typed/pasted text that failed to deliver is **recovered into the agent's composer draft** (and composer opens) so the user's input is not lost.
-  3. Pressing `T` allows manual retry of PTY attachment without automatic kill loops.
+  1. The panel of the terminal says why it is empty. The keys stay with it until `Ctrl+]`.
+  2. The typed/pasted text that was not delivered is kept in the agent's draft: the composer shows it when it is opened, and a draft that was there before is not overwritten.
+  3. `T` tries to attach the terminal again, once per press. On the PTY tab it only says that it is not available there.
 
 ### `UI-WB-009`: Per-Target Tab, Scroll & Search Query Memory
 - **Component / Surface:** Workbench Navigation State
@@ -521,7 +534,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Press `i` to focus the Direction Dock inline editor.
   2. Type multi-line text containing ZWJ emoji (`👩‍💻`), combining diacritics (`e\u{301}`), and CJK wide characters (`日本語`), using `Alt+Enter` / `Ctrl+J` for newlines.
   3. Move cursor with `←`/`→`, `Alt+←`/`Alt+→` (word), `Home`/`End`, `Ctrl+A`/`Ctrl+E`, `↑`/`↓` (visual lines across wrapped rows).
-  4. Test `Backspace`, `Delete`, `Ctrl+W`/`Alt+Backspace` (word back), `Ctrl+U` (to line start), `Ctrl+K` (to line end).
+  4. Test `Backspace`, `Delete`, `Ctrl+W` (word back; `Alt+Backspace` removes the last attached image here, see `UI-ED-004`), `Ctrl+U` (to line start), `Ctrl+K` (to line end).
   5. Press `Esc` to leave the composer, then `i` to return.
 - **Expected Design Results:**
   1. Direction editor occupies the bottom dock inline (not a centered popup) with its keybar directly below; the input box expands smoothly (up to max lines) and shows clickable `Send` / `Cancel` buttons at `≥ 45` cols.
@@ -541,7 +554,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. Header accurately reflects target recipient and active delivery mode (`queue for next turn`, `steer the running turn`, `interrupt and steer`).
   2. `@all` broadcasts to all active workers; `Steer` delivers to the running turn; `Interrupt` interrupts the running turn (e.g., sending interrupt signal/ESC) and steers it.
-  3. Sending images in `Steer` or `Interrupt` mode is blocked with an explanatory notice (`Images require Queue mode`), preserving both the draft text and image attachments.
+  3. Sending images in `Steer` or `Interrupt` mode is blocked with an explanatory notice (`Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.`), preserving both the draft text and image attachments.
 
 ### `UI-ED-003`: Command Palette & Rigor / Direct Execution Selection
 - **Component / Surface:** Command Palette (`:`) & Rigor Picker (`M`)
@@ -556,7 +569,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. Composer header displays the active rigor label (or `Direct execution · <rigor>` when `/direct` is active).
   2. Selecting a rigor applies its workflow semantics (options tasks, quality gates, plan audit) consistently across planning and UI replay.
-  3. `/direct` bypasses committee/gates while retaining task reviewer verification.
+  3. `/direct` bypasses the options stage, the plan review and the quality gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
   5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/code-review`. `/code-review` opens the screen with that scope and leaves the selected rigor unchanged.
 
@@ -653,11 +666,11 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24` (`identity.width ≥ 60` vs `< 60`).
 - **Preconditions:** Active session with a CLI approval dialog held by the orchestrator (in `Autonomous` mode) AND one user-facing question in the queue.
 - **User Actions:**
-  1. Open Command Palette (`:`) and switch between `Approvals Autonomous`, `Approvals Automatic` and `Approvals Supervised`.
-  2. Observe the top-right header waiting badge (`N decisions waiting`) alongside the dock's queue head (`1 of M`).
+  1. Open Command Palette (`:`) and switch between `Approvals: the orchestrator decides, you can overrule` (Autonomous), `Approvals: automatic one-time permissions` (Automatic) and `Approvals: you decide what agents may do` (Supervised).
+  2. Observe the top-right header waiting badge (`N decision(s) waiting`) alongside the dock's queue head (`1 of M`).
 - **Expected Design Results:**
   1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.
-  2. When an approval is held by the orchestrator (so it has no user row in the dock), the header's waiting count includes it (`2 decisions waiting`) while the dock's queue position counts only user-drawable items (`1 of 1`) — both numbers remain accurate by design.
+  2. When an approval is held by the orchestrator (so it has no user row in the dock), the header's waiting count includes it (`2 decision(s) waiting`) while the dock's queue position counts only user-drawable items (`1 of 1`) — both numbers remain accurate by design.
   3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; trust dialogs about a runtime-allocated directory are answered automatically without nagging the user, while non-allocated directory dialogs go through approval. Claude's `Trust this repository?`, shown in a linked worktree or a subfolder of a repository it has never trusted, asks about the repository's main folder rather than the allocated directory: it goes through approval unless that main folder is itself allocated. The approval names the main folder and, when the dialog shows `Opened from`, that folder too.
 
 ### `UI-DQ-003`: Interactive Interview & Scope Confirmation Flow
@@ -686,7 +699,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Trigger `Create PR` and simulate a daemon error failure.
   3. Observe the failed retry state: press `Enter` directly (must NOT immediately retry); press `Alt+R` to arm retry, then press `Enter` to confirm (also verify mouse click on highlighted retry row).
   4. Scroll a long diagnostic error using `Alt+↑`/`Alt+↓` and mouse wheel.
-  5. Trigger an action and simulate a dropped/uncertain reply (`delivery uncertain`).
+  5. Trigger an action and drop only its reply (`delivery uncertain`). The action itself still takes effect: the merge moves local `main`, and `gh` is called.
 - **Expected Design Results:**
   1. Keyboard retry of a failed completion action requires explicit two-step arming (`Alt+R` then `Enter`) so accidental `Enter` presses cannot double-create PRs or double-merge.
   2. Long raw errors are scrollable via `Alt+↑`/`Alt+↓` and mouse wheel without breaking layout.

@@ -1,6 +1,24 @@
 # Provider blocks
 
-Which failures let a turn move to a fallback agent, and how each is recognised.
+antislop starts the agent CLIs, such as Claude Code or Codex, and reads their
+screens. When a CLI cannot go on because of its provider, for example because a
+usage limit is reached, the turn can move to another agent, the fallback. This
+document says which failures count and how each is recognised.
+
+These words are used throughout:
+
+- A **turn** is one task given to one agent CLI: antislop types a prompt and waits
+  for the result.
+- A **provider block** is a failure of the provider that lets the turn move on.
+- A **stop** is a screen on which a CLI waits instead of working, such as a limit,
+  a login or a dialog. `src/lean/native/stops.rs` finds it.
+- The **gateway** is antislop's own MCP server. The CLI connects to it at its start
+  and hands in its result through it.
+- A **reminder** is what antislop types once into a CLI that is ready again but has
+  not handed in its result.
+- A **kept CLI** stays open after its turn, so the same agent gets its next prompt
+  in the same session.
+
 The README section [Provider fallback](../README.md#provider-fallback) says how
 to configure it and what a switch does. The classifier is
 `src/lean/native/blocks.rs` and the message shapes are in
@@ -42,8 +60,10 @@ chain, the last one included. While on:
     the empty `Type your message` prompt.
   - OpenCode: the `┃` rows and the `╹▀…` edge below them. The `▣` line with the
     agent and model above the box does not count as output.
-- A footer says nothing but that the CLI is busy, as it may hold the user's
-  status line: `esc to interrupt` for Claude Code and Codex. Agy and Gemini
+- Of the footer, which may hold the user's status line, two things count. A
+  recognised message at its end is the CLI's last output, like one above the
+  box, so a status line that repeats such a message is taken for it. A key hint
+  says that the CLI is busy: `esc to interrupt` for Claude Code and Codex. Agy and Gemini
   have no box while `esc to cancel` shows on or below it, nor OpenCode while its
   footer shows `esc interrupt` or `[retrying`.
 - `unavailable` further needs the ready prompt or input box, the message as the
@@ -134,8 +154,9 @@ the block lasts 5 minutes.
 With a fallback configured, a running turn also ends at an error of the CLI's
 own that no shape matches. The turn fails with that error, followed by the last
 screen lines. The error has no `[provider_…]` marker, no block is stored, there
-is no switch and the CLI is not restarted within the turn. Without it such a turn
-would keep running, as no reminder is typed under the input boxes.
+is no switch and the CLI is not restarted within the turn. Without this rule such
+a turn would keep running, because no reminder is typed while the CLI shows its
+input box.
 
 Only a line the CLI marks as an error counts:
 
@@ -185,7 +206,9 @@ is, reminders included: under the input boxes it keeps running.
   - `documented`: the message is from the CLI's documentation or installed
     source, cited after `source:`. The screen layout around it was not recorded.
   - `synthetic`: built for the test, not observed as a whole.
-  - `no sample`: no trustworthy message exists, so nothing is matched.
+  - `no sample`: there is no text to match. Either no trustworthy message is
+    known and nothing is recognised, or the cause is read from the state of the
+    session, as for `start_failed`.
 - **Action** says whether the block lets the turn switch.
 
 Sources cited below (versions installed on 2026-12-25):
@@ -211,7 +234,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | Gemini | `Usage limit reached for ….` (a model name, or `all Pro models`) together with `/model to switch models.` | May switch; no reset time (the dialog states it on another line) | documented: `gemini/quota-documented-dialog.txt` (source: gemini-cli bundle) |
 | quota | OpenCode | `Free usage exceeded, subscribe to Go [retrying … attempt #…]` | May switch; no reset time | documented: `opencode/quota-documented-free-tier.txt` (source: opencode binary) |
 | quota | Pi | adapter error `You have hit your ChatGPT usage limit (… plan). Try again in ~… min.` | May switch; a relative wait gives no time | documented: `pi/quota-documented-chatgpt.txt` (source: pi-ai `openai-codex-responses.js`) |
-| login | Claude | `⎿` or `∷`, then `Not logged in · Please run /login`, `Login expired · Please run /login` or `OAuth token revoked · Please run /login`; `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors"; it shows no mark, so `∷` is assumed from the recorded screens) |
+| login | Claude | `⎿` or `∷`, then `Not logged in · Please run /login`, `Login expired · Please run /login` or `OAuth token revoked · Please run /login`; `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors"; it shows no mark, so `⎿` and `∷` are assumed from the recorded screens) |
 | login | Claude | `⎿ Not logged in · Please run /login` above the input box | May switch | real: `claude/login-real-not-logged-in-screen.txt` |
 | login | Claude | `⎿` or `∷`, then `Please run /login · API Error: 401 OAuth access token has expired.`, optionally `Obtain a new token or refresh your existing token.`; or `Please run /login · API Error: 401 Invalid authentication credentials` (both on the errors page, "OAuth token revoked or expired" and "API Error: 401 Invalid authentication credentials") | May switch | real: `claude/login-real-expired-screen.txt`, `claude/login-real-invalid-credentials-screen.txt` (the `401` and the message after it came from a local fake API, with a fake OAuth token; the wrapping, the `∷` mark, the text before `401` and the rest of the screen are Claude's own) |
 | login | Claude | `Select login method:` together with `1. Claude account with subscription…` | May switch | documented: `claude/login-documented-select-method.txt` (source: Claude Code binary) |
@@ -238,7 +261,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | unavailable | Claude | `⎿` or `∷`, then `API Error: Connection dropped (…). Check the gateway set in ANTHROPIC_BASE_URL, then try again.`, which Claude Code shows when `ANTHROPIC_BASE_URL` names another host | May switch | real: `claude/unavailable-real-gateway-dropped-screen.txt` (a local server reset the connection after the request; the message and the screen are Claude's own) |
 | unavailable | Claude | `∷ Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above ….`, where `…` is a whole number or `the limit in force (… by default)`. Never behind `⎿`, where `Request timed out` can be tool output | May switch | real: `claude/unavailable-real-request-timed-out-screen.txt` (a local server never answered, with `API_TIMEOUT_MS=4000`), `claude/unavailable-real-timed-out-default-limit-screen.txt` (a local server sent the headers of a response and nothing more, with default timeouts and `CLAUDE_CODE_MAX_RETRIES=1`); the message and the screen are Claude's own |
 | unavailable | Claude | `∷ Request timed out. No data arrived for more than … minutes. If a proxy or gateway on your network holds responses until they complete, set CLAUDE_STREAM_IDLE_TIMEOUT_MS above the limit in force (… by default, up to …), and API_TIMEOUT_MS at least as high.`, where each `…` is a whole number. Never behind `⎿` | May switch | real: `claude/unavailable-real-no-data-arrived-screen.txt` (a local server never answered, with default timeouts and `CLAUDE_CODE_MAX_RETRIES=1`; the message and the screen are Claude's own) |
-| unavailable | Claude | `⎿` or `∷`, then `API Error: …` for a network failure: `Unable to connect to API. Check your internet connection`; `Unable to connect to API (…)`; `Connection refused — a firewall or proxy may be blocking it (…)`; `Can't reach the API server — check your internet or DNS (…)`; `No internet route — check your connection or VPN (…)`; `Couldn't connect through your proxy (…) — the proxy refused the tunnel: check its credentials and that it allows this host`; `Connection dropped (…)`; `Request timed out`, optionally `. Check your internet connection and proxy settings`; `No response from API (waited …). If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.`, where the wait may read `3m, then 10m on the retry`. In parentheses after the first six is one error code of ASCII letters, digits and underscores | May switch | documented: `claude/unavailable-documented-unreachable.txt`, `claude/unavailable-documented-unreachable-code.txt`, `claude/unavailable-documented-dns.txt`, `claude/unavailable-documented-no-route.txt`, `claude/unavailable-documented-connection-dropped.txt`, `claude/unavailable-documented-timed-out.txt`, `claude/unavailable-documented-timed-out-connection.txt`, `claude/unavailable-documented-no-response.txt` (source: errors page, "Unable to connect to API", "Request timed out", "No response from API") |
+| unavailable | Claude | `⎿` or `∷`, then `API Error: …` for a network failure: `Unable to connect to API. Check your internet connection`; `Unable to connect to API (…)`; `Connection refused — a firewall or proxy may be blocking it (…)`; `Can't reach the API server — check your internet or DNS (…)`; `No internet route — check your connection or VPN (…)`; `Couldn't connect through your proxy (…) — the proxy refused the tunnel: check its credentials and that it allows this host`; `Connection dropped (…)`; `Request timed out`, optionally `. Check your internet connection and proxy settings`; `No response from API (waited …). If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.`, where the wait may read `3m, then 10m on the retry`. `(…)` holds one error code of ASCII letters, digits and underscores | May switch | documented: `claude/unavailable-documented-unreachable.txt`, `claude/unavailable-documented-unreachable-code.txt`, `claude/unavailable-documented-dns.txt`, `claude/unavailable-documented-no-route.txt`, `claude/unavailable-documented-connection-dropped.txt`, `claude/unavailable-documented-timed-out.txt`, `claude/unavailable-documented-timed-out-connection.txt`, `claude/unavailable-documented-no-response.txt` (source: errors page, "Unable to connect to API", "Request timed out", "No response from API") |
 | unavailable | Claude | the `∷` form of a refused connection and of a proxy that refuses the tunnel, above the input box | May switch | real: `claude/unavailable-real-connection-refused-screen.txt` (closed local port), `claude/unavailable-real-proxy-screen.txt` (local fake proxy answering `403`); the whole screen text is the CLI's own |
 | unavailable | Claude | `⎿` or `∷`, then `API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check …`, ending like the server errors above. It is not a quota: the errors page calls it a temporary capacity issue of the provider, gateway or proxy | May switch | real: `claude/unavailable-real-rate-limit-screen.txt` (a local fake API answered `429` with an HTML page without a title, until Claude's retries ran out; the message is the CLI's own) |
 | unavailable | Claude | `∷ API Error: Request rejected (429) · …`, where `…` is the server's own text: its message or body, the title of a proxy's HTML page or a gateway's spend cap. The text before it is Claude's own. Only behind `∷` at the left edge of the screen, never behind `⎿`. The text may wrap over up to six rows and ends with the message's own indented rows; it must not start with `this may be a temporary capacity issue`. A spend cap is `unavailable` too, not `quota`; the stored reason names it. A time or date in the text is not read, as under [Reset times](#reset-times), so the block lasts 5 minutes | May switch; no reset time | real: `claude/unavailable-real-server-429-screen.txt` (a local fake API answered `429` with the message `rate limited`, which is the text after the `·`; the rest of the message and the screen are Claude's own). documented: `claude/unavailable-documented-too-many-requests.txt` (source: errors page, "Request rejected (429)"), `claude/unavailable-documented-gateway-spend-limit.txt`, `claude/unavailable-documented-gateway-group-budget.txt` (source: errors page, "Spend limit reached", which shows each cap without Claude's words before it). Claude Code 2.1.358 drew these three texts behind those words when a local fake API sent them |
@@ -264,11 +287,13 @@ timeout (set to 3 s), or closed in the middle of a chunk. The recordings set
 also opens failures that are no outage, such as
 `Incomplete response returned, reason: content_filter`.
 
-Counting local-model memory errors as `unavailable` is an interpretation of
-"anything on the provider side that blocks progress", not a separate user
-decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
+A local model that runs out of memory counts as `unavailable` too, because the
+agent cannot go on with that provider. To change that, remove `PI_LOCAL_MEMORY` and
+its samples.
 
-## Never a switch
+## What does not switch
+
+Two rows name an exception that does switch.
 
 | Case | What keeps it out |
 | --- | --- |
@@ -346,8 +371,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   such as a failed name lookup, a TLS error or a stream cut off after it began,
   is not recognised. Agy was recorded with a Gemini API key, not a signed-in
   account.
-- Agy's and Gemini's network messages are matched only on the rows shown here:
-  in a terminal narrow enough to wrap them there is no switch.
+- Agy's and Gemini's network messages are matched only when each stands on
+  the rows of its recorded sample: in a terminal narrow enough to wrap them there is no switch.
 - Gemini with its shortcuts hint hidden shows no `? for shortcuts` row; its
   retry is then told from the spinner right above the input box.
 - Claude's `… The response above may be incomplete.` messages are not
@@ -393,9 +418,11 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   `https://status.claude.com` or the gateway. The errors page says Amazon
   Bedrock, Google Cloud's Agent Platform and Microsoft Foundry configurations
   name that provider's service status instead.
-- A message that wraps over more than six screen lines, or holds a blank line,
-  is not joined and so not matched. This can happen with a long server's text in
-  a `5xx` answer, or with any long message in a narrow terminal.
+- A message that wraps over more than six screen lines is not joined and so not
+  matched. This can happen with a long server's text in a `5xx` answer, or with
+  any long message in a narrow terminal. A blank line inside a server's text
+  hides the rest of it from the rules for a rejected request (`429`) and for
+  errors without a known shape.
 - A real message over 2,000 characters, such as a `503` with a long response
   body, is not recognised. Neither is a shorter one followed at once by rows that
   are joined to it and take it past 2,000 characters, which needs a terminal
@@ -411,8 +438,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   so after 13 minutes, with no final message, so there is no switch. Its
   source retries a failed connection without limit while the feature
   `unbounded_connection_retries` is on, which it is by default.
-- Readiness reminders still look for a bare prompt as the last line, so under
-  these layouts none is typed.
+- Readiness reminders still look for a bare prompt as the last line, so none
+  is typed while the CLI shows one of the input boxes described above.
 - Agy's quota and overload messages, Gemini's dialogs, OpenCode's retry lines
   and the login screens have no leading mark, so agent text that puts such a
   whole message (both lines, where two are required) alone on a line would
