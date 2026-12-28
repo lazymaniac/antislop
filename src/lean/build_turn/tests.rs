@@ -143,3 +143,37 @@ fn a_command_waits_until_a_place_is_free() {
     });
     assert!(started.elapsed() < SOON);
 }
+
+/// Whether a place gets free while `script` still runs.
+fn leaves_its_place(script: &str) -> bool {
+    let directory = tempfile::tempdir().unwrap();
+    let places = Places {
+        directory: directory.path().to_owned(),
+        count: 1,
+    };
+    let place = places.take().unwrap();
+    let mut child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+    let id = child.id().cast_signed();
+    thread::scope(|scope| {
+        let attended = scope.spawn(|| attend(&mut child, Some(place), Duration::from_secs(1)));
+        let started = Instant::now();
+        let mut left = false;
+        while !left && started.elapsed() < Duration::from_secs(5) {
+            thread::sleep(POLL);
+            left = places.free().unwrap().is_some();
+        }
+        assert!(!attended.is_finished());
+        process_tree::kill_descendants(Some(id), "of no agent");
+        // SAFETY: the child is not reaped before `attend` returns.
+        unsafe { libc::kill(id, libc::SIGKILL) };
+        assert_eq!(attended.join().unwrap().unwrap().code(), None);
+        left
+    })
+}
+
+#[test]
+fn a_command_that_only_waits_leaves_its_place_and_one_that_works_keeps_it() {
+    assert!(leaves_its_place("sleep 60; true"));
+    // The work is done by a process that the command started.
+    assert!(!leaves_its_place("(while :; do :; done) & wait"));
+}
