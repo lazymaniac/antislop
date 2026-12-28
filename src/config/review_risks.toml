@@ -4,6 +4,8 @@
 # its complete list, while an omitted kind inherits these rows. Use kind = []
 # to disable a kind.
 # Entry order is significant and is preserved by the runtime selectors.
+# IDs from R900 on are for the entries of projects, so that a new entry here
+# never takes the ID of one of theirs.
 #
 # Every text must hold for both readers. The reviewer of a task has a goal, a
 # report and what the task changed; an agent of a code review has only files.
@@ -12,8 +14,15 @@
 # commit, a range or uncommitted changes), "documents" or "all". Without it,
 # writing means "documents", the kinds that produce code or its design mean
 # "code" and the others "never".
+#
+# In a code review several entries and the hygiene checks H003 to H011 judge the
+# same files. Two that ask the same question cost twice and report each defect
+# twice, so an entry whose question another one asks is "never" there: H007 asks
+# where rules live (R202), R402 what a failure leaves behind (R208), R332 what a
+# change does to existing data (R210), and R027, R276 and R331 whether messages
+# in code are true and useful (R200, R263).
 
-# analysis (5 risks)
+# analysis
 [[review_risks.analysis]]
 id = "R086"
 problem = "Errors in units, denominators, arithmetic, or transformations."
@@ -39,7 +48,7 @@ id = "R244"
 problem = "The method or metric does not answer the analytical question, or the analysis cannot be reproduced."
 detect = "Trace how the method answers the goal and check that inputs, versions, method, and parameters are named well enough to repeat it."
 
-# architecture (9 risks)
+# architecture
 [[review_risks.architecture]]
 id = "R023"
 problem = "Excessive abstractions, dogmatic or ill-fitting patterns, or forwarding layers without a contract."
@@ -48,8 +57,8 @@ code_review = "never"
 
 [[review_risks.architecture]]
 id = "R155"
-problem = "A public interface exposes unnecessary implementation details or external provider types/errors."
-detect = "Compare exported types and errors with what consumers actually need across the boundary."
+problem = "A public interface carries types or errors of a library, provider, or storage that its callers should not depend on."
+detect = "Check for each exported type and error whether callers would have to change when that library, provider, or storage is replaced."
 
 [[review_risks.architecture]]
 id = "R157"
@@ -65,6 +74,7 @@ detect = "Look for import or call cycles between the modules under review."
 id = "R202"
 problem = "Domain logic leaks into UI, transport, or persistence, or depends on volatile implementation details."
 detect = "Trace where each rule lives and verify dependencies point toward domain rules."
+code_review = "never"
 
 [[review_risks.architecture]]
 id = "R207"
@@ -76,18 +86,20 @@ code_review = "never"
 id = "R208"
 problem = "Failure impact on data, consumers, or unrelated capabilities is undefined."
 detect = "Trace what happens to data, dependents, and unrelated features when each component under review fails."
+code_review = "never"
 
 [[review_risks.architecture]]
 id = "R210"
 problem = "Migration or future maintenance of stored data or public contracts is ignored."
 detect = "Where stored formats or public contracts change, check how existing data and consumers are migrated."
+code_review = "never"
 
 [[review_risks.architecture]]
 id = "R247"
-problem = "A rule or invariant has no unambiguous owning component, or callers can bypass it."
-detect = "Check that one component owns and enforces each invariant without scattered edits or bypass paths."
+problem = "Callers can bypass the component that owns a rule or invariant, or none owns it."
+detect = "For each invariant find every path that changes its data, and check that all of them go through the component that enforces it."
 
-# delivery (6 risks)
+# delivery
 [[review_risks.delivery]]
 id = "R033"
 problem = "Completion is declared while a requirement is missing, hidden, or has no clear delivered location."
@@ -107,7 +119,7 @@ detect = "Check that each not applicable has a reason that matches the task's ac
 id = "R200"
 problem = "A report, message, or result claims something that was not checked or done, or hides that it is partial or uncertain."
 detect = "Compare each claim with what happened: for a report, the recorded commands, output, and skipped checks; for code, every path that leads to the message or result."
-code_review = "all"
+code_review = "documents"
 
 [[review_risks.delivery]]
 id = "R260"
@@ -119,9 +131,9 @@ code_review = "all"
 id = "R263"
 problem = "An open problem is reported without its consequence or the next step."
 detect = "For each open issue of a report, and each message in code about a failure or a wait, check that it says what follows from it and what the reader can do."
-code_review = "all"
+code_review = "documents"
 
-# implementation (25 risks)
+# implementation
 [[review_risks.implementation]]
 id = "R026"
 problem = "Stubs, TODOs, debug code, switches made only for tests, or hardcoded values replace or accompany the intended behavior."
@@ -199,8 +211,8 @@ detect = "Stop each operation of several steps or with stored effects after ever
 
 [[review_risks.implementation]]
 id = "R403"
-problem = "Correctness depends on an order nothing enforces, or a loop, wait, call, or retry can last forever."
-detect = "Look for assumed order between calls, threads, and events, and for loops, waits, external calls, and retries without a limit or a way to cancel."
+problem = "Correctness depends on threads, events, or replies coming in an order nothing enforces, or a loop, wait, call, or retry can last forever."
+detect = "Look for assumed order between threads, events, and replies, and for loops, waits, external calls, and retries without a limit or a way to cancel."
 
 [[review_risks.implementation]]
 id = "R404"
@@ -252,7 +264,7 @@ id = "R415"
 problem = "A saved result, approval, or cached value is used after what it was based on has changed."
 detect = "For each stored or remembered value list what it depends on, change that after the value was saved, and check that it is renewed or refused before it is used."
 
-# options (6 risks)
+# options
 [[review_risks.options]]
 id = "R231"
 problem = "The first workable idea wins without comparing genuinely distinct, usable alternatives."
@@ -283,7 +295,7 @@ id = "R286"
 problem = "The selection hides material trade-offs or lifecycle/migration costs of the chosen option."
 detect = "Check that the report states what the chosen option gives up, including migration, operation, and maintenance costs."
 
-# orchestration (3 risks)
+# orchestration
 [[review_risks.orchestration]]
 id = "R011"
 problem = "An agent acts outside its assigned role or ignores another agent's feedback."
@@ -299,7 +311,7 @@ id = "R289"
 problem = "Changed upstream results, blocked tasks, or parallel shared contracts are not properly coordinated."
 detect = "Check reassessment after upstream changes, actionable recovery paths for blockers, and consistent parallel contracts."
 
-# security_performance (14 risks)
+# security_performance
 [[review_risks.security_performance]]
 id = "R051"
 problem = "Trust/permission boundaries are unclear, authorization or isolation is wrong, or privileges can be escalated."
@@ -357,8 +369,8 @@ detect = "Look for locks held across slow work, blocking I/O or heavy work on UI
 
 [[review_risks.security_performance]]
 id = "R076"
-problem = "Retries amplify load, cancelled work keeps consuming resources, or a cache returns stale data."
-detect = "Check retry backoff/limits, resource cleanup on cancellation, and cache invalidation when inputs change."
+problem = "Retries amplify load, or cancelled work keeps consuming resources."
+detect = "Check how fast and how often retries repeat, and what still runs or stays open after a cancel."
 
 [[review_risks.security_performance]]
 id = "R079"
@@ -370,7 +382,7 @@ id = "R414"
 problem = "A build, test, release, install, or deployment script hides a failed step, publishes something unchecked, or has more rights than it needs."
 detect = "Follow each script and pipeline: what happens when a command fails, what was tested before publishing, and which permissions and secrets each step gets."
 
-# planning (10 risks)
+# planning
 [[review_risks.planning]]
 id = "R006"
 problem = "Unverified assumptions are presented as requirements or checked only after costly dependent work."
@@ -421,7 +433,7 @@ id = "R301"
 problem = "Task environment/permissions, dependency edges, or external prerequisites cannot deliver the goal."
 detect = "Verify permissions/artifacts, missing or needless dependencies, and how required external access or decisions are obtained."
 
-# code_quality (13 risks)
+# code_quality
 [[review_risks.code_quality]]
 id = "R024"
 problem = "Needed cleanup or simplification in touched code is skipped or only cosmetic."
@@ -459,8 +471,8 @@ code_review = "never"
 
 [[review_risks.code_quality]]
 id = "R316"
-problem = "Repeated state branching, phase-only fields, or reaching into another component's internals obscures contracts."
-detect = "Look for duplicated discriminators, partially valid fields, and access to another module's private representation."
+problem = "The same question about a state is asked in many places, or code reaches into another component's internals."
+detect = "Look for the same branching on a kind or state repeated across functions, and for access to another module's private representation."
 
 [[review_risks.code_quality]]
 id = "R181"
@@ -487,15 +499,15 @@ code_review = "never"
 
 [[review_risks.code_quality]]
 id = "R331"
-problem = "An error that is reported does not say what failed, on what, and why."
-detect = "Read each message that a user or log gets about a failure and check that it names the operation, the object, and the underlying cause."
+problem = "An error that is reported does not say what failed, on what, why, and what its reader can do."
+detect = "Read each message that a user or log gets about a failure and check that it names the operation, the object, the underlying cause, and the next step where there is one."
 
 [[review_risks.code_quality]]
 id = "R413"
 problem = "A decision depends on text meant for people, such as a message, title, or label, instead of a code, type, or field."
 detect = "Look for comparisons with such text and searches in it, and check what happens when its wording, language, or length changes or other text contains the same words."
 
-# research (6 risks)
+# research
 [[review_risks.research]]
 id = "R081"
 problem = "Sources or quotes are invented, misattributed, or based only on summaries/snippets."
@@ -526,7 +538,7 @@ id = "R330"
 problem = "Research stops before important parts of the question have evidence or named unknowns."
 detect = "Check that each research question has evidence or an explicit unknown."
 
-# testing (7 risks)
+# testing
 [[review_risks.testing]]
 id = "R031"
 problem = "A requirement or a promised behavior has no test or other evidence."
@@ -561,10 +573,10 @@ detect = "Look for tests that depend on timing, order, or the machine, and check
 [[review_risks.testing]]
 id = "R332"
 problem = "An existing database, configuration file, or client stops working after the change."
-detect = "Where the change touches a stored format, a setting, or an interface others call, look for a test that uses data, a file, or a call from before it. A deliberate break must be stated in the task or commit and give a clear error."
+detect = "Where the change touches a stored format, a setting, or an interface others call, check that what exists is still read or migrated, and that a test uses data, a file, or a call from before it. A deliberate break must be stated and give a clear error."
 code_review = "change"
 
-# writing (3 risks)
+# writing
 [[review_risks.writing]]
 id = "R088"
 problem = "Vague, repetitive text without information."

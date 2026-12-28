@@ -17,7 +17,7 @@
 use super::ProviderKind;
 use super::catalog::catalog_models;
 use crate::lean::process_tree;
-use std::collections::HashSet;
+use rows::Rows;
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+mod rows;
 
 /// Where a resolved listing came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,9 +45,9 @@ pub enum ListingSource {
 pub struct ModelListing {
     pub models: Vec<String>,
     pub source: ListingSource,
-    /// Raw verbatim CLI stderr/exit/timeout text when a live listing failed
-    /// or parsed empty; None when the catalog is primary (codex/claude) or
-    /// the live listing succeeded.
+    /// Why there is no live listing, with what the CLI said, or that a live
+    /// one may be incomplete; None when the catalog is primary (codex/claude)
+    /// or the live listing is whole.
     pub failure: Option<String>,
 }
 
@@ -59,23 +61,14 @@ const POLL: Duration = Duration::from_millis(20);
 /// their own before a descendant holding a pipe is reaped.
 const READER_GRACE: Duration = Duration::from_millis(200);
 
-/// Maximum length of one stdout line kept for parsing; longer lines are
-/// drained and discarded, so a pathological line cannot grow memory.
-const MAX_LINE_BYTES: usize = 16 * 1024;
-
-/// Maximum distinct models retained from a listing; further candidates are
-/// drained and discarded, keeping candidate storage bounded.
-const MAX_MODELS: usize = 1024;
-
 /// Maximum stderr bytes retained (as a tail); older bytes are dropped while
 /// draining continues, and truncation is noted in the failure reason.
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 
-/// Ownership of one in-flight discovery child: the cancellation flag and
-/// the registered child pid/marker. Created and registered by the frontend
-/// before the worker thread is launched, so a cancel issued at any point —
-/// before spawn, while spawning, running, or after exit — reaches the
-/// child through its process group and marker.
+/// One model listing that runs in the background: whether it was cancelled,
+/// and the CLI it started. The frontend creates it before it starts the worker
+/// thread, and the worker registers the CLI once that runs. A cancel therefore
+/// counts whenever it comes, also before there is anything to stop.
 #[derive(Debug, Default)]
 pub(crate) struct DiscoveryControl {
     cancelled: AtomicBool,
@@ -94,8 +87,16 @@ impl DiscoveryControl {
         Self::default()
     }
 
+    /// Asks the worker to end: it looks every [`POLL`] and kills the child. The
+    /// search for the child's processes takes too long for a key handler.
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// Cancels and kills the child now, for a frontend that ends and takes the
+    /// worker with it.
+    pub(crate) fn kill(&self) {
+        self.cancel();
         self.kill_owned();
     }
 
@@ -220,7 +221,7 @@ impl DiscoveryRun {
     /// period has had its child killed, so dropping the handle abandons no
     /// process, only a thread that is already exiting.
     pub(crate) fn shutdown(&mut self, grace: Duration) -> bool {
-        self.cancel();
+        self.control.kill();
         let deadline = Instant::now() + grace;
         while !self.is_finished() && Instant::now() < deadline {
             std::thread::sleep(POLL);
@@ -238,9 +239,11 @@ impl DiscoveryRun {
 
 impl Drop for DiscoveryRun {
     fn drop(&mut self) {
-        // Backstop for paths that never call shutdown: kill the child now;
-        // the worker sees the flag and exits without delivering.
-        self.control.cancel();
+        // Backstop for paths that never cancel or call shutdown: kill the
+        // child now; the worker sees the flag and exits without delivering.
+        if !self.control.is_cancelled() {
+            self.control.kill();
+        }
     }
 }
 
@@ -250,6 +253,25 @@ fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
         .iter()
         .map(|model| (*model).to_owned())
         .collect()
+}
+
+/// Lists the models without a way to cancel it.
+#[cfg(test)]
+pub(crate) fn discover_models(
+    provider: &ProviderKind,
+    command: &Path,
+    extra_args: &[String],
+    timeout: Duration,
+    directory: Option<&Path>,
+) -> ModelListing {
+    discover_models_with_control(
+        provider,
+        command,
+        extra_args,
+        timeout,
+        directory,
+        &DiscoveryControl::new(),
+    )
 }
 
 /// Lists the models for the profile's provider: the live CLI listing where
@@ -270,24 +292,6 @@ fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
 /// (no path separator) are always looked up on `PATH` and never resolved
 /// from the project directory; absolute paths are used unchanged. `None`
 /// preserves the caller's cwd for direct library-style callers.
-#[cfg(test)]
-pub(crate) fn discover_models(
-    provider: &ProviderKind,
-    command: &Path,
-    extra_args: &[String],
-    timeout: Duration,
-    directory: Option<&Path>,
-) -> ModelListing {
-    discover_models_with_control(
-        provider,
-        command,
-        extra_args,
-        timeout,
-        directory,
-        &DiscoveryControl::new(),
-    )
-}
-
 fn discover_models_with_control(
     provider: &ProviderKind,
     command: &Path,
@@ -372,12 +376,11 @@ fn discover_models_with_control(
         control.release();
         return fallback(format!("{}: missing piped output", command.display()));
     };
-    let stdout_provider = *provider;
+    let provider = *provider;
     let stop_readers = Arc::new(AtomicBool::new(false));
     let stdout_stop = Arc::clone(&stop_readers);
     let stderr_stop = Arc::clone(&stop_readers);
-    let stdout_reader =
-        thread::spawn(move || drain_stdout(&stdout_provider, stdout_pipe, &stdout_stop));
+    let stdout_reader = thread::spawn(move || drain_stdout(provider, stdout_pipe, &stdout_stop));
     let stderr_reader = thread::spawn(move || drain_stderr(stderr_pipe, &stderr_stop));
     let waited = wait_with_timeout(&mut child, timeout, pid, &marker, control);
     // On exit a descendant may still hold a pipe open; give readers a
@@ -393,39 +396,44 @@ fn discover_models_with_control(
         &stdout_reader,
         &stderr_reader,
     );
-    let stdout = stdout_reader.join().unwrap_or_default();
+    let stdout = stdout_reader.join().unwrap_or_else(|_| Rows::new(provider));
     let stderr = stderr_reader.join().unwrap_or_default();
     control.release();
     match waited {
-        Ok(Wait::Exited(status)) if status.success() => {
-            if stdout.models.is_empty() {
-                fallback("No models reported by the provider CLI.".into())
-            } else {
-                ModelListing {
-                    models: stdout.models,
-                    source: ListingSource::Live,
-                    failure: None,
-                }
-            }
+        Ok(Wait::Exited(status)) if !status.success() => fallback(reason(
+            command,
+            &format!("failed ({status})"),
+            &stderr.said(),
+        )),
+        Ok(Wait::Exited(_)) if stdout.models.is_empty() => {
+            let said = stdout.remark.into_iter().chain([stderr.said()]);
+            let said: Vec<String> = said.filter(|text| !text.is_empty()).collect();
+            fallback(reason(command, "listed no models", &said.join("; ")))
         }
-        Ok(Wait::Exited(status)) => {
-            let reason = stderr.text.trim();
-            let failure = if stderr.truncated {
-                format!("[stderr truncated to last {MAX_STDERR_BYTES} bytes]\n{reason}")
-            } else if reason.is_empty() {
-                format!("{} exited with {status}", command.display())
-            } else {
-                reason.to_owned()
-            };
-            fallback(failure)
-        }
+        Ok(Wait::Exited(_)) => ModelListing {
+            failure: stdout
+                .incomplete
+                .then(|| "The list may be incomplete: not all of the output was read.".into()),
+            models: stdout.models,
+            source: ListingSource::Live,
+        },
         Ok(Wait::TimedOut) => fallback(format!(
             "{} timed out after {}s; the provider CLI was killed",
             command.display(),
             timeout.as_secs()
         )),
         Ok(Wait::Cancelled) => fallback("Discovery cancelled; the provider CLI was killed.".into()),
-        Err(error) => fallback(error),
+        Err(error) => fallback(reason(command, "could not be waited for", &error)),
+    }
+}
+
+/// Why there is no live listing: the program, what became of it, and what it
+/// said, if anything.
+fn reason(command: &Path, outcome: &str, said: &str) -> String {
+    let command = Path::new(command.file_name().unwrap_or(command.as_os_str())).display();
+    match said {
+        "" => format!("{command} {outcome}"),
+        said => format!("{command} {outcome}: {said}"),
     }
 }
 
@@ -462,9 +470,8 @@ fn wait_with_timeout(
             return Ok(Wait::Cancelled);
         }
         if Instant::now() >= deadline {
-            // Kill the whole tagged tree, then the child itself: the
-            // process group plus the marker reach descendants the parent
-            // links have lost, and `child.kill` reaps the root.
+            // The process group and the marker also reach descendants whose
+            // parent is gone.
             process_tree::kill_tree(pid, marker);
             control.retire();
             let _ = child.kill();
@@ -487,7 +494,7 @@ fn reap_readers(
     marker: &str,
     waited: &Result<Wait, String>,
     stop_readers: &AtomicBool,
-    stdout: &JoinHandle<StdoutCapture>,
+    stdout: &JoinHandle<Rows>,
     stderr: &JoinHandle<StderrCapture>,
 ) {
     if !matches!(waited, Ok(Wait::Exited(_))) {
@@ -512,7 +519,7 @@ fn reap_readers(
 }
 
 fn wait_for_readers(
-    stdout: &JoinHandle<StdoutCapture>,
+    stdout: &JoinHandle<Rows>,
     stderr: &JoinHandle<StderrCapture>,
     grace: Duration,
 ) {
@@ -524,8 +531,9 @@ fn wait_for_readers(
 
 enum ReadStep {
     Data(usize),
-    Eof,
-    Stopped,
+    /// The pipe was closed, or reading was stopped. Whatever still arrives
+    /// after a stop is of another process that holds the pipe.
+    End,
 }
 
 fn set_nonblocking(fd: RawFd) -> bool {
@@ -559,29 +567,24 @@ fn read_chunk(
 ) -> ReadStep {
     loop {
         if stop.load(Ordering::Acquire) {
-            return ReadStep::Stopped;
+            return ReadStep::End;
         }
         if !nonblocking && !poll_readable(fd, POLL) {
             continue;
         }
         match pipe.read(buf) {
-            Ok(0) => return ReadStep::Eof,
+            Ok(0) => return ReadStep::End,
             Ok(read) => return ReadStep::Data(read),
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 if stop.load(Ordering::Acquire) {
-                    return ReadStep::Stopped;
+                    return ReadStep::End;
                 }
                 poll_readable(fd, POLL);
             }
-            Err(_) => return ReadStep::Eof,
+            Err(_) => return ReadStep::End,
         }
     }
-}
-
-#[derive(Default)]
-struct StdoutCapture {
-    models: Vec<String>,
 }
 
 #[derive(Default)]
@@ -590,49 +593,28 @@ struct StderrCapture {
     truncated: bool,
 }
 
-/// Drain stdout, parsing complete lines as they arrive into an
-/// order-preserving deduped candidate list. Storage stays bounded: only
-/// unique models and one line buffer are kept, and draining never stops
-/// even once the model cap is reached, until EOF or `stop` is signalled.
-fn drain_stdout(
-    provider: &ProviderKind,
-    mut pipe: ChildStdout,
-    stop: &AtomicBool,
-) -> StdoutCapture {
-    let fd = pipe.as_raw_fd();
-    let nonblocking = set_nonblocking(fd);
-    let mut models: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut line: Vec<u8> = Vec::new();
-    let mut line_dropped = false;
-    let mut buf = [0u8; 8192];
-    loop {
-        match read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
-            ReadStep::Eof | ReadStep::Stopped => break,
-            ReadStep::Data(read) => {
-                for &byte in &buf[..read] {
-                    if byte == b'\n' {
-                        if !line_dropped {
-                            push_line(provider, &line, &mut models, &mut seen);
-                        }
-                        line.clear();
-                        line_dropped = false;
-                    } else if !line_dropped {
-                        if line.len() >= MAX_LINE_BYTES {
-                            line_dropped = true;
-                            line.clear();
-                        } else {
-                            line.push(byte);
-                        }
-                    }
-                }
-            }
+impl StderrCapture {
+    fn said(&self) -> String {
+        let text = self.text.trim();
+        match self.truncated {
+            true => format!("[stderr truncated to last {MAX_STDERR_BYTES} bytes]\n{text}"),
+            false => text.into(),
         }
     }
-    if !line_dropped && !line.is_empty() {
-        push_line(provider, &line, &mut models, &mut seen);
+}
+
+/// Drain stdout, reading the models as they arrive. Draining never stops, even
+/// once no more models are kept, until EOF or `stop` is signalled.
+fn drain_stdout(provider: ProviderKind, mut pipe: ChildStdout, stop: &AtomicBool) -> Rows {
+    let fd = pipe.as_raw_fd();
+    let nonblocking = set_nonblocking(fd);
+    let mut rows = Rows::new(provider);
+    let mut buf = [0u8; 8192];
+    while let ReadStep::Data(read) = read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
+        rows.read(&buf[..read]);
     }
-    StdoutCapture { models }
+    rows.end_line();
+    rows
 }
 
 /// Drain stderr into a bounded tail: keep the last [`MAX_STDERR_BYTES`]
@@ -644,17 +626,12 @@ fn drain_stderr(mut pipe: ChildStderr, stop: &AtomicBool) -> StderrCapture {
     let mut kept: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut buf = [0u8; 8192];
-    loop {
-        match read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
-            ReadStep::Eof | ReadStep::Stopped => break,
-            ReadStep::Data(read) => {
-                kept.extend_from_slice(&buf[..read]);
-                if kept.len() > MAX_STDERR_BYTES {
-                    let excess = kept.len() - MAX_STDERR_BYTES;
-                    kept.drain(..excess);
-                    truncated = true;
-                }
-            }
+    while let ReadStep::Data(read) = read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
+        kept.extend_from_slice(&buf[..read]);
+        if kept.len() > MAX_STDERR_BYTES {
+            let excess = kept.len() - MAX_STDERR_BYTES;
+            kept.drain(..excess);
+            truncated = true;
         }
     }
     StderrCapture {
@@ -663,59 +640,11 @@ fn drain_stderr(mut pipe: ChildStderr, stop: &AtomicBool) -> StderrCapture {
     }
 }
 
-/// Parse one drained line into the candidate list, preserving first-seen
-/// order and dropping duplicates; at the cap, further candidates are
-/// ignored but draining continues.
-fn push_line(
-    provider: &ProviderKind,
-    raw: &[u8],
-    models: &mut Vec<String>,
-    seen: &mut HashSet<String>,
-) {
-    if models.len() >= MAX_MODELS {
-        return;
-    }
-    let line = String::from_utf8_lossy(raw);
-    let line = line.trim_end();
-    let candidate: String = match provider {
-        ProviderKind::Gemini => {
-            // Model lines read "id (alias)"; headings and indented detail
-            // lines carry no alias and describe nothing selectable.
-            let Some((id, _)) = line.split_once(" (") else {
-                return;
-            };
-            if line.starts_with(char::is_whitespace) {
-                return;
-            }
-            id.to_owned()
-        }
-        ProviderKind::Pi => {
-            let mut words = line.split_whitespace();
-            let (Some(owner), Some(model)) = (words.next(), words.next()) else {
-                return;
-            };
-            if owner == "provider" {
-                return;
-            }
-            format!("{owner}/{model}")
-        }
-        _ => line
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-    };
-    let candidate = candidate.trim();
-    if candidate.is_empty() || !seen.insert(candidate.to_owned()) {
-        return;
-    }
-    models.push(candidate.to_owned());
-}
-
 /// The durable identity the discovery marker is scoped to: the owning
 /// project's canonical state directory when it has one (so
 /// `kill_leftovers` for that project reaches it, and another project's
-/// processes are never matched), else the global state root.
+/// processes are never matched), else the directory itself. Without a
+/// directory it is the global state root.
 fn discovery_state_hint(directory: Option<&Path>) -> PathBuf {
     if let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) {
         let canonical = directory

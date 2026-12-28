@@ -1,4 +1,5 @@
-//! `antislop chat`: talk to the orchestrator. In a terminal without a message
+//! The commands of `antislop`. The largest is `antislop chat`: talk to the
+//! orchestrator. In a terminal without a message
 //! it opens the TUI; otherwise it prints events line by line. Either way the
 //! project's daemon does the work, so it goes on after the frontend exits.
 //! Lines typed while agents work are accepted at once and answered in the
@@ -16,8 +17,10 @@ mod bootstrap;
 pub use bootstrap::bootstrap;
 mod chat;
 mod presentation;
+mod setup;
 pub use activation::activate;
 pub use presentation::{describe, review_lines, summary_card};
+pub use setup::setup;
 
 /// Select the configuration without creating files or directories.
 /// An explicit path or an existing project file never falls back on error.
@@ -113,6 +116,7 @@ impl Options {
             .unwrap_or_default()
             .to_owned())
     }
+
     /// This project's latest conversation.
     pub fn latest(&self, client: &Client) -> Result<Option<String>> {
         let project = self.project.to_string_lossy();
@@ -169,55 +173,6 @@ fn option_value(flag: &str, args: &mut std::slice::Iter<'_, String>) -> Result<S
         .ok_or_else(|| crate::Error::Invalid(format!("{flag} requires a value")))
 }
 
-/// One-time setup that an agent CLI needs and that only the user should do.
-/// `agy` registers the stdio MCP bridge in Agy's own MCP list: Agy has no
-/// per-launch MCP option, so its list names `antislop mcp-bridge` once and each
-/// session passes its gateway through the environment.
-pub fn setup(args: &[String]) -> Result<()> {
-    match args {
-        [target] if target == "agy" => {
-            let exe = std::env::current_exe()?;
-            let status = std::process::Command::new("agy")
-                .args(["mcp", "add", super::mcp::SERVER])
-                .arg(&exe)
-                .arg("mcp-bridge")
-                .status()
-                .map_err(|error| crate::Error::Invalid(format!("cannot run agy: {error}")))?;
-            crate::require(status.success(), "agy could not register the MCP bridge")?;
-            println!(
-                "agy now starts `{} mcp-bridge` for its `{}` MCP server",
-                exe.display(),
-                super::mcp::SERVER
-            );
-            Ok(())
-        }
-        [target] if target == "gemini" => {
-            use super::launch::providers::gemini::{settings_text, system_settings_path};
-            let path = system_settings_path();
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    crate::Error::Invalid(format!(
-                        "cannot create {} (run with sudo): {error}",
-                        parent.display()
-                    ))
-                })?;
-            }
-            std::fs::write(&path, settings_text()).map_err(|error| {
-                crate::Error::Invalid(format!(
-                    "cannot write {} (run with sudo): {error}",
-                    path.display()
-                ))
-            })?;
-            println!("installed gemini system settings at {}", path.display());
-            Ok(())
-        }
-        _ => Err(crate::Error::Invalid(
-            "usage: antislop setup agy|gemini".into(),
-        )),
-    }
-}
-
-/// Stops the existing daemon without starting one or loading configuration.
 /// `antislop doctor`: whether the configuration loads and every profile's
 /// CLI can be launched.
 pub fn doctor(args: &[String]) -> Result<()> {
@@ -250,6 +205,8 @@ pub fn init(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `antislop stop`: stops the existing daemon without starting one or loading
+/// the configuration.
 pub fn stop(args: &[String]) -> Result<()> {
     let mut state = None;
     let mut force = false;

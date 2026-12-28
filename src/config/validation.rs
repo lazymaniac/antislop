@@ -1,18 +1,18 @@
 //! Semantic validation for resolved runtime configuration.
 //!
-//! Validation exposes structured issues for frontends while `validate` keeps
-//! the original fail-fast `Result` contract for runtime callers.
+//! `issues` returns everything that is wrong, for frontends that show it by
+//! field; `validate` stops at the first problem, for callers that only need a
+//! configuration that works.
 
-use super::{Config, ProviderKind, WorkKind, resolve_command};
+use super::{Config, Profile, ProviderKind, WorkKind, resolve_command};
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 use std::fmt;
 
 /// One actionable configuration problem, located by its canonical TOML path.
 ///
-/// `message` retains the established user-facing diagnostic text.  The path
-/// is structured so a panel can associate an issue with a field or section
-/// without parsing the message.
+/// `message` is for the user. The path lets a panel show the issue at its field
+/// or section without parsing the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationIssue {
     pub path: Vec<String>,
@@ -138,8 +138,7 @@ pub(crate) fn issues(config: &Config) -> Vec<ValidationIssue> {
     collect_with_counts(config, false).0
 }
 
-/// Compatibility wrapper: existing callers still receive the first error as
-/// `Error::Invalid`, while new callers can request the complete issue list.
+/// Fails with the first problem.
 pub(super) fn validate(config: &Config) -> Result<()> {
     match collect_with_counts(config, true).0.into_iter().next() {
         Some(issue) => Err(Error::Invalid(issue.message)),
@@ -198,7 +197,7 @@ fn validate_profile(
     profile: &super::Profile,
     collector: &mut Collector,
 ) {
-    if !identifier(name) {
+    if !is_identifier(name) {
         collector.push(
             vec!["profiles".into(), name.into()],
             format!(
@@ -450,13 +449,39 @@ pub(crate) fn same_provider_warnings(
 impl Config {
     pub fn warnings(&self) -> Vec<ValidationIssue> {
         let provider_of = |name: &str| self.profiles.get(name).map(|profile| profile.provider);
-        self.profiles
-            .iter()
-            .flat_map(|(name, profile)| {
-                same_provider_warnings(name, &profile.fallback, provider_of)
-            })
-            .collect()
+        let profiles = self.profiles.iter().flat_map(|(name, profile)| {
+            let shared = same_provider_warnings(name, &profile.fallback, provider_of);
+            shared.into_iter().chain(ignored_settings(name, profile))
+        });
+        let providers = self.providers.iter();
+        let ignored = providers.filter_map(|(name, provider)| {
+            let has_both = provider.command.is_some() && !provider.binary.as_os_str().is_empty();
+            has_both.then(|| ignored_binary("providers", &provider_key(name)))
+        });
+        profiles.chain(ignored).collect()
     }
+}
+
+/// The settings of a profile that change nothing beside its other ones.
+fn ignored_settings(name: &str, profile: &Profile) -> Vec<ValidationIssue> {
+    let mut ignored = Vec::new();
+    if profile.command.is_some() && profile.binary.is_some() {
+        ignored.push(ignored_binary("profiles", name));
+    }
+    if profile.provider == ProviderKind::Gemini {
+        ignored.push(ValidationIssue::new(
+            ["profiles", name, "effort"],
+            format!("profiles.{name:?}.effort changes nothing: Gemini has no effort setting"),
+        ));
+    }
+    ignored
+}
+
+pub(crate) fn ignored_binary(table: &str, name: &str) -> ValidationIssue {
+    ValidationIssue::new(
+        [table, name, "binary"],
+        format!("{table}.{name:?}.binary is not used, because command is set too; remove one"),
+    )
 }
 
 fn validate_routing(config: &Config, collector: &mut Collector) {
@@ -540,14 +565,12 @@ fn require_gate_routes(config: &Config, collector: &mut Collector) {
         }
         collector.counts.gate_routes += 1;
         if !config.routing.contains_key(&kind) {
+            let name = crate::lean::tasks::work_kind_name(kind);
             collector.push(
-                vec![
-                    "routing".into(),
-                    crate::lean::tasks::work_kind_name(kind).to_owned(),
-                ],
+                vec!["routing".into(), name.to_owned()],
                 format!(
-                    "rigor teams require {kind:?} tasks, \
-                     but there is no route for that work: add executor and reviewer profiles"
+                    "rigor teams need {name} work; \
+                     add a [routing.{name}] table with an executor and a reviewer"
                 ),
             );
         }
@@ -598,7 +621,7 @@ pub(crate) fn path_valid(path: &std::path::Path) -> bool {
     path.to_str().is_some_and(nonempty_text)
 }
 
-fn identifier(value: &str) -> bool {
+fn is_identifier(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()

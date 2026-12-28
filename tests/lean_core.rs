@@ -3801,3 +3801,33 @@ fn attention_resolves_and_restops_one_occurrence_at_a_time() {
     core.store.set_paused(&conversation, true).unwrap();
     assert!(core.attention().unwrap().items.is_empty());
 }
+
+#[test]
+fn the_command_line_refuses_what_it_does_not_know_and_says_how_to_call_it() {
+    let dir = common::tempdir();
+    let run = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"));
+        command.current_dir(dir.path()).args(args).output().unwrap()
+    };
+    let version = run(&["--version"]);
+    let said = String::from_utf8_lossy(&version.stdout).into_owned();
+    let expected = concat!("antislop ", env!("CARGO_PKG_VERSION"), " (build ");
+    assert!(
+        version.status.success() && said.starts_with(expected),
+        "{said}"
+    );
+    for (args, expected) in [
+        (
+            &["--version", "--jsn"][..],
+            "usage: antislop --version [--json]",
+        ),
+        (&["bootstrap", "nothing"][..], "antislop help"),
+    ] {
+        let refused = run(args);
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(
+            !refused.status.success() && said.contains(expected),
+            "{said}"
+        );
+    }
+}

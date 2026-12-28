@@ -22,8 +22,8 @@ pub enum Error {
 fn sql_message(error: &rusqlite::Error) -> String {
     match error {
         rusqlite::Error::QueryReturnedNoRows => {
-            "a record this step depends on no longer exists (the task or plan was replaced); \
-             re-read the current state and retry"
+            "a record this step needs does not exist (any more); \
+             read the current state again and retry"
                 .into()
         }
         other => other.to_string(),

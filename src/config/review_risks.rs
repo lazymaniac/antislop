@@ -1,4 +1,11 @@
-//! Shipped reviewer risks and the effective, project-overridden catalog.
+//! The risks a reviewer has to rule out. A risk is one check, for which the
+//! reviewer must report a status. antislop ships a list per kind of work, and a
+//! project can replace it in its configuration; what then holds is the
+//! effective catalog.
+//!
+//! The list a task is first reviewed with is its selection. It is stored with
+//! the task (pinned), so that later reviews ask the same. Admission is the check
+//! a list has to pass before it may be pinned.
 //!
 //! Only the immutable TOML shipped with the binary is cached. Project maps
 //! are interpreted afresh so two configurations can never share mutable
@@ -19,17 +26,17 @@ use std::sync::OnceLock;
 /// New catalog IDs and retained candidate IDs are bounded as ASCII bytes.
 /// Historical pins are checked for the same syntax but not this admission
 /// limit.
-pub(crate) const MAX_RISK_ID_BYTES: usize = 16;
+const MAX_RISK_ID_BYTES: usize = 16;
 /// Each TOML `problem` and `detect` field is measured in UTF-8 bytes.
-pub(crate) const MAX_RISK_FIELD_BYTES: usize = 256;
+const MAX_RISK_FIELD_BYTES: usize = 256;
 /// The rendered form is `problem + " How to check: " + detect`.
 /// Keep the documented value in sync with `rendered_risk_limit`, which
 /// derives the separator from the actual prompt template.
-pub(crate) const MAX_RENDERED_RISK_BYTES: usize = 527;
+const MAX_RENDERED_RISK_BYTES: usize = 527;
 /// Initial aggregate admission budget for one effective kind/selection.
 /// Both the actual JSON encoding and the rendered prompt contribution must
 /// fit. This is intentionally far below the 64 MiB MCP gateway BODY limit;
-/// the transport budget calculation documents the remaining headroom.
+/// `validate_review_transport` in `lean/mcp/tools.rs` computes what is left.
 pub(crate) const MAX_RISK_SELECTION_BYTES: usize = 1024 * 1024;
 /// Review results may contain this much discretionary content in addition
 /// to the minimum coverage required by all obligations.
@@ -125,7 +132,7 @@ fn reserved_id(id: &str) -> bool {
 /// specific diagnostic even though they also fail the R-plus-digits rule.
 /// `admission` adds the new per-ID byte limit; historical decoding passes
 /// `false` so old pins remain interpretable.
-pub(crate) fn validate_id(id: &str, admission: bool) -> Result<()> {
+fn validate_id(id: &str, admission: bool) -> Result<()> {
     if reserved_id(id) {
         return Err(Error::Invalid(
             "risk ID is reserved for the goal or an acceptance criterion; choose an R-plus-digits ID"
@@ -163,7 +170,7 @@ fn validate_text_shape(text: &str) -> Result<()> {
 
 /// Validate nonblank, control-free rendered risk text and, for new
 /// admissions, its rendered byte limit.
-pub(crate) fn validate_text(text: &str, admission: bool) -> Result<()> {
+fn validate_text(text: &str, admission: bool) -> Result<()> {
     validate_text_shape(text)?;
     if admission && text.len() > rendered_risk_limit() {
         let separator = render_check(&RiskCheck {
@@ -186,9 +193,9 @@ pub(crate) fn validate_text(text: &str, admission: bool) -> Result<()> {
 }
 
 /// Validate one TOML problem/detect field.
-pub(crate) fn validate_field(text: &str, admission: bool) -> Result<()> {
+fn validate_field(text: &str) -> Result<()> {
     validate_text_shape(text)?;
-    if admission && text.len() > MAX_RISK_FIELD_BYTES {
+    if text.len() > MAX_RISK_FIELD_BYTES {
         return Err(Error::Invalid(format!(
             "risk field is {} UTF-8 bytes; the limit is {MAX_RISK_FIELD_BYTES} bytes",
             text.len()
@@ -398,8 +405,8 @@ pub(crate) fn validate_selection_budget(accounting: &SelectionAccounting) -> Res
 /// hold a directly constructed `Config` rather than a loaded one.
 pub(crate) fn validate_check_admission(check: &RiskCheck) -> Result<()> {
     validate_id(&check.id, true)?;
-    validate_field(&check.problem, true)?;
-    validate_field(&check.detect, true)?;
+    validate_field(&check.problem)?;
+    validate_field(&check.detect)?;
     validate_text(&render_check(check).1, true)?;
     Ok(())
 }
@@ -413,7 +420,7 @@ fn validate_check(check: &RiskCheck, path: &str) -> Result<()> {
         )
     })?;
     for (field, value) in [("problem", &check.problem), ("detect", &check.detect)] {
-        validate_field(value, true).map_err(|error| {
+        validate_field(value).map_err(|error| {
             catalog_error(
                 &format!("{path}.{field}"),
                 &error.to_string(),

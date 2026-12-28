@@ -6,10 +6,6 @@ mod discovery;
 mod model;
 mod resolution;
 pub(crate) mod review_risks;
-pub use model::*;
-
-/// Only configuration format accepted by this build.
-pub const SCHEMA_VERSION: u32 = 6;
 #[cfg(test)]
 #[path = "config/risk_tests.rs"]
 mod risk_tests;
@@ -17,6 +13,7 @@ mod risk_tests;
 #[path = "config/tests.rs"]
 mod tests;
 pub mod validation;
+pub use model::*;
 pub use validation::ValidationIssue;
 
 use crate::{Error, Result, require};
@@ -32,6 +29,9 @@ pub(crate) use resolution::resolve_command;
 pub(crate) use review_risks::{
     effective as effective_review_risks, shipped as shipped_review_risks,
 };
+
+/// Only configuration format accepted by this build.
+pub const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,9 +70,14 @@ impl From<ResolvedProfile> for ProfileChain {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        Self::from_toml(&std::fs::read_to_string(path)?).map_err(|error| {
+        let of_file = |error: Error| {
             Error::Invalid(format!("configuration file {}: {error}", path.display()))
-        })
+        };
+        let source = std::fs::read_to_string(path).map_err(|error| {
+            let kind = error.kind();
+            std::io::Error::new(kind, of_file(error.into()).to_string())
+        })?;
+        Self::from_toml(&source).map_err(of_file)
     }
 
     pub fn from_toml(source: &str) -> Result<Self> {
@@ -87,18 +92,7 @@ impl Config {
         validation::issues(self)
     }
 
-    /// Detailed validation result for frontends that need to associate issues
-    /// with fields or sections.  The list is empty for a valid configuration.
-    pub fn validate_with_issues(&self) -> std::result::Result<(), Vec<ValidationIssue>> {
-        let issues = self.validation_issues();
-        if issues.is_empty() {
-            Ok(())
-        } else {
-            Err(issues)
-        }
-    }
-
-    /// Compatibility wrapper retained for runtime and existing callers.
+    /// Refuses a configuration with the first of its issues.
     pub fn validate(&self) -> Result<()> {
         validation::validate(self)
     }
@@ -199,27 +193,20 @@ impl Config {
             role != RoleKind::Planner || work_kind == WorkKind::Planning,
             "planner role requires planning work",
         )?;
-        let route = match self.routing.get(&work_kind) {
-            Some(route) => route,
-            // Advisory kinds (e.g. ui_design) may have no routing table: an
-            // on-demand consult falls back to the research or analysis route's
-            // profiles so no config churn is required. See ADVISORY_PLANNING_KINDS.
-            None if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) => self
-                .routing
-                .get(&WorkKind::Research)
-                .or_else(|| self.routing.get(&WorkKind::Analysis))
-                .ok_or_else(|| {
-                    Error::Invalid(
-                        "no explicit route for requested work; provider fallback is forbidden"
-                            .into(),
-                    )
-                })?,
-            None => {
-                return Err(Error::Invalid(
-                    "no explicit route for requested work; provider fallback is forbidden".into(),
-                ));
-            }
-        };
+        let mut route = self.routing.get(&work_kind);
+        // Advisory kinds (e.g. ui_design) may have no routing table: an
+        // on-demand consult falls back to the research or analysis route's
+        // profiles so no config churn is required. See ADVISORY_PLANNING_KINDS.
+        if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) {
+            let others = [WorkKind::Research, WorkKind::Analysis].into_iter();
+            route = route.or_else(|| others.into_iter().find_map(|kind| self.routing.get(&kind)));
+        }
+        let route = route.ok_or_else(|| {
+            let kind = crate::lean::tasks::work_kind_name(work_kind);
+            Error::Invalid(format!(
+                "nobody is configured for {kind} work; add a [routing.{kind}] table with an executor and a reviewer"
+            ))
+        })?;
         Ok(if role == RoleKind::Reviewer {
             &route.reviewer
         } else {
