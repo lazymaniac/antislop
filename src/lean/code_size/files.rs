@@ -56,7 +56,7 @@ pub(super) fn extension(path: &str) -> String {
     }
 }
 
-pub(super) fn is_document(path: &str) -> bool {
+pub(in crate::lean) fn is_document(path: &str) -> bool {
     DOCUMENTS.contains(&extension(path).as_str())
 }
 

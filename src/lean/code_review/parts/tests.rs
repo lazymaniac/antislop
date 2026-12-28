@@ -1,5 +1,6 @@
 use super::*;
-use crate::lean::code_review::inventory;
+use crate::config::CodeReviewUse;
+use crate::lean::code_review::{Reviewed, Scope, inventory};
 use std::collections::{BTreeSet, HashMap};
 
 fn config() -> Config {
@@ -34,7 +35,12 @@ fn check(id: &str, source: Source, enabled: bool) -> Check {
         source,
         text: "Look".into(),
         enabled,
+        used: CodeReviewUse::All,
     }
+}
+
+fn checks_of(config: &Config, files: &[ScopeFile]) -> Vec<Check> {
+    inventory(config, Reviewed::new(&Scope::Project, files)).unwrap()
 }
 
 fn judged(checks: &[Check]) -> Vec<&str> {
@@ -42,6 +48,16 @@ fn judged(checks: &[Check]) -> Vec<&str> {
         .iter()
         .filter(|check| check.enabled && judging_kind(check.source).is_some());
     judged.map(|check| check.id.as_str()).collect()
+}
+
+/// The judged checks that judge a file like this one.
+fn fitting<'a>(checks: &'a [Check], path: &str) -> Vec<&'a str> {
+    let documents = path.ends_with(".md");
+    let fitting = checks.iter().filter(|check| {
+        let judged = check.enabled && judging_kind(check.source).is_some();
+        judged && check.used.concerns(documents)
+    });
+    fitting.map(|check| check.id.as_str()).collect()
 }
 
 fn ranges(part: &Part) -> Vec<(&str, usize, usize)> {
@@ -99,15 +115,17 @@ fn pairs(lanes: &[Lane]) -> HashMap<(&str, usize, &str), usize> {
 
 fn assert_covers_once(lanes: &[Lane], checks: &[Check], files: &[ScopeFile]) {
     let pairs = pairs(lanes);
-    let lines: usize = files.iter().map(|file| file.lines).sum();
-    assert_eq!(pairs.len(), lines * judged(checks).len());
+    let mut expected = 0;
     for file in files {
-        for (line, check) in (1..=file.lines)
-            .flat_map(|line| judged(checks).into_iter().map(move |check| (line, check)))
+        let fitting = fitting(checks, &file.path);
+        expected += file.lines * fitting.len();
+        for (line, check) in
+            (1..=file.lines).flat_map(|line| fitting.iter().map(move |check| (line, *check)))
         {
             assert_eq!(pairs.get(&(file.path.as_str(), line, check)), Some(&1));
         }
     }
+    assert_eq!(pairs.len(), expected);
 }
 
 /// A repeatable stream of numbers below the asked bound.
@@ -134,7 +152,8 @@ impl Random {
         const DIRECTORIES: [&str; 4] = ["", "src/", "src/a/", "docs/"];
         let count = 1 + self.below(8);
         let mut file_of = |index| {
-            let path = format!("{}f{index}.rs", DIRECTORIES[self.below(4)]);
+            let ending = ["rs", "rs", "toml", "md"][self.below(4)];
+            let path = format!("{}f{index}.{ending}", DIRECTORIES[self.below(4)]);
             let lines: Vec<usize> = (0..self.below(12)).map(|_| self.line()).collect();
             file(&path, &lines)
         };
@@ -143,6 +162,13 @@ impl Random {
 
     /// Blocks of one source each, some longer than a part takes.
     fn checks(&mut self) -> Vec<Check> {
+        const USES: [CodeReviewUse; 5] = [
+            CodeReviewUse::All,
+            CodeReviewUse::Code,
+            CodeReviewUse::Change,
+            CodeReviewUse::Documents,
+            CodeReviewUse::Never,
+        ];
         let mut checks = Vec::new();
         for block in 0..1 + self.below(7) {
             let kind = WorkKind::ALL[self.below(WorkKind::ALL.len() - 1)];
@@ -157,7 +183,10 @@ impl Random {
             let source = sources[self.below(sources.len())];
             for index in 0..self.below(45) {
                 let id = format!("{block}-{index}");
-                checks.push(check(&id, source, self.below(8) != 0));
+                checks.push(Check {
+                    used: USES[self.below(USES.len())],
+                    ..check(&id, source, self.below(8) != 0)
+                });
             }
         }
         checks
@@ -171,8 +200,8 @@ fn generated_reviews_put_every_line_and_check_in_exactly_one_part() {
         let mut random = Random(seed * 2_654_435_761);
         let (files, checks) = (random.files(), random.checks());
         let lanes = lanes(&configs[seed as usize % 2], &checks, &files).unwrap();
-        let lines: usize = files.iter().map(|file| file.lines).sum();
-        assert_eq!(lanes.is_empty(), lines == 0 || judged(&checks).is_empty());
+        let judged = |file: &ScopeFile| file.lines > 0 && !fitting(&checks, &file.path).is_empty();
+        assert_eq!(lanes.is_empty(), !files.iter().any(judged));
         if !lanes.is_empty() {
             assert_covers_once(&lanes, &checks, &files);
             assert_within_limits(&lanes, &files);
@@ -183,13 +212,14 @@ fn generated_reviews_put_every_line_and_check_in_exactly_one_part() {
 #[test]
 fn one_profile_keeps_the_inventory_order_and_whole_work_kinds() {
     let config = config();
-    let checks = inventory(&config).unwrap();
-    let lanes = lanes(&config, &checks, &[file("a.rs", &[10])]).unwrap();
+    let files = [file("a.rs", &[10])];
+    let checks = checks_of(&config, &files);
+    let lanes = lanes(&config, &checks, &files).unwrap();
     let lists = lists(&lanes);
 
-    assert_eq!(judged(&checks).len(), 102);
+    assert_eq!(judged(&checks).len(), 67);
     assert_eq!(lists.concat(), judged(&checks));
-    assert_eq!(lists.len(), 102_usize.div_ceil(PART_CHECKS));
+    assert_eq!(lists.len(), 61_usize.div_ceil(PART_CHECKS));
     assert!(lanes.iter().all(|lane| lane.reviewer.profile == "agent"));
     for source in checks.iter().map(|check| check.source) {
         let of_source: Vec<&str> = checks
@@ -209,8 +239,9 @@ fn one_profile_keeps_the_inventory_order_and_whole_work_kinds() {
 #[test]
 fn a_profile_per_work_kind_gives_a_lane_per_kind_with_hygiene_on_code_quality() {
     let config = profile_per_kind();
-    let checks = inventory(&config).unwrap();
-    let lanes = lanes(&config, &checks, &[file("a.rs", &[10])]).unwrap();
+    let files = [file("a.rs", &[10])];
+    let checks = checks_of(&config, &files);
+    let lanes = lanes(&config, &checks, &files).unwrap();
 
     let mut profiles = BTreeSet::new();
     for (lane, ids) in lanes.iter().zip(lists(&lanes)) {
@@ -226,12 +257,46 @@ fn a_profile_per_work_kind_gives_a_lane_per_kind_with_hygiene_on_code_quality() 
             .collect();
         assert_eq!(ids, expected);
     }
-    assert_eq!(profiles.len(), 12, "ui_design has no check");
+    let judging = [
+        "Architecture",
+        "CodeQuality",
+        "Delivery",
+        "Implementation",
+        "SecurityPerformance",
+        "Testing",
+    ];
+    assert_eq!(profiles, BTreeSet::from(judging));
     let quality = lanes
         .iter()
         .position(|lane| lane.reviewer.profile == "CodeQuality")
         .unwrap();
-    assert!(lists(&lanes)[quality].contains(&"H005"));
+    assert!(lists(&lanes)[quality].contains(&"H006"));
+}
+
+#[test]
+fn documents_and_other_files_get_the_checks_that_fit_them() {
+    let config = config();
+    let files = [
+        file("docs/guide.md", &[10]),
+        file("docs/make.py", &[10]),
+        file("README.md", &[10]),
+    ];
+    let checks = checks_of(&config, &files);
+    let lanes = lanes(&config, &checks, &files).unwrap();
+
+    let (documents, code): (Vec<_>, Vec<_>) = lanes
+        .iter()
+        .partition(|lane| ranges(&lane.parts[0])[0].0.ends_with(".md"));
+    let ids_of = |lanes: &[&Lane]| -> BTreeSet<String> {
+        let parts = lanes.iter().flat_map(|lane| &lane.parts);
+        parts.flat_map(|part| part.checks.clone()).collect()
+    };
+    let (documents, code) = (ids_of(&documents), ids_of(&code));
+    let expected = ["R088", "R089", "R090", "R200", "R260", "R263"];
+    assert_eq!(documents, BTreeSet::from(expected.map(str::to_owned)));
+    assert!(code.contains("H001") && !code.contains("R089"), "{code:?}");
+    assert!(code.is_superset(&["R200", "R260", "R263"].map(str::to_owned).into()));
+    assert_covers_once(&lanes, &checks, &files);
 }
 
 #[test]
@@ -298,7 +363,7 @@ fn unicode_lines_count_in_bytes_and_repeated_calls_agree() {
     let text = line.repeat(10);
     let files = [ScopeFile::new("übung ç/é.md", text.len() as u64, &text)];
     let config = config();
-    let checks = inventory(&config).unwrap();
+    let checks = checks_of(&config, &files);
     let first = lanes(&config, &checks, &files).unwrap();
 
     assert_eq!(files[0].line_bytes, [line.len(); 10]);
@@ -314,7 +379,7 @@ fn unicode_lines_count_in_bytes_and_repeated_calls_agree() {
 #[test]
 fn without_a_judged_check_or_a_line_there_is_no_lane() {
     let config = config();
-    let checks = inventory(&config).unwrap();
+    let checks = checks_of(&config, &[]);
     let unjudged = [
         check("R001", Source::Risk(WorkKind::Testing), false),
         check("size:nesting", Source::Size, true),

@@ -4,7 +4,7 @@
 //! lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{FixCheck, Preview, Scope, inventory};
+use crate::lean::code_review::{FixCheck, Preview, Reviewed, Scope, inventory};
 use crate::lean::core::Wanted;
 use crate::lean::daemon::ConversationRequest as Q;
 use crate::lean::store::CodeReview;
@@ -195,7 +195,8 @@ fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Va
         .core
         .pending_review_changes(conversation, &scope, &resolved)?;
     let repository = shown_in(context, conversation, &resolved.commit)?;
-    let checks = inventory(&context.core.config_snapshot())?;
+    let reviewed = Reviewed::new(&scope, &resolved.files);
+    let checks = inventory(&context.core.config_snapshot(), reviewed)?;
     let reply = view::preview(&resolved, pending, &checks);
     let shown = Preview { scope, resolved };
     context

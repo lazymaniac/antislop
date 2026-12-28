@@ -19,15 +19,28 @@ from the commits since the last tag with `packaging/changelog.sh`.
   repository.
 - A code review of the whole project, a path, a symbol, a commit, a range or
   your uncommitted changes, with a screen of its own. antislop measures sizes
-  and runs your project's commands, agents judge the risks, the hygiene checks
-  and the quality gates, and a second agent confirms what they report. Every
-  check says whether it failed, passed, is not applicable, was not reached or is
-  switched off. Mark the findings you want fixed and antislop plans the fix from
-  `main`, in as many batches as you like, then checks each finding again. A
-  review can be stopped and continued, also after a daemon restart, and a review
-  of a change ends with a written summary. Agent findings can be wrong or
-  incomplete, and a full review of a large project starts many agent turns and
-  can take long. See "Code review" in the README.
+  and runs your project's commands, agents judge the risks that fit the reviewed
+  files, the hygiene checks and the quality gates, and a second agent confirms
+  what they report. Every check says whether it failed, passed, is not
+  applicable, was not reached or is switched off. Mark the findings you want
+  fixed and antislop plans the fix from `main`, in as many batches as you like,
+  then checks each finding again. A review can be stopped and continued, also
+  after a daemon restart, and a review of a change ends with a written summary.
+  Agent findings can be wrong or incomplete, and a full review of a large project
+  starts many agent turns and can take long. See "Code review" in the README.
+- Reviewers and code reviews check fourteen more things in code: events and
+  states nothing handles, work cut off by a crash or restart, order or waiting
+  that nothing limits, overlapping work and late or repeated replies, parts that
+  must agree but do not, help and comments that say what the code does not do,
+  wrong assumptions about a library or another program, user interfaces that
+  break when empty, failed, long or small, steps that delete or stop what is not
+  theirs, wrong handling of time, results that depend on the machine or its
+  settings, different failures treated alike, decisions taken from text meant for
+  people, and scripts that publish something unchecked. The texts of the other
+  checks now fit both a task and existing code.
+- An entry of `[review_risks]` can say what a code review judges with it, in the
+  field `code_review`. Older versions reject a file that uses it. See "Risks in a
+  code review" in the README.
 - `/code-review` opens the review screen; "Code review: choose the scope and
   start" in the actions menu does the same. It no longer stands for only a
   written report. The `code-review` rigor stays: in a session set to it, a

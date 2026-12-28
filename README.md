@@ -181,9 +181,14 @@ again, and the next review starts in a new session.
 |---|---|
 | Size | The limits of [`[code_size]`](#size-of-written-code-code_size). antislop measures them itself; `enabled = false` switches them off. |
 | Project commands | Each command of [`[verification]`](#project-checks-verification), run by antislop on the reviewed code in a separate checkout. |
-| Risks | The [`[review_risks]`](#reviewer-risk-catalog-review_risks) catalog in effect, of every work kind. Shipped entries you removed are listed as switched off. |
-| Hygiene | [H001 and H003–H010](#what-every-review-of-written-code-checks). H005 judges the measured sizes. |
+| Risks | The entries of the [`[review_risks]`](#reviewer-risk-catalog-review_risks) catalog in effect that [fit what is reviewed](#risks-in-a-code-review). Shipped entries you removed are listed as switched off. |
+| Hygiene | [H001, H003, H004 and H006–H010](#what-every-review-of-written-code-checks), on every file but documents. H005 is left out, because the size checks report the same places. |
 | Gates | Code quality and static analysis, regression and edge cases, security and performance. A gate agent may build the project and run its tests; the gates work in a checkout that is separate from your files. |
+
+Documents such as Markdown files get only the checks for written text. Checks of
+plans, research or an agent's report never run here, and checks that compare
+something with an earlier version run only for a commit, a range or uncommitted
+changes. A review that holds only documents starts no gate.
 
 Agents judge the risks, the hygiene checks and the gates, with the reviewer
 profiles of your `[routing.*]`. The files are split into parts small enough for
@@ -618,8 +623,8 @@ and where it comes from.
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **93 checks** across the work kinds
-(implementation 13, security/performance 13, code quality 12, planning 10,
+reviews — the "risks". The binary ships **107 checks** across the work kinds
+(implementation 25, security/performance 14, code quality 13, planning 10,
 architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A
@@ -661,13 +666,14 @@ The rules, exactly as the parser and reviewer enforce them:
   mandatory obligations and are rejected. `problem` and `detect` must be
   non-blank, contain no control characters, and each be at most 256 UTF-8
   bytes. The rendered entry is at most 527 UTF-8 bytes, including the exact
-  ` How to check: ` separator (256 + 15 + 256). An entry has exactly those
-  three fields. Every effective ID — shipped, inherited, or custom — must be
-  unique across all kinds, so a replacement list cannot repeat an ID or
-  borrow one used elsewhere. Built-in IDs keep their original domain
-  permanently: `R086` belongs to `analysis`, so it cannot be reused under
-  another kind, even if `analysis` is disabled or replaced. New IDs (not
-  shipped) may be used in any kind, subject to the same uniqueness rule.
+  ` How to check: ` separator (256 + 15 + 256). An entry has those three
+  fields and may have `code_review` ([below](#risks-in-a-code-review)). Every
+  effective ID — shipped, inherited, or custom — must be unique across all
+  kinds, so a replacement list cannot repeat an ID or borrow one used
+  elsewhere. Built-in IDs keep their original domain permanently: `R086`
+  belongs to `analysis`, so it cannot be reused under another kind, even if
+  `analysis` is disabled or replaced. New IDs (not shipped) may be used in
+  any kind, subject to the same uniqueness rule.
 - **Each effective kind has a bounded selection.** Its compact JSON
   encoding (including JSON escaping) and its rendered prompt contribution
   must each be at most 1 MiB. This applies to inherited and explicitly empty
@@ -691,6 +697,35 @@ The rules, exactly as the parser and reviewer enforce them:
   `R184`, `R186`. Edits to those entries (in `code_quality`) and removals
   of them are honored in the light gate; new or custom IDs are ordinary
   risks only and never appear in the light gate.
+
+#### Risks in a code review
+
+A [code review](#code-review) reads files; it has no task, no report and no plan.
+So each entry says what a code review judges with it, in the optional field
+`code_review`:
+
+| Value | A code review judges with it |
+|---|---|
+| `"code"` | every file but documents |
+| `"change"` | the same files, but only when it reviews a commit, a range or uncommitted changes |
+| `"documents"` | documents, such as Markdown files |
+| `"all"` | every file |
+| `"never"` | nothing; only the reviewer of a task uses it |
+
+Without the field an entry with a shipped ID keeps the use it is shipped with.
+Any other entry follows its work kind: `writing` means documents;
+`architecture`, `implementation`, `code_quality`, `testing`,
+`security_performance` and `ui_design` mean code; the rest means never. The field
+changes nothing for the reviewers of tasks. Versions of antislop without it
+reject a file that uses it.
+
+```toml
+[[review_risks.planning]]
+id = "R900"
+problem = "A failure mode that also shows in code."
+detect = "How to look for it, in a plan and in code."
+code_review = "code"
+```
 
 Editing and loading:
 

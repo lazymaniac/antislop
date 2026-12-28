@@ -53,6 +53,22 @@ fn risk_catalog_defaults_overrides_and_roundtrip() {
 }
 
 #[test]
+fn an_entry_keeps_what_a_code_review_judges_with_it() {
+    let entry = risk_entry("analysis", "R900", "problem", "detect");
+    let named = Config::from_toml(&with_extra(&format!("{entry}code_review = \"code\"\n")));
+    let named = named.unwrap();
+    let value = serde_json::to_value(&named).unwrap();
+    assert_eq!(value["review_risks"]["analysis"][0]["code_review"], "code");
+    let restored: Config = serde_json::from_value(value).unwrap();
+    assert_eq!(restored, named);
+
+    let unnamed = Config::from_toml(&with_extra(&entry)).unwrap();
+    let value = serde_json::to_value(&unnamed).unwrap();
+    let entry = value["review_risks"]["analysis"][0].as_object().unwrap();
+    assert!(!entry.contains_key("code_review"));
+}
+
+#[test]
 fn risk_catalog_rejects_bad_entries_without_echoing_values() {
     let cases = [
         (
@@ -86,6 +102,12 @@ fn risk_catalog_rejects_bad_entries_without_echoing_values() {
                 .replace("detect = \"detect\"\n", ""),
             "missing field",
             "detect",
+        ),
+        (
+            &(risk_entry("analysis", "R900", "problem", "detect")
+                + "code_review = \"secret-value\"\n"),
+            "expected one of `never`, `code`, `change`, `documents`, `all`",
+            "review_risks.analysis[0]",
         ),
         (
             &risk_entry("analysis", "R900", " ", "detect"),
@@ -354,24 +376,24 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
             ));
         }
     }
-    assert_eq!(canonical.matches('\n').count(), 93);
+    assert_eq!(canonical.matches('\n').count(), 107);
     assert_eq!(
         crate::hash(canonical),
-        "3730fe0b09524297c8acd5dd7429806bcc071ae33650f7c42d9433b6f0ec52b8"
+        "8934d6f97480b0cecd85d7440a31627ea996b0479456b923a73c070f1284a276"
     );
     assert_eq!(
         counts,
         BTreeMap::from([
             ("analysis", 5),
             ("architecture", 9),
-            ("code_quality", 12),
+            ("code_quality", 13),
             ("delivery", 6),
-            ("implementation", 13),
+            ("implementation", 25),
             ("options", 6),
             ("orchestration", 3),
             ("planning", 10),
             ("research", 6),
-            ("security_performance", 13),
+            ("security_performance", 14),
             ("testing", 7),
             ("ui_design", 0),
             ("writing", 3),

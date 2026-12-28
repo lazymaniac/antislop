@@ -1,9 +1,11 @@
-//! Every check a review can run, collected from the sources that define them.
+//! The checks a review runs, collected from the sources that define them.
 
-use crate::config::review_risks::problem_of;
-use crate::config::{Config, WorkKind};
+use super::Reviewed;
+use super::brief::SIZE_CHECK;
+use crate::config::review_risks::{code_review_use, effective, problem_of, shipped};
+use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::lean::code_size::{Limits, Rule};
-use crate::lean::tasks::PREDEFINED_AGENT_POOL;
+use crate::lean::tasks::{PREDEFINED_AGENT_POOL, PredefinedAgent};
 use crate::lean::{prompts, risks, tasks};
 use crate::{Result, hash};
 use serde::{Deserialize, Serialize};
@@ -45,6 +47,10 @@ pub struct Check {
     pub text: String,
     /// False when the project configuration switched the check off.
     pub enabled: bool,
+    /// The files it judges; reviews stored before it was known gave every
+    /// check every file.
+    #[serde(default)]
+    pub used: CodeReviewUse,
 }
 
 impl Check {
@@ -54,12 +60,14 @@ impl Check {
             source,
             text,
             enabled: true,
+            used: CodeReviewUse::All,
         }
     }
 }
 
-/// All defined checks, including the ones the configuration switched off.
-pub fn inventory(config: &Config) -> Result<Vec<Check>> {
+/// The checks that fit what is reviewed, including the ones the configuration
+/// switched off.
+pub fn inventory(config: &Config, reviewed: Reviewed) -> Result<Vec<Check>> {
     let mut checks: Vec<Check> = size_checks(&config.code_size).collect();
     checks.extend(command_checks(&config.verification.commands));
     for kind in WorkKind::ALL {
@@ -67,6 +75,7 @@ pub fn inventory(config: &Config) -> Result<Vec<Check>> {
     }
     checks.extend(hygiene_checks());
     checks.extend(gate_checks());
+    checks.retain(|check| reviewed.fits(check.used));
     Ok(checks)
 }
 
@@ -116,13 +125,16 @@ fn command_checks(commands: &[String]) -> impl Iterator<Item = Check> {
 
 /// The effective risks of one kind, then the shipped ones the project dropped.
 fn risk_checks(config: &Config, kind: WorkKind) -> Result<Vec<Check>> {
-    let effective = risks::try_effective_for_kind(config, kind)?;
-    let kept: HashSet<String> = effective.iter().map(|(id, _)| id.clone()).collect();
-    let check = |(id, text)| Check::new(id, Source::Risk(kind), text);
-    let mut checks: Vec<Check> = effective.into_iter().map(check).collect();
-    let dropped = risks::default_for_kind(kind)
-        .into_iter()
-        .filter(|(id, _)| !kept.contains(id));
+    let texts = risks::try_effective_for_kind(config, kind)?.into_iter();
+    let kept = effective(config, kind);
+    let check = |(risk, (id, text)): (&RiskCheck, _)| Check {
+        used: code_review_use(kind, risk),
+        ..Check::new(id, Source::Risk(kind), text)
+    };
+    let mut checks: Vec<Check> = kept.iter().zip(texts).map(check).collect();
+    let rows = shipped().get(&kind).into_iter().flatten();
+    let rows = rows.zip(risks::default_for_kind(kind));
+    let dropped = rows.filter(|(risk, _)| !kept.iter().any(|row| row.id == risk.id));
     checks.extend(dropped.map(|risk| Check {
         enabled: false,
         ..check(risk)
@@ -130,9 +142,14 @@ fn risk_checks(config: &Config, kind: WorkKind) -> Result<Vec<Check>> {
     Ok(checks)
 }
 
+/// The size of the code is left out: the size checks report the same places.
 fn hygiene_checks() -> impl Iterator<Item = Check> {
     let obligations = tasks::hygiene_obligations().into_iter();
-    obligations.map(|(id, text)| Check::new(id, Source::Hygiene, text))
+    let judged = obligations.filter(|(id, _)| id != SIZE_CHECK);
+    judged.map(|(id, text)| Check {
+        used: CodeReviewUse::Code,
+        ..Check::new(id, Source::Hygiene, text)
+    })
 }
 
 fn gate_checks() -> impl Iterator<Item = Check> {
@@ -140,8 +157,21 @@ fn gate_checks() -> impl Iterator<Item = Check> {
     let gates = agents.filter(|agent| tasks::GATE_KINDS.contains(&agent.kind));
     gates.map(|agent| {
         let id = format!("gate:{}", agent.id);
-        Check::new(id, Source::Gate(agent.kind), agent.focus.to_owned())
+        Check {
+            used: CodeReviewUse::Code,
+            ..Check::new(id, Source::Gate(agent.kind), gate_text(agent).to_owned())
+        }
     })
+}
+
+/// A gate of a task is told what to do to the code; here it judges the code.
+fn gate_text(agent: &PredefinedAgent) -> &'static str {
+    match agent.kind {
+        WorkKind::CodeQuality => prompts::CODE_QUALITY_GATE_CHECK,
+        WorkKind::Testing => prompts::TESTING_GATE_CHECK,
+        WorkKind::SecurityPerformance => prompts::SECURITY_PERFORMANCE_GATE_CHECK,
+        _ => agent.focus,
+    }
 }
 
 /// What a check is called where it is listed.

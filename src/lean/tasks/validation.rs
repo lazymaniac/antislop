@@ -17,15 +17,15 @@ pub const HYGIENE_OBLIGATION_IDS: [&str; 9] = [
 const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 9] = [
     (
         "H001",
-        "Minimal imports: inspect the actual imports and diff, not just the worker's report; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
+        "Minimal imports: inspect the imports themselves, not a report about them; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
     ),
     (
         "H003",
-        "Cleanup: remove task-created scratch, helper, temporary, log and cache artifacts from both the delivered commit and the worker checkout; preserve intentional source, tests, fixtures, declared outputs, required project files, and user or baseline files",
+        "Cleanup: no scratch, helper, temporary, log or cache artifact of finished work is left in the commit or, after a task, in the worker checkout; intentional source, tests, fixtures, declared outputs, required project files, and user or baseline files stay",
     ),
     (
         "H004",
-        "Comments: new code must be clear without them. Flag a new comment that says what the code does. Allow a short one that says why the code is unusual: an outside constraint, a workaround, an order that matters. Documentation the project requires is no violation, and unrelated existing comments stay",
+        "Comments: code must be clear without them. Flag a comment that says what the code does. Allow a short one that says why the code is unusual: an outside constraint, a workaround, an order that matters. Documentation the project requires is no violation",
     ),
     (
         "H005",
@@ -33,11 +33,11 @@ const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 9] = [
     ),
     (
         "H006",
-        "Reuse: a new function, type, constant or rule must not repeat one that exists in the repository or elsewhere in this change. Search for it by behavior as well as by name, and say in the note what you searched for. The same rule in two places is an issue; code that only looks alike is not",
+        "Reuse: a function, type, constant or rule must not repeat another one in the repository or in the same change. Search for it by behavior as well as by name, and say in the note what you searched for. The same rule in two places is an issue; code that only looks alike is not",
     ),
     (
         "H007",
-        "Structure: each new or changed function does one thing at one level of detail. Logic stays apart from storage, network and screen code where the rest of the project keeps them apart",
+        "Structure: each function does one thing at one level of detail. Logic stays apart from storage, network and screen code where the rest of the project keeps them apart",
     ),
     (
         "H008",

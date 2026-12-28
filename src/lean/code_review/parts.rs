@@ -1,7 +1,7 @@
 //! Splits a review into parts small enough for one agent, in lanes that run
 //! side by side.
 
-use super::{Check, Part, PartFile, ScopeFile, Source};
+use super::{Check, Part, PartFile, ScopeFile, Source, is_document};
 use crate::Result;
 use crate::config::{Config, ResolvedProfile, RoleKind, WorkKind};
 use std::collections::BTreeMap;
@@ -31,9 +31,27 @@ struct Group<'a> {
     blocks: Vec<Vec<&'a str>>,
 }
 
-/// The lanes of a review of `files`. Switched off checks and checks that no
-/// agent judges are in none; without a check or a line there is no lane.
+/// The lanes of a review of `files`, those of documents last. Switched off
+/// checks and checks that no agent judges are in none; without a check or a
+/// line there is no lane.
 pub fn lanes(config: &Config, checks: &[Check], files: &[ScopeFile]) -> Result<Vec<Lane>> {
+    let (documents, others): (Vec<_>, Vec<_>) =
+        files.iter().partition(|file| is_document(&file.path));
+    let mut lanes = Vec::new();
+    for (of_documents, files) in [(false, others), (true, documents)] {
+        let fitting = checks
+            .iter()
+            .filter(|check| check.used.concerns(of_documents));
+        lanes.extend(lanes_of(config, fitting, &files)?);
+    }
+    Ok(lanes)
+}
+
+fn lanes_of<'a>(
+    config: &Config,
+    checks: impl Iterator<Item = &'a Check>,
+    files: &[&ScopeFile],
+) -> Result<Vec<Lane>> {
     let files = file_parts(files);
     if files.is_empty() {
         return Ok(Vec::new());
@@ -62,8 +80,11 @@ fn lane(reviewer: &ResolvedProfile, checks: &[&str], files: &[Vec<PartFile>]) ->
 }
 
 /// Profiles and their checks in the order the inventory first names them.
-fn profile_groups<'a>(config: &Config, checks: &'a [Check]) -> Result<Vec<Group<'a>>> {
-    let enabled = checks.iter().filter(|check| check.enabled);
+fn profile_groups<'a>(
+    config: &Config,
+    checks: impl Iterator<Item = &'a Check>,
+) -> Result<Vec<Group<'a>>> {
+    let enabled = checks.filter(|check| check.enabled);
     let judged: Vec<(WorkKind, &Check)> = enabled
         .filter_map(|check| Some((judging_kind(check.source)?, check)))
         .collect();
@@ -93,9 +114,9 @@ fn judging_kind(source: Source) -> Option<WorkKind> {
 }
 
 /// The line ranges of each part, the files of one directory next to each other.
-fn file_parts(files: &[ScopeFile]) -> Vec<Vec<PartFile>> {
+fn file_parts(files: &[&ScopeFile]) -> Vec<Vec<PartFile>> {
     let mut directories: BTreeMap<&str, Vec<&ScopeFile>> = BTreeMap::new();
-    for file in files {
+    for &file in files {
         let parent = file.path.rsplit_once('/').map_or("", |(parent, _)| parent);
         directories.entry(parent).or_default().push(file);
     }

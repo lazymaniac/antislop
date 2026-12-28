@@ -2,7 +2,7 @@
 
 use crate::project::{LONG, NO_AGENT, Project, commit, run, write};
 use antislop::hash;
-use antislop::lean::code_review::{CheckStatus, Pin, Source, inventory};
+use antislop::lean::code_review::{CheckStatus, Pin, Resolved, Reviewed, Source, inventory};
 use antislop::lean::store::{CodeReview, Event, ReviewFinding, ReviewState};
 use std::collections::BTreeMap;
 use std::fs::{self, File, Permissions};
@@ -22,8 +22,9 @@ fn places(findings: &[ReviewFinding]) -> Vec<(&str, &str, usize)> {
 
 /// Size rules are measured and the command runs; every other check says why
 /// it was not reached: no agent starts.
-fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
-    let checks = inventory(&project.config).unwrap();
+fn assert_one_result_per_check(project: &Project, resolved: &Resolved, review: &CodeReview) {
+    let reviewed = Reviewed::new(&review.scope, &resolved.files);
+    let checks = inventory(&project.config, reviewed).unwrap();
     assert_eq!(review.inventory, checks);
     let mut expected: Vec<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     expected.sort_unstable();
@@ -90,7 +91,7 @@ fn a_started_review_has_the_size_findings_and_a_result_for_every_check() {
         ("size:trailing_spaces", "src/spaces.rs", 1),
     ];
     assert_eq!(places(&project.findings(&review)), planted);
-    assert_one_result_per_check(&project, &finished);
+    assert_one_result_per_check(&project, &resolved, &finished);
     assert_size_statuses(&finished);
     assert_only_progress_events(&project, before);
     assert_listed_and_not_started_again(&project);

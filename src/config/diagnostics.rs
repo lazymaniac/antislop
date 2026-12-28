@@ -233,8 +233,19 @@ fn review_risks_header(
     }
 }
 
-fn safe_kind_token(kind: &str) -> bool {
+/// Whether a catalog path is inside the list of a kind there is, so that an
+/// unknown word in it is a value of an entry.
+fn of_known_kind(path: &str) -> bool {
+    let kind = path.strip_prefix("review_risks.").unwrap_or(path);
+    is_work_kind(kind.split('[').next().unwrap_or(kind))
+}
+
+fn is_work_kind(kind: &str) -> bool {
     serde_json::from_value::<super::WorkKind>(serde_json::Value::String(kind.to_owned())).is_ok()
+}
+
+fn safe_kind_token(kind: &str) -> bool {
+    is_work_kind(kind)
         || matches!(
             kind,
             "context"
@@ -263,7 +274,12 @@ fn toml_location(source: &str, error: &toml::de::Error) -> String {
 }
 
 fn toml_diagnostic(message: &str, risk_path: Option<&str>) -> (String, &'static str) {
-    if risk_path.is_some() && message.starts_with("unknown variant ") {
+    if let Some(path) = risk_path
+        && message.starts_with("unknown variant ")
+    {
+        if of_known_kind(path) {
+            return unsupported_variant(message);
+        }
         return (
             "unknown review risk work kind".into(),
             "replace the kind with a supported snake_case WorkKind such as ui_design, or remove the override",

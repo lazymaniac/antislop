@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::CodeReviewUse;
 use crate::lean::code_review::{
     Check, CheckResult, CheckStatus, FindingState, NewFinding, Origin, Outcome, PartFile, Scope,
     Severity, Skipped, Source,
@@ -120,6 +121,7 @@ fn new_review() -> NewCodeReview {
             source: Source::Hygiene,
             text: "No handle leaks".into(),
             enabled: true,
+            used: CodeReviewUse::All,
         }],
         limits: Limits::default(),
         parts: vec![

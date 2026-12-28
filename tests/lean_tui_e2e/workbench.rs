@@ -668,7 +668,7 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     );
     // Expanding live checks reveals settled items ordered after pending items.
     live_reviewer.dash_expand_all();
-    live_reviewer.dash_scroll(25);
+    live_reviewer.dash_scroll(100);
     let live_expanded = render_details_dashboard(&mut live_reviewer, &view, 124, 33, false, false);
     assert!(
         live_expanded.contains("Settled check item"),

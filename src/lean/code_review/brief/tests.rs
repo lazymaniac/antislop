@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::CodeReviewUse;
 use crate::lean::code_review::{FindingState, Origin, Severity, Source};
 use crate::lean::code_size::{Effect, Report, Rule, Unmeasured};
 use crate::lean::prompt_context::reference_text_in_prompt;
@@ -12,6 +13,7 @@ fn check(id: &str) -> Check {
         source: Source::Hygiene,
         text: format!("TEXT_OF_{id}"),
         enabled: true,
+        used: CodeReviewUse::All,
     }
 }
 
@@ -99,7 +101,7 @@ fn existing_code_counts_existing_violations() {
         assert!(prompt.contains("existing violations count"), "{prompt}");
         assert!(!prompt.contains("adds or makes worse"), "{prompt}");
     }
-    assert!(check_text.contains("comparison of options"), "{check_text}");
+    assert!(check_text.contains("no user interface"), "{check_text}");
 }
 
 #[test]
