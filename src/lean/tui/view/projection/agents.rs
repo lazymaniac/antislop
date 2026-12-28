@@ -1,8 +1,7 @@
+use super::review_work::ends_with_its_turn;
 use super::*;
 use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, tui::theme::Tone};
 use serde_json::Value;
-
-mod checks;
 
 pub(super) fn on_agent_final(
     view: &mut View,
@@ -58,7 +57,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     let role = payload["role"].as_str().unwrap_or_default();
     let key = view.agent_key(role);
     view.roles.insert(turn.to_owned(), key.clone());
-    if is_check_role(&key) {
+    if ends_with_its_turn(&key) {
         return;
     }
     if is_planning_family(&key) {
@@ -795,10 +794,8 @@ fn finish_planning_turn(
 
 fn finish_agent_turn(view: &mut View, key: &str, event: &Value, payload: &Value, failed: bool) {
     let role = payload["role"].as_str().unwrap_or(key);
-    if is_check_role(role) {
-        let mut ended = view.agents.remove(role).unwrap_or_default();
-        record_finished_turn(&mut ended, event, payload, failed);
-        checks::add_to_total(view, ended, failed);
+    if ends_with_its_turn(role) {
+        view.agents.remove(role);
     } else if !key.is_empty() {
         let agent = view.agents.entry(key.to_owned()).or_default();
         record_finished_turn(agent, event, payload, failed);

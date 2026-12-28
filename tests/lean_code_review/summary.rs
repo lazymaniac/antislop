@@ -111,7 +111,7 @@ fn the_agent_is_told_the_change_its_findings_and_what_was_not_reached() {
     let agents = agents();
     change(&agents);
     commit(&agents.project.root, "change");
-    agents.set(".fail.code-check", "R900");
+    agents.set(".fail.code-reviewer", "R900");
 
     let review = agents.reviewed(&Scope::Commit("HEAD".into()));
 
@@ -189,10 +189,10 @@ fn a_failed_summary_keeps_the_review_and_is_all_that_continue_runs() {
 fn new_results_of_another_part_get_a_new_summary() {
     let agents = agents();
     change(&agents);
-    agents.set(".fail.code-check", "R900");
+    agents.set(".fail.code-reviewer", "R900");
     let failed = agents.reviewed(&Scope::WorkingDiff);
     assert_eq!(summaries(&agents).len(), 1);
-    agents.unset(".fail.code-check");
+    agents.unset(".fail.code-reviewer");
 
     let core = &agents.project.core;
     core.continue_code_review(&failed.id).unwrap();
@@ -208,7 +208,7 @@ fn new_results_of_another_part_get_a_new_summary() {
 fn a_stopped_review_gets_its_summary_once_continued() {
     let agents = agents();
     change(&agents);
-    agents.set(".hold.code-check", "R900");
+    agents.set(".hold.code-reviewer", "R900");
     let review = agents.project.review(&Scope::WorkingDiff).unwrap();
     agents.wait_for_starts("a check agent waits", |starts| !starts.is_empty());
     let core = &agents.project.core;
@@ -224,7 +224,7 @@ fn a_stopped_review_gets_its_summary_once_continued() {
     assert_eq!(turns(&agents.marks()), 0);
     assert!(summaries(&agents).is_empty());
 
-    agents.unset(".hold.code-check");
+    agents.unset(".hold.code-reviewer");
     core.continue_code_review(&review).unwrap();
     agents.finished();
 

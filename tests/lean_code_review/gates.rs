@@ -8,6 +8,7 @@ use antislop::lean::code_review::{CheckStatus, FindingState, Scope};
 use antislop::lean::store::{CodeReview, PartKind, PartState, ReviewPart};
 use std::collections::BTreeSet;
 
+const PROJECT_TESTER: &str = "code-reviewer:project";
 const GATES: [&str; 3] = [
     "gate:code-quality",
     "gate:review-testing",
@@ -68,14 +69,15 @@ fn gates_confirm_findings_inside_the_scope_and_outside_it() {
     assert_own_turns_and_reviewers(&agents, &review);
 }
 
-/// One check and one confirm turn for each gate, one gate after another, with
-/// the reviewer of the gate's work kind.
+/// One check and one confirm turn for each gate, one gate after another, by the
+/// same two agents with the reviewer of the gate's work kind.
 fn assert_own_turns_and_reviewers(agents: &Agents, review: &CodeReview) {
     let parts = gate_parts(review);
-    let expected = parts.iter().flat_map(|part| {
-        ["code-check", "code-confirm"].map(|kind| format!("{kind}:{}", part.position))
-    });
-    let ran: Vec<String> = gate_marks(agents).into_iter().map(|m| m.role).collect();
+    let expected = parts
+        .iter()
+        .flat_map(|_| [PROJECT_TESTER, "code-verifier:project"]);
+    let marks = gate_marks(agents);
+    let ran: Vec<&str> = marks.iter().map(|mark| mark.role.as_str()).collect();
     assert_eq!(ran, expected.collect::<Vec<_>>());
     let project = &agents.project;
     let kinds = [
@@ -119,11 +121,8 @@ fn a_gate_that_cannot_run_is_not_reached_with_its_reason_and_runs_again() {
         CheckStatus::Passed
     );
     let again = gate_marks(&agents).split_off(before);
-    let expected = format!("code-check:{}", part.position);
-    assert_eq!(
-        again.iter().map(|m| &m.role).collect::<Vec<_>>(),
-        [&expected]
-    );
+    let again: Vec<&str> = again.iter().map(|mark| mark.role.as_str()).collect();
+    assert_eq!(again, [PROJECT_TESTER]);
 }
 
 /// A project with commands, one of which writes into its checkout and one of
@@ -166,7 +165,7 @@ fn assert_gate_checkout(agents: &Agents, review: &CodeReview) {
         assert!(mark.checkout.ends_with(&checkout), "{mark:?}");
         assert!(!mark.dirty, "{mark:?}");
         assert_eq!(mark.built.len(), earlier, "{mark:?}");
-        if mark.role.starts_with("code-check:") {
+        if mark.role == PROJECT_TESTER {
             for (line, start) in mark.told.iter().zip(&told) {
                 assert!(line.starts_with(start), "{line}");
             }

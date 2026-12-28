@@ -1,5 +1,6 @@
-//! Splits a review into parts small enough for one agent, in lanes that run
-//! side by side.
+//! Splits a review into parts small enough for one turn of an agent. A part is
+//! some of the files, judged by some of the checks. The parts with the same
+//! files are the lists of checks that one reviewer goes through for them.
 
 use super::{Check, Part, PartFile, ScopeFile, Source, is_document};
 use crate::Result;
@@ -15,8 +16,9 @@ pub const PART_BYTES: usize = 64 * 1024;
 /// Most checks of one part.
 pub const PART_CHECKS: usize = 30;
 
-/// One group of checks over all files. Its parts run one after another, so
-/// the lanes bound how many agents run at once.
+/// One list of checks over all files, in parts of a few files each. How many
+/// parts are judged at the same time does not depend on the lanes, but on how
+/// many reviewers the user wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lane {
     /// Who judges the checks. Lanes of one profile share it, so its work kind

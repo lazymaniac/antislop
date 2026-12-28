@@ -81,10 +81,7 @@ impl App {
                 details.native_focus = false;
             }
         }
-        if reset_input
-            && self.navigation.screen == Screen::Workbench
-            && self.workbench_terminal_owner() != view::CODE_CHECKS
-        {
+        if reset_input && self.navigation.screen == Screen::Workbench {
             self.navigation
                 .update_presentation(|presentation| presentation.native_input = false);
         }
@@ -126,10 +123,6 @@ impl App {
             }
             if !self.navigation.presentation().native_input {
                 return false;
-            }
-            let ended_terminal_keeps_keys = self.workbench_terminal_owner() == view::CODE_CHECKS;
-            if ended_terminal_keeps_keys {
-                return true;
             }
             let Some(details) = self.details.as_ref() else {
                 return false;
@@ -234,9 +227,6 @@ impl App {
 
     fn workbench_native_binding(&self, details: &Details) -> Option<(String, String)> {
         let owner = self.workbench_terminal_owner();
-        if owner == view::CODE_CHECKS {
-            return None;
-        }
         if view::is_planning_family(&owner) {
             return self.planning_native_binding(details, &owner);
         }

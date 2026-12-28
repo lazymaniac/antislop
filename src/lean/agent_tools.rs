@@ -1,4 +1,6 @@
-//! Session-bound MCP commands. Waiting never owns a store or scheduler lock.
+//! The tools an agent of a session can call. Some of them wait, for example for
+//! the answer to a question. None holds a lock of the store or the scheduler
+//! while it does, so the other agents go on working.
 use super::tasks::PlannedTask;
 use super::turn_result::{TurnResult, required_text};
 use super::*;
@@ -79,10 +81,8 @@ impl Core {
                 self.interview_tool(conversation, role, turn, tool, args)
             }
             "submit_reframing" => self.reframing_tool(conversation, role, turn, args),
-            "answer_agent" | "defer_to_user" | "decide_approval" | "retry_task" | "resume_task" => {
-                self.orchestrator_tool(conversation, role, turn, tool, args)
-            }
-            "create_session_pr" => self.orchestrator_tool(conversation, role, turn, tool, args),
+            "answer_agent" | "defer_to_user" | "decide_approval" | "retry_task" | "resume_task"
+            | "create_session_pr" => self.orchestrator_tool(conversation, role, turn, tool, args),
             "merge_session_with_main" => {
                 require(
                     matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR),
@@ -105,8 +105,8 @@ impl Core {
             rusqlite::params![turn, conversation],
             |row| row.get(0),
         )?;
-        crate::require(
-            agent::supports_mcp_images(&provider),
+        require(
+            agent::provider(&provider).is_ok_and(agent::supports_mcp_images),
             &format!(
                 "image retrieval is not supported by the configured {provider} provider; the retained images remain available to a compatible provider"
             ),

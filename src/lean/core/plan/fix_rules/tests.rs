@@ -1,6 +1,8 @@
 use super::*;
 use crate::config::Config;
-use crate::lean::code_review::{FindingState, FixScope, NewFinding, Origin, Scope, Severity};
+use crate::lean::code_review::{
+    Choices, FindingState, FixScope, NewFinding, Origin, Scope, Severity,
+};
 use crate::lean::store::{NewCodeReview, NewFix, NewReviewPart, PartDone, PartKind};
 use crate::lean::tasks::{Team, status};
 use serde_json::json;
@@ -25,6 +27,7 @@ fn new_review() -> NewCodeReview {
         base: None,
         inventory: Vec::new(),
         limits: Default::default(),
+        choices: Choices::for_scope(&Scope::Project),
         parts: vec![part],
         skipped: Vec::new(),
     }

@@ -132,6 +132,7 @@ fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
     native::recover(store, state)?;
     reap_orphaned_agents(store)?;
+    terminal::remove_leftovers(state)?;
     let running = store.conversations_with_unparked_turns()?;
     let cut_off = store.interrupt_running_turns()?;
     let plans = store.interrupt_unfinished_tasks()?;

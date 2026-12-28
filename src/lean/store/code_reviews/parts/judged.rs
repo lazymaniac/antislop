@@ -3,10 +3,10 @@
 //! no result until they are decided.
 
 use super::*;
-use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
-use crate::lean::code_review::{rechecked_finding, role_position};
+use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding, Work};
 use crate::lean::content::Bundle;
 use crate::lean::store::code_reviews::texts::Written;
+use crate::lean::store::code_reviews::work::{Taken, taken};
 use crate::lean::store::turn_results::keep_first_result;
 use crate::lean::turn_result::TurnResult;
 use rulings::{Ruling, ruling, save_rulings};
@@ -93,25 +93,30 @@ fn save_judged(
 
 /// Whether `turn` is one that checks a finding again after its fix.
 fn rechecks(db: &Connection, turn: &str) -> Result<bool> {
-    let role: String = db.query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-        row.get(0)
-    })?;
-    Ok(rechecked_finding(&role).is_some())
+    let taken = taken_by(db, turn)?;
+    Ok(taken.is_some_and(|taken| matches!(taken.work, Work::Finding(_))))
 }
 
 fn address(tx: &Transaction<'_>, turn: &str) -> Result<Address> {
-    let found: Option<(String, String)> = tx
-        .query_row(
-            "SELECT r.id,t.role FROM turns t JOIN code_reviews r ON r.conversation_id=t.conversation_id
-             WHERE t.id=?1",
-            [turn],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let unknown = || Error::Invalid("this turn works on no part of a code review".into());
-    let (review, role) = found.ok_or_else(unknown)?;
-    let position = role_position(&role).ok_or_else(unknown)?;
-    Ok(Address { review, position })
+    match taken_by(tx, turn)? {
+        Some(Taken {
+            review,
+            work: Work::Part(position),
+        }) => Ok(Address { review, position }),
+        _ => Err(Error::Invalid(
+            "this turn works on no part of a code review".into(),
+        )),
+    }
+}
+
+/// What the agent of a turn works on.
+fn taken_by(db: &Connection, turn: &str) -> Result<Option<Taken>> {
+    let agent: (String, String) = db.query_row(
+        "SELECT conversation_id,role FROM turns WHERE id=?1",
+        [turn],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    taken(db, &agent.0, &agent.1)
 }
 
 /// Saves the checks without findings as reported.

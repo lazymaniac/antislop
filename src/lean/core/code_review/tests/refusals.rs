@@ -51,7 +51,12 @@ fn a_start_is_refused_while_the_runtime_stops_or_without_the_shown_commit() {
     fs::remove_file(core.state.join("stopped")).unwrap();
     let mut resolved = resolve(&fixture.project, &Scope::Project).unwrap();
     resolved.commit = "0".repeat(40);
-    let gone = core.start_code_review(&fixture.conversation, &Scope::Project, &resolved);
+    let gone = core.start_code_review(
+        &fixture.conversation,
+        &Scope::Project,
+        &resolved,
+        Choices::for_scope(&Scope::Project),
+    );
     let gone = gone.unwrap_err().to_string();
     assert!(gone.contains("no longer exists"), "{gone}");
     assert_nothing_stored(&fixture);

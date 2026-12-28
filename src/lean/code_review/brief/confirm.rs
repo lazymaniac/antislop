@@ -39,6 +39,10 @@ pub(in crate::lean) fn confirm_prompt(
         size = size_text(brief),
         candidates = candidates,
         known = known.unwrap_or_default(),
+        trifles = match brief.trifles {
+            true => "",
+            false => prompts::CONFIRM_NO_TRIFLES,
+        },
     )
 }
 

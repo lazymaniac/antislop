@@ -7,7 +7,7 @@ use crate::lean::store::ReviewRiskBinding;
 use crate::lean::task_role;
 
 /// Binds the part of the review that a check or confirm agent works on. Each
-/// of their turns starts a session of its own, so binding it once is enough.
+/// of their turns ends its CLI, so binding it once for a CLI is enough.
 pub(super) fn bind_part_of_role(
     core: &Core,
     conversation: &str,

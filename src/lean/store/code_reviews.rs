@@ -34,6 +34,8 @@ mod summary;
 mod tests;
 #[path = "code_reviews/texts.rs"]
 mod texts;
+#[path = "code_reviews/work.rs"]
+mod work;
 
 pub(in crate::lean) use fixes::NewFix;
 pub use model::*;

@@ -2,7 +2,9 @@
 
 use crate::common;
 use crate::project::Project;
-use antislop::lean::code_review::{CheckResult, CheckStatus, FindingState, Origin, Scope, resolve};
+use antislop::lean::code_review::{
+    CheckResult, CheckStatus, Choices, FindingState, Origin, Scope, resolve,
+};
 use antislop::lean::store::{CodeReview, FindingDetail, ReviewState};
 use std::fs;
 use std::path::Path;
@@ -33,7 +35,12 @@ fn command_findings(project: &Project, review: &str) -> Vec<FindingDetail> {
 fn reviewed(project: &Project, scope: &Scope) -> (CodeReview, Vec<FindingDetail>) {
     let resolved = resolve(&project.root, scope).unwrap();
     let core = &project.core;
-    let review = core.start_code_review(&project.conversation, scope, &resolved);
+    let review = core.start_code_review(
+        &project.conversation,
+        scope,
+        &resolved,
+        Choices::for_scope(scope),
+    );
     let review = review.unwrap();
     let finished = project.finished();
     assert_eq!(finished.state, ReviewState::Complete);

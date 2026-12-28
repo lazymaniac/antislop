@@ -61,7 +61,9 @@ def check():
     hold = here + (".hold-gate" if gate else ".hold-risk")
     while (gate or risk) and os.path.exists(hold):
         time.sleep(0.01)
-    checks = schemas()["report_findings"]["checks"]["required"]
+    # The tool lists the checks of every turn on these files; the prompt those of this one.
+    known = schemas()["report_findings"]["checks"]["properties"]
+    checks = [check for check in re.findall(r"^- (\S+): ", prompt, re.M) if check in known]
     # The risk lane alone reports, so each problem is one finding.
     paths = listed_files() if risk else []
     findings = [
@@ -77,7 +79,7 @@ def check():
 
 
 def confirm():
-    rechecking = role.startswith("code-confirm:F")
+    rechecking = role == "code-verifier:fixes"
     if rechecking:
         recheck()
     holds = not rechecking or any(planted(path) for path in listed_files())
@@ -136,9 +138,9 @@ if role == "code-review-summary":
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": summarise()}}))
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
     sys.exit(0)
-if role.startswith("code-check:"):
+if role.startswith("code-reviewer:"):
     check()
-if role.startswith("code-confirm:"):
+if role.startswith("code-verifier:"):
     confirm()
 answer = answered()
 print(json.dumps({"type": "thread.started", "thread_id": "fixture"}))

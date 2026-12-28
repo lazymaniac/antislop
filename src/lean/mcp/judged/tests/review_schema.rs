@@ -85,7 +85,7 @@ fn task_review() -> Value {
 fn no_agent_can_mark_findings_with_the_task_review_schema_unchanged() {
     for role in every_role() {
         let reviews = allowed_tools(role).contains(&"review");
-        let judged = role.starts_with("code-check:") || role.starts_with("code-confirm:");
+        let judged = role.starts_with("code-reviewer:") || role.starts_with("code-verifier:");
         assert!(!(reviews && judged), "{role}");
     }
     assert_eq!(

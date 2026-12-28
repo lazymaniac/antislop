@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::code_review::DEFAULT_REVIEWERS;
 
 const BASE_TABLE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversations(
                id TEXT PRIMARY KEY, project TEXT NOT NULL, created_ms INTEGER NOT NULL);
@@ -111,6 +112,14 @@ pub(super) fn add_repeated_findings(connection: &Connection) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+/// Adds what the user chose for a review. One from before reported every trifle.
+pub(super) fn add_review_choices(connection: &Connection) -> Result<()> {
+    let reviewers = format!("INTEGER NOT NULL DEFAULT {DEFAULT_REVIEWERS}");
+    add_missing_column(connection, "code_reviews", "reviewers", &reviewers)?;
+    let trifles = "INTEGER NOT NULL DEFAULT 1";
+    add_missing_column(connection, "code_reviews", "trifles", trifles)
 }
 
 fn add_missing_column(

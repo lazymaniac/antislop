@@ -1,7 +1,8 @@
-//! The parts of a running job: the size part first, then the tracks side by
-//! side: one of command and gate parts and one for each lane of judged parts,
+//! The parts of a running job: the size part first, then side by side the
+//! command and gate parts at one desk and the judged parts at all the others,
 //! and at last the summary. Each part is saved as it finishes.
 
+use super::desks::Desk;
 use super::recheck::CHECKOUT as RECHECK_CHECKOUT;
 use super::slot::PartsSlot;
 use super::{command, judged, size, summary};
@@ -19,13 +20,13 @@ const GATES_CHECKOUT: &str = "gates";
 
 /// Runs one command, gate, judged or summary part. `Ok` finishes the part for good;
 /// `Err` says why it could not run and leaves it to be continued.
-pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart) -> Result<PartDone> + Send + Sync>;
+pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart, &Desk) -> Result<PartDone> + Send + Sync>;
 
 /// The job runs the size part itself.
 pub(super) fn runners() -> Dispatch {
-    Arc::new(|job, part| match part.kind {
+    Arc::new(|job, part, desk| match part.kind {
         PartKind::Command => command::run(job, part),
-        PartKind::Gate | PartKind::Judged => judged::run(job, part),
+        PartKind::Gate | PartKind::Judged => judged::run(job, part, desk),
         PartKind::Summary => summary::run(job, part),
         PartKind::Size => Err(Error::Invalid("no runner for a size part".into())),
     })
@@ -68,19 +69,26 @@ impl Job {
         self.conclude();
     }
 
-    /// Runs the parts of the review and returns when each track has ended.
+    /// Runs the parts of the review and returns when each desk has ended.
     fn parts(&self, parts: &[ReviewPart]) {
-        let size = |part: &&ReviewPart| part.kind == PartKind::Size;
-        let summary = |part: &&ReviewPart| part.kind == PartKind::Summary;
-        self.track(parts.iter().filter(size));
-        let others = parts.iter().filter(|part| !size(part) && !summary(part));
+        let of = |kinds: &[PartKind]| -> Vec<&ReviewPart> {
+            let parts = parts.iter().filter(|part| kinds.contains(&part.kind));
+            parts.collect()
+        };
+        self.at_project_desk(of(&[PartKind::Size]));
         thread::scope(|scope| {
-            for track in tracks(others) {
-                scope.spawn(|| self.track(track.into_iter()));
-            }
+            // Commands first: a gate is told what they found, and they do not
+            // load the machine at once.
+            let whole = of(&[PartKind::Command, PartKind::Gate]);
+            scope.spawn(|| self.at_project_desk(whole));
+            self.judge(of(&[PartKind::Judged]));
         });
         // It tells what all the other parts found.
-        self.track(parts.iter().filter(summary));
+        self.at_project_desk(of(&[PartKind::Summary]));
+    }
+
+    fn at_project_desk(&self, parts: Vec<&ReviewPart>) {
+        self.track(parts.into_iter(), &Desk::project());
     }
 
     /// The measured sizes of the whole scope; `None` when they are not
@@ -113,19 +121,12 @@ impl Job {
         })
     }
 
-    /// Waits until no other track changes a checkout. A stopped review makes
-    /// none: the lanes in line would keep the daemon busy one after another.
+    /// Waits until no other desk changes a checkout. A stopped review makes
+    /// none: the desks in line would keep the daemon busy one after another.
     fn claim_checkouts(&self) -> Result<MutexGuard<'_, ()>> {
         let one = self.slot.checkouts.lock().expect("review checkout mutex");
         require(!self.slot.was_stopped(), "the review was stopped")?;
         Ok(one)
-    }
-
-    /// The name of the lane of a judged part, after its first part.
-    pub fn lane(&self, part: &ReviewPart) -> String {
-        let mut parts = self.review.parts.iter();
-        let first = parts.find(|other| same_track(other, part));
-        format!("lane-{}", first.unwrap_or(part).position)
     }
 
     /// The project's directory in `checkout`.
@@ -154,13 +155,14 @@ impl Job {
         self.slot.core.review_pin(&self.repository, &self.review.id)
     }
 
-    fn track<'a>(&self, parts: impl Iterator<Item = &'a ReviewPart>) {
+    /// Runs `parts` one after another at `desk`.
+    pub(super) fn track<'a>(&self, parts: impl Iterator<Item = &'a ReviewPart>, desk: &Desk) {
         for part in parts {
             let resumed = self.slot.wait_while_paused();
             if self.slot.was_stopped() {
                 return;
             }
-            self.keep_failure(resumed.and_then(|()| self.part(part)));
+            self.keep_failure(resumed.and_then(|()| self.part(part, desk)));
         }
     }
 
@@ -171,11 +173,11 @@ impl Job {
         self.report(saved);
     }
 
-    fn part(&self, part: &ReviewPart) -> Result<()> {
+    fn part(&self, part: &ReviewPart, desk: &Desk) -> Result<()> {
         self.set_part(part.position, PartState::Running, None)?;
         let outcome = match part.kind {
             PartKind::Size => size::run(self, part),
-            _ => (self.dispatch)(self, part),
+            _ => (self.dispatch)(self, part, desk),
         };
         let saved = outcome.and_then(|done| self.finish(part, done));
         let cut_off_by_stop = saved.is_err() && self.slot.was_stopped();
@@ -301,29 +303,6 @@ fn with_fallbacks(core: &Core, reviewer: ResolvedProfile) -> ProfileChain {
 /// Why an agent whose turn recorded `error` gave no result.
 pub(super) fn silent_turn_reason(error: Option<String>) -> String {
     error.unwrap_or_else(|| "the agent ended its turn without a result".into())
-}
-
-/// The parts in tracks that run side by side, each in its stored order.
-fn tracks<'a>(parts: impl Iterator<Item = &'a ReviewPart>) -> Vec<Vec<&'a ReviewPart>> {
-    let mut tracks: Vec<Vec<&ReviewPart>> = Vec::new();
-    for part in parts {
-        match tracks.iter_mut().find(|track| same_track(track[0], part)) {
-            Some(track) => track.push(part),
-            None => tracks.push(vec![part]),
-        }
-    }
-    tracks
-}
-
-/// Commands and gates share one track, commands first: a gate is told what
-/// they found, and they do not load the machine at once. Judged parts run one
-/// after another within their lane, which the reviewer and the checks name.
-fn same_track(one: &ReviewPart, other: &ReviewPart) -> bool {
-    let lane = |part: &ReviewPart| {
-        let judged = part.kind == PartKind::Judged;
-        judged.then(|| (part.checks.clone(), part.reviewer.clone()))
-    };
-    lane(one) == lane(other)
 }
 
 pub(super) fn announce_progress(core: &Core, review: &str) -> Result<()> {

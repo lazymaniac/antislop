@@ -4,7 +4,8 @@
 use super::jobs::Job;
 use super::props::{Board, Note};
 use super::*;
-use crate::lean::tui::view::{CheckWords, ReviewChecks, Story};
+use crate::lean::code_review::AgentWork;
+use crate::lean::tui::view::{CheckWords, ReviewChecks, Story, review_desk};
 use crate::lean::tui::{taskinfo, unblock};
 use std::borrow::Cow;
 
@@ -372,6 +373,11 @@ impl<'a> Brief<'a> {
         if words == "starting turn" { "" } else { words }
     }
 
+    /// What whoever is here works on in a code review.
+    pub(super) fn review_work(&self) -> Option<&'a AgentWork> {
+        self.view.agents.get(self.stage)?.review.as_ref()
+    }
+
     /// The CLI and the model at work here.
     pub(super) fn model(&self) -> Option<String> {
         let agent = self.view.agents.get(self.stage)?;
@@ -481,6 +487,7 @@ fn state(view: &View, unit: &WorkUnit, stage: &str, task: Option<&TaskRow>) -> S
         return State::Asking;
     }
     let reviews = matches!(stage, PLAN_REVIEWER | AUDITOR)
+        || review_desk(stage).is_some()
         || task_role(stage).is_some_and(|(_, reviewer)| reviewer);
     match unit.health(view) {
         Health::Problem => State::Failed,

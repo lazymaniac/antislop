@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 
 mod gate;
+mod portion;
 mod repeats;
 mod review_schema;
 
@@ -18,10 +19,12 @@ fn part() -> Part {
     };
     Part {
         checks: vec!["R001".into(), "size:nesting".into()],
+        portion_checks: vec!["R001".into(), "size:nesting".into()],
         files: vec![file("src/a.rs", 10, 40), file("src/b.rs", 1, 5)],
         candidates: vec!["F4".into(), "F6".into()],
         known: vec!["F2".into(), "F5".into()],
         gate_files: None,
+        no_trifles: false,
     }
 }
 
@@ -82,7 +85,7 @@ fn schema_of(role: &str, tool: &str) -> Value {
 fn a_check_role_must_report_exactly_the_checks_of_its_part() {
     let gateway = Gateway::start().unwrap();
     gateway.begin("current").unwrap();
-    gateway.set_role("code-check:p1").unwrap();
+    gateway.set_role("code-reviewer:p1").unwrap();
     gateway.set_review_part(part()).unwrap();
     assert_eq!(
         gateway.tool_names(),
@@ -99,7 +102,7 @@ fn a_check_role_must_report_exactly_the_checks_of_its_part() {
 
 #[test]
 fn the_report_schema_requires_exactly_the_checks_of_the_part() {
-    let schema = schema_of("code-check:p1", "report_findings");
+    let schema = schema_of("code-reviewer:p1", "report_findings");
     let checks = &schema["properties"]["checks"];
     assert_eq!(checks["required"], json!(["R001", "size:nesting"]));
     let listed: Vec<_> = checks["properties"].as_object().unwrap().keys().collect();
@@ -120,7 +123,7 @@ fn the_report_schema_requires_exactly_the_checks_of_the_part() {
 #[test]
 fn a_confirm_role_must_decide_every_candidate() {
     assert_eq!(
-        allowed_tools("code-confirm:p1"),
+        allowed_tools("code-verifier:p1"),
         [
             "confirm_findings",
             "current_turn",
@@ -128,7 +131,7 @@ fn a_confirm_role_must_decide_every_candidate() {
             "record_evidence"
         ]
     );
-    let decisions = &schema_of("code-confirm:p1", "confirm_findings")["properties"]["decisions"];
+    let decisions = &schema_of("code-verifier:p1", "confirm_findings")["properties"]["decisions"];
     assert_eq!(decisions["minItems"], 2);
     assert_eq!(decisions["maxItems"], 2);
     assert_eq!(
@@ -139,7 +142,7 @@ fn a_confirm_role_must_decide_every_candidate() {
 
 #[test]
 fn missing_unknown_and_unproved_checks_are_refused() {
-    let shared = shared("code-check:p1", Some(part()));
+    let shared = shared("code-reviewer:p1", Some(part()));
     let mut call = report("passed", "passed", vec![]);
     let checks = call["arguments"]["checks"].as_object_mut().unwrap();
     checks.remove("size:nesting");
@@ -170,7 +173,7 @@ fn one_finding(entry: Value) -> Value {
 
 #[test]
 fn findings_for_unfailed_or_unknown_checks_are_refused() {
-    let shared = shared("code-check:p1", Some(part()));
+    let shared = shared("code-reviewer:p1", Some(part()));
     refused(
         &shared,
         &one_finding(finding("size:nesting", "src/a.rs", 12, 12)),
@@ -185,7 +188,7 @@ fn findings_for_unfailed_or_unknown_checks_are_refused() {
 
 #[test]
 fn paths_and_lines_outside_the_part_are_refused() {
-    let shared = shared("code-check:p1", Some(part()));
+    let shared = shared("code-reviewer:p1", Some(part()));
     for (path, line, end_line, message) in [
         ("src/c.rs", 12, 12, "src/c.rs is not a file of this part"),
         ("src/a.rs", 9, 12, "lines 9-12 of src/a.rs are outside"),
@@ -204,7 +207,7 @@ fn paths_and_lines_outside_the_part_are_refused() {
 
 #[test]
 fn unknown_missing_and_repeated_candidates_are_refused() {
-    let shared = shared("code-confirm:p1", Some(part()));
+    let shared = shared("code-verifier:p1", Some(part()));
     refused(
         &shared,
         &confirm(&["F4", "F9"]),
@@ -223,13 +226,13 @@ fn unknown_missing_and_repeated_candidates_are_refused() {
 
 #[test]
 fn a_result_without_a_bound_part_is_refused() {
-    let shared = shared("code-confirm:p1", None);
+    let shared = shared("code-verifier:p1", None);
     refused(&shared, &confirm(&[]), "no review part is bound");
 }
 
 #[test]
 fn a_refused_result_is_recorded_once() {
-    let shared = shared("code-check:p1", Some(part()));
+    let shared = shared("code-reviewer:p1", Some(part()));
     let logged = Arc::new(Mutex::new(Vec::<Value>::new()));
     let copy = logged.clone();
     shared.state.lock().unwrap().protocol_observer = Some(Arc::new(move |event| {
@@ -254,8 +257,8 @@ fn every_role() -> [&'static str; 13] {
         "auditor",
         "planning-research:x",
         "code-review:x",
-        "code-check:x",
-        "code-confirm:x",
+        "code-reviewer:x",
+        "code-verifier:x",
         "worker:x",
         "reviewer:x",
         "replan-request",

@@ -86,8 +86,10 @@ pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
         view::AUDITOR => {
             Some("Verify the completed work against the agreed scope and acceptance criteria.")
         }
-        _ => view::planning_specialist(key)
-            .and_then(|specialist| crate::lean::tasks::planning_role_summary(specialist.kind)),
+        _ => super::found::assignment(key).or_else(|| {
+            let specialist = view::planning_specialist(key)?;
+            crate::lean::tasks::planning_role_summary(specialist.kind)
+        }),
     };
     let mut lines: Vec<_> = assignment
         .into_iter()

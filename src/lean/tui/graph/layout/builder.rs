@@ -1,5 +1,6 @@
 use super::super::*;
 use super::{edges, units};
+use crate::lean::tui::work_units::listed_order;
 
 pub(super) struct Builder<'a> {
     pub(super) view: &'a View,
@@ -127,7 +128,7 @@ fn extra_agents<'a>(
                 && crate::lean::task_role(key).is_none()
         })
         .collect();
-    agents.sort_unstable();
+    agents.sort_by_key(|key| listed_order(key));
     agents
 }
 
@@ -143,7 +144,7 @@ fn admin_agents<'a>(view: &View, extra: &[&'a str], builder: &Graph) -> Vec<(&'a
             agents.push((key, unit_matches(view, builder, key)));
         }
     }
-    agents.sort_by_key(|(key, _)| (workflow_stage(key), *key));
+    agents.sort_by_key(|(key, _)| (workflow_stage(key), listed_order(key)));
     agents
 }
 

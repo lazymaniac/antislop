@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::tui::document;
 use crate::lean::tui::view;
 mod checks;
+mod found;
 mod outcomes;
 mod overview;
 mod plan;
@@ -24,6 +25,11 @@ impl Details {
         match self.content_tab() {
             Some(WorkbenchTab::Summary) if self.shows_checks() => {
                 checks::checks(self, view, &mut records)
+            }
+            Some(WorkbenchTab::Summary) if self.shows_findings() => {
+                records.push(found::work(view, &self.key));
+                records.push(overview::role_brief(self, view));
+                found::findings(&self.found, &mut records);
             }
             Some(WorkbenchTab::Summary) if self.is_workbench_summary() => {
                 records.push(if self.task_id().is_some() {

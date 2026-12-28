@@ -276,7 +276,7 @@ impl AgentMenu {
         let (across, down) = Resident::SIZE;
         if theme.office_cards() && inner.width >= across + 3 * COLUMN && inner.height > down {
             let place = Rect::new(inner.x + 1, inner.y, across, down.min(inner.height));
-            person.draw(place, frame.buffer_mut(), tick);
+            person.draw(place, frame.buffer_mut(), theme, tick);
             inner.x += across + 3;
             inner.width -= across + 3;
         } else {

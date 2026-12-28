@@ -1,4 +1,3 @@
-use super::super::view::CODE_CHECKS;
 use super::super::*;
 use ratatui::layout::Margin;
 
@@ -54,7 +53,7 @@ impl Details {
                     native_view::UNREPORTED if !running => native_view::ENDED,
                     absent => absent,
                 });
-            let status = absent_terminal(key, error, notice, absent, theme);
+            let status = absent_terminal(error, notice, absent, theme);
             frame.render_widget(status.wrap(ratatui::widgets::Wrap { trim: true }), inner);
         }
         let error = error.filter(|_| rendered || inner.is_empty());
@@ -261,7 +260,6 @@ fn terminal_areas(area: Rect) -> (Rect, Rect) {
 }
 
 fn absent_terminal(
-    key: &str,
     error: Option<&str>,
     notice: Option<&str>,
     absent: Option<&str>,
@@ -272,10 +270,6 @@ fn absent_terminal(
     }
     if let Some(notice) = notice {
         return Paragraph::new(theme.clean(notice).to_string()).style(theme.text());
-    }
-    if key == CODE_CHECKS {
-        let status = "no terminal: ended check agents are collected here · Ctrl+] return";
-        return Paragraph::new(theme.chrome(status).to_string()).style(theme.dim());
     }
     Paragraph::new(format!(
         "{}{}",

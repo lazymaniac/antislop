@@ -6,8 +6,9 @@ mod saving;
 mod slot;
 mod summary;
 
+use super::desks::Desk;
 use super::job::{Dispatch, Job};
-use crate::lean::code_review::{CheckResult, CheckStatus, Scope, resolve};
+use crate::lean::code_review::{CheckResult, CheckStatus, Choices, Scope, resolve};
 use crate::lean::store::{CodeReview, PartDone, PartKind, PartState, ReviewFinding};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
@@ -53,8 +54,9 @@ impl Fixture {
 
     pub(super) fn start(&self, dispatch: Dispatch) -> Result<String> {
         let resolved = resolve(&self.project, &Scope::Project)?;
+        let how = (Choices::for_scope(&Scope::Project), dispatch);
         self.core
-            .start_code_review_with(&self.conversation, &Scope::Project, &resolved, dispatch)
+            .start_code_review_with(&self.conversation, &Scope::Project, &resolved, how)
     }
 
     pub(super) fn read(&self) -> CodeReview {
@@ -111,11 +113,11 @@ pub(super) fn passed(part: &ReviewPart) -> PartDone {
 /// checkout is; the others pass.
 fn holding() -> (Dispatch, mpsc::Receiver<PathBuf>) {
     let (entered, held) = mpsc::channel();
-    let dispatch = move |job: &Job, part: &ReviewPart| {
+    let dispatch = move |job: &Job, part: &ReviewPart, _: &Desk| {
         if part.kind != PartKind::Judged {
             return Ok(passed(part));
         }
-        // Every lane sends; the test reads the first only.
+        // Every desk sends; the test reads the first only.
         let _ = entered.send(job.snapshot_checkout("head")?);
         wait_until(|| job.slot.was_stopped());
         Err(Error::Invalid("interrupted".into()))
@@ -128,7 +130,7 @@ fn holding() -> (Dispatch, mpsc::Receiver<PathBuf>) {
 pub(super) fn recording(broken: Option<PartKind>) -> (Dispatch, Arc<Mutex<Vec<u32>>>) {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let seen = ran.clone();
-    let dispatch = move |job: &Job, part: &ReviewPart| {
+    let dispatch = move |job: &Job, part: &ReviewPart, _: &Desk| {
         seen.lock().unwrap().push(part.position);
         assert!(job.snapshot_checkout("head")?.join("lib.rs").is_file());
         match Some(part.kind) == broken {
@@ -191,13 +193,13 @@ fn assert_stopped(stopped: &CodeReview) {
     }
 }
 
-/// As the lanes do that wait for another one's checkout when the stop comes.
+/// As the desks do that wait for another one's checkout when the stop comes.
 #[test]
 fn a_stopped_review_makes_no_further_checkout() {
     let fixture = Fixture::new();
     let (entered, held) = mpsc::channel();
     let (asked, answers) = mpsc::channel();
-    let dispatch = move |job: &Job, part: &ReviewPart| {
+    let dispatch = move |job: &Job, part: &ReviewPart, _: &Desk| {
         if part.kind != PartKind::Judged {
             return Ok(passed(part));
         }

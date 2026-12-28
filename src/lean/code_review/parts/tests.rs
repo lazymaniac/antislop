@@ -217,7 +217,7 @@ fn one_profile_gets_whole_work_kinds_in_as_few_lanes_as_possible() {
     let lanes = lanes(&config, &checks, &files).unwrap();
     let lists = lists(&lanes);
 
-    assert_eq!(judged(&checks).len(), 68);
+    assert_eq!(judged(&checks).len(), 63);
     let place = |id: &&str| checks.iter().position(|check| check.id == **id);
     assert!(lists.iter().all(|list| list.is_sorted_by_key(place)));
     let mut listed = lists.concat();
@@ -299,7 +299,7 @@ fn documents_and_other_files_get_the_checks_that_fit_them() {
     let expected = ["H011", "R088", "R089", "R090", "R200", "R260", "R263"];
     assert_eq!(documents, BTreeSet::from(expected.map(str::to_owned)));
     assert!(code.contains("H003") && !code.contains("R089"), "{code:?}");
-    assert!(code.is_superset(&["R200", "R260", "R263"].map(str::to_owned).into()));
+    assert!(code.contains("R260") && !code.contains("R200"), "{code:?}");
     assert_covers_once(&lanes, &checks, &files);
 }
 

@@ -1,3 +1,4 @@
+use crate::lean::code_review::AgentWork;
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub struct Agent {
     pub pid: Option<u32>,
     /// The current tool call while running, else the last outcome.
     pub activity: String,
+    /// What an agent of a code review works on, or worked on last.
+    pub review: Option<AgentWork>,
     /// Finished turns, and how many of them the CLI reported tokens for.
     pub turns: u32,
     pub reported: u32,

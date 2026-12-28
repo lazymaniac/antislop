@@ -13,6 +13,8 @@ pub struct Preferences {
     pub office_view: bool,
     /// The terminal tells when something waits for a user who is not there.
     pub notifications: bool,
+    /// Whether pictures use the finest pixels; unset, the terminal decides.
+    pub fine_pixels: Option<bool>,
 }
 
 impl Default for Preferences {
@@ -20,6 +22,7 @@ impl Default for Preferences {
         Self {
             office_view: false,
             notifications: true,
+            fine_pixels: None,
         }
     }
 }

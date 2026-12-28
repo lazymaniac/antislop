@@ -2062,7 +2062,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 13);
+    assert_eq!(items_len, 14);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -8682,8 +8682,8 @@ fn configuration_invalid_structural_deletion_preserves_draft_and_marks_field() {
                 "{error}"
             ),
             ("routing", "testing") => assert!(
-                error.contains("rigor teams require Testing tasks")
-                    && error.contains("no route for that work"),
+                error.contains("rigor teams need testing work")
+                    && error.contains("add a [routing.testing] table"),
                 "{error}"
             ),
             ("routing", "orchestration") => {

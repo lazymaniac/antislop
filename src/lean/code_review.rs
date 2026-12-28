@@ -1,7 +1,11 @@
-//! What a code review checks and what it records. Pure rules: the list of
-//! checks and the data types the rest of a review shares.
+//! The rules of a code review: which files it covers, which checks it goes
+//! through, what it hands to each agent and what it records. Nothing here
+//! starts an agent or stores a result. `scope` and `size` do run Git, to
+//! resolve, pin and measure the reviewed files.
 
+mod agent_work;
 pub(in crate::lean) mod brief;
+mod choices;
 mod filter;
 mod fix;
 mod freshness;
@@ -18,9 +22,12 @@ mod rigor;
 mod scope;
 mod size;
 
+pub use agent_work::{AgentWork, Step};
+pub use choices::{Choices, DEFAULT_REVIEWERS};
 pub use filter::{admits, mentions};
-pub(in crate::lean) use fix::plan_names_finding;
-pub(in crate::lean) use fix::{FixScope, confirmed_fix, fix_plan_refusal, fix_planning_rules};
+pub(in crate::lean) use fix::{
+    FixScope, confirmed_fix, fix_plan_refusal, fix_planning_rules, plan_names_finding,
+};
 pub(in crate::lean) use freshness::{
     File, Version, Versions, closest_size_line, fix_preview, fix_token,
 };
@@ -28,11 +35,15 @@ pub use freshness::{FixCheck, FixPreview, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, check_title, inventory};
 pub use model::*;
 pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};
-pub use part::{CHECK_ROLE, CONFIRM_ROLE, Part, PartFile, SUMMARY_ROLE, finding_label};
-pub use part::{finding_number, rechecked_finding, role_position, works_one_turn};
-pub use parts::{Lane, PART_BYTES, PART_CHECKS, lanes};
-pub use places::{Checkout, Lookup, Place, is_span_or_source, places};
-pub use places::{comparable_line, names_only_a_place, place_text};
+pub use part::{
+    CHECK_ROLE, CONFIRM_ROLE, FIXES_DESK, PART_ROLES, PROJECT_DESK, Part, PartFile, SUMMARY_ROLE,
+    Work, files_text, finding_label, finding_number, is_review_agent,
+};
+pub use parts::{Lane, PART_CHECKS, lanes};
+pub use places::{
+    Checkout, Lookup, Place, comparable_line, is_span_or_source, names_only_a_place, place_text,
+    places,
+};
 pub(in crate::lean) use preview::PREVIEW_AGAIN;
 pub use preview::{Preview, Previews};
 pub use refusal::*;

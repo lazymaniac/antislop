@@ -77,13 +77,6 @@ impl App {
         }
         if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
             && self.navigation.screen == Screen::Workbench
-            && self.details.is_some()
-            && !self.prepare_message_editor()
-        {
-            return true;
-        }
-        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
-            && self.navigation.screen == Screen::Workbench
             && let Some(details) = &mut self.details
         {
             if details.selected_round.is_some()

@@ -120,7 +120,7 @@ impl Session {
         } else {
             false
         };
-        let images = agent::supports_mcp_images(agent::name(spec.provider))
+        let images = agent::supports_mcp_images(spec.provider)
             && !core.store.linked_images(&conversation)?.is_empty();
         let mut planning_reports = reports;
         if role == crate::lean::AUDITOR {

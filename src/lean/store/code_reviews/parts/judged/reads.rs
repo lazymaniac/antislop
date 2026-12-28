@@ -6,24 +6,28 @@ use crate::lean::code_review::{FindingState, Part, finding_label};
 use crate::lean::store::code_reviews::findings::{columns, decode_finding};
 
 impl Store {
-    /// The part a check or confirm agent of `role` is to work on and, for a
-    /// gate, the reviewed commit. A recheck works on its one finding.
+    /// The part that the agent of `role` works on now and, for a gate, the
+    /// reviewed commit. A recheck works on its one finding.
     pub(in crate::lean) fn judged_part(
         &self,
         conversation: &str,
         role: &str,
     ) -> Result<Option<(Part, Option<String>)>> {
-        if let Some(number) = rechecked_finding(role) {
-            let part = rechecked_part(&self.db(), conversation, number)?;
-            return Ok(part.map(|part| (part, None)));
-        }
-        let Some(position) = role_position(role) else {
-            return Ok(None);
-        };
         let db = self.db();
+        let position = match taken(&db, conversation, role)? {
+            None => return Ok(None),
+            Some(taken) => match taken.work {
+                Work::Part(position) => position,
+                Work::Finding(number) => {
+                    let part = rechecked_part(&db, conversation, number)?;
+                    return Ok(part.map(|part| (part, None)));
+                }
+            },
+        };
         let Some(mut found) = part_row(&db, conversation, position)? else {
             return Ok(None);
         };
+        found.part.portion_checks = portion_checks(&db, &found.review, position)?;
         let candidates = candidate_rows(&db, &found.review, position)?;
         found.part.candidates = candidates.into_iter().map(|(_, id)| id).collect();
         let known = known_rows(&db, &found.review, position)?.into_iter();
@@ -131,7 +135,7 @@ struct PartRow {
 /// The review of a session and what one of its parts is about.
 fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option<PartRow>> {
     let found = db.query_row(
-        "SELECT p.review,p.checks,p.files,p.kind,r.snapshot FROM code_review_parts p
+        "SELECT p.review,p.checks,p.files,p.kind,r.snapshot,r.trifles FROM code_review_parts p
          JOIN code_reviews r ON r.id=p.review WHERE r.conversation_id=?1 AND p.position=?2",
         params![conversation, position],
         |row| {
@@ -141,6 +145,7 @@ fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option
                 part: Part {
                     checks: json(row, 1)?,
                     files: json(row, 2)?,
+                    no_trifles: !row.get::<_, bool>(5)?,
                     ..Part::default()
                 },
                 gate_commit: gate.then(|| row.get(4)).transpose()?,
@@ -148,6 +153,19 @@ fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option
         },
     );
     Ok(found.optional()?)
+}
+
+/// The checks of all parts that one reviewer judges the same files by.
+fn portion_checks(db: &Connection, review: &str, position: u32) -> Result<Vec<String>> {
+    let mut statement = db.prepare(
+        "SELECT other.checks FROM code_review_parts own JOIN code_review_parts other
+         ON other.review=own.review AND other.kind=own.kind AND other.files=own.files
+         AND other.reviewer IS own.reviewer
+         WHERE own.review=?1 AND own.position=?2 AND own.kind='judged' ORDER BY other.position",
+    )?;
+    let lists = statement.query_map(params![review, position], |row| json(row, 0))?;
+    let lists = lists.collect::<std::result::Result<Vec<Vec<String>>, _>>()?;
+    Ok(lists.concat())
 }
 
 /// The findings of other parts that a candidate of this part may repeat. One

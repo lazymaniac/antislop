@@ -4,6 +4,8 @@ use crate::lean::tui::view::{
 };
 use ratatui::{style::Style, text::Line};
 
+mod review_work;
+
 #[cfg(test)]
 thread_local! {
     static PLAN_PROBE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -63,6 +65,7 @@ pub(super) fn role_window(
         }
         _ => match task {
             Some(task) => preview.task(task, view),
+            None if preview.review_work(view, key) => {}
             None => preview.messages(view, key),
         },
     }

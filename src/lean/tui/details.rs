@@ -14,10 +14,12 @@ use serde_json::Value;
 use std::rc::Rc;
 
 mod checks;
+mod found;
 mod model;
 mod navigation;
 mod presentation;
 mod records;
+pub use found::AgentFinding;
 pub(in crate::lean::tui) use model::ChatPage;
 pub use model::DetailRecord;
 pub use model::{Composer, Details, Drafts};
@@ -84,6 +86,11 @@ impl Details {
         self.on_tab(super::WorkbenchTab::Checks)
             || (self.workbench_tab == Some(super::WorkbenchTab::Summary)
                 && self.key.starts_with("reviewer:"))
+    }
+
+    /// Whether the findings of a code review's agent are on screen.
+    pub(in crate::lean::tui) fn shows_findings(&self) -> bool {
+        self.is_workbench_summary() && super::view::review_desk(&self.key).is_some()
     }
 
     pub(super) fn fetch_failed(&mut self, error: &str) -> bool {

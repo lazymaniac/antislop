@@ -68,6 +68,12 @@ pub enum Update {
         accept: bool,
         result: std::result::Result<(), String>,
     },
+    /// What the agent of a code review found.
+    AgentFindings {
+        conversation: ConversationKey,
+        role: String,
+        result: std::result::Result<Vec<details::AgentFinding>, String>,
+    },
     AgentMessage {
         conversation: ConversationKey,
         recipient: String,

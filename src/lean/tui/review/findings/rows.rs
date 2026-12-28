@@ -63,8 +63,18 @@ impl Finding {
         }
     }
 
+    /// How far a fix of it came; nothing when it was never sent to one.
+    pub fn outcome_word(&self) -> Option<&'static str> {
+        match self.outcome? {
+            Outcome::Waiting | Outcome::Fixing | Outcome::Checking => Some("in fix"),
+            Outcome::Failing => Some("failing"),
+            Outcome::Left => Some("left"),
+            Outcome::Fixed => None,
+        }
+    }
+
     /// Takes control sequences out of what is drawn.
-    fn cleaned(mut self) -> Self {
+    pub(in crate::lean::tui) fn cleaned(mut self) -> Self {
         self.check = sanitize_line(&self.check);
         self.path = self.path.map(|path| sanitize(&path).replace('\n', " "));
         self.outcome_note = sanitize_line(&self.outcome_note);

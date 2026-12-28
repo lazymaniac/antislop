@@ -2,8 +2,8 @@
 
 use crate::config::ResolvedProfile;
 use crate::lean::code_review::{
-    Check, CheckResult, FindingState, NewFinding, Origin, Outcome, PartFile, Scope, Severity,
-    Skipped,
+    Check, CheckResult, Choices, FindingState, NewFinding, Origin, Outcome, PartFile, Scope,
+    Severity, Skipped,
 };
 use crate::lean::code_size::Limits;
 use crate::lean::content::TextReference;
@@ -47,6 +47,7 @@ pub struct NewCodeReview {
     pub base: Option<String>,
     pub inventory: Vec<Check>,
     pub limits: Limits,
+    pub choices: Choices,
     /// In the order they run; a part is addressed by its index here.
     pub parts: Vec<NewReviewPart>,
     pub skipped: Vec<Skipped>,
@@ -74,6 +75,8 @@ pub struct CodeReview {
     pub paused: bool,
     pub inventory: Vec<Check>,
     pub limits: Limits,
+    /// As they were when the review was read.
+    pub choices: Choices,
     pub revision: u64,
     pub created_ms: i64,
     pub updated_ms: i64,

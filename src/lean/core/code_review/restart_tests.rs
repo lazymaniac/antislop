@@ -23,7 +23,7 @@ const RESTARTED: &str = "the daemon restarted while this review ran";
 /// The daemon dies when a part of `kind` runs: the job ends there and saves
 /// nothing more.
 fn dying(kind: PartKind) -> Dispatch {
-    Arc::new(move |job, part| {
+    Arc::new(move |job, part, _| {
         if part.kind != kind {
             return Ok(passed(part));
         }
@@ -207,7 +207,7 @@ fn a_review_cut_off_by_a_forced_stop_is_held_and_can_be_continued() {
     let (core, conversation) = (&fixture.core, &fixture.conversation);
     let turn = core
         .store
-        .start_turn(conversation, "code-check:9", "codex", 0, None);
+        .start_turn(conversation, "code-reviewer:9", "codex", 0, None);
     turn.unwrap();
     let stopped = core.state.join("stopped");
     fs::write(&stopped, []).unwrap();

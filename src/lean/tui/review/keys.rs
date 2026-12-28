@@ -2,7 +2,7 @@
 
 use super::movement::is_chord;
 use super::{Asked, Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Choices, Scope};
 use crate::lean::tasks::Team;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::mem;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 const HELD: Duration = Duration::from_millis(2000);
 const RELEASE_ENTER: &str = "Release Enter for two seconds, then press it to start.";
 const STILL_RUNNING: &str = "This review is still running; stop it before starting another.";
-const OBSERVER: &str = "An observer cannot stop or continue a review.";
+const OBSERVER: &str = "An observer cannot stop, continue or change a review.";
 
 /// What the screen asks the daemon for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +29,10 @@ pub enum Act {
     Start {
         scope: Scope,
         commit: String,
+        choices: Choices,
     },
+    /// Changes how the held review goes on.
+    Choose(Choices),
     /// The findings that changed after this revision and number.
     Load {
         after: (u64, u32),
@@ -74,7 +77,7 @@ impl ReviewScreen {
             return act;
         }
         if !self.on_scope_step()
-            && let Some(act) = self.run_key(key)
+            && let Some(act) = self.run_key(key).or_else(|| self.choice_key(key))
         {
             return act;
         }
@@ -117,6 +120,28 @@ impl ReviewScreen {
             return Some(act);
         }
         Some(Act::None)
+    }
+
+    /// The keys that change how the held review goes on.
+    fn choice_key(&mut self, key: KeyEvent) -> Option<Act> {
+        let more = match key.code {
+            _ if is_chord(key) => return None,
+            KeyCode::Char('+' | '=') => Some(true),
+            KeyCode::Char('-') => Some(false),
+            KeyCode::Char('s') => None,
+            _ => return None,
+        };
+        if self.observer {
+            self.hint = Some(OBSERVER.into());
+            return Some(Act::None);
+        }
+        Some(self.choose(|choices| match more {
+            Some(more) => choices.stepped(more),
+            None => Choices {
+                trifles: !choices.trifles,
+                ..choices
+            },
+        }))
     }
 
     /// While a start is in flight no other scope may be checked or started.
@@ -266,6 +291,7 @@ impl ReviewScreen {
         Act::Start {
             scope: self.form.scope(),
             commit,
+            choices: self.form.choices(),
         }
     }
 
@@ -336,6 +362,7 @@ impl ReviewScreen {
             _ if self.starting() => {}
             Hit::Field(field) => self.edit(|form| form.focus = field),
             Hit::Turn { back } => self.edit(|form| form.turn(back)),
+            Hit::Choose { field, back } => self.edit(|form| form.choose(field, back)),
             Hit::Start => return self.confirm(),
             Hit::CreateFix => return self.click_fix(),
         }

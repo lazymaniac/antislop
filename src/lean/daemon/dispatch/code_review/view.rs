@@ -11,7 +11,12 @@ use std::collections::BTreeMap;
 const SHOWN_PATHS: usize = 50;
 
 /// What a review of a resolved scope would cover.
-pub(super) fn preview(resolved: &Resolved, pending: Option<Pending>, checks: &[Check]) -> Value {
+pub(super) fn preview(
+    core: &Core,
+    resolved: &Resolved,
+    pending: Option<Pending>,
+    checks: &[Check],
+) -> Value {
     let switched_off: Vec<&Check> = checks.iter().filter(|check| !check.enabled).collect();
     json!({
         "commit": resolved.commit,
@@ -24,7 +29,13 @@ pub(super) fn preview(resolved: &Resolved, pending: Option<Pending>, checks: &[C
         "skipped": skipped(&resolved.skipped),
         "checks": per_source(checks),
         "switched_off": switched_off,
+        "one_at_a_time": one_at_a_time(core),
     })
+}
+
+/// Whether the project lets one agent work at a time, whatever was chosen.
+fn one_at_a_time(core: &Core) -> bool {
+    core.config_snapshot().policy.single_agent
 }
 
 fn paths(resolved: &Resolved) -> Vec<&str> {
@@ -64,6 +75,8 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
         "scope": review.scope,
         "commit": review.snapshot,
         "base": review.base,
+        "choices": review.choices,
+        "one_at_a_time": one_at_a_time(core),
         "parts": parts,
         "results": results(review, &counts, &left),
         "files": review.files_in_full().count(),

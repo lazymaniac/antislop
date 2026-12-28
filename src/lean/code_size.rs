@@ -138,18 +138,20 @@ pub fn measure(dir: &Path, base: &str, result: &str, limits: &Limits) -> Result<
     let spaces = change::trailing_spaces(dir, base, result, limits)?;
     let written = spaces.into_iter();
     let written = written.filter(|(path, _)| !generated.contains(path));
-    report.places.extend(written.map(space));
+    report.places.extend(written.map(trailing_space));
     Ok(report)
 }
 
-/// The values of both sides of `file`, adding it to `unmeasured` when its
-/// functions cannot be read.
+/// The path of a file that a program wrote. Nobody formats such a file by hand,
+/// so spaces at the end of its lines are no finding.
 fn generated_path(file: &change::FileChange) -> Option<String> {
     let side = file.after.as_ref()?;
     let text = side.text.as_deref()?;
     files::is_generated(text).then(|| side.path.clone())
 }
 
+/// The values of both sides of `file`, adding it to `unmeasured` when its
+/// functions cannot be read.
 fn measure_file(
     file: change::FileChange,
     unmeasured: &mut Vec<Unmeasured>,
@@ -173,7 +175,7 @@ fn measure_file(
     })
 }
 
-fn space((path, line): (String, usize)) -> Place {
+fn trailing_space((path, line): (String, usize)) -> Place {
     Place {
         path,
         line,

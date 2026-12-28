@@ -1,7 +1,7 @@
 use super::listing::{Titles, Wanted, page, titles};
 use super::*;
 use crate::config::{CodeReviewUse, WorkKind};
-use crate::lean::code_review::{Check, PartFile, Scope, check_title};
+use crate::lean::code_review::{Check, Choices, PartFile, Scope, check_title};
 use crate::lean::code_size::Limits;
 use crate::lean::store::{PartKind, PartState, ReviewState};
 use CheckStatus::{Failed, NotApplicable, NotReached, Passed};
@@ -71,6 +71,7 @@ fn review() -> CodeReview {
         paused: false,
         inventory: inventory(),
         limits: Limits::default(),
+        choices: Choices::for_scope(&Scope::Project),
         revision: 1,
         created_ms: 0,
         updated_ms: 0,

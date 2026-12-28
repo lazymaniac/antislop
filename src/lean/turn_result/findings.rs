@@ -200,6 +200,7 @@ fn require_findings(checks: &[CheckResult], findings: &[NewFinding], part: &Part
             None => require_inside(index, finding, part)?,
         }
     }
+    require_no_trifle(findings, part)?;
     require_grouped(findings)?;
     let found = |id: &str| findings.iter().any(|finding| finding.check == id);
     let mut failed = checks
@@ -209,6 +210,19 @@ fn require_findings(checks: &[CheckResult], findings: &[NewFinding], part: &Part
         Some(entry) => Err(invalid(format!(
             "checks.{0}: failed without a finding; add a finding with check = {0} or change the status",
             entry.check
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A review may leave findings of low severity out.
+fn require_no_trifle(findings: &[NewFinding], part: &Part) -> Result<()> {
+    let mut findings = findings.iter().enumerate();
+    let trifle = findings.find(|(_, finding)| finding.severity == Severity::Low);
+    match trifle.filter(|_| part.no_trifles) {
+        Some((index, finding)) => Err(invalid(format!(
+            "findings[{index}]: this review leaves low findings out; remove it, and set checks.{}.status to passed if nothing worse is left",
+            finding.check
         ))),
         None => Ok(()),
     }

@@ -18,7 +18,7 @@ fn unrun(check: &str, note: &str, findings: Vec<Value>) -> Value {
 }
 
 fn statuses(part: Part, check: &str) -> Value {
-    let shared = shared("code-check:1", Some(part));
+    let shared = shared("code-reviewer:1", Some(part));
     let list = scoped_tool_list(&shared.state.lock().unwrap());
     let tool = list
         .into_iter()
@@ -37,7 +37,7 @@ fn only_a_gate_is_offered_and_may_answer_not_run() {
     );
     let offered = statuses(part(), "R001");
     assert_eq!(offered, json!(["failed", "passed", "not_applicable"]));
-    let shared = shared("code-check:p1", Some(part()));
+    let shared = shared("code-reviewer:p1", Some(part()));
     let mut call = report("not_run", "passed", vec![]);
     call["arguments"]["checks"]["R001"]["note"] = "no tool".into();
     refused(&shared, &call, "not_run is for gates only");
@@ -45,7 +45,7 @@ fn only_a_gate_is_offered_and_may_answer_not_run() {
 
 #[test]
 fn a_gate_says_why_it_did_not_run_and_may_name_any_file_of_the_commit() {
-    let shared = shared("code-check:1", Some(gate_part()));
+    let shared = shared("code-reviewer:1", Some(gate_part()));
     refused(
         &shared,
         &unrun("gate:code-quality", " ", vec![]),

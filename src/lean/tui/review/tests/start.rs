@@ -2,7 +2,7 @@
 //! refuses it or loses its reply.
 
 use super::*;
-use crate::lean::code_review::{CHECK_SCOPE_AGAIN, HOLDS_REVIEW, Scope};
+use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Choices, HOLDS_REVIEW, Scope};
 use crate::lean::daemon::socket;
 use crate::lean::tui::review::findings::Grouping;
 use crate::lean::tui::review::{Failure, Kind, Started, Tab, daemon};
@@ -60,7 +60,12 @@ fn answer(stream: &mut UnixStream, request: &Value, second: Second) {
 
 fn start(client: &Client) -> Result<Started, Failure> {
     let commit = "4f1c2ab".to_owned();
-    daemon::start(client, "old", Scope::Project, commit)
+    let wanted = daemon::Start {
+        scope: Scope::Project,
+        commit,
+        choices: Choices::for_scope(&Scope::Project),
+    };
+    daemon::start(client, "old", wanted)
 }
 
 #[test]

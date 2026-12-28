@@ -3,7 +3,7 @@
 const SCREEN: &[&str] = &[
     "Code review screen",
     "Tab / Shift+Tab  next / previous field",
-    "←/→              change the kind of scope; move in a text field",
+    "←/→              change the kind of scope or a choice; move in a text field",
     "Enter            check the scope; press again to start the review",
     "↑/↓, PgUp/PgDn   scroll",
     "1 / 2 / 3        Findings / Coverage / Fix",
@@ -41,6 +41,8 @@ const FIX: &[&str] = &[
 ];
 
 const ANYWHERE: &[&str] = &[
+    "+ / -            more / fewer reviewers at a time, also while the review runs",
+    "s                report findings of low severity too, or not",
     "n                choose the scope of a new review",
     "Esc              back one level, then hide the screen",
     "Outside a text field:",

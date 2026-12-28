@@ -10,7 +10,7 @@ mod goal;
 #[path = "setup_and_conversations/schema.rs"]
 mod schema;
 use schema::{
-    add_repeated_findings, initialize_base_tables, initialize_plan_tables,
+    add_repeated_findings, add_review_choices, initialize_base_tables, initialize_plan_tables,
     initialize_recovery_tables, widen_approval_modes,
 };
 use std::path::PathBuf;
@@ -34,6 +34,7 @@ impl Store {
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
         migration.execute_batch(include_str!("code_reviews.sql"))?;
         add_repeated_findings(&migration)?;
+        add_review_choices(&migration)?;
         widen_approval_modes(&migration)?;
         runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;

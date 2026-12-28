@@ -77,7 +77,7 @@ const FLAWS: &[(&str, &str)] = &[
     ("R244", "a method that does not answer the question"),
     // Architecture.
     ("R023", "layers and patterns nobody needs"),
-    ("R155", "inner details that show on the outside"),
+    ("R155", "types of a library that callers must not need"),
     ("R157", "hidden state that several parts share"),
     ("R201", "parts that depend on each other in a circle"),
     ("R202", "business rules in the wrong place"),
@@ -152,7 +152,7 @@ const FLAWS: &[(&str, &str)] = &[
     ("R071", "work that gets far too slow or big with more data"),
     ("R072", "the same work done over and over"),
     ("R074", "locks and waits that block everything else"),
-    ("R076", "endless retries or outdated cached data"),
+    ("R076", "retries and cancelled work that keep costing"),
     ("R079", "speed claims without a fair measurement"),
     (
         "R414",

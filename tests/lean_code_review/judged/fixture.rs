@@ -3,7 +3,7 @@
 use crate::common;
 use crate::project::{Project, control_file};
 use antislop::config::{Config, WorkKind};
-use antislop::lean::code_review::{CheckResult, CheckStatus, Origin, Scope, resolve};
+use antislop::lean::code_review::{CheckResult, CheckStatus, Choices, Origin, Scope, resolve};
 use antislop::lean::store::{
     CodeReview, FindingDetail, PartKind, PartState, ReviewPart, ReviewState,
 };
@@ -30,6 +30,10 @@ pub struct Mark {
     pub dirty: bool,
     /// The ignored build output that was in the checkout.
     pub built: Vec<String>,
+    /// Whether the prompt leaves out what the conversation holds already.
+    pub goes_on: bool,
+    /// Whether the CLI was started in an earlier conversation.
+    pub resumed: bool,
     pub checkout: String,
     /// The results of commands that the prompt names.
     pub told: Vec<String>,
@@ -73,12 +77,27 @@ impl Agents {
         self.project.start(&self.project.resolved()).unwrap()
     }
 
+    /// Starts a review of the project with this many reviewers.
+    pub fn start_with(&self, reviewers: u32) -> String {
+        let project = &self.project;
+        let (scope, choices) = (Scope::Project, chosen(reviewers));
+        let core = &project.core;
+        let started =
+            core.start_code_review(&project.conversation, &scope, &project.resolved(), choices);
+        started.unwrap()
+    }
+
     /// Reviews `scope` to its end.
     pub fn reviewed(&self, scope: &Scope) -> CodeReview {
         let project = &self.project;
         let resolved = resolve(&project.root, scope).unwrap();
         let core = &project.core;
-        let started = core.start_code_review(&project.conversation, scope, &resolved);
+        let started = core.start_code_review(
+            &project.conversation,
+            scope,
+            &resolved,
+            Choices::for_scope(scope),
+        );
         started.unwrap();
         let finished = self.finished();
         assert_eq!(finished.state, ReviewState::Complete);
@@ -159,6 +178,14 @@ impl Agents {
     }
 }
 
+/// The choices of a project's review with this many reviewers.
+pub fn chosen(reviewers: u32) -> Choices {
+    Choices {
+        reviewers,
+        ..Choices::for_scope(&Scope::Project)
+    }
+}
+
 /// Whether a process has `command` in its command line.
 fn running(command: &str) -> bool {
     let listed = Command::new("ps")
@@ -178,7 +205,10 @@ pub fn starts(marks: &[Mark]) -> Vec<Mark> {
 /// Which agent ran on which file, such as `check risk src/a.rs`.
 pub fn ran(marks: &[Mark]) -> BTreeSet<String> {
     let name = |mark: Mark| {
-        let kind = mark.role.split(':').next().unwrap().replace("code-", "");
+        let kind = match mark.role.starts_with("code-reviewer:") {
+            true => "check",
+            false => "confirm",
+        };
         format!("{kind} {} {}", mark.lane, mark.files.join(" "))
     };
     starts(marks).into_iter().map(name).collect()
@@ -199,7 +229,7 @@ pub fn status(review: &CodeReview, check: &str) -> CheckStatus {
 }
 
 /// One risk check for the first lane, and the hygiene checks, judged by a
-/// second profile, for the other.
+/// second profile, for the other: two portions of the same files.
 fn config(cli: &Path) -> Config {
     let base = common::fixture_config_toml(cli, None).replace(
         "[routing.code_quality]\nexecutor = \"agent\"\nreviewer = \"agent\"",

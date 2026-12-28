@@ -27,7 +27,7 @@ use coverage::draw_coverage;
 use findings::draw_findings;
 use fix::draw_fix;
 use footer::draw_footer;
-use header::{draw_header, tab_row};
+use header::{draw_header, top_row};
 use rows::Rows;
 pub(super) use rows::count;
 use text::wrapped;
@@ -171,7 +171,7 @@ fn top_rows(screen: &ReviewScreen, size: Rect, width: u16, theme: &Theme) -> Row
     match &screen.held {
         Held::Review(review) if !screen.renewing => {
             if tall(size) {
-                rows.push(tab_row(screen, review, theme));
+                rows.push(top_row(screen, review, rows.width, theme));
             }
         }
         _ => scope::rows(&mut rows, screen, theme),

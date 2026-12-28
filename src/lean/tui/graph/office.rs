@@ -8,7 +8,6 @@
 
 use super::*;
 use crate::lean::tasks::status;
-use crate::lean::tui::theme::rendering_variable;
 use crate::lean::tui::view::{
     Moment, Stage as Phase, TaskRow, change_words, clean_line, status_label,
 };
@@ -56,6 +55,11 @@ pub(in crate::lean::tui) use story::Tale;
 pub(super) const PORT_X: u16 = 25;
 /// Viewports a room with its walls needs; smaller ones keep the classic cards.
 const MIN_VIEWPORT: (u16, u16) = (MIN_ROOM + 2 * WALL, 14);
+
+/// Whether pictures show the finest pixels or those that every font has.
+pub(in crate::lean::tui) fn draws_fine_pixels(theme: &Theme) -> bool {
+    Pixels::of(theme) == Pixels::Octant
+}
 
 pub(super) fn fits(viewport: Option<(u16, u16)>) -> bool {
     viewport.is_none_or(|(width, height)| width >= MIN_VIEWPORT.0 && height >= MIN_VIEWPORT.1)
@@ -315,7 +319,7 @@ impl<'a> Room<'a> {
 
     /// Draws everything over a canvas that is empty but for an expanded card.
     pub(super) fn draw(&self, canvas: &mut Canvas, relations: Relations) {
-        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
+        let pixels = Pixels::of(self.theme);
         self.stage(canvas, relations).show(canvas, pixels);
     }
 

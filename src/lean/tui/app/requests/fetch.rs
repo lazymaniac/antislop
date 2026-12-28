@@ -465,6 +465,7 @@ impl App {
             self.schedule_output_document_fetch();
         }
         self.fetch_task();
+        self.read_agent_findings();
     }
 
     pub(in crate::lean::tui) fn fetch_workbench_sessions(&mut self) {

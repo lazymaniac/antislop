@@ -1,5 +1,6 @@
 use super::*;
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, SUMMARY_ROLE};
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, FIXES_DESK};
+use crate::lean::code_review::{PART_ROLES, PROJECT_DESK, SUMMARY_ROLE};
 use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
@@ -87,18 +88,34 @@ pub(in crate::lean::tui) fn role_belongs_to(role: &str, key: &str) -> bool {
         || planning_family(role).is_some_and(|family| family == planning_family(key).unwrap_or(key))
 }
 
-pub(in crate::lean::tui) const CODE_CHECKS: &str = "code-checks";
-
-fn check_part(role: &str) -> Option<(&'static str, &str)> {
-    let check = role.strip_prefix(CHECK_ROLE);
-    check.map(|part| ("code check", part)).or_else(|| {
-        role.strip_prefix(CONFIRM_ROLE)
-            .map(|part| ("confirm", part))
-    })
+/// The desk that an agent of a code review sits at, and whether it looks for
+/// problems there or tests what was found.
+pub(in crate::lean::tui) fn review_desk(role: &str) -> Option<(&str, bool)> {
+    let [checks, confirms] = PART_ROLES;
+    let named = |prefix, looks| Some((role.strip_prefix(prefix)?, looks));
+    named(CHECK_ROLE, true)
+        .or_else(|| named(CONFIRM_ROLE, false))
+        .or_else(|| named(checks, true))
+        .or_else(|| named(confirms, false))
 }
 
-pub(in crate::lean::tui) fn is_check_role(role: &str) -> bool {
-    check_part(role).is_some()
+fn review_agent_name(desk: &str, looks: bool) -> String {
+    match (desk, looks) {
+        (PROJECT_DESK, true) => "project tester".into(),
+        (PROJECT_DESK, false) => "project fact checker".into(),
+        (FIXES_DESK, _) => "fix checker".into(),
+        (desk, true) => format!("code reviewer {desk}"),
+        (desk, false) => format!("fact checker {desk}"),
+    }
+}
+
+/// `text` with its first letter in upper case.
+pub(in crate::lean::tui) fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + letters.as_str(),
+        None => String::new(),
+    }
 }
 
 /// A human name for an agent key.
@@ -106,8 +123,8 @@ pub fn agent_name(key: &str) -> String {
     if let Some(specialist) = planning_specialist(key) {
         return specialist.title.into();
     }
-    if let Some((words, part)) = check_part(key) {
-        return format!("{words} {part}");
+    if let Some((desk, looks)) = review_desk(key) {
+        return review_agent_name(desk, looks);
     }
     match key.split_once(':') {
         Some(("worker", id)) => format!("{id} worker"),
@@ -116,9 +133,8 @@ pub fn agent_name(key: &str) -> String {
             ORCHESTRATOR => "orchestrator".into(),
             PLAN_REVIEWER => "plan reviewer".into(),
             AUDITOR => "auditor".into(),
-            CODE_CHECKS => "code checks".into(),
             "conversation" => "conversation".into(),
-            SUMMARY_ROLE => "review summary".into(),
+            SUMMARY_ROLE => "review summary writer".into(),
             other => other.into(),
         },
     }

@@ -6,6 +6,8 @@ use super::cast::{
 };
 use super::rooms::Suite;
 use super::*;
+use crate::lean::code_review::{PROJECT_DESK, SUMMARY_ROLE};
+use crate::lean::tui::view::review_desk;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Job {
@@ -25,12 +27,13 @@ pub(super) enum Job {
     Release,
     Designer,
     Reviewer,
+    FactChecker,
     Principal,
 }
 
 impl Job {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 17] = [
+    pub(super) const ALL: [Self; 18] = [
         Self::TechLead,
         Self::Coordinator,
         Self::ProjectManager,
@@ -47,6 +50,7 @@ impl Job {
         Self::Release,
         Self::Designer,
         Self::Reviewer,
+        Self::FactChecker,
         Self::Principal,
     ];
 
@@ -57,6 +61,9 @@ impl Job {
                 return Self::Reviewer;
             }
             return Self::of_kind(task_of(view, stage).map_or("", |task| task.kind.as_str()));
+        }
+        if let Some(job) = Self::in_code_review(stage) {
+            return job;
         }
         match stage {
             ORCHESTRATOR => Self::TechLead,
@@ -69,6 +76,16 @@ impl Job {
             other if other.contains("analysis") || other.contains("dependencies") => Self::Analyst,
             _ => Self::Researcher,
         }
+    }
+
+    fn in_code_review(stage: &str) -> Option<Self> {
+        Some(match review_desk(stage) {
+            Some((PROJECT_DESK, true)) => Self::Tester,
+            Some((_, true)) => Self::Reviewer,
+            Some((_, false)) => Self::FactChecker,
+            None if stage == SUMMARY_ROLE => Self::Writer,
+            None => return None,
+        })
     }
 
     fn of_kind(kind: &str) -> Self {
@@ -106,6 +123,7 @@ impl Job {
             Self::Release => "Release Engineer",
             Self::Designer => "UX Designer",
             Self::Reviewer => "Code Reviewer",
+            Self::FactChecker => "Fact Checker",
             Self::Principal => "Principal Engineer",
         }
     }
@@ -116,6 +134,7 @@ impl Job {
             Self::TechLead | Self::Coordinator | Self::ProjectManager => Act::Plan,
             Self::Architect | Self::SolutionsEngineer => Act::Think,
             Self::StaffEngineer | Self::Reviewer | Self::Principal => Act::Diff,
+            Self::FactChecker => Act::Run,
             Self::Researcher | Self::Analyst => Act::Read,
             Self::Tester | Self::Release => Act::Run,
             _ => Act::Edit,

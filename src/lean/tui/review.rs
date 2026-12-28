@@ -13,7 +13,7 @@ mod start;
 #[cfg(test)]
 mod tests;
 
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Choices, Scope};
 pub use coverage::{Asked, Coverage, Item, STATES, Skipped};
 pub use coverage::{Group as CoverageGroup, GroupKey as CoverageKey, Line as CoverageLine};
 pub use findings::{
@@ -93,6 +93,11 @@ pub enum Hit {
     Turn {
         back: bool,
     },
+    /// An arrow beside a choice of the form.
+    Choose {
+        field: Field,
+        back: bool,
+    },
     Start,
     Tab(Tab),
     /// The button of the Fix tab.
@@ -153,9 +158,16 @@ impl ReviewScreen {
         !self.on_scope_step() && self.tab == Tab::Coverage
     }
 
+    /// Goes to a finding of the held review.
+    pub fn show_finding(&mut self, id: String) {
+        self.renewing = false;
+        self.show_tab(Tab::Findings);
+        self.findings.show(id);
+    }
+
     /// Whether a text field of the screen takes what is typed.
     pub fn typing(&self) -> bool {
-        let field = self.on_scope_step() && self.form.focus.is_some();
+        let field = self.on_scope_step() && self.form.typing();
         field
             || (self.on_findings() && self.findings.searching)
             || (self.on_coverage() && self.coverage.searching)
@@ -171,6 +183,18 @@ impl ReviewScreen {
             Held::Review(review) => Some(review.marked),
             Held::Unread | Held::Unavailable(_) | Held::StartedUnread(_) => None,
         }
+    }
+
+    /// Changes what was chosen for the running review and shows it at once.
+    pub(super) fn choose(&mut self, change: impl FnOnce(Choices) -> Choices) -> Act {
+        let Held::Review(review) = &mut self.held else {
+            return Act::None;
+        };
+        let Some(choices) = review.choices.as_mut() else {
+            return Act::None;
+        };
+        *choices = change(*choices);
+        Act::Choose(*choices)
     }
 
     /// The number of the next read.
@@ -197,6 +221,10 @@ impl ReviewScreen {
             Reply::Files(result) => self.files_listed(result),
             Reply::FileChecks { path, result } => self.file_checked(path, result),
             Reply::Controlled(result) => return self.controlled(result),
+            Reply::Chosen(result) => {
+                self.hint = result.err().or(self.hint.take());
+                return Act::Read;
+            }
             Reply::Marked { request, result } => {
                 self.findings.mark_answered(request, result.is_ok());
                 self.hint = result.err().or(self.hint.take());
@@ -298,7 +326,8 @@ impl ReviewScreen {
             Act::Skipped => self.coverage.skipped = Skipped::Unread,
             Act::Files(_) | Act::FileChecks { .. } => self.coverage.files.abandon(),
             Act::Stop | Act::Continue => self.controlling = false,
-            Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } | Act::OpenFix(_) => {}
+            Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } => {}
+            Act::Choose(_) | Act::OpenFix(_) => {}
         }
     }
 

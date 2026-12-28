@@ -52,6 +52,7 @@ impl App {
             Command::ToggleOfficeView => self.toggle_office_view(),
             Command::WhileAway => self.repeat_report(),
             Command::ToggleNotifications => self.toggle_notifications(),
+            Command::ToggleFinePixels => self.toggle_fine_pixels(),
             Command::CodeReview => self.open_code_review(),
             Command::FocusNext(kind) => self.focus_next(kind),
             Command::Attention => self.toggle_attention(),
@@ -71,6 +72,7 @@ impl App {
     pub(in crate::lean::tui) fn keep_preferences(&mut self, kept: Kept) {
         let chosen = kept.read();
         self.office_view = chosen.office_view;
+        self.fine_pixels = chosen.fine_pixels;
         self.set_notifications(chosen.notifications);
         self.preferences = Some(kept);
     }
@@ -88,6 +90,18 @@ impl App {
         self.keep_choice(notice);
     }
 
+    /// Switches between the finest pixels and those that every font has.
+    fn toggle_fine_pixels(&mut self) {
+        let theme = Theme::from_env().with_fine_pixels(self.fine_pixels);
+        let fine = !graph::draws_fine_pixels(&theme);
+        self.fine_pixels = Some(fine);
+        self.keep_choice(if fine {
+            "Pixels: fine (switch back if you see boxes or question marks)".into()
+        } else {
+            "Pixels: coarse (every font shows them)".into()
+        });
+    }
+
     fn toggle_notifications(&mut self) {
         self.set_notifications(!self.notifications());
         let state = if self.notifications() { "on" } else { "off" };
@@ -99,6 +113,7 @@ impl App {
         let chosen = Preferences {
             office_view: self.office_view,
             notifications: self.notifications(),
+            fine_pixels: self.fine_pixels,
         };
         let kept = self.preferences.as_ref().map(|kept| kept.write(chosen));
         if let Some(Err(error)) = kept {
@@ -297,9 +312,7 @@ impl App {
         };
         self.graph_expanded = None;
         self.open_details(key);
-        if self.prepare_message_editor()
-            && let Some(details) = &mut self.details
-        {
+        if let Some(details) = &mut self.details {
             details.editing = true;
             let composer_key = details.composer_key();
             details.drafts.borrow_mut().entry(composer_key).or_default();

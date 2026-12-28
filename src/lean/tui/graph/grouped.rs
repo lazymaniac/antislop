@@ -153,10 +153,19 @@ fn failure<'a>(view: &'a View, unit: &WorkUnit) -> Option<&'a str> {
         .find_map(|task| task.reason.as_deref())
 }
 
+fn task_activity<'a>(view: &'a View, unit: &WorkUnit) -> Option<&'a str> {
+    let id = unit.task.as_deref()?;
+    let task = view.tasks.iter().find(|task| task.id == id)?;
+    Some(task.activity.as_str()).filter(|text| !text.is_empty())
+}
+
 /// What the unit reports: why it failed, else what its active stage does.
 pub(super) fn activity(view: &View, unit: &WorkUnit, stage: &str, health: Health) -> String {
     if let Some(failure) = failure(view, unit) {
         return clean(failure);
+    }
+    if let Some(activity) = unit.review_activity(view) {
+        return activity;
     }
     view.agents
         .get(stage)
@@ -167,13 +176,7 @@ pub(super) fn activity(view: &View, unit: &WorkUnit, stage: &str, health: Health
                 .then_some(view.activity.as_deref())
                 .flatten()
         })
-        .or_else(|| {
-            unit.task
-                .as_deref()
-                .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-                .map(|task| task.activity.as_str())
-                .filter(|text| !text.is_empty())
-        })
+        .or_else(|| task_activity(view, unit))
         .map(clean)
         .unwrap_or_else(|| {
             if health == Health::Problem {

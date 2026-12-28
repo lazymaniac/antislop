@@ -294,6 +294,7 @@ impl Session {
         }
         self.child.wait()?;
         self.marker.clear();
+        self.temporary.take();
         if let Some((core, pid)) = self.registration.take()
             && let Some(core) = core.upgrade()
         {

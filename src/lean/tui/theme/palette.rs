@@ -22,7 +22,13 @@ impl Theme {
             color,
             ascii,
             office: false,
+            fine_pixels: None,
         }
+    }
+
+    pub(in crate::lean::tui) fn with_fine_pixels(mut self, fine: Option<bool>) -> Self {
+        self.fine_pixels = fine;
+        self
     }
 
     /// The same theme with the office card look switched on or off.

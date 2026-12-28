@@ -404,7 +404,8 @@ impl Details {
         width: usize,
         theme: &Theme,
     ) {
-        let record_tab = if self.shows_checks() {
+        let selects = self.shows_checks() || self.shows_findings();
+        let record_tab = if selects {
             Some(WorkbenchTab::Checks)
         } else {
             self.content_tab()

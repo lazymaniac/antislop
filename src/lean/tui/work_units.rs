@@ -3,6 +3,7 @@
 //! change a work unit's identity. Similar names and event timing confer no ownership.
 use super::graph::{self, Health};
 use super::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, PendingApproval, TaskRow, View};
+use super::view::{agent_name, review_desk};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -11,6 +12,8 @@ pub enum WorkUnitId {
     Planning,
     Task(String),
     FinalAudit,
+    /// The reviewer and the fact checker of a code review who share a desk.
+    ReviewDesk(String),
     Other(String),
 }
 
@@ -138,18 +141,39 @@ impl WorkUnits {
             .filter(|key| !result.by_stage.contains_key(*key))
             .cloned()
             .collect();
-        remaining.sort_unstable();
+        remaining.sort_by(|one, other| listed_order(one).cmp(&listed_order(other)));
         for key in remaining {
-            // Unknown ownership is deliberately represented as independent work.
-            result.push(WorkUnit {
-                id: WorkUnitId::Other(key.clone()),
-                card: key.clone(),
-                title: super::view::agent_name(&key),
-                task: None,
-                stages: vec![stage(&key, &super::view::agent_name(&key))],
-            });
+            result.push_agent(view, key);
         }
         result
+    }
+
+    /// The unit of an agent whose ownership is not known, so that it stands for
+    /// independent work. The two agents at a desk of a code review share one.
+    fn push_agent(&mut self, view: &View, key: String) {
+        let own = stage(&key, &agent_name(&key));
+        let Some((desk, _)) = review_desk(&key) else {
+            return self.push(WorkUnit {
+                id: WorkUnitId::Other(key.clone()),
+                title: agent_name(&key),
+                card: key,
+                task: None,
+                stages: vec![own],
+            });
+        };
+        let id = WorkUnitId::ReviewDesk(desk.to_owned());
+        if let Some(&at) = self.by_id.get(&id) {
+            self.by_stage.insert(key, at);
+            self.units[at].stages.push(own);
+            return;
+        }
+        self.push(WorkUnit {
+            title: desk_title(view, &key, desk),
+            id,
+            card: key,
+            task: None,
+            stages: vec![own],
+        });
     }
 
     fn push(&mut self, unit: WorkUnit) {
@@ -218,6 +242,15 @@ impl WorkUnit {
                 }
             })
             .unwrap_or(&self.stages[0])
+    }
+
+    /// What the working agent of a code review does, in plain words.
+    pub fn review_activity(&self, view: &View) -> Option<String> {
+        let mut working = self.stages.iter().filter_map(|stage| {
+            let agent = view.agents.get(&stage.id.0)?;
+            agent.review.as_ref().filter(|_| agent.running)
+        });
+        Some(working.next()?.activity())
     }
 
     pub fn health(&self, view: &View) -> Health {
@@ -292,6 +325,29 @@ impl WorkUnit {
             })
             .sum()
     }
+}
+
+/// The place of an agent among those without a task: by its name, numbers by
+/// their value, and a reviewer before the fact checker of the same desk.
+pub(super) fn listed_order(key: &str) -> (&str, u32, &str) {
+    match review_desk(key) {
+        Some((desk, _)) => (
+            crate::lean::code_review::CHECK_ROLE,
+            desk.parse().unwrap_or_default(),
+            key,
+        ),
+        None => (key, 0, key),
+    }
+}
+
+/// What a desk works on, which says more than its number; the number once it
+/// has nothing to do.
+fn desk_title(view: &View, card: &str, desk: &str) -> String {
+    let at_desk = |key: &&String| review_desk(key).is_some_and(|(other, _)| other == desk);
+    let works = |key: &&String| view.agents[*key].running;
+    let mut agents = view.agents.keys().filter(at_desk).filter(works);
+    let place = agents.find_map(|key| Some(view.agents[key].review.as_ref()?.place.clone()));
+    place.unwrap_or_else(|| agent_name(card))
 }
 
 fn stage(key: &str, label: &str) -> WorkStage {

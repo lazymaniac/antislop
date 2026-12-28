@@ -1,12 +1,14 @@
 //! The daemon's replies about a code review, as far as the screen reads them.
 
 use super::findings::{FindingText, Page};
-use crate::lean::code_review::{Check, CheckStatus, Scope, Source};
+use crate::lean::code_review::{Check, CheckStatus, Choices, Scope, Source};
 use crate::lean::store::{PartKind, PartState, ReviewState};
-use crate::lean::tasks::Team;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+mod fix;
+pub use fix::{Advice, FixCheck, FixShown, Fresh};
 
 /// What a review of the checked scope would cover.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -23,6 +25,9 @@ pub struct Preview {
     /// Switched-on checks per source.
     pub checks: BTreeMap<String, u64>,
     pub switched_off: Vec<Check>,
+    /// The project lets one agent work at a time.
+    #[serde(default)]
+    pub one_at_a_time: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -36,6 +41,12 @@ pub struct SkippedFile {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ReviewInfo {
     pub scope: Scope,
+    /// What was chosen for it; may change while it runs.
+    #[serde(default)]
+    pub choices: Option<Choices>,
+    /// The project lets one agent work at a time, whatever was chosen.
+    #[serde(default)]
+    pub one_at_a_time: bool,
     pub state: ReviewState,
     pub reason: Option<String>,
     pub results: Vec<CheckInfo>,
@@ -111,6 +122,11 @@ impl ReviewInfo {
         self.missing > 0 && !self.runs(paused)
     }
 
+    /// Whether agents work on it or would after a continue.
+    pub fn may_go_on(&self) -> bool {
+        self.missing > 0 || self.state == ReviewState::Running
+    }
+
     /// Findings in `state`, or all of them.
     pub fn findings(&self, state: Option<&str>) -> u64 {
         let states = self.results.iter().flat_map(|result| &result.findings);
@@ -179,47 +195,6 @@ impl Failure {
     }
 }
 
-/// What a fix of the marked findings would take, or why none can start.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum FixCheck {
-    Blocked { blocked: String },
-    Shown(Box<FixShown>),
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct FixShown {
-    pub findings: Vec<Previewed>,
-    /// How many of the findings go into the fix.
-    pub fixes: u64,
-    pub recommendation: Option<Advice>,
-    /// What the fix request is sent with.
-    pub token: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Previewed {
-    pub id: String,
-    #[serde(flatten)]
-    pub freshness: Fresh,
-}
-
-/// Where the code of a marked finding is, compared with the local `main`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(tag = "group", rename_all = "snake_case")]
-pub enum Fresh {
-    Ready,
-    NotOnMain,
-    Outdated,
-}
-
-/// The rigor the daemon recommends for the fix.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Advice {
-    pub team: Team,
-    pub reason: String,
-}
-
 /// The session's review as the daemon answered, or why it could not be read.
 pub type Read = Result<Option<ReviewInfo>, String>;
 
@@ -280,6 +255,8 @@ pub enum Reply {
     },
     /// What became of a stop or a continue.
     Controlled(Result<(), String>),
+    /// What became of a choice for the running review.
+    Chosen(Result<(), String>),
     /// What the Fix tab asked for.
     Fix(FixReply),
 }

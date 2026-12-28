@@ -33,7 +33,7 @@ const TYPING: &[&str] = &[
 const SCOPE: &[&str] = &[
     "Enter check, again starts",
     "Tab field",
-    "←/→ kind",
+    "←/→ choose",
     ": actions",
     "? help",
     "Esc back",
@@ -87,7 +87,10 @@ fn run_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     let running = review.state == ReviewState::Running;
     let stop = running.then_some("ctrl+x stop");
     let resume = review.can_continue(paused).then_some("ctrl+r continue");
-    stop.into_iter().chain(resume).collect()
+    let choices = review.choices.filter(|_| review.may_go_on());
+    let choices = choices.map(|_| ["+/- reviewers", "s severity"]);
+    let keys = stop.into_iter().chain(resume);
+    keys.chain(choices.into_iter().flatten()).collect()
 }
 
 fn coverage_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {

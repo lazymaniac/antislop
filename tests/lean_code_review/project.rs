@@ -3,7 +3,7 @@
 
 use crate::common::{self, TestDir};
 use antislop::config::Config;
-use antislop::lean::code_review::{Resolved, Scope};
+use antislop::lean::code_review::{Choices, Resolved, Scope};
 use antislop::lean::store::{CodeReview, ReviewFinding};
 use antislop::lean::{Core, Startup};
 use std::fs;
@@ -91,15 +91,17 @@ impl Project {
     }
 
     pub fn start(&self, resolved: &Resolved) -> antislop::Result<String> {
+        let choices = Choices::for_scope(&Scope::Project);
         self.core
-            .start_code_review(&self.conversation, &Scope::Project, resolved)
+            .start_code_review(&self.conversation, &Scope::Project, resolved, choices)
     }
 
     /// Starts a review of `scope` as the project holds it now.
     pub fn review(&self, scope: &Scope) -> antislop::Result<String> {
         let core = &self.core;
         let resolved = core.resolve_review_scope(&self.conversation, scope)?;
-        core.start_code_review(&self.conversation, scope, &resolved)
+        let choices = Choices::for_scope(scope);
+        core.start_code_review(&self.conversation, scope, &resolved, choices)
     }
 
     /// Gives the next review a session of its own.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::code_review::{Choices, DEFAULT_REVIEWERS};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT};
 use rusqlite::types::ValueRef;
 use std::fs;
@@ -37,6 +38,24 @@ fn code_review_tables_install_on_reopen() {
     assert_eq!(kept.unwrap(), messages);
     let review = fixture.review();
     assert_eq!(fixture.read().id, review);
+}
+
+#[test]
+fn a_review_from_before_goes_on_with_the_usual_reviewers_and_all_severities() {
+    let fixture = Fixture::new();
+    let review = fixture.review();
+    let drop = "ALTER TABLE code_reviews DROP COLUMN reviewers;
+                ALTER TABLE code_reviews DROP COLUMN trifles;";
+    fixture.store.db().execute_batch(drop).unwrap();
+
+    let fixture = fixture.reopen();
+
+    let usual = Choices {
+        reviewers: DEFAULT_REVIEWERS,
+        trifles: true,
+    };
+    assert_eq!(fixture.store.code_review_choices(&review).unwrap(), usual);
+    assert_eq!(fixture.read().choices, usual);
 }
 
 /// Fills a review with every kind of stored data.

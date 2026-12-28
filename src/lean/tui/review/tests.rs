@@ -1,5 +1,6 @@
 mod app;
 mod badge;
+mod choices;
 mod coverage;
 mod coverage_drawn;
 mod coverage_files;

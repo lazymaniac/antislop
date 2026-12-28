@@ -6,6 +6,7 @@ mod conversation;
 mod graph;
 mod mail;
 mod plan;
+mod review_work;
 mod reviews;
 mod tasks;
 
@@ -121,6 +122,7 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("code_review", reviews::on_code_review),
     ("code_review_requested", reviews::on_review_requested),
     ("code_review_progress", reviews::on_review_progress),
+    ("code_review_work", review_work::on_review_work),
     ("code_review_summary", reviews::on_written_summary),
     ("review_offered", reviews::on_review_offered),
     ("review_offer_answered", reviews::on_offer_answered),

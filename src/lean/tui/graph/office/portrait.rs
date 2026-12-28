@@ -56,7 +56,12 @@ pub(in crate::lean::tui) fn resident(
 pub(in crate::lean::tui) const RECEPTIONIST: (u16, u16) = (15, 7);
 
 /// Whoever sits at the reception, turned to the user.
-pub(in crate::lean::tui) fn receptionist(area: Rect, buffer: &mut Buffer, tick: u64) {
+pub(in crate::lean::tui) fn receptionist(
+    area: Rect,
+    buffer: &mut Buffer,
+    theme: &Theme,
+    tick: u64,
+) {
     let (width, height) = (i32::from(RECEPTIONIST.0) * 2, i32::from(RECEPTIONIST.1) * 4);
     let tick = (tick % 10_000_000) as i32;
     let mut picture = Art::new(width, height);
@@ -75,12 +80,11 @@ pub(in crate::lean::tui) fn receptionist(area: Rect, buffer: &mut Buffer, tick: 
     Person::new(&cast::PROJECT_MANAGER, pose, tick).stand(&mut picture, 7, 36);
     picture.rect(0, height - 5, width, 2, 0xffe4c0);
     picture.rect(0, height - 3, width, 3, 0xc8845c);
-    show(&picture, area, RECEPTIONIST, buffer);
+    show(&picture, area, (RECEPTIONIST, Pixels::of(theme)), buffer);
 }
 
-/// Puts `picture`, `size` cells large, into `area`.
-fn show(picture: &Art, area: Rect, size: (u16, u16), buffer: &mut Buffer) {
-    let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
+/// Puts `picture`, `size` cells large and drawn in `pixels`, into `area`.
+fn show(picture: &Art, area: Rect, (size, pixels): ((u16, u16), Pixels), buffer: &mut Buffer) {
     for y in 0..area.height.min(size.1) {
         for x in 0..area.width.min(size.0) {
             let cell = (usize::from(x), usize::from(y));
@@ -99,7 +103,13 @@ impl Resident {
     pub(in crate::lean::tui) const SIZE: (u16, u16) = (30, 14);
 
     /// Paints the person at twice the size they have in their room.
-    pub(in crate::lean::tui) fn draw(&self, area: Rect, buffer: &mut Buffer, tick: u64) {
+    pub(in crate::lean::tui) fn draw(
+        &self,
+        area: Rect,
+        buffer: &mut Buffer,
+        theme: &Theme,
+        tick: u64,
+    ) {
         let (width, height) = (i32::from(Self::SIZE.0) * 2, i32::from(Self::SIZE.1) * 4);
         let tick = (tick % 10_000_000) as i32;
         let mut picture = Art::new(width, height);
@@ -135,6 +145,6 @@ impl Resident {
                 }
             }
         }
-        show(&picture, area, Self::SIZE, buffer);
+        show(&picture, area, (Self::SIZE, Pixels::of(theme)), buffer);
     }
 }

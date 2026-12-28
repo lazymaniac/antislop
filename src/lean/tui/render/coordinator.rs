@@ -23,6 +23,7 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn draw_with_theme(&mut self, frame: &mut Frame, theme: &Theme) {
+        let theme = &theme.with_fine_pixels(self.fine_pixels);
         self.draw_surfaces(frame, theme);
         if frame.area().width >= view::MIN_TERM_WIDTH
             && frame.area().height >= view::MIN_TERM_HEIGHT

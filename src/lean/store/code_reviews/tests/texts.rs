@@ -39,12 +39,6 @@ fn files(fixture: &Fixture) -> BTreeSet<String> {
     names.map(|name| name.into_string().unwrap()).collect()
 }
 
-fn turn(fixture: &Fixture, role: &str) -> String {
-    let store = &fixture.store;
-    let turn = store.start_turn(&fixture.conversation, role, "codex", 0, None);
-    turn.unwrap().id
-}
-
 fn report(findings: Vec<NewFinding>) -> TurnResult {
     TurnResult::CheckReport {
         checks: Vec::new(),
@@ -111,12 +105,12 @@ fn a_report_and_its_rejections_each_write_one_file() {
     let review = fixture.review();
     let findings = many(FindingState::Candidate);
     let store = &fixture.store;
-    let check = turn(&fixture, "code-check:0");
+    let check = fixture.turn_on(&review, "code-reviewer:1", Work::Part(0));
     let reported = report(findings.clone());
     store.save_judged_result(&check, &reported).unwrap();
     let after_report = files(&fixture).len();
     assert_eq!(after_report, 1);
-    let confirm = turn(&fixture, "code-confirm:0");
+    let confirm = fixture.turn_on(&review, "code-verifier:1", Work::Part(0));
     let rejected = rejection(1..=MANY);
     store.save_judged_result(&confirm, &rejected).unwrap();
     assert_eq!(files(&fixture).len(), after_report + 1);
@@ -150,11 +144,11 @@ fn a_failed_save_stores_neither_the_part_nor_a_finding_nor_a_file() {
     let before = fixture.read();
     let error = fixture.store.finish_code_review_part(&review, 0, &done);
     assert!(error.unwrap_err().to_string().contains("injected"));
-    let check = turn(&fixture, "code-check:0");
+    let check = fixture.turn_on(&review, "code-reviewer:1", Work::Part(0));
     let reported = report(done.findings.clone());
     let error = fixture.store.save_judged_result(&check, &reported);
     assert!(error.unwrap_err().to_string().contains("injected"));
-    let confirm = turn(&fixture, "code-confirm:0");
+    let confirm = fixture.turn_on(&review, "code-verifier:1", Work::Part(0));
     let unknown = rejection(9..10);
     assert!(
         fixture
@@ -173,7 +167,7 @@ fn a_finished_part_and_a_repeated_report_leave_no_further_file() {
     let fixture = Fixture::new();
     let review = fixture.review();
     let store = &fixture.store;
-    let check = turn(&fixture, "code-check:0");
+    let check = fixture.turn_on(&review, "code-reviewer:1", Work::Part(0));
     let reported = report(vec![long(0, FindingState::Candidate)]);
     store.save_judged_result(&check, &reported).unwrap();
     let kept = files(&fixture);
@@ -231,7 +225,7 @@ fn cleanup_between_the_write_and_the_commit_keeps_the_texts() {
     };
     let finish = || store.finish_code_review_part(&review, 0, &done);
     held_at_sync(store, finish, || clean_up(store)).unwrap();
-    let check = turn(&fixture, "code-check:1");
+    let check = fixture.turn_on(&review, "code-reviewer:1", Work::Part(1));
     let reported = report(vec![long(1, FindingState::Candidate)]);
     let judge = || store.save_judged_result(&check, &reported);
     held_at_sync(store, judge, || clean_up(store)).unwrap();
@@ -243,8 +237,8 @@ fn cleanup_between_the_write_and_the_commit_keeps_the_texts() {
 #[test]
 fn a_turn_that_checks_a_fix_again_writes_no_file() {
     let fixture = Fixture::new();
-    fixture.review();
-    let recheck = turn(&fixture, "code-confirm:F1");
+    let review = fixture.review();
+    let recheck = fixture.turn_on(&review, "code-verifier:fixes", Work::Finding(1));
     fixture
         .store
         .content

@@ -132,6 +132,9 @@ pub struct Theme {
     /// Graph cards show their agent as a pixel-art office worker. Needs color
     /// and Unicode; without them cards keep the classic look.
     pub office: bool,
+    /// Whether pictures use the finest pixels, when the user chose; else the
+    /// terminal decides.
+    pub fine_pixels: Option<bool>,
 }
 
 /// The Ayu Dark palette: every colour the TUI paints comes from here.
