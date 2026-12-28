@@ -6,7 +6,8 @@ use std::sync::{MutexGuard, TryLockError, Weak};
 use std::time::Duration;
 
 pub(super) type TurnLocks = HashMap<(String, String), Weak<Mutex<()>>>;
-fn parse_mail_address(address: &str) -> (&str, &str) {
+
+pub(super) fn parse_mail_address(address: &str) -> (&str, &str) {
     if let Some(id) = address.strip_prefix("code-review:") {
         (id, CODE_REVIEW)
     } else if let Some(id) = address.strip_suffix("/review") {

@@ -40,6 +40,11 @@ from the commits since the last tag with `packaging/changelog.sh`.
   checks now fit both a task and existing code.
 - The diff of an agent at work shows its new files too. Before, a change that
   only added files looked empty, although its card counted them.
+- A task that leaves the plan takes its agents with it. Before, their cards stayed
+  on the graph and in the list of agents, and an old failure looked like a new one.
+- A message to a finished task is a correction: the task starts again, and so does
+  the finished work that builds on it. antislop now says how many tasks that is
+  and asks before it sends one. The same goes for a message to all tasks.
 - An entry of `[review_risks]` can say what a code review judges with it, in the
   field `code_review`. Older versions reject a file that uses it. See "Risks in a
   code review" in the README.

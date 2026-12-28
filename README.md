@@ -841,6 +841,10 @@ While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 further keys of its own, which its footer and `?` show, and the palette keeps plan acceptance,
 task editing, recovery, rigor and approval mode one search away.
 
+A message to an agent of a finished task counts as a correction: the task starts
+again, and so does the finished work that builds on it. antislop asks before it
+sends one. Write what concerns the whole session to the orchestrator.
+
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.

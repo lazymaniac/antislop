@@ -483,6 +483,30 @@ fn view(tasks: Vec<TaskRow>) -> View {
 }
 
 #[test]
+fn agents_of_a_task_that_left_the_plan_have_no_card() {
+    let mut view = view(vec![task("t1", &[]), task("t2", &["t1"])]);
+    view.plan = Some("p".into());
+    for key in ["worker:t1", "reviewer:t1", "worker:t2", "code-checks"] {
+        view.agents.entry(key.into()).or_default();
+    }
+    view.apply(&json!({"seq": 1, "kind": "graph_updated",
+        "payload": {"plan": "p", "text": "t1 is done", "order": ["t2"]}}));
+    // The last word of an agent may come after the change of the plan.
+    view.apply(
+        &json!({"seq": 2, "kind": "turn_finished", "turn_id": "turn",
+        "payload": {"role": "worker:t1", "status": "cancelled"}}),
+    );
+    assert!(view.agents.contains_key("worker:t1"));
+
+    let keys = Graph::new(&view).nodes.into_iter().map(|node| node.key);
+    let mut keys: Vec<_> = keys.collect();
+    keys.sort();
+    assert_eq!(keys, ["code-checks", "orchestrator", "worker:t2"]);
+    let listed = crate::lean::tui::workbench::sidebar(&view);
+    assert!(listed.iter().all(|row| !row.key.ends_with(":t1")));
+}
+
+#[test]
 fn compact_cards_with_effects_can_have_no_effect_rows() {
     let mut row = task("t1", &[]);
     row.effect = Some("Updated storage.".into());

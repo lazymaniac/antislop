@@ -235,6 +235,63 @@ fn unlink_from_keys_and_palette_but_linking_is_immediate() {
     assert_eq!(one_sent(&requests)["op"], "revise_plan");
 }
 
+fn with_finished_tasks(app: &mut App) {
+    with_linked_tasks(app);
+    for (number, task) in app.view.tasks.iter_mut().enumerate() {
+        task.status = "approved".into();
+        task.uuid = Some(uuid::Uuid::from_u128(number as u128).to_string());
+    }
+    app.set_focus(Focus::Chat);
+}
+
+#[test]
+fn a_message_that_sets_finished_work_back_waits_for_a_yes() {
+    let (mut app, requests, _directory) = daemon_app();
+    with_finished_tasks(&mut app);
+    let asked = |finished, message| ConfirmAction::Reopen { finished, message };
+    for (text, finished) in [("@t1 note", 2), ("@t2 note", 1), ("@all note", 2)] {
+        let open = |app: &mut App| {
+            app.input = InputBuffer::with_text(text);
+            app.submit();
+        };
+        swallows_and_dismisses(&mut app, open, &requests);
+        assert_eq!(app.input.text, text, "the draft stays");
+        open(&mut app);
+        asks(&app, &asked(finished, Outgoing::Chat));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(one_sent(&requests)["text"], text);
+        app.sending = false;
+    }
+
+    let mut details = crate::lean::tui::Details::new("worker:t1".into());
+    details.bind(app.active_conversation_key());
+    details.drafts = app.agent_drafts.clone();
+    details.task = Some(json!({"id": app.view.tasks[0].uuid, "round": 1}));
+    let draft = details.composer_key();
+    app.details = Some(details);
+    let drafts = app.agent_drafts.clone();
+    drafts.borrow_mut().entry(draft).or_default().input = InputBuffer::with_text("note");
+    app.submit_agent_message();
+    asks(&app, &asked(2, Outgoing::Agent));
+    nothing_sent(&requests);
+    press(&mut app, KeyCode::Char('y'));
+    assert_eq!(one_sent(&requests)["message"]["text"], "note");
+}
+
+#[test]
+fn a_message_that_sets_nothing_back_goes_out_at_once() {
+    let (mut app, requests, _directory) = daemon_app();
+    with_finished_tasks(&mut app);
+    app.view.tasks[1].status = "working".into();
+    for text in ["note", "@orchestrator note", "@t2 note"] {
+        app.input = InputBuffer::with_text(text);
+        app.submit();
+        assert!(app.confirm.is_none(), "{text}");
+        assert_eq!(one_sent(&requests)["text"], text);
+        app.sending = false;
+    }
+}
+
 #[test]
 fn an_edge_removed_meanwhile_is_not_added_back() {
     let (mut app, requests, _directory) = daemon_app();
@@ -491,6 +548,10 @@ fn the_modal_fits_the_smallest_terminal() {
                 source: "t1".into(),
                 target: "t2".into(),
             },
+            ConfirmAction::Reopen {
+                finished: 12,
+                message: Outgoing::Chat,
+            },
             ConfirmAction::Quit,
         ] {
             let mut app = App::test_app();
@@ -512,7 +573,8 @@ fn the_modal_fits_the_smallest_terminal() {
             }
             assert!(text.contains("y yes n no") || text.contains("y confirm"));
             if width >= 80 {
-                assert!(text.contains(effect), "{text}");
+                let mut words = effect.split(' ');
+                assert!(words.all(|word| text.contains(word)), "{text}");
             }
         }
     }

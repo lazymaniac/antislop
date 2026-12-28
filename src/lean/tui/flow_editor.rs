@@ -1229,7 +1229,7 @@ pub fn toggle_dependency_edge_revision(
     ))
 }
 
-fn depends_transitively(view: &View, start_id: &str, target_id: &str) -> bool {
+pub(super) fn depends_transitively(view: &View, start_id: &str, target_id: &str) -> bool {
     let mut visited = std::collections::HashSet::new();
     let mut stack = vec![start_id];
     while let Some(current) = stack.pop() {

@@ -10,8 +10,23 @@ mod destructive_keys_confirm;
 pub(in crate::lean::tui) enum ConfirmAction {
     CancelWork,
     DeleteComment(u64),
-    UnlinkDependency { source: String, target: String },
+    UnlinkDependency {
+        source: String,
+        target: String,
+    },
+    /// The message that waits would start so many finished tasks again.
+    Reopen {
+        finished: usize,
+        message: Outgoing,
+    },
     Quit,
+}
+
+/// Where the text of a message waits to be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::lean::tui) enum Outgoing {
+    Chat,
+    Agent,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +48,14 @@ impl ConfirmAction {
             Self::UnlinkDependency { source, target } => (
                 format!("Unlink {source} from {target}?"),
                 "The plan loses this dependency.",
+            ),
+            Self::Reopen { finished: 1, .. } => (
+                "Start 1 finished task again?".into(),
+                "Your message counts as a correction. For a note to the whole session, write to the orchestrator.",
+            ),
+            Self::Reopen { finished, .. } => (
+                format!("Start {finished} finished tasks again?"),
+                "Your message counts as a correction, also for what builds on it. For a note to the whole session, write to the orchestrator.",
             ),
             Self::Quit => ("Quit, lose drafts?".into(), "Unsent drafts are discarded."),
         }
@@ -145,6 +168,7 @@ impl App {
             ConfirmAction::UnlinkDependency { source, target } => {
                 self.unlink_dependency(&source, &target)
             }
+            ConfirmAction::Reopen { message, .. } => self.send_agreed(message),
             ConfirmAction::Quit => return false,
         }
         true

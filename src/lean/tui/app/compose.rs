@@ -1,6 +1,9 @@
 use super::super::*;
+use super::confirm::{ConfirmAction, Outgoing};
 use crate::lean::RecoveryAction;
+mod reopening;
 mod send;
+use reopening::reopened;
 use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_rejection_target};
 
 impl App {
@@ -22,7 +25,27 @@ impl App {
             self.notice = Some("Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.".into());
             return;
         }
-        self.begin_chat_send();
+        let recipient = send::address(&self.input.text).0.to_owned();
+        if !self.asks_to_reopen(&recipient, Outgoing::Chat) {
+            self.begin_chat_send();
+        }
+    }
+
+    /// Whether the user has to agree first, since the message sets finished
+    /// work back. The draft stays as it is.
+    fn asks_to_reopen(&mut self, recipient: &str, message: Outgoing) -> bool {
+        let finished = reopened(&self.view, recipient);
+        if finished > 0 {
+            self.ask_confirmation(ConfirmAction::Reopen { finished, message });
+        }
+        finished > 0
+    }
+
+    pub(super) fn send_agreed(&mut self, message: Outgoing) {
+        match message {
+            Outgoing::Chat => self.begin_chat_send(),
+            Outgoing::Agent => self.send_agent_message(),
+        }
     }
 
     pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
@@ -150,10 +173,23 @@ impl App {
             }
             return;
         };
-        let Some(send) = self.prepare_agent_message(target) else {
-            return;
-        };
-        send.spawn();
+        let recipient = target.recipient.clone();
+        if self.agent_message_waits(target) && !self.asks_to_reopen(&recipient, Outgoing::Agent) {
+            self.send_agent_message();
+        }
+    }
+
+    fn agent_message_waits(&self, target: AgentMessageTarget) -> bool {
+        let drafts = self.agent_drafts.borrow();
+        let written = drafts.get(&(target.conversation, target.recipient));
+        written.is_some_and(|draft| !draft.sending && !draft.input.text.trim().is_empty())
+    }
+
+    fn send_agent_message(&mut self) {
+        let target = self.agent_message_target();
+        if let Some(send) = target.and_then(|target| self.prepare_agent_message(target)) {
+            send.spawn();
+        }
     }
 
     fn report_unloaded_task(&mut self) {
