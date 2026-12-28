@@ -371,3 +371,21 @@ fn an_entry_left_by_a_deleted_worktree_is_reported_until_a_prune() {
     git::ok(&fixture.project, &["worktree", "prune"]).unwrap();
     assert_checks_base(&fixture, "pruned");
 }
+
+#[test]
+fn build_output_is_reused_until_it_is_too_large() {
+    let (fixture, baseline) = with_baseline();
+    ignore(&fixture, "build/\n");
+    let output = baseline.join("build/output");
+    fs::create_dir(output.parent().unwrap()).unwrap();
+    fs::write(&output, "small").unwrap();
+    assert_checks_base(&fixture, "small");
+    assert!(output.exists());
+
+    // Sparse: it has the size and takes no space.
+    let file = fs::File::create(&output).unwrap();
+    file.set_len(10_000_000_001).unwrap();
+    assert_checks_base(&fixture, "large");
+    assert!(!output.exists());
+    assert!(baseline.join("state.txt").exists());
+}

@@ -91,20 +91,99 @@ pub(in crate::lean) struct Sweep {
     pub(in crate::lean) errors: Vec<String>,
 }
 
+impl Sweep {
+    /// What to tell the user; `None` when there was nothing to remove.
+    pub(in crate::lean::core) fn removal_text(&self, task: &str, after: &str) -> Option<String> {
+        if self.removed.is_empty() && self.errors.is_empty() {
+            return None;
+        }
+        let mut text = format!(
+            "Removed {} uncited runtime entr{} ({:.1} GB) for task {task} after {after}.",
+            self.removed.len(),
+            if self.removed.len() == 1 { "y" } else { "ies" },
+            self.bytes as f64 / 1e9,
+        );
+        if !self.errors.is_empty() {
+            text.push_str(&format!(" Could not remove: {}", self.errors.join("; ")));
+        }
+        Some(text)
+    }
+}
+
+/// Which uncited entries a sweep removes.
+#[derive(Clone, Copy, PartialEq)]
+enum Remove {
+    Everything,
+    /// Loose files stay: they are small, and no later round can restore them.
+    Directories,
+}
+
 /// Removes runtime entries that the settled round left uncited. An entry is
 /// kept when the citation text names its exact path (absolute, or relative to
-/// the task or generation directory) or names it standalone; a directory that
-/// only contains a cited path is descended so its uncited siblings can go. An
-/// entry with anything modified at or after `cutoff` (the settled round's
-/// start) is kept, so a round's own output survives until the next round
-/// settles without citing it. Symlinks and names outside `g<N>` are never
-/// touched. Failures are collected, not raised: a sweep never fails a round.
+/// the task or generation directory); a file also when its name stands alone.
+/// A directory needs the path, because names such as `base` or `old` are
+/// ordinary words. A directory that only contains a cited path is descended so
+/// its uncited siblings can go. An entry with anything modified at or after
+/// `cutoff` (the settled round's start) is kept, so a round's own output
+/// survives until the next round settles without citing it. Symlinks and names
+/// outside `g<N>` are never touched. Failures are collected, not raised: a
+/// sweep never fails a round.
 pub(in crate::lean) fn sweep_uncited(
     store: &Store,
     state: &Path,
     task: &str,
     citations: &str,
     cutoff: std::time::SystemTime,
+) -> Result<Sweep> {
+    sweep_task(store, state, task, citations, cutoff, Remove::Everything)
+}
+
+/// Removes the uncited directories of an approved task. No later round would
+/// remove what its last round wrote, such as a copy of the project with its
+/// build output.
+pub(in crate::lean::core) fn sweep_approved(
+    core: &Core,
+    task: &Task,
+    cutoff: std::time::SystemTime,
+) -> Result<Sweep> {
+    if task.status != tasks::status::APPROVED || !has_directories(core, task)? {
+        return Ok(Sweep::default());
+    }
+    let text = citations(core, task, "", "")?;
+    let (store, state) = (&core.store, &core.state);
+    sweep_task(store, state, &task.id, &text, cutoff, Remove::Directories)
+}
+
+/// Whether a generation of the task holds a directory, so that the texts of its
+/// plan are only read when they can matter.
+fn has_directories(core: &Core, task: &Task) -> Result<bool> {
+    let Some(owner) = owner_directory(&core.store, &core.state, task)? else {
+        return Ok(false);
+    };
+    if !present(&owner)? {
+        return Ok(false);
+    }
+    for generation in std::fs::read_dir(owner)? {
+        let generation = generation?;
+        if !generation.file_type()?.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(generation.path())? {
+            if entry?.file_type()?.is_dir() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn sweep_task(
+    store: &Store,
+    state: &Path,
+    task: &str,
+    citations: &str,
+    cutoff: std::time::SystemTime,
+    remove: Remove,
 ) -> Result<Sweep> {
     let mut sweep = Sweep::default();
     let Some(task) = store.task_by_id(task)? else {
@@ -129,7 +208,7 @@ pub(in crate::lean) fn sweep_uncited(
             .strip_prefix('g')
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         if generation && entry.file_type()?.is_dir() {
-            sweep_directory(&owner, &entry.path(), citations, cutoff, &mut sweep);
+            sweep_directory(&owner, &entry.path(), citations, cutoff, remove, &mut sweep);
         }
     }
     Ok(sweep)
@@ -145,6 +224,7 @@ fn sweep_directory(
     directory: &Path,
     citations: &str,
     cutoff: std::time::SystemTime,
+    remove: Remove,
     sweep: &mut Sweep,
 ) {
     let entries = match std::fs::read_dir(directory) {
@@ -161,15 +241,15 @@ fn sweep_directory(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_symlink() {
+        if kind.is_symlink() || (remove == Remove::Directories && !kind.is_dir()) {
             continue;
         }
-        let citation = cited(owner, &path, citations);
+        let citation = cited(owner, &path, kind.is_dir(), citations);
         if citation.exact {
             continue;
         }
         if citation.ancestor && kind.is_dir() {
-            sweep_directory(owner, &path, citations, cutoff, sweep);
+            sweep_directory(owner, &path, citations, cutoff, remove, sweep);
             continue;
         }
         let Some((newest, bytes)) = newest_modification(&path) else {
@@ -203,7 +283,7 @@ fn is_path_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~' | '+' | '=' | '@')
 }
 
-fn cited(owner: &Owner, path: &Path, text: &str) -> Citation {
+fn cited(owner: &Owner, path: &Path, directory: bool, text: &str) -> Citation {
     let mut citation = Citation::default();
     let mut needles = vec![path.to_string_lossy().into_owned()];
     needles.extend(
@@ -220,23 +300,36 @@ fn cited(owner: &Owner, path: &Path, text: &str) -> Citation {
         let below = components.as_path().to_string_lossy().into_owned();
         if below.contains('/') {
             needles.push(below);
+        } else if directory {
+            scan(text, &below, After::Slash, &mut citation);
         }
     }
     for needle in &needles {
-        scan(text, needle, &mut citation);
+        scan(text, needle, After::Anything, &mut citation);
+    }
+    if directory {
+        return citation;
     }
     if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
         let mut standalone = Citation::default();
-        scan(text, &name, &mut standalone);
+        scan(text, &name, After::Anything, &mut standalone);
         citation.exact |= standalone.exact;
     }
     citation
 }
 
+/// What has to follow a needle for it to count as a path.
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    Anything,
+    /// Only the `/` tells a directory's name from an ordinary word.
+    Slash,
+}
+
 /// Classifies every occurrence of `needle` that starts at a path boundary:
 /// followed by `/` and more path text it is an ancestor of a cited path,
 /// otherwise (end of text, punctuation or a trailing `/`) it is cited itself.
-fn scan(text: &str, needle: &str, citation: &mut Citation) {
+fn scan(text: &str, needle: &str, after: After, citation: &mut Citation) {
     if needle.is_empty() {
         return;
     }
@@ -244,7 +337,11 @@ fn scan(text: &str, needle: &str, citation: &mut Citation) {
         if text[..start].chars().next_back().is_some_and(is_path_char) {
             continue;
         }
-        let mut rest = text[start + needle.len()..].chars();
+        let rest = &text[start + needle.len()..];
+        if after == After::Slash && !rest.starts_with('/') {
+            continue;
+        }
+        let mut rest = rest.chars();
         match rest.next() {
             None => citation.exact = true,
             Some('/') => match rest.next() {
@@ -529,6 +626,7 @@ mod tests {
         for run in ["run-1", "run-2", "run-3", "run-30", "named"] {
             write(&scout.join(run).join("journal"));
         }
+        write(&generation.join("notes.txt"));
         write(&scout.join("run-4/reference/journal"));
         write(&scout.join("run-4/reference/summary.txt"));
         write(&owner.join("g1/old/journal"));
@@ -536,7 +634,7 @@ mod tests {
         std::os::unix::fs::symlink(scout.join("run-1"), scout.join("link")).unwrap();
         let cutoff = SystemTime::now() + Duration::from_secs(5);
         let citations = format!(
-            "Kept {}/run-2.\nSee `g2/scout/run-3/` and {}/run-4/reference/summary.txt; the named run.",
+            "Kept {}/run-2.\nSee `g2/scout/run-3/` and {}/run-4/reference/summary.txt; the named run, notes.txt.",
             scout.display(),
             scout.display()
         );
@@ -547,17 +645,41 @@ mod tests {
         assert!(scout.join("run-3/journal").exists());
         assert!(!scout.join("run-30").exists(), "run-3 must not cite run-30");
         assert!(
-            scout.join("named/journal").exists(),
-            "a standalone name keeps it"
+            !scout.join("named").exists(),
+            "a word that is also a directory's name must not keep it"
+        );
+        assert!(
+            generation.join("notes.txt").exists(),
+            "a standalone name keeps a file"
         );
         assert!(scout.join("run-4/reference/summary.txt").exists());
         assert!(!scout.join("run-4/reference/journal").exists());
         assert!(!owner.join("g1/old").exists());
         assert!(owner.join("notes/keep").exists());
         assert!(std::fs::symlink_metadata(scout.join("link")).is_ok());
-        assert_eq!(sweep.removed.len(), 4);
-        // Four removed journals of four bytes each, plus directory metadata.
-        assert!(sweep.bytes >= 16);
+        assert_eq!(sweep.removed.len(), 5);
+        // Five removed journals of four bytes each, plus directory metadata.
+        assert!(sweep.bytes >= 20);
+    }
+
+    #[test]
+    fn a_top_level_directory_is_cited_by_its_name_only_with_a_slash() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let (store, task) = registered(state);
+        let generation = task_state(state, &task.checkout).join("g0");
+        for name in ["base", "old", "logs", "copy"] {
+            write(&generation.join(name).join("kept.txt"));
+            write(&generation.join(name).join("target/build.o"));
+        }
+        let cutoff = SystemTime::now() + Duration::from_secs(5);
+        let text = "The old base is right; see `logs/`, copy/kept.txt and visibility/base/.";
+        let sweep = sweep_uncited(&store, state, &task.id, text, cutoff).unwrap();
+        assert!(sweep.errors.is_empty(), "{:?}", sweep.errors);
+        assert!(!generation.join("base").exists() && !generation.join("old").exists());
+        assert!(generation.join("logs/target/build.o").exists());
+        assert!(generation.join("copy/kept.txt").exists());
+        assert!(!generation.join("copy/target").exists());
     }
 
     #[test]

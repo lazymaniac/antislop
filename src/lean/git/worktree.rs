@@ -116,6 +116,12 @@ pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
+/// Deletes what Git ignores in a checkout, such as build output, without any hook.
+pub(crate) fn remove_ignored(path: &Path) -> Result<()> {
+    let clean = ["clean", "--quiet", "--force", "-d", "-X"];
+    ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
+}
+
 pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
     let snapshot = view_snapshot_ref(path);
     let commit = ok(project, &["rev-parse", "--verify", &snapshot])?;

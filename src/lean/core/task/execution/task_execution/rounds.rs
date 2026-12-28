@@ -646,24 +646,15 @@ impl Execution<'_> {
                 )
             });
         let text = match swept {
-            Ok(sweep) if sweep.removed.is_empty() && sweep.errors.is_empty() => return,
-            Ok(sweep) => {
-                let mut text = format!(
-                    "Removed {} uncited runtime entr{} ({:.1} GB) for task {} after round {}.",
-                    sweep.removed.len(),
-                    if sweep.removed.len() == 1 { "y" } else { "ies" },
-                    sweep.bytes as f64 / 1e9,
-                    self.spec.id,
-                    self.task.round,
-                );
-                if !sweep.errors.is_empty() {
-                    text.push_str(&format!(" Could not remove: {}", sweep.errors.join("; ")));
-                }
-                text
-            }
-            Err(error) => format!("Runtime cleanup for task {} failed: {error}", self.spec.id),
+            Ok(sweep) => sweep.removal_text(&self.spec.id, &format!("round {}", self.task.round)),
+            Err(error) => Some(format!(
+                "Runtime cleanup for task {} failed: {error}",
+                self.spec.id
+            )),
         };
-        self.core.notice(self.conversation, &text);
+        if let Some(text) = text {
+            self.core.notice(self.conversation, &text);
+        }
     }
 
     fn incomplete(&mut self) -> Result<bool> {

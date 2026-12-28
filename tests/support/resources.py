@@ -1,11 +1,13 @@
 """Owners for short active resources and separate durable diagnostic directories."""
 import contextlib
+import fcntl
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 class RetainResources(RuntimeError):
@@ -36,14 +38,56 @@ def preserve_logs(source, target):
                 shutil.copy2(path, dest)
 
 
+def default_diagnostics():
+    return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'antislop/test-diagnostics'
+
+
+DAY = 24 * 60 * 60
+KEEP_PASSED, KEEP_OTHER = DAY, 7 * DAY
+
+
+def prune_diagnostics(root):
+    """Once a day, delete passed runs after a day and all others after a week.
+
+    One process prunes at a time. It may end at any point: the next run goes on
+    with what is left. Only `run-*` directories are touched.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / '.pruned').open('a') as record:
+        try:
+            fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        now, last = time.time(), os.fstat(record.fileno())
+        if last.st_size and now - last.st_mtime < DAY:
+            return
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if not entry.name.startswith('run-') or not entry.is_dir(follow_symlinks=False):
+                    continue
+                with contextlib.suppress(FileNotFoundError):
+                    age = now - entry.stat(follow_symlinks=False).st_mtime
+                    if age > KEEP_OTHER or age > KEEP_PASSED and passed(Path(entry.path)):
+                        shutil.rmtree(entry.path, ignore_errors=True)
+        record.truncate(0)
+        record.write('complete\n')
+
+
+def passed(run):
+    try:
+        return (run / 'command.log').read_text(errors='replace').endswith('\nexit=0\n')
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def resources(*, diagnostic_root=None):
     # Do not use TMPDIR: it may be a long worktree or a source directory.
     root = external(os.environ.get('ANTISLOP_TEST_TEMP_ROOT', '/tmp'))
     if len(os.fsencode(root)) >= 20:
         raise ValueError(f'ANTISLOP_TEST_TEMP_ROOT must be shorter than 20 bytes: {root}')
-    diagnostic_root = diagnostic_root if diagnostic_root is not None else os.environ.get('ANTISLOP_TEST_DIAGNOSTICS',
-        Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'antislop/test-diagnostics')
+    diagnostic_root = diagnostic_root if diagnostic_root is not None else os.environ.get(
+        'ANTISLOP_TEST_DIAGNOSTICS', default_diagnostics())
     diagnostic_root = external(diagnostic_root, strict=False)
     diagnostic_root.mkdir(parents=True, exist_ok=True)
     diagnostic_root = external(diagnostic_root)

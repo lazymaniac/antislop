@@ -5,6 +5,12 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- antislop takes much less disk space. When a task is approved, the directories
+  it left among its working files, such as copies of the project with their build
+  output, are deleted unless a report cites them by path; loose files stay. The
+  first start also does this for tasks approved earlier. The checkout that runs
+  your project's commands on the code before a task starts over when it grows
+  beyond 10 GB.
 - antislop now recognizes Claude Code's "Trust this repository?" dialog, which
   Claude shows in a linked Git worktree, or a subfolder, of a repository it has
   never trusted. Before, agents waited at it and nothing told you. It now

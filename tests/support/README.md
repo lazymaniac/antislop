@@ -65,9 +65,13 @@ before deleting its own fixture, on success and unwind. The runner stores comman
 exit status and streamed output and copies remaining selected logs before removing
 its active root. Do not put arbitrary repository contents into diagnostic files.
 A diagnostic copy failure retains the owned active directory and reports its path;
-cleanup errors fail a normally returning test and are printed during an existing panic, without a second panic. Diagnostic
-runs are retained intentionally; their caller owns retention. Never delete
-preexisting ignored state or another run based on its name.
+cleanup errors fail a normally returning test and are printed during an existing panic, without a second panic.
+In the default diagnostic parent the runner deletes old runs: one that passed
+after a day, any other after a week. It does so at most once a day, in a thread
+beside the tests that ends with them (`resources.py::prune_diagnostics`; `.pruned`
+there records the last complete pass). With ANTISLOP_TEST_DIAGNOSTICS set nothing is deleted; whoever
+sets it owns retention. Never delete preexisting ignored state or another run
+based on its name anywhere else.
 
 Replay cleanup owns active relay connections and shuts them down before joining
 workers, including when daemon stop fails. Late connections are closed immediately

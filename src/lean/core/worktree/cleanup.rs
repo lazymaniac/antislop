@@ -200,6 +200,10 @@ impl Core {
                 }
             }
         }
+        // Last, so that a failure here never keeps a checkout.
+        if let Err(error) = self.sweep_approved_task(id) {
+            first_error.get_or_insert(error);
+        }
         if let Some(error) = first_error {
             self.cleanup_notice(id, &error);
         } else {
@@ -210,6 +214,47 @@ impl Core {
                 .remove(id);
         }
         Ok(complete)
+    }
+
+    fn sweep_approved_task(&self, id: &str) -> Result<()> {
+        let (task, settled) = {
+            let _graph = self.locks.graph();
+            if self.activity.task_running(id) {
+                return Ok(());
+            }
+            // What a run that starts after this writes is not the settled one's.
+            (self.store.task_by_id(id)?, std::time::SystemTime::now())
+        };
+        let Some(task) = task else {
+            return Ok(());
+        };
+        let sweep = runtime::sweep_approved(self, &task, settled)?;
+        let name = task.spec["id"].as_str().unwrap_or(&task.id);
+        if let Some(text) = sweep.removal_text(name, "its approval") {
+            self.notice(&self.store.plan_conversation(&task.plan_id)?, &text);
+        }
+        Ok(())
+    }
+
+    /// A task approved by an older version, or just before the daemon stopped,
+    /// was not swept after its last round.
+    pub(in crate::lean::core) fn sweep_approved_tasks(&self) {
+        let tasks = match self.store.tasks_of_conversation(None) {
+            Ok(tasks) => tasks,
+            Err(error) => {
+                eprintln!("antislop: files of approved tasks were not removed: {error}");
+                return;
+            }
+        };
+        for task in tasks.iter().filter(|task| task.status == status::APPROVED) {
+            if self.activity.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Err(error) = self.sweep_approved_task(&task.id) {
+                let id = &task.id;
+                eprintln!("antislop: files of approved task {id} were not removed: {error}");
+            }
+        }
     }
 
     fn cleanup_notice(&self, id: &str, error: &Error) {

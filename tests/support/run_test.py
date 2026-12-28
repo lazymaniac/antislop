@@ -4,8 +4,9 @@ from pathlib import Path
 import os
 import shlex
 import sys
+import threading
 sys.dont_write_bytecode = True
-from resources import resources, process
+from resources import default_diagnostics, external, process, prune_diagnostics, resources
 
 
 # Repository-local overrides from git rev-parse --local-env-vars, plus
@@ -41,6 +42,11 @@ def hide_agents(env, diagnostic):
 
 
 def main():
+    # Whoever names another directory decides how long its runs stay.
+    if 'ANTISLOP_TEST_DIAGNOSTICS' not in os.environ:
+        # Beside the tests: a large backlog takes minutes and must not delay them.
+        root = external(default_diagnostics(), strict=False)
+        threading.Thread(target=prune_diagnostics, args=(root,), daemon=True).start()
     with resources() as (active, diagnostic, env):
         for name in GIT_SELECTORS:
             env.pop(name, None)
