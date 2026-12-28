@@ -1,6 +1,6 @@
 //! What a paused session holds back, and starting it again.
 
-use crate::lean::code_review::works_one_turn;
+use crate::lean::code_review::is_review_agent;
 use crate::lean::core::review::recovery::is_resumed_review;
 use crate::lean::store::ReviewState;
 use crate::lean::*;
@@ -119,7 +119,7 @@ impl Core {
         let roles = roles.collect::<std::result::Result<Vec<_>, _>>()?;
         // A review's own agent turns are part of its job, not work
         // that continuing it would start beside it.
-        let mut others = roles.iter().filter(|role| !works_one_turn(role));
+        let mut others = roles.iter().filter(|role| !is_review_agent(role));
         let held = others.any(|role| is_held_by_pause(role));
         Ok(held.then_some(HeldWork::Agents))
     }

@@ -69,8 +69,8 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     );
     assert_eq!(ids(&checks, |s| s == Source::Hygiene), hygiene);
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
-    assert_eq!((risks.len(), gates.len()), (60, 3));
-    assert_eq!(checks.len(), 5 + 2 + 60 + 8 + 3, "no id repeats");
+    assert_eq!((risks.len(), gates.len()), (55, 3));
+    assert_eq!(checks.len(), 5 + 2 + 55 + 8 + 3, "no id repeats");
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));
@@ -129,8 +129,9 @@ fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
         &change - &code,
         set(&["H001", "R038", "R172", "R175", "R332"])
     );
-    assert_eq!(&both - &code, set(&["R088", "R089", "R090"]));
-    let everywhere = set(&["H011", "R200", "R260", "R263"]);
+    let texts = set(&["R088", "R089", "R090", "R200", "R263"]);
+    assert_eq!(&both - &code, texts);
+    let everywhere = set(&["H011", "R260"]);
     assert_eq!(documents, &(&both - &code) | &everywhere);
 }
 

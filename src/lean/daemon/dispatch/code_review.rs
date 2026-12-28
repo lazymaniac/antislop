@@ -4,16 +4,15 @@
 //! lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{FixCheck, Preview, Reviewed, Scope, inventory};
+use crate::lean::code_review::{Choices, FixCheck, Preview, Reviewed, Scope, inventory};
 use crate::lean::core::Wanted;
 use crate::lean::daemon::ConversationRequest as Q;
 use crate::lean::store::CodeReview;
 use crate::lean::tasks::Team;
 
+mod pages;
 mod view;
-
-/// Skipped files or findings in one reply.
-const PAGE: usize = 500;
+use pages::{page, page_size, skipped};
 
 pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
     route_pipeline(
@@ -34,7 +33,11 @@ fn scopes(context: &Context<'_>, request: Request) -> Result<Route> {
             operation_id: _,
             scope,
             commit,
-        }) => start(context, &conversation, &scope, &commit)?,
+            choices,
+        }) => {
+            let choices = choices.unwrap_or_else(|| Choices::for_scope(&scope));
+            start(context, &conversation, (&scope, choices), &commit)?
+        }
         request => return Ok(Route::Unmatched(request)),
     }))
 }
@@ -102,6 +105,12 @@ fn findings(context: &Context<'_>, request: Request) -> Result<Route> {
             let review = review_id(context, &conversation)?;
             view::detail(&context.core.store.code_review_finding(&review, &finding)?)
         }
+        Request::Conversation(Q::ReviewAgentFindings { conversation, role }) => {
+            let review = review_id(context, &conversation)?;
+            let store = &context.core.store;
+            let findings = store.code_review_agent_findings(&review, &role)?;
+            json!({"findings": findings.iter().map(view::row).collect::<Vec<_>>()})
+        }
         request => return Ok(Route::Unmatched(request)),
     }))
 }
@@ -121,6 +130,14 @@ fn runs(context: &Context<'_>, request: Request) -> Result<Route> {
         }) => {
             let review = review_id(context, &conversation)?;
             context.core.continue_code_review(&review)?;
+        }
+        Request::Conversation(Q::ChooseForCodeReview {
+            conversation,
+            operation_id: _,
+            choices,
+        }) => {
+            let review = review_id(context, &conversation)?;
+            context.core.choose_for_code_review(&review, choices)?;
         }
         request => return Ok(Route::Unmatched(request)),
     }
@@ -197,7 +214,7 @@ fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Va
     let repository = shown_in(context, conversation, &resolved.commit)?;
     let reviewed = Reviewed::new(&scope, &resolved.files);
     let checks = inventory(&context.core.config_snapshot(), reviewed)?;
-    let reply = view::preview(&resolved, pending, &checks);
+    let reply = view::preview(context.core, &resolved, pending, &checks);
     let shown = Preview { scope, resolved };
     context
         .core
@@ -206,12 +223,17 @@ fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Va
     Ok(reply)
 }
 
-fn start(context: &Context<'_>, conversation: &str, scope: &Scope, commit: &str) -> Result<Value> {
+fn start(
+    context: &Context<'_>,
+    conversation: &str,
+    (scope, choices): (&Scope, Choices),
+    commit: &str,
+) -> Result<Value> {
     let repository = shown_in(context, conversation, commit)?;
     let previews = &context.core.previews;
     let shown = previews.shown(context.client, &repository, scope, commit)?;
     let core = context.core;
-    let review = core.start_code_review(conversation, scope, &shown.resolved)?;
+    let review = core.start_code_review(conversation, scope, &shown.resolved, choices)?;
     Ok(json!({"review": review}))
 }
 
@@ -238,40 +260,4 @@ fn review(context: &Context<'_>, conversation: &str) -> Result<Value> {
         Some(review) => view::review(context.core, &review),
         None => Ok(Value::Null),
     }
-}
-
-/// The page size a request asks for, and never an empty or unbounded one.
-fn page_size(limit: Option<usize>) -> usize {
-    limit.unwrap_or(PAGE).clamp(1, PAGE)
-}
-
-fn skipped(
-    context: &Context<'_>,
-    conversation: &str,
-    after: &str,
-    limit: Option<usize>,
-) -> Result<Value> {
-    let review = review_id(context, conversation)?;
-    let size = page_size(limit);
-    let store = &context.core.store;
-    let mut files = store.code_review_skipped(&review, after, size + 1)?;
-    let more = files.len() > size;
-    files.truncate(size);
-    Ok(json!({"skipped": view::skipped(&files), "more": more}))
-}
-
-fn page(
-    context: &Context<'_>,
-    conversation: &str,
-    after: (u64, u32),
-    limit: Option<usize>,
-) -> Result<Value> {
-    let review = review_id(context, conversation)?;
-    let size = page_size(limit);
-    let store = &context.core.store;
-    let mut rows = store.code_review_findings(&review, after, size + 1)?;
-    let more = rows.len() > size;
-    rows.truncate(size);
-    let rows: Vec<Value> = rows.iter().map(view::row).collect();
-    Ok(json!({"findings": rows, "more": more}))
 }

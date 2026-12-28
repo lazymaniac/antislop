@@ -2,7 +2,7 @@
 //! and on demand with `antislop doctor`; and `antislop init`, which writes a
 //! first configuration from the CLIs that can.
 
-use crate::config::{Config, ProfileChain, ProviderKind, RoleKind, WorkKind};
+use crate::config::{Config, Profile, ProfileChain, ProviderKind, RoleKind, WorkKind};
 use crate::lean::launch;
 use crate::{Error, Result};
 use std::collections::BTreeSet;
@@ -248,6 +248,13 @@ pub fn report(
             }
         }
     }
+    // Not counted as unhealthy: see `launch_obstacle`.
+    let gemini = |profile: &Profile| profile.provider == ProviderKind::Gemini;
+    if config.profiles.values().any(gemini)
+        && let Err(error) = launch::setup_ready(ProviderKind::Gemini)
+    {
+        writeln!(out, "  ! {error}")?;
+    }
     for warning in config.warnings() {
         writeln!(out, "  ! {warning}")?;
     }
@@ -351,11 +358,13 @@ pub fn init(project: &Path, force: bool, out: &mut dyn std::io::Write) -> Result
     std::fs::write(&path, initial_config(worker, reviewer)?)?;
     writeln!(out, "wrote {}", path.display())?;
     writeln!(out, "  {worker} orchestrates and works; {reviewer} reviews")?;
-    if [*worker, *reviewer].contains(&"agy") && launch::setup_ready(ProviderKind::Agy).is_err() {
-        writeln!(
-            out,
-            "  run `antislop setup agy` once so agy can reach antislop"
-        )?;
+    for (name, provider, command) in [
+        ("agy", ProviderKind::Agy, "antislop setup agy"),
+        ("gemini", ProviderKind::Gemini, "sudo antislop setup gemini"),
+    ] {
+        if [*worker, *reviewer].contains(&name) && launch::setup_ready(provider).is_err() {
+            writeln!(out, "  run `{command}` once so {name} can reach antislop")?;
+        }
     }
     writeln!(out, "next: `antislop doctor`, then `antislop`")?;
     Ok(path)

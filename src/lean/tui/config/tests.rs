@@ -854,7 +854,7 @@ fn executable_script(directory: &std::path::Path, name: &str, body: &str) -> std
 /// replaced by a fixture script; the draft stays a valid configuration.
 fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
     let list_a = executable_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
-    let list_b = executable_script(directory, "list-b", "printf 'omega-model\\nsigma-model\\n'");
+    let list_b = executable_script(directory, "list-b", "printf 'lab/omega\\nlab/sigma\\n'");
     let source = include_str!("../../../../examples/antislop.toml")
         .replace(
             "binary = \"agy\"",
@@ -1047,7 +1047,7 @@ fn provider_change_replaces_model_candidates() {
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(
         editor.discovery.as_ref().unwrap().candidates,
-        ["omega-model", "sigma-model"],
+        ["lab/omega", "lab/sigma"],
         "the switched provider replaced the candidates"
     );
     // Reopening serves the new provider's cached listing.
@@ -1059,7 +1059,7 @@ fn provider_change_replaces_model_candidates() {
     assert!(editor.take_discovery_fetch().is_none());
     assert_eq!(
         editor.discovery.as_ref().unwrap().candidates,
-        ["omega-model", "sigma-model"]
+        ["lab/omega", "lab/sigma"]
     );
 }
 
@@ -1487,7 +1487,7 @@ fn stale_provider_reply_is_dropped_and_refetch_replaces_it() {
         &receiver,
         |editor, _| set_field(editor, ["profiles", "agent", "provider"], "opencode"),
         &list_b,
-        &["omega-model", "sigma-model"],
+        &["lab/omega", "lab/sigma"],
     );
 }
 
@@ -1553,7 +1553,7 @@ fn stale_binary_reply_is_dropped_and_refetch_replaces_it() {
         &receiver,
         move |editor, _| set_field(editor, ["profiles", "agent", "binary"], &list_b_text),
         &list_b,
-        &["omega-model", "sigma-model"],
+        &["lab/omega", "lab/sigma"],
     );
 }
 
@@ -1568,7 +1568,7 @@ fn stale_command_reply_is_dropped_and_refetch_replaces_it() {
         &receiver,
         move |editor, _| set_field(editor, ["profiles", "agent", "command"], &command),
         &list_b,
-        &["omega-model", "sigma-model"],
+        &["lab/omega", "lab/sigma"],
     );
 }
 
@@ -3723,4 +3723,19 @@ fn fallback_overlay_renders_at_every_boundary_size() {
     press_keys(&mut editor, &[KeyCode::Down]);
     let rows = shown_rows(&editor, (12, 5), "tiny list top");
     assert!(has(&rows, "> 1. spare"), "{rows:#?}");
+}
+
+#[test]
+fn a_binary_beside_a_command_is_said_to_be_unused_while_it_is_typed() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    assert!(editor.draft_warnings().is_empty());
+    set_field(&mut editor, ["providers", "agy", "command"], "[\"agy\"]");
+    let warnings = editor.draft_warnings();
+    let [warning] = &warnings[..] else {
+        panic!("{warnings:?}");
+    };
+    assert!(warning.message.contains("is not used"), "{warning:?}");
+    set_field(&mut editor, ["providers", "agy", "binary"], "");
+    assert!(editor.draft_warnings().is_empty());
 }

@@ -1,16 +1,19 @@
 //! A judged or gate part: a check agent looks for problems, and a confirm
 //! agent with the same profile tests what it found, in a session of its own.
-//! Both work on the reviewed commit, in the checkout of their lane or in the
-//! one of the gates. What they report is saved by their result tool, so only
-//! what is missing runs again.
+//! Both sit at one desk and work on the reviewed commit, in the checkout of
+//! that desk or in the one of the gates. What they report is saved by their
+//! result tool, so only what is missing runs again.
 
+use super::desks::Desk;
 use super::gate::commands_run;
 use super::job::{Job, independent_turn};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
 use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
+use crate::lean::code_review::{AgentWork, Step, Work};
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Check, PartFile};
 use crate::lean::code_size::Report;
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::store::{PartDone, PartKind, ReviewPart};
 use crate::lean::*;
 
@@ -18,15 +21,26 @@ use crate::lean::*;
 struct Judged<'a> {
     job: &'a Job,
     part: &'a ReviewPart,
+    desk: &'a Desk,
     checks: Vec<Check>,
     /// The files to judge: those of the part, for a gate the whole scope.
     files: Vec<PartFile>,
     /// The measured sizes, for a part that judges them.
     sizes: Option<&'a Report>,
+    /// Whether findings of low severity are wanted now.
+    trifles: bool,
 }
 
-pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
-    let judged = Judged::of(job, part)?;
+/// One turn at the desk of a part.
+struct Turn {
+    role: String,
+    /// `Role` goes on in the conversation of the agent's last turn.
+    policy: SessionPolicy,
+    shown: AgentWork,
+}
+
+pub(super) fn run(job: &Job, part: &ReviewPart, desk: &Desk) -> Result<PartDone> {
+    let judged = Judged::of(job, part, desk)?;
     judged.check()?;
     judged.require_run()?;
     judged.confirm()?;
@@ -35,18 +49,25 @@ pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
 }
 
 impl<'a> Judged<'a> {
-    fn of(job: &'a Job, part: &'a ReviewPart) -> Result<Self> {
+    fn of(job: &'a Job, part: &'a ReviewPart, desk: &'a Desk) -> Result<Self> {
         let inventory = job.review.inventory.iter();
         let checks = inventory.filter(|check| part.checks.contains(&check.id));
         Ok(Self {
             job,
             part,
+            desk,
             checks: checks.cloned().collect(),
             files: match part.kind {
                 PartKind::Gate => job.review.files_in_full().cloned().collect(),
                 _ => part.files.clone(),
             },
             sizes: sizes(job, part)?,
+            trifles: job
+                .slot
+                .core
+                .store
+                .code_review_choices(&job.review.id)?
+                .trifles,
         })
     }
 
@@ -59,14 +80,28 @@ impl<'a> Judged<'a> {
         let failure = match self.part.kind {
             PartKind::Gate => {
                 let commands = commands_run(self.job)?;
-                let prompt = |brief: &Brief<'_>, inputs: &mut TurnInputs| {
+                let turn = self.new_turn(CHECK_ROLE, Step::Check);
+                self.turn(turn, |brief, _, inputs| {
                     gate_check_prompt(brief, &commands, inputs)
-                };
-                self.turn(CHECK_ROLE, prompt)?
+                })?
             }
-            _ => self.turn(CHECK_ROLE, |brief, _| check_prompt(brief))?,
+            _ => self.read_and_check()?,
         };
         require(reported()?, &failure)
+    }
+
+    /// The reviewer goes on in one conversation from list to list of checks as
+    /// long as the files stay, so that it reads them once.
+    fn read_and_check(&self) -> Result<String> {
+        let mut turn = self.new_turn(CHECK_ROLE, Step::Check);
+        if self.desk.has_read(&self.part.files) {
+            turn.policy = SessionPolicy::Role;
+        }
+        let failure = self.turn(turn, |brief, context, _| {
+            check_prompt(brief, !context.fresh())
+        })?;
+        self.desk.note_read(&self.part.files);
+        Ok(failure)
     }
 
     /// A gate that says it could not run its tools leaves its part to be
@@ -85,47 +120,69 @@ impl<'a> Judged<'a> {
             return Ok(());
         }
         let known = store.judged_elsewhere(&self.job.review.id, self.part.position)?;
-        let prompt = |brief: &Brief<'_>, inputs: &mut TurnInputs| {
+        let mut turn = self.new_turn(CONFIRM_ROLE, Step::Confirm);
+        turn.shown.findings = candidates.len();
+        let failure = self.turn(turn, |brief, _, inputs| {
             confirm_prompt(brief, &candidates, &known, inputs)
-        };
-        let failure = self.turn(CONFIRM_ROLE, prompt)?;
+        })?;
         require(undecided()?.is_empty(), &failure)
     }
 
-    /// Runs one agent, whose turn also ends its CLI. Returns why it gave no
-    /// result, for a caller that finds none.
+    /// A turn of the agent of this desk whose role starts with `prefix`, in a
+    /// conversation of its own.
+    fn new_turn(&self, prefix: &str, step: Step) -> Turn {
+        let (list, lists) = self.job.list_of(self.part);
+        Turn {
+            role: format!("{prefix}{}", self.desk.name),
+            policy: SessionPolicy::Independent,
+            shown: AgentWork {
+                list,
+                lists,
+                ..AgentWork::new(step, &self.part.files, &self.checks)
+            },
+        }
+    }
+
+    /// Runs one turn, which also ends the CLI of its agent. Returns why it gave
+    /// no result, for a caller that finds none.
     fn turn(
         &self,
-        prefix: &str,
-        mut prompt: impl FnMut(&Brief<'_>, &mut TurnInputs) -> String,
+        turn: Turn,
+        mut prompt: impl FnMut(&Brief<'_>, SessionContext, &mut TurnInputs) -> String,
     ) -> Result<String> {
-        let core = &self.job.slot.core;
-        let role = format!("{prefix}{}", self.part.position);
+        let role = turn.role;
         let directory = self.directory()?;
         let dir = directory.to_string_lossy().into_owned();
         let brief = self.brief(&dir);
         let missing = || Error::Invalid("this part names no reviewer".into());
         let reviewer = self.part.reviewer.clone().ok_or_else(missing)?;
-        let conversation = &self.job.slot.conversation;
-        let setup = independent_turn(
-            core,
-            conversation,
-            role.clone(),
-            directory.clone(),
-            reviewer,
-        );
-        let ran = core.turn(setup, &self.job.slot.cancel, |_, inputs| {
-            Ok(prompt(&brief, inputs))
-        });
-        ran?;
-        self.job.record_turn(self.part.position, &role)
+        let position = self.part.position;
+        let slot = &self.job.slot;
+        slot.take_up(&role, Work::Part(position), &turn.shown)?;
+        let setup = TurnSetup {
+            session_policy: turn.policy,
+            ..independent_turn(
+                &slot.core,
+                &slot.conversation,
+                role.clone(),
+                directory.clone(),
+                reviewer,
+            )
+        };
+        slot.core.turn(setup, &slot.cancel, |context, inputs| {
+            Ok(prompt(&brief, context, inputs))
+        })?;
+        self.job.record_turn(position, &role)
     }
 
-    /// The project's directory in the checkout of the gates or of this lane.
+    /// The project's directory in the checkout of the gates or of this desk.
     fn directory(&self) -> Result<PathBuf> {
         let checkout = match self.part.kind {
             PartKind::Gate => self.job.gates_checkout()?,
-            _ => self.job.snapshot_checkout(&self.job.lane(self.part))?,
+            _ => {
+                let own = format!("reviewer-{}", self.desk.name);
+                self.job.snapshot_checkout(&own)?
+            }
         };
         self.job.at_project_prefix(&checkout)
     }
@@ -145,6 +202,7 @@ impl<'a> Judged<'a> {
             files: &self.files,
             checks: &self.checks,
             sizes: self.sizes,
+            trifles: self.trifles,
         }
     }
 }

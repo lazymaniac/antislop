@@ -5,11 +5,13 @@ use super::super::input_owner::Mode;
 use super::super::keymap;
 use super::super::review::{Act, FixReply, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
+use crate::lean::code_review::Choices;
 use crossterm::event::{KeyEvent, MouseEvent};
 use std::path::Path;
 use std::thread;
 use std::time::Instant;
 
+mod agent;
 mod fix;
 mod requested;
 
@@ -142,13 +144,8 @@ impl App {
         match act {
             Act::None => {}
             Act::Read => self.read_code_review(),
-            Act::Check { request, scope } => self.ask_review(move |client, conversation| {
-                let result = daemon::check(client, conversation, scope);
-                Reply::Checked { request, result }
-            }),
-            Act::Start { scope, commit } => self.ask_review(move |client, conversation| {
-                Reply::Started(daemon::start(client, conversation, scope, commit))
-            }),
+            Act::Check { .. } | Act::Start { .. } => self.send_form(act),
+            Act::Choose(choices) => self.send_choices(choices),
             Act::Load { .. } | Act::Open { .. } => self.read_review_part(act),
             Act::Skipped | Act::Files(_) | Act::FileChecks { .. } => self.read_review_part(act),
             Act::Mark {
@@ -160,6 +157,31 @@ impl App {
             Act::Continue => self.ask_review(resume),
             Act::PreviewFix { .. } | Act::Fix { .. } => self.send_fix_request(act),
             Act::OpenFix(session) => self.open_fix_session(session),
+        }
+    }
+
+    /// Checks the scope on the form, or starts a review of it.
+    fn send_form(&mut self, act: Act) {
+        match act {
+            Act::Check { request, scope } => self.ask_review(move |client, conversation| {
+                let result = daemon::check(client, conversation, scope);
+                Reply::Checked { request, result }
+            }),
+            Act::Start {
+                scope,
+                commit,
+                choices,
+            } => {
+                let wanted = daemon::Start {
+                    scope,
+                    commit,
+                    choices,
+                };
+                self.ask_review(move |client, conversation| {
+                    Reply::Started(daemon::start(client, conversation, wanted))
+                });
+            }
+            _ => {}
         }
     }
 
@@ -191,6 +213,14 @@ impl App {
         let send = self.review_request(move |client, conversation| {
             let result = daemon::mark(client, conversation, ids, marked);
             Reply::Marked { request, result }
+        });
+        self.mark_sender.run(send);
+    }
+
+    /// Like marks, so that the last choice is the one that holds.
+    fn send_choices(&mut self, choices: Choices) {
+        let send = self.review_request(move |client, conversation| {
+            Reply::Chosen(daemon::choose(client, conversation, choices))
         });
         self.mark_sender.run(send);
     }

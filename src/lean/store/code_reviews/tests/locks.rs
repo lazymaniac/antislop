@@ -32,8 +32,7 @@ fn other_sessions_go_on_while_a_check_report_writes_its_texts() {
     let fixture = Fixture::new();
     let review = fixture.review();
     let store = &fixture.store;
-    let turn = store.start_turn(&fixture.conversation, "code-check:0", "codex", 0, None);
-    let turn = turn.unwrap().id;
+    let turn = fixture.turn_on(&review, "code-reviewer:1", Work::Part(0));
     let report = TurnResult::CheckReport {
         checks: Vec::new(),
         findings: many_findings(),

@@ -7,8 +7,9 @@ schema_version = 6
 # Every writer uses an isolated Git worktree. Reviewed changes are integrated
 # through the runtime; direct writes in the primary checkout are unsupported.
 
-# The selected rigor defines specialist work, Options and quality gates.
-# This setting controls delivery commits only.
+# How thoroughly a task is planned, reviewed and checked is not set here. You
+# choose it per session in the app (press M): the "rigor", from "small change" to
+# "security fix". `local_commits` only says whether finished work is committed.
 [policy]
 local_commits = true
 # Run separate agent roles sequentially for local LLM backends.
@@ -57,6 +58,7 @@ binary = "pi"
 # - Pi: run `pi --list-models`.
 #
 # Effort: low, medium, high, xhigh (availability depends on the selected model).
+# Every profile needs it, but Gemini has no such setting, so there it changes nothing.
 
 [profiles.agent]
 provider = "agy"
@@ -155,8 +157,9 @@ reviewer = "agent"
 # entries below, so copy any shipped entries you want to keep. An explicit
 # empty list (code_quality = []) disables only that kind's catalog; the
 # task's goal and acceptance criteria remain mandatory obligations.
-# IDs are uppercase R plus ASCII digits (e.g. R900) and must be unique
-# across the effective catalog; built-in IDs keep their original domain
+# IDs are uppercase R plus ASCII digits and must be unique across the
+# effective catalog. Number your own from R900: antislop ships none from
+# there on, so an update never takes them. Built-in IDs keep their original domain
 # and cannot be reassigned (even if that domain is disabled). The light
 # small-change code_quality gate admits only the four shipped static-
 # analysis IDs R181, R183, R184 and R186; new IDs are ordinary risks only.
@@ -177,7 +180,8 @@ reviewer = "agent"
 # code_review = "code"
 
 # Largest values accepted in the code a task writes. A task that goes over
-# one is sent back before review. These are the defaults.
+# one is sent back before review. The numbers are the defaults. By default
+# nothing is excluded; `exclude` shows how to leave out code you did not write.
 #
 # [code_size]
 # enabled = true

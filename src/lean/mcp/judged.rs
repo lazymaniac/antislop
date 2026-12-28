@@ -5,7 +5,7 @@ use super::gateway::{State, TOOL};
 use super::schema;
 use super::tools::{self, ToolSpec};
 use crate::lean::agent::persisted_error;
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part, SUMMARY_ROLE};
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Part, SUMMARY_ROLE, Severity};
 use crate::lean::prompts;
 use crate::lean::turn_result::{NOT_RUN, tool_result};
 use crate::{Error, Result, invalid};
@@ -71,11 +71,34 @@ fn bind_checks(properties: &mut Value, part: &Part) {
     if part.gate_files.is_some() {
         allow_not_run(&mut status["properties"]);
     }
-    let entries = part.checks.iter().map(|id| (id.clone(), status.clone()));
+    let listed = listed_checks(part);
+    let entries = listed.iter().map(|id| (id.clone(), status.clone()));
     checks["properties"] = entries.collect::<Map<_, _>>().into();
-    checks["required"] = json!(part.checks);
+    if listed.len() == part.checks.len() {
+        checks["required"] = json!(listed);
+    } else {
+        checks["description"] = prompts::PORTION_CHECKS.into();
+    }
     checks["additionalProperties"] = false.into();
-    properties["findings"]["items"]["properties"]["check"] = json!({"enum":part.checks});
+    let finding = &mut properties["findings"]["items"]["properties"];
+    finding["check"] = json!({"enum":listed});
+    bind_severity(finding, part);
+}
+
+/// The tools of a reviewer stay the same over all its lists of checks for the
+/// same files: a provider reads a conversation again from the start when the
+/// tools before it change.
+fn listed_checks(part: &Part) -> &[String] {
+    match part.portion_checks.len() > part.checks.len() {
+        true => &part.portion_checks,
+        false => &part.checks,
+    }
+}
+
+fn bind_severity(fields: &mut Value, part: &Part) {
+    if let Some(values) = fields["severity"]["enum"].as_array_mut() {
+        values.retain(|value| !part.no_trifles || value != Severity::Low.name());
+    }
 }
 
 fn allow_not_run(status: &mut Value) {
@@ -91,6 +114,7 @@ fn bind_candidates(properties: &mut Value, part: &Part) {
     decisions["maxItems"] = part.candidates.len().into();
     let fields = &mut decisions["items"]["properties"];
     fields["finding"] = json!({"enum":part.candidates});
+    bind_severity(fields, part);
     let mut others = part.known.clone();
     // The last candidate has the highest number, so no other can repeat it.
     let earlier = part.candidates.len().saturating_sub(1);

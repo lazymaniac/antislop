@@ -1,21 +1,14 @@
 //! The compiled-in catalog of curated model ids per provider.
 //!
-//! Refresh note: the ids below were verified against the installed CLIs on
-//! the planning date via the exact `list_args` commands (`agy models`,
+//! Refresh note: the ids below were verified against the installed CLIs
+//! named below via the exact `list_args` commands (`agy models`,
 //! `opencode models`, `gemini --list-models`, `pi --list-models`) and, for
 //! codex/claude — which offer no confirmed non-interactive listing — the
 //! model catalog embedded in the installed CLIs (codex 0.180.0;
-//! claude 2.1.358) / official docs. Re-probe those commands and this table
-//! when models rotate, and bump [`CATALOG_VERSION`] on refresh.
+//! claude 2.1.358) / official docs. Run those commands again and
+//! correct this table when a provider changes its models.
 
 use super::ProviderKind;
-
-/// Bumped whenever the curated catalog content is refreshed. A refresh that
-/// drops the version would break this compile-time pin.
-const _: () = assert!(crate::config::catalog::CATALOG_VERSION >= 2);
-
-/// Bumped whenever the curated catalog content is refreshed.
-pub(crate) const CATALOG_VERSION: u32 = 2;
 
 /// The curated model ids for `provider`, latest first.
 ///

@@ -44,12 +44,13 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::SwitchConversation),
             Action::Run(Command::NewConversation),
             Action::Run(Command::ToggleOfficeView),
+            Action::Run(Command::ToggleFinePixels),
             Action::Run(Command::WhileAway),
             Action::Run(Command::ToggleNotifications),
             Action::Run(Command::Attention),
         ]
     );
-    assert_eq!(COMMANDS.len(), 13);
+    assert_eq!(COMMANDS.len(), 14);
     assert!(
         Help::Chat
             .lines_for_width(100)
@@ -520,7 +521,7 @@ fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
     let theme = crate::lean::tui::theme::Theme::new(true, false);
     let mut picker = Picker::new(Kind::Commands);
     let items = picker.items(&view);
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.len(), 14);
     picker.selected = items.len() - 1;
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal

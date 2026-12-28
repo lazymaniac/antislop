@@ -166,6 +166,11 @@ impl App {
                 conversation,
                 reply,
             } => self.apply_review(conversation, reply),
+            Update::AgentFindings {
+                conversation,
+                role,
+                result,
+            } => self.apply_agent_findings(conversation, role, result),
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
             update @ Update::ProjectReady { .. } => self.apply_project_ready(update),
             update @ Update::ProjectStatus { .. } => self.apply_project_status(update),

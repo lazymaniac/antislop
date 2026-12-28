@@ -510,10 +510,5 @@ fn is_canonical_absolute(path: &Path) -> bool {
 }
 
 pub(super) fn friendly_name(name: &str) -> String {
-    let friendly = name.replace('_', " ");
-    let mut characters = friendly.chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
-        None => String::new(),
-    }
+    crate::lean::tui::view::capitalized(&name.replace('_', " "))
 }

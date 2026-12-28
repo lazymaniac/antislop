@@ -53,6 +53,13 @@ fn risk_catalog_defaults_overrides_and_roundtrip() {
 }
 
 #[test]
+fn shipped_risks_leave_the_ids_from_r900_to_projects() {
+    let shipped = super::review_risks::shipped().values().flatten();
+    let numbers = shipped.map(|risk| risk.id[1..].parse::<u32>().unwrap());
+    assert!(numbers.max().unwrap() < 900);
+}
+
+#[test]
 fn an_entry_keeps_what_a_code_review_judges_with_it() {
     let entry = risk_entry("analysis", "R900", "problem", "detect");
     let named = Config::from_toml(&with_extra(&format!("{entry}code_review = \"code\"\n")));
@@ -379,7 +386,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
     assert_eq!(canonical.matches('\n').count(), 108);
     assert_eq!(
         crate::hash(canonical),
-        "548cf7942b1243fe7fe09cb86e664e77cd0bb89d51f9b472d3d75bf817ded453"
+        "8b570a83c80f07f8b5dd126a309746383c525cdd80e86401d39576a83f8d1341"
     );
     assert_eq!(
         counts,

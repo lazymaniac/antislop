@@ -2,7 +2,7 @@ use super::*;
 use crate::config::ProviderKind;
 use crate::invalid;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::code_review::works_one_turn;
+use crate::lean::code_review::is_review_agent;
 use crate::lean::core::held::is_held_by_pause;
 use crate::lean::launch;
 use crate::lean::mcp::{Handler, ProtocolObserver};
@@ -90,7 +90,7 @@ fn attempt(
     let mut outcome = ended.map_err(|failed| failed.error);
     // No later turn of a review agent uses its CLI. Ending it while this turn
     // holds its slot keeps one-agent mode to one CLI.
-    if works_one_turn(&state.role) {
+    if is_review_agent(&state.role) {
         let retired = core.native.retire_role(state.conversation, &state.role);
         outcome = with_retirement(outcome, retired);
     }

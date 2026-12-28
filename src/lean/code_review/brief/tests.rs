@@ -77,10 +77,11 @@ fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> 
         files: &files,
         checks,
         sizes,
+        trifles: true,
     };
     let candidates = [candidate("CANDIDATE_PROBLEM")];
     [
-        check_prompt(&brief),
+        check_prompt(&brief, false),
         confirm_prompt(&brief, &candidates, &[], &mut TurnInputs::default()),
     ]
 }
@@ -220,6 +221,7 @@ fn large_candidates_must_be_read_before_confirming() {
         files: &files,
         checks: &[],
         sizes: None,
+        trifles: true,
     };
     let mut inputs = TurnInputs::default();
     let problem = "long ".repeat(3000);
@@ -240,6 +242,7 @@ fn a_command_without_a_result_is_not_given_as_run() {
         files: &files,
         checks: &[],
         sizes: None,
+        trifles: true,
     };
     let unrun = CommandResult {
         command: "make test".into(),
@@ -289,6 +292,7 @@ fn a_confirm_agent_compares_its_findings_with_those_of_others() {
         files: &files,
         checks: &[],
         sizes: None,
+        trifles: true,
     };
     let told = |candidates: &[Candidate], known: &[ReviewFinding]| {
         confirm_prompt(&brief, candidates, known, &mut TurnInputs::default())
@@ -323,9 +327,10 @@ fn check_and_gate_agents_report_one_defect_once() {
         files: &files,
         checks: &[],
         sizes: None,
+        trifles: true,
     };
     let gate = gate_check_prompt(&brief, &[], &mut TurnInputs::default());
-    for prompt in [check_prompt(&brief), gate] {
+    for prompt in [check_prompt(&brief, false), gate] {
         assert!(prompt.contains(prompts::FINDING_RULES), "{prompt}");
     }
 }

@@ -262,8 +262,6 @@ fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
         "routing.research.reviewer refers to a missing profile"
     ));
 
-    let detailed = config.validate_with_issues().unwrap_err();
-    assert_eq!(detailed, issues);
     let compatibility = config.validate().unwrap_err().to_string();
     assert_eq!(compatibility, issues[0].message);
     assert!(compatibility.contains("provider binary"));
@@ -680,6 +678,92 @@ fn legacy_context_route_is_rejected_with_migration_guidance() {
     );
     let error = Config::from_toml(&text).unwrap_err().to_string();
     assert!(error.contains("retired routing work kind"), "{error}");
+    // The same word elsewhere is only a wrong value.
+    let text = include_str!("../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"security\"");
+    let error = Config::from_toml(&text).unwrap_err().to_string();
+    assert!(error.contains("unsupported value; expected"), "{error}");
+}
+
+#[test]
+fn a_configuration_error_tells_a_wrong_value_from_wrong_toml() {
+    let example = include_str!("../../examples/antislop.toml");
+    let message = |text: &str| Config::from_toml(text).unwrap_err().to_string();
+    let command = message(&example.replace("binary = \"agy\"", "command = 5"));
+    assert!(
+        command.contains("command must be a string or an array of strings"),
+        "{command}"
+    );
+    let effort = message(&example.replace("effort = \"high\"", "effort = [\"a, expected b\"]"));
+    assert!(
+        !effort.contains("syntax") && !effort.contains("a, "),
+        "{effort}"
+    );
+    let syntax = message(&example.replace("effort = \"high\"", "effort = \"high"));
+    assert!(syntax.contains("invalid TOML syntax"), "{syntax}");
+}
+
+#[test]
+fn a_syntax_error_names_the_risk_list_it_is_in_and_no_other() {
+    let example = include_str!("../../examples/antislop.toml");
+    let message = |before: &str| {
+        let text = format!("{before}\n{example}");
+        Config::from_toml(&text).unwrap_err().to_string()
+    };
+    let inside = message("review_risks.analysis = [\n  { id = \"R900\", problem = \"SECRET },\n]");
+    assert!(inside.contains("review_risks.analysis"), "{inside}");
+    assert!(!inside.contains("SECRET"), "{inside}");
+    let after = message("review_risks.analysis = []\nlocal = \"SECRET");
+    assert!(after.contains("invalid TOML syntax"), "{after}");
+    assert!(
+        !after.contains("review_risks") && !after.contains("SECRET"),
+        "{after}"
+    );
+}
+
+#[test]
+fn an_unreadable_configuration_file_is_named() {
+    let missing = tempfile::tempdir().unwrap().path().join("antislop.toml");
+    let error = Config::load(&missing).unwrap_err().to_string();
+    assert!(error.contains(&missing.display().to_string()), "{error}");
+}
+
+#[test]
+fn settings_that_change_nothing_are_warned_about() {
+    let source = include_str!("../../examples/antislop.toml").replace(
+        "provider = \"agy\"",
+        "provider = \"gemini\"\nbinary = \"one\"\ncommand = \"two\"",
+    );
+    let source = source.replace(
+        "[providers.gemini]",
+        "[providers.gemini]\ncommand = \"three\"",
+    );
+    let config = Config::from_toml(&source).unwrap();
+    let warned: Vec<String> = config
+        .warnings()
+        .into_iter()
+        .map(|warning| warning.path.join("."))
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            "profiles.agent.binary",
+            "profiles.agent.effort",
+            "providers.gemini.binary"
+        ]
+    );
+}
+
+#[test]
+fn work_that_nobody_is_configured_for_names_the_table_to_add() {
+    let example = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = example;
+    config.routing.remove(&WorkKind::SecurityPerformance);
+    let error = config
+        .resolve(WorkKind::SecurityPerformance, RoleKind::Executor)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("[routing.security_performance]"), "{error}");
 }
 
 #[test]
@@ -853,8 +937,8 @@ fn discovery_reports_raw_cli_error() {
     assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.failure.as_deref(),
-        Some("listing exploded"),
-        "the raw stderr reason reaches the caller verbatim"
+        Some("broken-models failed (exit status: 1): listing exploded"),
+        "the reason names the command, its outcome and what it said"
     );
     assert_eq!(
         listing.models,
@@ -877,18 +961,25 @@ fn discovery_reports_raw_cli_error() {
 #[test]
 fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
     let dir = tempfile::tempdir().unwrap();
-    let script = discovery_script(dir.path(), "empty-models", "printf ''");
-    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
-    assert_eq!(
-        listing.failure.as_deref(),
-        Some("No models reported by the provider CLI."),
-        "the empty-listing note keeps its exact wording"
-    );
-    assert_eq!(listing.source, ListingSource::Catalog);
-    assert_eq!(
-        listing.models,
-        super::catalog::catalog_models(&ProviderKind::Agy)
-    );
+    for (body, said) in [
+        ("printf ''", ""),
+        (
+            "echo 'No models available. Use /login.'; echo 'no key' >&2",
+            ": No models available. Use /login.; no key",
+        ),
+    ] {
+        let script = discovery_script(dir.path(), "empty-models", body);
+        let listing = discover_models(&ProviderKind::Pi, &script, &[], discovery_timeout(), None);
+        assert_eq!(
+            listing.failure,
+            Some(format!("empty-models listed no models{said}"))
+        );
+        assert_eq!(listing.source, ListingSource::Catalog);
+        assert_eq!(
+            listing.models,
+            super::catalog::catalog_models(&ProviderKind::Pi)
+        );
+    }
 }
 
 #[test]
@@ -1077,7 +1168,6 @@ fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
 
 #[test]
 fn catalog_covers_every_provider_kind_latest_first() {
-    assert_eq!(super::catalog::CATALOG_VERSION, 2);
     // The pinned latest-first content probed during planning; the pin fails
     // if an entry rotates out, is blanked or is reordered.
     let expected: &[(ProviderKind, &[&str])] = &[
@@ -1269,7 +1359,7 @@ fn discovery_drains_both_pipes_above_capacity_and_dedups() {
     let script = discovery_script(
         dir.path(),
         "loud-models",
-        "python3 -c \"import sys; [print('dup-model') for _ in range(3000)]; print('real-one'); print('real-two', file=sys.stderr) if False else None; [print('stderr noise ' * 8, file=sys.stderr) for _ in range(2000)]\"",
+        "python3 -c \"import sys; [print('dup-model') for _ in range(10000)]; print('real-one'); [print('stderr noise ' * 8, file=sys.stderr) for _ in range(2000)]\"",
     );
     let start = Instant::now();
     let listing = discover_models(
@@ -1291,11 +1381,13 @@ fn discovery_pi_high_output_parses_and_large_line_is_bounded() {
     let script = discovery_script(
         dir.path(),
         "pi-loud",
-        "python3 -c \"print('x' * 40000); [print('omlx model-a 1.0M') for _ in range(2000)]; print('provider model context'); print('omlx model-b 2.0M')\"",
+        "python3 -c \"print('provider model context'); print('omlx model-' + 'x' * 40000); [print('omlx model-a 1.0M') for _ in range(5000)]; print('omlx model-b 2.0M')\"",
     );
     let listing = discover_models(&ProviderKind::Pi, &script, &[], discovery_timeout(), None);
     assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["omlx/model-a", "omlx/model-b"]);
+    let note = listing.failure.unwrap_or_default();
+    assert!(note.contains("incomplete"), "{note}");
 }
 
 #[test]
@@ -1390,7 +1482,7 @@ fn discovery_cancel_after_the_child_is_reaped_does_not_signal_its_pid() {
     while control.try_wait(&mut exited).unwrap().is_none() {
         thread::sleep(Duration::from_millis(10));
     }
-    control.cancel();
+    control.kill();
     thread::sleep(Duration::from_millis(100));
     let survived = bystander.try_wait().unwrap().is_none();
     let _ = bystander.kill();
@@ -1819,7 +1911,7 @@ fn a_same_provider_fallback_warns_without_blocking_the_load() {
         &[("b", r#"["c"]"#), ("c", "[]")],
     ))
     .unwrap();
-    assert!(config.validate_with_issues().is_ok());
+    assert!(config.validation_issues().is_empty());
     let warnings = config.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].path, ["profiles", "b", "fallback"]);

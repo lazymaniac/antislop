@@ -2,15 +2,17 @@
 //! loop.
 
 use super::reply::{FileChecks, FilesPage, SkippedPage};
-use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile, Started};
+use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile};
 use super::{FileCheck, FileRow, FixCheck};
-use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope, another_session_can};
-use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request, SessionRequest};
+use crate::lean::code_review::{Choices, Scope};
+use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
 use crate::lean::tasks::Team;
-use crate::lean::tui::workspace::new_session;
+use crate::lean::tui::details::AgentFinding;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::path::PathBuf;
+
+mod start;
+pub use start::{Start, start};
 
 /// Findings in one reply.
 const PAGE: usize = 500;
@@ -45,6 +47,19 @@ pub fn findings(client: &Client, conversation: &str, after: (u64, u32)) -> Resul
         limit: Some(PAGE),
     };
     parsed(call(client, request)?)
+}
+
+/// Every listed finding of one agent of the review.
+pub fn agent_findings(
+    client: &Client,
+    conversation: &str,
+    role: &str,
+) -> Result<Vec<AgentFinding>, String> {
+    let request = ConversationRequest::ReviewAgentFindings {
+        conversation: conversation.into(),
+        role: role.into(),
+    };
+    parsed(call(client, request)?["findings"].take())
 }
 
 pub fn finding(client: &Client, conversation: &str, id: &str) -> Result<FindingText, String> {
@@ -183,96 +198,14 @@ pub fn resume(client: &Client, conversation: &str) -> Result<(), String> {
     call(client, request).map(drop)
 }
 
-/// Starts in `conversation`, or in a new session when that one cannot take a
-/// review.
-pub fn start(
-    client: &Client,
-    conversation: &str,
-    scope: Scope,
-    commit: String,
-) -> Result<Started, Failure> {
-    match start_in(client, conversation, scope.clone(), &commit) {
-        Ok(()) => Ok(read_back(client, None, conversation.to_owned(), None)),
-        Err(failure) if another_session_can(&failure.reason) => {
-            let project = project_of(client, conversation).map_err(Failure::refused)?;
-            start_elsewhere(client, project, scope, commit)
-        }
-        Err(failure) => Err(failure),
-    }
-}
-
-/// The project the daemon lists for a session, which may be another linked
-/// worktree than the one on screen.
-fn project_of(client: &Client, conversation: &str) -> Result<PathBuf, String> {
-    let request = Request::Control(ControlRequest::Conversations);
-    let list = client.call(&request).map_err(|error| error.to_string())?;
-    let mut sessions = list.as_array().into_iter().flatten();
-    let asked = sessions.find(|session| session["id"] == conversation);
-    let project = asked.and_then(|session| session["project"].as_str());
-    let unlisted = || "the daemon does not list this session".to_owned();
-    project.map(PathBuf::from).ok_or_else(unlisted)
-}
-
-/// Starts in a session made for it. A refusal removes that session again. It
-/// is kept after a lost reply, because the review may run there, and when it has
-/// to check the scope itself: without Git only the session that previewed can
-/// start.
-fn start_elsewhere(
-    client: &Client,
-    project: PathBuf,
-    scope: Scope,
-    commit: String,
-) -> Result<Started, Failure> {
-    let conversation = new_session(client, &project).map_err(Failure::refused)?;
-    let failed = match start_in(client, &conversation, scope, &commit) {
-        Ok(()) => None,
-        Err(failure) if failure.uncertain || failure.reason == CHECK_SCOPE_AGAIN => Some(failure),
-        Err(failure) => {
-            discard(client, conversation);
-            return Err(failure);
-        }
-    };
-    Ok(read_back(client, Some(project), conversation, failed))
-}
-
-fn read_back(
-    client: &Client,
-    moved_to: Option<PathBuf>,
-    conversation: String,
-    failed: Option<Failure>,
-) -> Started {
-    let review = read(client, &conversation);
-    Started {
-        moved_to,
-        conversation,
-        review,
-        failed,
-    }
-}
-
-fn discard(client: &Client, conversation: String) {
-    let request = SessionRequest::DeleteSession {
-        conversation,
-        discard: false,
-    };
-    // An empty session that stays is harmless, and the refusal of the start is
-    // what the user has to see.
-    let _ = client.call(&Request::Session(request));
-}
-
-fn start_in(
-    client: &Client,
-    conversation: &str,
-    scope: Scope,
-    commit: &str,
-) -> Result<(), Failure> {
-    let request = ConversationRequest::StartCodeReview {
+/// Changes how the session's review goes on.
+pub fn choose(client: &Client, conversation: &str, choices: Choices) -> Result<(), String> {
+    let request = ConversationRequest::ChooseForCodeReview {
         conversation: conversation.into(),
         operation_id: Some(crate::id()),
-        scope,
-        commit: commit.into(),
+        choices,
     };
-    act(client, request).map(drop)
+    call(client, request).map(drop)
 }
 
 fn supported(client: &Client) -> Result<(), String> {

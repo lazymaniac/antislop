@@ -7,6 +7,7 @@ use super::brief::Brief;
 use super::jobs::Job;
 use super::story;
 use super::*;
+use crate::lean::code_review::{AgentWork, Step};
 use crate::lean::tui::view::CheckWords;
 
 pub(super) mod ci;
@@ -326,6 +327,9 @@ fn planning() -> Vec<Speech> {
 }
 
 fn reviewing(brief: &Brief<'_>) -> Vec<Speech> {
+    if let Some(work) = brief.review_work() {
+        return in_code_review(brief, work);
+    }
     match brief.job {
         Job::StaffEngineer => {
             return vec![
@@ -356,6 +360,30 @@ fn reviewing(brief: &Brief<'_>) -> Vec<Speech> {
     };
     lines.push(say(headline, brief.own_words()));
     lines
+}
+
+/// Whoever takes part in a code review says what they look at. Where they do
+/// it is the title of the room.
+fn in_code_review(brief: &Brief<'_>, work: &AgentWork) -> Vec<Speech> {
+    let part = match work.step {
+        Step::Check if work.topics.is_empty() => tell("I read it with fresh eyes."),
+        Step::Check => {
+            let headline = match (work.list, work.lists) {
+                (_, 0 | 1) => "I look at this:".to_owned(),
+                (list, lists) => format!("I look at this, list {list} of {lists}:"),
+            };
+            listed(headline, work.topics.iter().map(String::as_str), MOST)
+        }
+        Step::Confirm if work.findings == 1 => tell("One problem was found here. Is it real?"),
+        Step::Confirm => tell(format!(
+            "{} problems were found here. Which of them are real?",
+            work.findings
+        )),
+        Step::Recheck => tell("This was fixed. Does it hold now?"),
+    };
+    let words = brief.own_words();
+    let doing = (!words.is_empty()).then(|| tell(words));
+    std::iter::once(part).chain(doing).collect()
 }
 
 fn waiting(brief: &Brief<'_>) -> Speech {

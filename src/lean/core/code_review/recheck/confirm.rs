@@ -4,7 +4,8 @@
 use super::super::job::{independent_turn, silent_turn_reason};
 use super::{CHECKOUT, Fix, Recheck};
 use crate::lean::code_review::brief::{Brief, Target, confirm_prompt};
-use crate::lean::code_review::{CONFIRM_ROLE, Check, PartFile, finding_label};
+use crate::lean::code_review::{AgentWork, Step};
+use crate::lean::code_review::{CONFIRM_ROLE, Check, FIXES_DESK, PartFile, Work, finding_label};
 use crate::lean::store::ReviewFinding;
 use crate::lean::turn_result::{Tested, TurnResult};
 use crate::lean::*;
@@ -14,7 +15,7 @@ impl Recheck<'_> {
     /// Whether the problem still holds.
     pub(super) fn confirm(&self, fix: &Fix, finding: &ReviewFinding) -> Result<bool> {
         let core = &self.slot.core;
-        let role = format!("{CONFIRM_ROLE}{}", finding_label(finding.number));
+        let role = format!("{CONFIRM_ROLE}{FIXES_DESK}");
         let directory = self.directory(&fix.commit)?;
         let dir = directory.to_string_lossy().into_owned();
         let files = self.files(&fix.commit, finding)?;
@@ -25,6 +26,8 @@ impl Recheck<'_> {
             files: &files,
             checks: &checks,
             sizes: None,
+            // Whether the problem is gone does not depend on how small it is.
+            trifles: true,
         };
         let label = finding_label(finding.number);
         let candidate = core.store.candidate(&self.review.id, &finding.id, label)?;
@@ -37,6 +40,12 @@ impl Recheck<'_> {
             directory.clone(),
             reviewer,
         );
+        let shown = AgentWork {
+            findings: 1,
+            ..AgentWork::new(Step::Recheck, &files, &checks)
+        };
+        self.slot
+            .take_up(&role, Work::Finding(finding.number), &shown)?;
         let answer = core.turn(setup, &self.slot.cancel, |_, inputs| {
             let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), &[], inputs);
             Ok(format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE))

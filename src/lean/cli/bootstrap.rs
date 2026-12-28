@@ -52,7 +52,7 @@ pub fn bootstrap(args: &[String]) -> Result<()> {
             action,
             "prepare" | "publish" | "resume" | "cancel" | "restore" | "status"
         ),
-        "bootstrap requires prepare, publish, resume, cancel, restore or status; see docs/bootstrap.md",
+        "bootstrap requires prepare, publish, resume, cancel, restore or status; `antislop help` lists their options",
     )?;
     let mut options = std::collections::BTreeMap::new();
     let mut rest = args[1..].iter();

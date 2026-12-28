@@ -13,6 +13,7 @@ impl App {
         let changed = |event: &Value| event["kind"] == "code_review_progress";
         if events.iter().any(changed) {
             self.read_code_review();
+            self.read_agent_findings();
         }
         self.follow_requested_review(events);
     }

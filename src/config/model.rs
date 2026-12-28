@@ -28,19 +28,32 @@ pub enum Effort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkKind {
-    Orchestration, // Coordinates agents, task dependencies, and progress toward the overall goal.
-    Options, // Compares realistic alternatives against common criteria and selects an approach.
-    Planning, // Breaks the goal into actionable tasks with dependencies and completion criteria.
-    Architecture, // Designs how components and interfaces fit the existing project structure.
-    Implementation, // Implements the requested behavior in the project's source files.
-    CodeQuality, // Improves code structure while preserving behavior and runs configured static analyzers.
-    Testing,     // Implements and runs tests that review behavior through meaningful assertions.
-    SecurityPerformance, // Assesses security threats and audits runtime, I/O, and memory performance.
-    Research,            // Gathers evidence from sources to answer questions and resolve unknowns.
-    Writing, // Produces documentation or other written content consistent with the brief and sources.
-    Analysis, // Examines data and assumptions to derive reproducible conclusions.
-    Delivery, // Summarizes delivered results, usage instructions, limitations, and remaining risks.
-    UiDesign, // Designs user-interface layouts, interaction flows and visual structure for the brief.
+    /// Coordinates agents, task dependencies, and progress toward the overall goal.
+    Orchestration,
+    /// Compares realistic alternatives against common criteria and selects an approach.
+    Options,
+    /// Breaks the goal into actionable tasks with dependencies and completion criteria.
+    Planning,
+    /// Designs how components and interfaces fit the existing project structure.
+    Architecture,
+    /// Implements the requested behavior in the project's source files.
+    Implementation,
+    /// Improves code structure while preserving behavior and runs configured static analyzers.
+    CodeQuality,
+    /// Implements and runs tests that verify behavior through meaningful assertions.
+    Testing,
+    /// Assesses security threats and audits runtime, I/O, and memory performance.
+    SecurityPerformance,
+    /// Gathers evidence from sources to answer questions and resolve unknowns.
+    Research,
+    /// Produces documentation or other written content consistent with the brief and sources.
+    Writing,
+    /// Examines data and assumptions to derive reproducible conclusions.
+    Analysis,
+    /// Summarizes delivered results, usage instructions, limitations, and remaining risks.
+    Delivery,
+    /// Designs user-interface layouts, interaction flows and visual structure for the brief.
+    UiDesign,
 }
 
 impl WorkKind {
@@ -96,6 +109,10 @@ impl ProviderKind {
 #[serde(transparent)]
 pub struct CommandLine(pub Vec<String>);
 
+impl CommandLine {
+    pub(super) const EXPECTED: &'static str = "command must be a string or an array of strings";
+}
+
 impl<'de> Deserialize<'de> for CommandLine {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -107,7 +124,8 @@ impl<'de> Deserialize<'de> for CommandLine {
             Text(String),
             Args(Vec<String>),
         }
-        match Raw::deserialize(deserializer)? {
+        let expected = |_| serde::de::Error::custom(Self::EXPECTED);
+        match Raw::deserialize(deserializer).map_err(expected)? {
             Raw::Text(text) => Ok(Self(text.split_whitespace().map(str::to_owned).collect())),
             Raw::Args(args) => Ok(Self(args)),
         }
@@ -225,7 +243,8 @@ impl CodeReviewUse {
         }
     }
 
-    /// Whether it is about documents, or else about the other files.
+    /// Whether a code review judges the risk in documents (`true`), or in the
+    /// files that are no documents (`false`).
     pub fn concerns(self, documents: bool) -> bool {
         match self {
             Self::Never => false,

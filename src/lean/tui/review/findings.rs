@@ -53,6 +53,8 @@ pub struct Findings {
     /// The text filter takes what is typed.
     pub searching: bool,
     pub detail: Detail,
+    /// The finding to go to once it is listed.
+    wanted: Option<String>,
 }
 
 impl Findings {
@@ -126,6 +128,35 @@ impl Findings {
         self.rebuild();
     }
 
+    /// Goes to a finding and opens its detail, now or once it is listed.
+    pub fn show(&mut self, id: String) {
+        // A filter or a folded group would hide what was asked for.
+        self.filter = Filter::default();
+        self.folded.clear();
+        self.menu = None;
+        self.searching = false;
+        self.wanted = Some(id);
+        self.rebuild();
+    }
+
+    /// Whether the finding with this id is shown as soon as it is listed.
+    #[cfg(test)]
+    pub fn waits_for(&self, id: &str) -> bool {
+        self.wanted.as_deref() == Some(id)
+    }
+
+    fn go_to_wanted(&mut self) {
+        let listed = |id: &mut String| self.listing.position(id).is_some();
+        let Some(id) = self.wanted.take_if(listed) else {
+            return;
+        };
+        if let Some(at) = self.line_of(&Key::Finding(id)) {
+            self.place(at);
+            self.detail.open = true;
+            self.detail.focus = self.wide;
+        }
+    }
+
     /// Builds the index again and keeps the cursor on what it was on, at the
     /// same height of the screen.
     pub fn rebuild(&mut self) {
@@ -141,6 +172,7 @@ impl Findings {
         self.index = Index::build(view, self.grouping, &self.folded);
         self.locate();
         self.top = offset.map_or(0, |offset| self.at.saturating_sub(offset));
+        self.go_to_wanted();
     }
 
     fn locate(&mut self) {

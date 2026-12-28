@@ -3,7 +3,7 @@
 use super::super::super::review::{Finding, Findings, Group, GroupKey, Grouping, Line, title_of};
 use super::super::super::theme::Theme;
 use super::rows::grouped;
-use super::text::{fit_end, outcome_word, severity_letter};
+use super::text::{fit_end, severity_letter};
 use crate::lean::code_review::FindingState;
 use unicode_width::UnicodeWidthStr;
 
@@ -93,7 +93,7 @@ fn mark_cell(findings: &Findings, finding: &Finding, narrow: bool) -> &'static s
 fn finding_text(findings: &Findings, finding: &Finding, width: usize, theme: &Theme) -> String {
     let narrow = width + 1 < NARROW;
     let mark = mark_cell(findings, finding, narrow);
-    let failed = outcome_word(finding).filter(|_| !finding.in_fix());
+    let failed = finding.outcome_word().filter(|_| !finding.in_fix());
     let (head, tail) = if narrow {
         let letter = severity_letter(finding.severity);
         // Twelve columns leave the path its end only with the word this short.

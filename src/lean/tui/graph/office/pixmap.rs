@@ -5,6 +5,10 @@
 //! blocks, which every monospace font has, at half the vertical resolution.
 
 use super::octants::OCTANTS;
+use crate::lean::tui::theme::{Theme, rendering_variable};
+
+/// The variables that Zellij, tmux and screen set for what runs in them.
+const MULTIPLEXERS: [&str; 3] = ["ZELLIJ", "TMUX", "STY"];
 
 /// Pixels per terminal cell. They are close to square in common fonts.
 pub(in crate::lean::tui::graph) const CELL_W: usize = 2;
@@ -20,15 +24,28 @@ pub(in crate::lean::tui::graph) enum Pixels {
 }
 
 impl Pixels {
+    /// What the user chose in the app, else what suits the terminal.
+    pub(in crate::lean::tui::graph) fn of(theme: &Theme) -> Self {
+        match theme.fine_pixels {
+            Some(true) => Self::Octant,
+            Some(false) => Self::Quadrant,
+            None => Self::detect(|name| rendering_variable(name)?.into_string().ok()),
+        }
+    }
+
     /// Terminals that draw octants themselves, whatever the font.
     /// `ANTISLOP_PIXELS=octant|quadrant` overrides the guess.
-    pub(in crate::lean::tui::graph) fn detect(variable: impl Fn(&str) -> Option<String>) -> Self {
+    fn detect(variable: impl Fn(&str) -> Option<String>) -> Self {
         match variable("ANTISLOP_PIXELS").as_deref() {
             Some("octant") => return Self::Octant,
             Some("quadrant") => return Self::Quadrant,
             _ => {}
         }
-        // A multiplexer keeps the variables of the terminal it was started in.
+        // A multiplexer keeps the variables of the terminal it was started in,
+        // while a phone may be what is attached to it now.
+        if MULTIPLEXERS.iter().any(|name| variable(name).is_some()) {
+            return Self::Quadrant;
+        }
         let term = variable("TERM").unwrap_or_default();
         let program = variable("TERM_PROGRAM").unwrap_or_default();
         if term.contains("kitty") || term.contains("ghostty") || program == "ghostty" {
@@ -177,5 +194,31 @@ mod tests {
         assert_eq!(with("TERM_PROGRAM", "ghostty"), Pixels::Octant);
         assert_eq!(with("TERM", "xterm-256color"), Pixels::Quadrant);
         assert_eq!(with("ANTISLOP_PIXELS", "octant"), Pixels::Octant);
+    }
+
+    #[test]
+    fn a_multiplexer_gets_pixels_that_every_attached_terminal_can_show() {
+        for multiplexer in MULTIPLEXERS {
+            let variable = |choice: Option<&'static str>| {
+                move |name: &str| match name {
+                    "TERM" => Some("xterm-kitty".to_owned()),
+                    "ANTISLOP_PIXELS" => choice.map(str::to_owned),
+                    // Zellij numbers its sessions from zero.
+                    _ => (name == multiplexer).then(|| "0".to_owned()),
+                }
+            };
+            assert_eq!(Pixels::detect(variable(None)), Pixels::Quadrant);
+            assert_eq!(Pixels::detect(variable(Some("octant"))), Pixels::Octant);
+        }
+    }
+
+    #[test]
+    fn the_users_choice_overrides_what_the_terminal_suggests() {
+        use crate::lean::tui::theme::PINNED_VARIABLES;
+        PINNED_VARIABLES.set(vec![("ANTISLOP_PIXELS", Some("octant"))]);
+        let shown = [None, Some(false), Some(true)]
+            .map(|fine| Pixels::of(&Theme::new(true, false).with_fine_pixels(fine)));
+        PINNED_VARIABLES.take();
+        assert_eq!(shown, [Pixels::Octant, Pixels::Quadrant, Pixels::Octant]);
     }
 }

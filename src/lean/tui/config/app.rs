@@ -122,14 +122,6 @@ impl App {
         });
     }
 
-    /// Cancel every live discovery run without waiting; workers kill
-    /// their children and exit on their own.
-    pub(in crate::lean::tui) fn cancel_discovery(&mut self) {
-        for (_, _, _, _, run) in &self.discovery_runs {
-            run.cancel();
-        }
-    }
-
     /// Cancel and join every live discovery run within a bounded grace
     /// period, on normal quit and on error returns from the event loop.
     pub(in crate::lean::tui) fn shutdown_discovery(&mut self) {

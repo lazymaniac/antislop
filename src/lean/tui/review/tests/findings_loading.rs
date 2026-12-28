@@ -60,3 +60,23 @@ fn holding_nothing() -> ReviewScreen {
         ..Default::default()
     }
 }
+
+#[test]
+fn a_finding_that_was_asked_for_opens_once_it_is_listed_whatever_was_hidden() {
+    let mut screen = loading();
+    screen.findings.show_only_check("R260");
+    screen.findings.show("f3".into());
+    assert!(!screen.findings.detail.open);
+    let rows = vec![
+        finding(2, "R260", "low", "a.rs", 1),
+        finding(3, "R053", "high", "a.rs", 1),
+    ];
+    let id = rows[1].id.clone();
+    screen.findings.show(id.clone());
+
+    screen.apply(Reply::Findings(Ok(page(rows, false))));
+
+    assert!(screen.findings.detail.open);
+    assert_eq!(screen.findings.current().map(|row| &row.id), Some(&id));
+    assert!(!screen.findings.waits_for(&id));
+}

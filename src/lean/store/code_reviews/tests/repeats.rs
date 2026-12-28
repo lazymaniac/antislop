@@ -55,10 +55,10 @@ impl Judging {
         judging
     }
 
-    fn save(&self, role: String, result: &TurnResult) -> Result<()> {
-        let store = &self.fixture.store;
-        let turn = store.start_turn(&self.fixture.conversation, &role, "codex", 0, None);
-        store.save_judged_result(&turn.unwrap().id, result)
+    /// The agent of `role` takes up `part` and answers with `result`.
+    fn save(&self, role: &str, part: u32, result: &TurnResult) -> Result<()> {
+        let turn = self.fixture.turn_on(&self.review, role, Work::Part(part));
+        self.fixture.store.save_judged_result(&turn, result)
     }
 
     fn report(&self, part: u32, findings: Vec<NewFinding>) {
@@ -66,12 +66,12 @@ impl Judging {
             checks: Vec::new(),
             findings,
         };
-        self.save(format!("code-check:{part}"), &result).unwrap();
+        self.save("code-reviewer:1", part, &result).unwrap();
     }
 
     fn try_decide(&self, part: u32, decisions: Vec<Decision>) -> Result<()> {
         let result = TurnResult::Confirmation { decisions };
-        self.save(format!("code-confirm:{part}"), &result)
+        self.save("code-verifier:1", part, &result)
     }
 
     fn decide(&self, part: u32, decisions: Vec<Decision>) {
@@ -259,7 +259,12 @@ fn a_confirm_agent_is_told_what_others_reported_in_its_files() {
     assert_eq!(known(1), [1]);
     assert!(known(0).is_empty(), "only lower numbers can be named");
     let conversation = &judging.fixture.conversation;
-    let bound = store.judged_part(conversation, "code-confirm:1").unwrap();
+    let role = "code-verifier:1";
+    let work = Work::Part(1);
+    store
+        .take_up_review_work(&judging.review, role, work)
+        .unwrap();
+    let bound = store.judged_part(conversation, role).unwrap();
     assert_eq!(bound.unwrap().0.known, ["F1"]);
 
     judging.decide(0, vec![tested("F1", Tested::Rejected, Severity::Low)]);

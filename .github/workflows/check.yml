@@ -1,5 +1,12 @@
 name: Checks
-on: [push, pull_request]
+# A release runs these checks too, on the tagged commit.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
 jobs:
   rust:
     strategy:
@@ -7,13 +14,13 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install pinned Rust
-        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Configure Git identity for test repositories
-        run: |
-          git config --global user.name "Fixture Author"
-          git config --global user.email "fixtures@example.invalid"
       - run: ./cargo.sh test --locked --all-targets
+      # They need the debug build of the step above.
+      - name: Test the Python helpers and the packaging scripts
+        run: |
+          for file in tests/test_*.py; do python3 -B "$file"; done

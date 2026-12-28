@@ -4,7 +4,7 @@ A local team of AI agents that works on your project through the CLIs you alread
 use — Codex, Antigravity (`agy`), Claude Code, Gemini CLI, OpenCode and Pi. You
 describe what you want; an orchestrator clarifies the scope, proposes a plan, and
 a team of workers and reviewers carries it out. Every change is reviewed, and
-approved work lands on your branch.
+approved work is collected on a branch of its own, which you merge when you like.
 
 ![antislop demo](docs/images/antislop-demo.gif)
 
@@ -14,9 +14,9 @@ Coding agents are fast, but a single agent working alone tends to guess at
 requirements, skip its own tests and mix unreviewed changes into your tree.
 antislop turns that into a small supervised team:
 
-- **You stay in charge.** The agent team asks about product decisions instead of
-  inventing them, proposes a plan you accept or reject, and waits for you when a
-  real decision is needed.
+- **You stay in charge.** The agents are told to ask about product decisions
+  instead of inventing them. They propose a plan you accept or reject, and wait
+  for you when a real decision is needed.
 - **Every task gets its own reviewer.** Workers implement; independent reviewers
   inspect the result, run checks and send corrections back. Only reviewed work is
   integrated.
@@ -24,8 +24,8 @@ antislop turns that into a small supervised team:
   already have installed and logged in. It installs none of them and keeps no
   model of its own — you route orchestrator, workers and reviewers to whichever
   CLI and model you prefer, per kind of work.
-- **Isolated by default.** Workers edit in disposable Git worktrees; your primary
-  checkout only receives approved, integrated changes.
+- **Isolated by default.** Workers edit in disposable Git worktrees. Your own
+  checkout stays as it is until you merge the finished work.
 - **Local-first.** Everything runs on your machine. Runtime state, logs and
   session history live outside your source tree, under your state directory.
 
@@ -36,8 +36,8 @@ antislop turns that into a small supervised team:
   with goals, dependencies and acceptance criteria, and an independent plan review
   checks the result before you accept it.
 - **Rigor levels that fit the work.** Choose how much process a request gets:
-  small change, feature, refactoring, security fix, code review, research or
-  documentation. A feature, for example, adds options analysis, quality gates
+  small change, feature, refactoring, security fix, code review, research,
+  documentation or no quality gates. A feature, for example, adds options analysis, quality gates
   (code quality & static analysis, testing, security & performance audit) and a
   final end-to-end & delivery audit.
 - **Code review with selective fixes.** Review the whole project, a part of it
@@ -53,8 +53,7 @@ antislop turns that into a small supervised team:
   question, a finished session's next step — collect in one queue instead of
   blocking silently.
 - **Evidence, not vibes.** Workers record raw command output; reviewers check it.
-  Successful builds and tests are reused when inputs match, so corrections don't
-  re-run identical checks.
+  A build or test that passed is not repeated for the same files.
 - **Several projects and terminals.** One daemon per project; follow a
   conversation from multiple terminals, or open a new conversation side by side.
 
@@ -66,6 +65,10 @@ on to the next one who needs you or works. `m` or a right click opens the menu o
 a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
 office building, and antislop starts with that look from then on. Whoever you select
 there tells their story from the start, page by page; `,` and `.` turn the pages.
+The pictures use the finest pixels where the terminal draws them itself. Inside
+Zellij, tmux or screen they use coarser ones, which every font has, because a phone
+may attach to the same session. "Pixels" in the palette switches between the two, for
+example when you see boxes or question marks, and antislop remembers it.
 
 When you come back after a longer break, a card tells what happened meanwhile. While
 you are away the terminal notifies you when something waits for you; "Notifications"
@@ -98,9 +101,10 @@ mid-turn.
 
 1. **Scope.** The orchestrator gathers what's missing and asks only for real
    product decisions. The confirmed scope stays attached to the plan.
-2. **Planning.** A planner commissions discovery/impact/dependency analysis and
-   architecture/verification design, then drafts tasks with goals, dependencies
-   and acceptance criteria. Code tasks that combine separate outcomes are split.
+2. **Planning.** A planner drafts tasks with goals, dependencies and acceptance
+   criteria. Unless the rigor is small change, it first has the impact and the
+   dependencies analysed and the design worked out. Code tasks that combine
+   separate outcomes are split.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
    You accept the plan before anything runs; rejected plans are corrected and
    reviewed again.
@@ -114,9 +118,12 @@ mid-turn.
    Scope or contract changes get independent review before they move forward.
 7. **End-to-end & final audit.** One last independent pass checks end-to-end
    integration and verifies the combined result against the scope, the original
-   sources and the task criteria before the request is reported complete.
+   sources and the task criteria before the request is reported complete. Only
+   the rigor "no quality gates" leaves it out.
 8. **Delivery.** The result stays on the session's own branch. Choose "Create PR",
-   "Merge with main" or "Continue work". Merging keeps your uncommitted changes
+   "Merge with main" or "Continue work". Create PR runs the GitHub CLI, so `gh`
+   must be installed and logged in, and it does not push: push the branch first
+   (`git push -u origin <branch>`). Merging keeps your uncommitted changes
    in `main` and saves their earlier version under `refs/antislop/local-changes/`;
    the orchestrator resolves conflicts in a separate checkout first.
 
@@ -129,7 +136,8 @@ before you confirm it, and you decide which findings get fixed.
 Findings that agents report can be wrong or incomplete, also after a second agent
 has confirmed them. Read them as claims to check, and do not take a review
 without findings as proof that the code is correct. A full review of a large
-project starts many agent turns and can take long.
+project starts many agent turns and can take long; [you choose how many reviewers
+work on it at once](#who-works-on-it).
 
 ### Opening it
 
@@ -164,7 +172,9 @@ project starts many agent turns and can take long.
 `←`/`→` choose the kind, `Tab` moves to its fields, and `Enter` checks the scope:
 the screen shows how many files and lines it holds, which checks will run, which
 are switched off and which files are left out. A second `Enter` starts the
-review; an `Enter` held down does not.
+review; an `Enter` held down does not. Below the scope you choose how many
+reviewers work at once and which severities they report, see
+[Who works on it](#who-works-on-it).
 
 Whole project, path, symbol and uncommitted changes are reviewed as the files are
 now, new and uncommitted ones included. Your files, index, `HEAD` and branches
@@ -191,8 +201,8 @@ something with an earlier version run only for a commit, a range or uncommitted
 changes. A review that holds only documents starts no gate.
 
 Agents judge the risks, the hygiene checks and the gates, with the reviewer
-profiles of your `[routing.*]`. The files are split into parts small enough for
-one agent. A review keeps the profiles and limits it started with.
+profiles of your `[routing.*]`. A review keeps the profiles and limits it started
+with.
 
 A finding that an agent reports counts only after a second agent has confirmed
 it. That agent works in a new session, in a separate checkout of the reviewed
@@ -215,6 +225,36 @@ Each check ends with one of these results:
 | not applicable (`n/a`) | The files hold nothing it can judge; the reason is given. |
 | not reached | It has no result: it has not run yet, was stopped or interrupted, or could not run. |
 | switched off | `antislop.toml` disables it. |
+
+### Who works on it
+
+The reviewed files are split into portions of about 64 KB, the files of one
+directory together. The same agents stay from the start of the review to its end
+and take one portion after another:
+
+| Agent | What it does |
+|---|---|
+| Code reviewer 1, 2, 3… | Looks for problems. It reads a portion once, goes through the lists of checks for it one by one, and then takes the next portion that nobody has. |
+| Fact checker 1, 2, 3… | Tests what the reviewer with the same number reported, and drops what is not true. |
+| Project tester, project fact checker | Build and test the project as a whole, and test what that found. |
+| Fix checker | Checks a finding again after its fix. |
+| Review summary writer | Writes the summary at the end of a review of a change. |
+
+Two things are up to you, before the review starts and while it runs:
+
+| Choice | On the scope step | On the other tabs |
+|---|---|---|
+| How many reviewers work at once. It starts at 16 and has no upper limit. Each one runs a program of its own, which takes memory and the quota of your provider. | "Reviewers", `←`/`→` | `+` and `-` |
+| Whether agents report findings of low severity. A review of the whole project, a path or a symbol leaves them out at first, because there they bury what matters; a review of a change reports them. | "Severity", `←`/`→` | `s` |
+
+A higher number seats more reviewers at once. After a lower one, each reviewer
+that is too many ends the portion at hand and leaves. With `single_agent = true`
+in `[policy]` one agent works at a time, whatever the number says.
+
+The list of agents, the graph and an agent's own page say where each one looks
+and at what, such as "src/tui (8 files): looks at tests, code quality · list 2 of
+4". The Summary tab of an agent also lists what it found: `↑`/`↓` select a
+finding, and `Enter` opens it on the review screen.
 
 ### Reading and marking findings
 
@@ -316,8 +356,19 @@ Or from source (Rust 1.98):
 cargo install --locked --git https://github.com/lazymaniac/antislop
 ```
 
+The Linux binaries need glibc 2.35 or later, as in Ubuntu 22.04; build from
+source on an older system.
+
 antislop drives the agent CLIs you have installed and logged in to; it installs
-none of them. Make sure at least one of them works on its own first.
+none of them. Make sure at least one of them works on its own first. Two of them
+need one more command, once per machine, before they can reach antislop:
+
+- **Agy:** `antislop setup agy` adds the antislop server to Agy's own list of
+  MCP servers.
+- **Gemini:** `sudo antislop setup gemini` writes Gemini's settings for the whole
+  machine. From then on every Gemini session on it uses only the antislop server
+  and does not update itself. Settings that were there are kept beside the new
+  file, as `settings.json.before-antislop-1`; put them back to undo it.
 
 ## First run
 
@@ -328,7 +379,12 @@ antislop doctor    # checks the configuration and that every profile's CLI launc
 antislop           # opens the TUI
 ```
 
-`antislop init` routes all work to the CLIs it finds. A plan does not start while
+Start it in the top directory of a Git repository with a branch named `main`:
+sessions begin there and are merged into it, so no plan can start without them.
+A directory without Git can still be [reviewed](#projects-without-git).
+
+`antislop init` gives the work to the first CLI it finds and the reviews to the
+second one, if there is one. A plan does not start while
 a route has no profile that can be launched, counting its
 [fallbacks](#provider-fallback): the refusal names what was tried.
 
@@ -345,17 +401,19 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has five required
+[examples/antislop.toml](examples/antislop.toml)). It has six required
 parts and a few optional ones:
 
 - **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
 - **`[profiles.*]`** — reusable settings: which provider, optional model, and
-  reasoning effort (`low` to `xhigh`). A profile is just settings; the same
-  profile can serve different roles.
+  reasoning effort (`low` to `xhigh`; Gemini has no such setting, so there it
+  changes nothing). A profile is just settings; the same profile can serve
+  different roles. `command`, the whole command line, replaces `binary`.
+- **`[orchestrator]`** — `profile` picks the agent that talks to you.
 - **`[routing.*]`** — which profile does which kind of work. Each kind names an
   `executor` (produces the result) and a `reviewer` (checks it, always in its own
-  session). `[orchestrator].profile` picks the agent that talks to you.
+  session).
 - **`[policy]`** — `local_commits = true` commits each approved change
   to the session's branch, `false` leaves it uncommitted there;
   `single_agent = true` runs agents one at a time, for local models.
@@ -391,6 +449,9 @@ effort = "high"
 provider = "agy"
 effort = "medium"
 
+[orchestrator]
+profile = "orchestrator"
+
 [routing.implementation]
 executor = "execution"
 reviewer = "review"
@@ -399,8 +460,8 @@ reviewer = "review"
 
 You can also configure from inside the TUI: open the configuration editor with
 `C`, edit fields, validate and apply without leaving your session.
-The rigor level and execution mode (concurrent, or one agent at a time for local
-model backends) are edited there too. Below 40 columns or 9 rows the editor
+The execution mode (concurrent, or one agent at a time for local model backends)
+is edited there too; the rigor level is chosen with `M` in the conversation. Below 40 columns or 9 rows the editor
 switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
 the model picker becomes a full-area bounded window. Every action stays
@@ -419,6 +480,8 @@ commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "c
 Each command runs with `sh -c` in the task's own checkout, so list what must
 pass for the project to be healthy: formatter, linter, tests. Choose commands that
 
+- end by themselves: antislop sets no time limit, and while one runs the checks of
+  other tasks wait. Cancel the task to stop a command that hangs;
 - work in a fresh checkout, without files that Git does not track;
 - pass on the current code, because a command that already fails on the task's
   base is not held against the worker and so catches nothing;
@@ -621,14 +684,16 @@ in or have quota left.
   running even with a fallback.
 - With a fallback, a line that only starts like a limit message can end a turn
   of any CLI but Pi with `[provider_limit]`, when the CLI then prints nothing for
-  10 seconds. It does not switch.
+  10 seconds. It does not switch. The task then waits for you: see what the
+  CLI printed, and retry the task when the limit is over.
 - Codex has no recognised message for a server it cannot reach: it keeps waiting
   for the network. For Agy, Gemini and OpenCode only a refused and a dropped
   connection were recorded, so other network failures may not be recognised.
 - Some documented Claude limit messages stay unrecognised, such as
   `Usage credits required for 1M context`; see
   [Known limits](docs/provider-blocks.md#known-limits).
-- OpenCode's login errors are not recognised.
+- OpenCode's login errors are not recognised, so the turn does not move to the
+  fallback. Cancel it, log in with `opencode auth login` and retry the task.
 - A whole limit message quoted as the very last output, with its leading mark
   (such as `⎿` or `■`) where it has one, cannot be told from a real one. The turn
   moves to the fallback, and the profile is passed over for the whole project
@@ -650,7 +715,7 @@ and where it comes from.
 
 Every reviewer also checks a catalog of failure modes for the work kind it
 reviews — the "risks". The binary ships **108 checks** across the work kinds
-(implementation 25, security/performance 14, code quality 13, planning 10,
+(implementation 26, security/performance 14, code quality 13, planning 10,
 architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A
@@ -686,9 +751,11 @@ The rules, exactly as the parser and reviewer enforce them:
   other kind) gives that kind no catalog risks. The task's goal and
   acceptance criteria are still mandatory reviewer obligations, and every
   other kind still inherits.
-- **IDs are `R` plus digits, unique in the effective catalog.** An `id` is
+- **IDs are `R` plus digits, unique in the effective catalog.** Number your own
+  entries from `R900`: antislop ships none from there on, so an update never
+  takes an ID that you use. An `id` is
   an uppercase `R` followed by one to fifteen ASCII digits (at most 16 ASCII
-  bytes total, for example `R900`); `goal` and `C<digits>` are reserved for
+  bytes total); `goal` and `C<digits>` are reserved for
   mandatory obligations and are rejected. `problem` and `detect` must be
   non-blank, contain no control characters, and each be at most 256 UTF-8
   bytes. The rendered entry is at most 527 UTF-8 bytes, including the exact
@@ -700,19 +767,10 @@ The rules, exactly as the parser and reviewer enforce them:
   belongs to `analysis`, so it cannot be reused under another kind, even if
   `analysis` is disabled or replaced. New IDs (not shipped) may be used in
   any kind, subject to the same uniqueness rule.
-- **Each effective kind has a bounded selection.** Its compact JSON
-  encoding (including JSON escaping) and its rendered prompt contribution
-  must each be at most 1 MiB. This applies to inherited and explicitly empty
-  kinds as well as replacements. The limit accounts for the actual reviewer
-  prompt, `tools/list` schema, minimum mandatory coverage plus 256 KiB of
-  discretionary review result, and JSON-RPC framing with headroom under the
-  lean MCP gateway's absolute 64 MiB `BODY`. The worst case for entry count,
-  39,293 shortest-ID entries filling exactly 1 MiB encoded, measured 459,180
-  rendered bytes, a 21,465,715-byte schema, a 501,455-byte prompt and a
-  1,795,398-byte result; adding 256 KiB of discretionary result and a 64 KiB
-  framing allowance, even their 25,598,004-byte sum stays below
-  64 MiB. The daemon's separate 4 MiB `MAX_FRAME` chunks large messages;
-  chunking does not raise the 64 MiB MCP `BODY` ceiling.
+- **Each kind has a size limit.** All its checks together may take at most 1 MiB,
+  both as JSON and as text in the reviewer's prompt, so that a review always fits
+  the connection between antislop and the agent CLI. The limit also holds for
+  inherited and for empty kinds.
 - **Ordinary filtering.** Selected risks become obligations after the
   task's `goal` and acceptance criteria, which reviewers must always
   account for. A reviewer verdict counts only when every obligation is
@@ -772,7 +830,10 @@ Editing and loading:
   rejected `SetConfig` leaves both the file and the running configuration
   unchanged. `antislop doctor` validates the file the same way.
 
-Pinning, per project, per input generation:
+Which catalog a review uses. While a task is worked on, its reviews keep the same
+risks even when you edit the file: antislop stores ("pins") the list with the
+task's *input generation*, which is one version of the task's contract and of the
+results it builds on. In detail:
 
 - Overrides are per project: each project's daemon loads that project's
   `antislop.toml`, and one project's overrides never affect another's or
@@ -795,19 +856,30 @@ Pinning, per project, per input generation:
   file. Structurally valid historical pins remain readable and are carried
   exactly even when they exceed the new admission limits; no text is
   truncated or obligations dropped. New candidates and new pins still obey
-  the limits. Malformed historical IDs, blank/control text, duplicates and
-  unpaired markers fail closed. If executing a historical selection would
-  exceed the 64 MiB MCP `BODY`, the runtime returns an explicit repair or
-  fresh-input-generation error rather than truncating it; the 4 MiB frame
-  chunker is not a workaround.
+  the limits. A historical pin that cannot be read as it was written, because of
+  malformed IDs, blank or control text, duplicates or unpaired markers, is
+  refused instead of guessed; revise the plan, so that the task is reviewed with
+  the current configuration. When an old selection does not fit the connection to
+  the agent CLI any more, antislop says so and how to go on, and never shortens
+  it.
 
-The command palette offers supervised, autonomous and automatic approvals.
+### Approvals
+
+An agent CLI asks before it does something that its own settings do not allow, such
+as running a command or changing a file outside of its folder. You choose per
+session who answers, in the command palette (`:`): you (supervised, the default),
+the orchestrator (autonomous), or antislop itself (automatic).
+
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
 execution. Automatic mode selects recognized one-time permissions directly,
-which autonomous mode also does with `policy.single_agent = true`. Other dialogs
-follow the existing approval flow. The runtime answers a trust dialog itself, in
-every mode, only when the folder it asks about is one the runtime gave the agent
-to work in. In a linked Git worktree, or a subfolder, of a repository it has never
+which autonomous mode also does with `policy.single_agent = true`. A dialog
+that neither can answer comes to you.
+
+Three kinds of dialogs the runtime answers itself, in every mode, because there
+is nothing to decide: a call of antislop's own MCP server, which is how an agent
+hands in its result; the second step of a choice that was already made; and the
+question whether to trust a folder, when it is one the runtime gave the agent to
+work in. In a linked Git worktree, or a subfolder, of a repository it has never
 trusted, Claude Code asks "Trust this repository?". A yes covers the whole
 repository, so the folder asked about is the repository's main folder, not the one
 the agent works in. The approval names the main folder and, in a worktree, the
@@ -874,6 +946,9 @@ sends one. Write what concerns the whole session to the orchestrator.
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.
+Each agent also gets a temporary directory under `/tmp/antislop-<user id>` for
+copies of the project and other files it needs while it works. antislop deletes
+the directory when the agent ends.
 Deleting a session (`Delete` in the session list, `o`) removes its files,
 checkouts and task branches too. It asks again when work would be lost, and
 keeps the session's branch when `main` does not contain it.
@@ -887,8 +962,8 @@ tests/run_parallel.py      # the same tests, several binaries at a time
 ./cargo.sh clippy --all-targets -- -D warnings
 ```
 
-See [AGENTS.md](AGENTS.md) for the project's development rules and
-[CHANGELOG.md](CHANGELOG.md) for release history.
+[AGENTS.md](AGENTS.md) is a generated map of the source for agents that work on
+it, and [CHANGELOG.md](CHANGELOG.md) has the release history.
 
 ## License
 

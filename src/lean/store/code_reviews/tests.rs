@@ -1,8 +1,8 @@
 use super::*;
 use crate::config::CodeReviewUse;
 use crate::lean::code_review::{
-    Check, CheckResult, CheckStatus, FindingState, NewFinding, Origin, Outcome, PartFile, Scope,
-    Severity, Skipped, Source,
+    Check, CheckResult, CheckStatus, Choices, FindingState, NewFinding, Origin, Outcome, PartFile,
+    Scope, Severity, Skipped, Source, Work,
 };
 use crate::lean::code_size::Limits;
 use std::path::PathBuf;
@@ -60,6 +60,14 @@ impl Fixture {
 
     fn read(&self) -> CodeReview {
         self.store.code_review(&self.conversation).unwrap().unwrap()
+    }
+
+    /// A turn of the agent of `role`, which has taken up `work`.
+    fn turn_on(&self, review: &str, role: &str, work: Work) -> String {
+        let store = &self.store;
+        store.take_up_review_work(review, role, work).unwrap();
+        let turn = store.start_turn(&self.conversation, role, "codex", 0, None);
+        turn.unwrap().id
     }
 
     /// Finishes part 0 of `review` with these findings and returns them.
@@ -126,6 +134,7 @@ fn new_review() -> NewCodeReview {
             used: CodeReviewUse::All,
         }],
         limits: Limits::default(),
+        choices: Choices::for_scope(&Scope::Project),
         parts: vec![
             part(PartKind::Judged, "R001"),
             part(PartKind::Judged, "R001"),

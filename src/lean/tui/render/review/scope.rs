@@ -7,8 +7,11 @@ use super::preview::preview_rows;
 use super::row::NARROW;
 use super::rows::{Row, Rows};
 use super::text::cursor_style;
+use crate::lean::code_review::Choices;
 use unicode_width::UnicodeWidthStr;
 
+/// Columns of the labels, where there is room for them.
+const LABEL: usize = 10;
 const KINDS: &str = "whole project, path, symbol, commit, range or uncommitted changes";
 
 pub(super) fn rows(rows: &mut Rows, screen: &ReviewScreen, theme: &Theme) {
@@ -18,6 +21,9 @@ pub(super) fn rows(rows: &mut Rows, screen: &ReviewScreen, theme: &Theme) {
     rows.push(kind_row(rows.width, screen, theme));
     for field in screen.form.kind.fields() {
         rows.push(field_row(rows.width, screen, *field, theme));
+    }
+    for field in [Field::Reviewers, Field::Trifles] {
+        rows.push(choice_row(rows.width, screen, field, theme));
     }
     match &screen.check {
         ScopeCheck::Unchecked => button(rows, "[ Check scope ]", theme),
@@ -61,7 +67,11 @@ fn kind_row(width: usize, screen: &ReviewScreen, theme: &Theme) -> Row {
     let mut row = Row::focused(focused);
     row.push(marker(focused), theme.accent());
     if width >= NARROW {
-        row.button("Kind    ", theme.text(), Hit::Field(None));
+        row.button(
+            format!("{:<LABEL$}", "Kind"),
+            theme.text(),
+            Hit::Field(None),
+        );
     }
     let room = width.saturating_sub(usize::from(row.width()) + 4);
     let label = theme.fit(screen.form.kind.label(), room);
@@ -80,13 +90,57 @@ fn describe_kinds(row: &mut Row, width: usize, kind: Kind, theme: &Theme) {
     }
 }
 
+/// What is chosen for the review besides its scope, between arrows.
+fn choice_row(width: usize, screen: &ReviewScreen, field: Field, theme: &Theme) -> Row {
+    let focused = screen.form.focus == Some(field);
+    let mut row = Row::focused(focused);
+    row.push(marker(focused), theme.accent());
+    if width >= NARROW {
+        let label = format!("{:<LABEL$}", field.label());
+        row.button(label, theme.text(), Hit::Field(Some(field)));
+    }
+    let (value, note) = chosen(screen.form.choices(), field);
+    let turn = |back| Hit::Choose { field, back };
+    row.button("< ", theme.dim(), turn(true));
+    row.button(value, cursor_style(focused, theme), Hit::Field(Some(field)));
+    row.button(" >", theme.dim(), turn(false));
+    let room = width.saturating_sub(usize::from(row.width()) + 4);
+    if note.width() <= room {
+        row.push(format!("    {note}"), theme.faint());
+    }
+    row
+}
+
+/// The value of a choice and what it means.
+fn chosen(choices: Choices, field: Field) -> (String, &'static str) {
+    if field == Field::Reviewers {
+        return (
+            choices.reviewers.to_string(),
+            "agents at a time; each keeps its place and takes files until none are left",
+        );
+    }
+    (
+        severities(choices).to_owned(),
+        "which findings are reported",
+    )
+}
+
+/// Which findings a review reports.
+pub(super) fn severities(choices: Choices) -> &'static str {
+    if choices.trifles {
+        "all, also low"
+    } else {
+        "medium and above"
+    }
+}
+
 fn field_row(width: usize, screen: &ReviewScreen, field: Field, theme: &Theme) -> Row {
     let focused = screen.form.focus == Some(field);
     let mut row = Row::focused(focused);
     row.push(marker(focused), theme.accent());
     // On a narrow terminal the labels give their room to the values.
     let pad = if width >= NARROW {
-        8
+        LABEL
     } else {
         field.label().len() + 1
     };

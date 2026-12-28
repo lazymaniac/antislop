@@ -67,6 +67,14 @@ fn now_lines(
         ),
         state,
     ])];
+    if let Some(work) = &agent.review {
+        let text = format!("{}: {}", work.place, work.activity());
+        let rows = wrap(&theme.clean(&text), width.saturating_sub(4).max(1));
+        lines.extend(
+            rows.into_iter()
+                .map(|line| Line::styled(format!("    {line}"), theme.text())),
+        );
+    }
     if let Some(notice) = taskinfo::terminal_notice(view, key) {
         lines.extend(
             wrap(&theme.clean(&notice), width.saturating_sub(4).max(1))

@@ -95,6 +95,7 @@ fn is_supervision(request: &Request) -> bool {
             Q::Cancel { .. }
                 | Q::Pause { .. }
                 | Q::StopCodeReview { .. }
+                | Q::ChooseForCodeReview { .. }
                 | Q::AnswerApproval { .. }
                 | Q::SetApprovalMode { .. }
                 | Q::TakeControl { .. }

@@ -39,19 +39,48 @@ pub struct Brief<'a> {
     /// The measured sizes, what lies outside the part is left out; `None`
     /// when sizes were not measured.
     pub sizes: Option<&'a Report>,
+    /// Whether findings of low severity are wanted.
+    pub trifles: bool,
 }
 
-pub fn check_prompt(brief: &Brief<'_>) -> String {
+/// `reads_on` is for a reviewer that has just judged the same files by other
+/// checks and still has that conversation.
+pub fn check_prompt(brief: &Brief<'_>, reads_on: bool) -> String {
+    let read_only = tasks::READ_ONLY_REVIEW;
+    let (files, target) = (file_list(brief.files), target_text(brief.target));
+    let (checks, size) = (check_list(brief.checks), size_text(brief));
+    let trifles = no_trifles(brief);
+    if reads_on {
+        return format!(
+            prompts::template!(CHECK_AGENT_NEXT_PROMPT),
+            dir = brief.dir,
+            read_only = read_only,
+            files = files,
+            target = target,
+            checks = checks,
+            size = size,
+            FINDING_RULES = prompts::FINDING_RULES,
+            trifles = trifles,
+        );
+    }
     format!(
         prompts::template!(CHECK_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = tasks::READ_ONLY_REVIEW,
-        files = file_list(brief.files),
-        target = target_text(brief.target),
-        checks = check_list(brief.checks),
-        size = size_text(brief),
+        read_only = read_only,
+        files = files,
+        target = target,
+        checks = checks,
+        size = size,
         FINDING_RULES = prompts::FINDING_RULES,
+        trifles = trifles,
     )
+}
+
+fn no_trifles(brief: &Brief<'_>) -> &'static str {
+    match brief.trifles {
+        true => "",
+        false => prompts::FINDING_NO_TRIFLES,
+    }
 }
 
 /// A project command and what running it on the reviewed commit gave.
@@ -76,6 +105,7 @@ pub(in crate::lean) fn gate_check_prompt(
         checks = check_list(brief.checks),
         commands = command_list(commands),
         FINDING_RULES = prompts::FINDING_RULES,
+        trifles = no_trifles(brief),
     )
 }
 

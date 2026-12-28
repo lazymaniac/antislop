@@ -81,6 +81,14 @@ pub(super) fn sidebar_with_units(
                 metadata: true,
             });
         }
+        if let Some(activity) = unit.review_activity(view) {
+            rows.push(SidebarRow {
+                key: unit.card.clone(),
+                label: format!("  {activity}"),
+                stage: false,
+                metadata: true,
+            });
+        }
         for stage in &unit.stages {
             rows.push(SidebarRow {
                 key: stage.id.0.clone(),

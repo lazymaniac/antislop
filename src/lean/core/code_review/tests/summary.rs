@@ -9,7 +9,7 @@ fn a_shown_summary_is_nothing_the_orchestrator_has_to_answer() {
     fs::write(fixture.project.join("lib.rs"), "fn b() {}\n").unwrap();
     let scope = Scope::WorkingDiff;
     let resolved = resolve(&fixture.project, &scope).unwrap();
-    let written = |_: &Job, part: &ReviewPart| {
+    let written = |_: &Job, part: &ReviewPart, _: &Desk| {
         let mut done = passed(part);
         done.text = (part.kind == PartKind::Summary).then(|| "One function.".into());
         Ok(done)
@@ -17,7 +17,8 @@ fn a_shown_summary_is_nothing_the_orchestrator_has_to_answer() {
     let core = &fixture.core;
     let conversation = &fixture.conversation;
 
-    core.start_code_review_with(conversation, &scope, &resolved, Arc::new(written))
+    let how: (Choices, Dispatch) = (Choices::for_scope(&scope), Arc::new(written));
+    core.start_code_review_with(conversation, &scope, &resolved, how)
         .unwrap();
     fixture.finished();
 

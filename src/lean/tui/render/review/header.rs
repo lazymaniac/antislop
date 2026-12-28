@@ -3,7 +3,8 @@
 use super::super::super::review::{Held, Hit, ReviewInfo, ReviewScreen, Tab};
 use super::super::super::theme::Theme;
 use super::super::super::*;
-use super::rows::{Row, grouped};
+use super::rows::{Row, count, grouped};
+use super::scope::severities;
 use crate::lean::code_review::Scope;
 use crate::lean::store::ReviewState;
 use unicode_width::UnicodeWidthStr;
@@ -83,7 +84,40 @@ fn scope_name(scope: &Scope) -> String {
     }
 }
 
-pub(super) fn tab_row(screen: &ReviewScreen, review: &ReviewInfo, theme: &Theme) -> Row {
+/// The tabs, and how the review goes on where there is room for it.
+pub(super) fn top_row(
+    screen: &ReviewScreen,
+    review: &ReviewInfo,
+    width: usize,
+    theme: &Theme,
+) -> Row {
+    let mut row = tab_row(screen, review, theme);
+    let room = width.saturating_sub(usize::from(row.width()) + 3);
+    let texts = going_on(review).into_iter();
+    if let Some(text) = texts
+        .map(|text| theme.chrome(&text))
+        .find(|text| text.width() <= room)
+    {
+        row.push(format!("   {text}"), theme.dim());
+    }
+    row
+}
+
+/// Who works on the review and what they report, the fullest text first.
+fn going_on(review: &ReviewInfo) -> Vec<String> {
+    let Some(choices) = review.choices.filter(|_| review.may_go_on()) else {
+        return Vec::new();
+    };
+    let reviewers = if review.one_at_a_time {
+        "1 reviewer (one agent at a time)".to_owned()
+    } else {
+        count(u64::from(choices.reviewers), "reviewer")
+    };
+    let full = format!("{reviewers} · findings: {}", severities(choices));
+    vec![full, reviewers]
+}
+
+fn tab_row(screen: &ReviewScreen, review: &ReviewInfo, theme: &Theme) -> Row {
     let mut row = Row::default();
     for tab in Tab::ALL {
         let count = match tab {

@@ -10,7 +10,8 @@ impl ConversationRequest {
         let (conversation, operation_id, kind) = self
             .message_operation()
             .or_else(|| self.work_operation())
-            .or_else(|| self.review_operation())?;
+            .or_else(|| self.review_operation())
+            .or_else(|| self.finding_operation())?;
         Some((conversation, operation_id.as_deref()?, kind))
     }
 
@@ -85,6 +86,17 @@ impl ConversationRequest {
                 conversation,
                 operation_id,
             } => (conversation, operation_id, "continue_code_review"),
+            Self::ChooseForCodeReview {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "choose_for_code_review"),
+            _ => return None,
+        })
+    }
+
+    fn finding_operation(&self) -> Option<Identified<'_>> {
+        Some(match self {
             Self::FixFindings {
                 conversation,
                 operation_id,

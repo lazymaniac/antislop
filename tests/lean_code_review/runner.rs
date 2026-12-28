@@ -58,7 +58,7 @@ fn events(project: &Project) -> Vec<Event> {
 }
 
 /// A review adds no message and selects nothing; apart from its progress it
-/// announces the turns of its agents.
+/// announces the turns of its agents and what they work on.
 fn assert_only_progress_events(project: &Project, before: usize) {
     let events = events(project).split_off(before);
     let kinds = events.iter().map(|event| event.kind.as_str());
@@ -66,7 +66,7 @@ fn assert_only_progress_events(project: &Project, before: usize) {
     assert!(kinds.contains(&"code_review_progress"), "{kinds:?}");
     let other = kinds
         .iter()
-        .filter(|kind| **kind != "code_review_progress" && !kind.starts_with("turn_"));
+        .filter(|kind| !kind.starts_with("code_review_") && !kind.starts_with("turn_"));
     assert_eq!(other.count(), 0, "{kinds:?}");
     assert_eq!(events.last().unwrap().payload["state"], "complete");
 }
@@ -184,7 +184,7 @@ fn assert_no_turn(project: &Project) {
     assert!(turn.is_none());
     let sessions = core.sessions(conversation).unwrap();
     let mut roles = sessions.iter().map(|session| session.role.as_str());
-    assert!(roles.all(|role| role.starts_with("code-check:")));
+    assert!(roles.all(|role| role.starts_with("code-reviewer:")));
     let messages = core.store.messages_after(conversation, 0).unwrap();
     assert!(messages.is_empty());
 }

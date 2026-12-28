@@ -1,6 +1,6 @@
 use super::super::mail_and_events::log_turn_event;
 use super::*;
-use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, SUMMARY_ROLE};
+use crate::lean::code_review::is_review_agent;
 use crate::lean::store::mail_and_events::deliver_mail_tx;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, Row, ToSql, Transaction};
@@ -158,12 +158,16 @@ fn record_running_turn(tx: &Transaction<'_>, turn: &str) -> Result<()> {
 /// is requested again as a new one. The claim row stays, so what its stopped
 /// turn delivers late is still rejected.
 fn settle_repeated_claims(tx: &Transaction<'_>) -> Result<()> {
-    settle_claims(
-        tx,
-        "owner_kind='turn' AND disposition='pending'
-         AND (role LIKE 'planning-%' OR role LIKE ?2||'%' OR role LIKE ?3||'%' OR role=?4)",
-        &[&CHECK_ROLE, &CONFIRM_ROLE, &SUMMARY_ROLE],
-    )?;
+    let pending = "owner_kind='turn' AND disposition='pending'";
+    let mut statement = tx.prepare(&format!(
+        "SELECT DISTINCT role FROM interruption_claims WHERE {pending}"
+    ))?;
+    let roles = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for role in roles.collect::<std::result::Result<Vec<_>, _>>()? {
+        if role.starts_with("planning-") || is_review_agent(&role) {
+            settle_claims(tx, &format!("{pending} AND role=?2"), &[&role])?;
+        }
+    }
     Ok(())
 }
 

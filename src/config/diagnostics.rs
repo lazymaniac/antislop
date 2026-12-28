@@ -1,15 +1,25 @@
 //! Safe, actionable diagnostics for TOML deserialization failures.
 
+use super::model::CommandLine;
 use crate::Error;
+
+/// The kinds of work that had a routing table before schema version 6.
+const RETIRED_KINDS: [&str; 6] = [
+    "context",
+    "refactoring",
+    "static_analysis",
+    "security",
+    "performance",
+    "integration",
+];
 
 pub(super) fn toml_error(source: &str, error: toml::de::Error) -> Error {
     let location = toml_location(source, &error);
-    let risk_path = error
-        .span()
-        .and_then(|span| review_risks_path(source, span.start));
+    let place = Place::of(source, &error);
     // Never include TOML's source excerpt or invalid configuration values.
-    let (reason, fix) = toml_diagnostic(error.message(), risk_path.as_deref());
-    let context = risk_path
+    let (reason, fix) = toml_diagnostic(error.message(), &place);
+    let context = place
+        .risk_path
         .map(|path| format!("review risk catalog {path}: "))
         .unwrap_or_default();
     Error::Invalid(format!(
@@ -17,28 +27,57 @@ pub(super) fn toml_error(source: &str, error: toml::de::Error) -> Error {
     ))
 }
 
-/// Best-effort source path for a TOML error. Serde's error span gives the
+/// Where in the configuration a TOML error is. Serde's error span gives the
 /// precise line/column; the surrounding table supplies a stable, actionable
-/// `review_risks` path without echoing the offending value.
-fn review_risks_path(source: &str, offset: usize) -> Option<String> {
-    let offset = offset.min(source.len());
-    // `toml_edit::Document` retains source spans, unlike `DocumentMut`.
-    // Walking the parsed document avoids having to reproduce TOML's lexical
-    // rules for comments, quoted keys, dotted keys and inline tables.
-    if let Ok(document) = source.parse::<toml_edit::Document<String>>() {
-        let mut candidates = Vec::new();
-        walk_table(
-            document.as_table(),
-            &mut Vec::new(),
-            offset,
-            &mut candidates,
-        );
-        return candidates
-            .iter()
-            .max_by_key(|path| path.len())
-            .and_then(|path| catalog_path(path));
+/// place without echoing the offending value.
+#[derive(Default)]
+struct Place {
+    /// The entry of the review risk catalog, such as `review_risks.ui_design[0]`.
+    risk_path: Option<String>,
+    is_route: bool,
+    /// Whether the text is TOML, so that the error is in what it says.
+    is_toml: bool,
+}
+
+impl Place {
+    fn of(source: &str, error: &toml::de::Error) -> Self {
+        // `toml_edit::Document` retains source spans, unlike `DocumentMut`.
+        // Walking the parsed document avoids having to reproduce TOML's lexical
+        // rules for comments, quoted keys, dotted keys and inline tables.
+        let document = source.parse::<toml_edit::Document<String>>();
+        let is_toml = document.is_ok();
+        let Some(span) = error.span() else {
+            return Self {
+                is_toml,
+                ..Self::default()
+            };
+        };
+        let offset = span.start.min(source.len());
+        let Ok(document) = document else {
+            return Self {
+                risk_path: review_risks_path_fallback(source, offset),
+                ..Self::default()
+            };
+        };
+        let path = innermost_path(&document, offset);
+        Self {
+            risk_path: catalog_path(&path),
+            is_route: matches!(path.first(), Some(PathPart::Key(key)) if key == "routing"),
+            is_toml,
+        }
     }
-    review_risks_path_fallback(source, offset)
+}
+
+fn innermost_path(document: &toml_edit::Document<String>, offset: usize) -> Vec<PathPart> {
+    let mut candidates = Vec::new();
+    walk_table(
+        document.as_table(),
+        &mut Vec::new(),
+        offset,
+        &mut candidates,
+    );
+    let innermost = candidates.into_iter().max_by_key(Vec::len);
+    innermost.unwrap_or_default()
 }
 
 #[derive(Clone)]
@@ -123,12 +162,9 @@ fn record_path(
     offset: usize,
     candidates: &mut Vec<Vec<PathPart>>,
 ) {
-    if !matches!(path.first(), Some(PathPart::Key(key)) if key == "review_risks")
-        || !(span_contains(value_span, offset) || span_contains(key_span, offset))
-    {
-        return;
+    if span_contains(value_span, offset) || span_contains(key_span, offset) {
+        candidates.push(path.to_vec());
     }
-    candidates.push(path.to_vec());
 }
 
 fn span_contains(span: Option<std::ops::Range<usize>>, offset: usize) -> bool {
@@ -161,6 +197,7 @@ fn catalog_path(path: &[PathPart]) -> Option<String> {
 fn review_risks_path_fallback(source: &str, offset: usize) -> Option<String> {
     let mut current = None;
     let mut root_keys = false;
+    let mut in_dotted_key = false;
     let mut array_indexes = std::collections::BTreeMap::<String, usize>::new();
     let mut line_start = 0;
     for line in source.split_inclusive('\n') {
@@ -171,21 +208,37 @@ fn review_risks_path_fallback(source: &str, offset: usize) -> Option<String> {
         if trimmed.starts_with('[') {
             current = review_risks_header(trimmed, &mut array_indexes);
             root_keys = current.as_deref() == Some("review_risks");
+            in_dotted_key = false;
         } else if let Some((key, _)) = trimmed.split_once('=')
             && !key.trim().is_empty()
             && (root_keys || key.trim().starts_with("review_risks."))
         {
-            let key = key.trim().trim_matches('"').trim_matches('\'');
-            let kind = key.rsplit('.').next().unwrap_or(key);
-            current = Some(if safe_kind_token(kind) {
-                format!("review_risks.{kind}")
-            } else {
-                "review_risks".into()
-            });
+            in_dotted_key = !root_keys;
+            current = Some(list_of_key(key));
+        } else if in_dotted_key && starts_another_key(trimmed) {
+            current = None;
         }
         line_start += line.len();
     }
     current
+}
+
+/// The risk list that a key such as `review_risks.analysis` sets.
+fn list_of_key(key: &str) -> String {
+    let key = key.trim().trim_matches('"').trim_matches('\'');
+    let kind = key.rsplit('.').next().unwrap_or(key);
+    match safe_kind_token(kind) {
+        true => format!("review_risks.{kind}"),
+        false => "review_risks".into(),
+    }
+}
+
+/// Whether a line outside of a table header sets a key, and is not a further
+/// line of the value before it, such as `{ id = … },`.
+fn starts_another_key(line: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-. ".contains(c);
+    line.split_once('=')
+        .is_some_and(|(key, _)| !key.is_empty() && key.chars().all(plain))
 }
 
 fn strip_trailing_comment(text: &str) -> &str {
@@ -200,18 +253,8 @@ fn review_risks_header(
 ) -> Option<String> {
     // Tolerate a missing closing bracket: the preceding line is still the
     // most useful catalog location for a syntax error on a later line.
-    let (inner, array) = if let Some(inner) = header.strip_prefix("[[") {
-        (inner.strip_suffix("]]").unwrap_or(inner), true)
-    } else {
-        (
-            header
-                .strip_prefix('[')?
-                .strip_suffix(']')
-                .unwrap_or(header.strip_prefix('[').unwrap_or(header)),
-            false,
-        )
-    };
-    let inner = inner.trim();
+    let array = header.starts_with("[[");
+    let inner = header.trim_start_matches('[').trim_end_matches(']').trim();
     if inner == "review_risks" {
         return Some("review_risks".into());
     }
@@ -245,16 +288,7 @@ fn is_work_kind(kind: &str) -> bool {
 }
 
 fn safe_kind_token(kind: &str) -> bool {
-    is_work_kind(kind)
-        || matches!(
-            kind,
-            "context"
-                | "refactoring"
-                | "static_analysis"
-                | "security"
-                | "performance"
-                | "integration"
-        )
+    is_work_kind(kind) || RETIRED_KINDS.contains(&kind)
 }
 
 fn toml_location(source: &str, error: &toml::de::Error) -> String {
@@ -273,8 +307,8 @@ fn toml_location(source: &str, error: &toml::de::Error) -> String {
         .unwrap_or_default()
 }
 
-fn toml_diagnostic(message: &str, risk_path: Option<&str>) -> (String, &'static str) {
-    if let Some(path) = risk_path
+fn toml_diagnostic(message: &str, place: &Place) -> (String, &'static str) {
+    if let Some(path) = &place.risk_path
         && message.starts_with("unknown variant ")
     {
         if of_known_kind(path) {
@@ -292,17 +326,7 @@ fn toml_diagnostic(message: &str, risk_path: Option<&str>) -> (String, &'static 
             "retired policy setting".into(),
             "remove policy.required_gates and policy.local_options, then set schema_version = 6; the selected rigor defines gates and options",
         )
-    } else if [
-        "unknown variant `context`",
-        "unknown variant `refactoring`",
-        "unknown variant `static_analysis`",
-        "unknown variant `security`",
-        "unknown variant `performance`",
-        "unknown variant `integration`",
-    ]
-    .iter()
-    .any(|prefix| message.starts_with(prefix))
-    {
+    } else if place.is_route && names_retired_kind(message) {
         (
             "retired routing work kind".into(),
             "merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
@@ -316,7 +340,17 @@ fn toml_diagnostic(message: &str, risk_path: Option<&str>) -> (String, &'static 
         (message.to_owned(), "add the required field to this table")
     } else if message.starts_with("unknown variant ") {
         unsupported_variant(message)
-    } else if let Some((_, expected)) = message.split_once(", expected ") {
+    } else if !place.is_toml && !message.starts_with("duplicate ") {
+        (
+            format!("invalid TOML syntax: {}", without_quoted_text(message)),
+            "check quotes, brackets, separators and key/value assignments at this location",
+        )
+    } else if message == CommandLine::EXPECTED {
+        (
+            message.to_owned(),
+            "write it as \"program argument\" or [\"program\", \"argument\"]",
+        )
+    } else if let Some((_, expected)) = message.rsplit_once(", expected ") {
         expected_type(expected)
     } else if message.starts_with("duplicate ") {
         (
@@ -324,8 +358,17 @@ fn toml_diagnostic(message: &str, risk_path: Option<&str>) -> (String, &'static 
             "remove or merge the duplicate definition",
         )
     } else {
-        syntax_diagnostic(message)
+        (
+            format!("invalid value: {}", without_quoted_text(message)),
+            "correct the value at this location",
+        )
     }
+}
+
+fn names_retired_kind(message: &str) -> bool {
+    let kind = message.strip_prefix("unknown variant `");
+    let kind = kind.and_then(|rest| rest.split('`').next());
+    kind.is_some_and(|kind| RETIRED_KINDS.contains(&kind))
 }
 
 fn unsupported_variant(message: &str) -> (String, &'static str) {
@@ -346,7 +389,7 @@ fn expected_type(expected: &str) -> (String, &'static str) {
     )
 }
 
-fn syntax_diagnostic(message: &str) -> (String, &'static str) {
+fn without_quoted_text(message: &str) -> String {
     let mut quoted = false;
     let mut reason = String::new();
     for character in message.chars() {
@@ -359,8 +402,5 @@ fn syntax_diagnostic(message: &str) -> (String, &'static str) {
             reason.push(character);
         }
     }
-    (
-        format!("invalid TOML syntax: {reason}"),
-        "check quotes, brackets, separators and key/value assignments at this location",
-    )
+    reason
 }

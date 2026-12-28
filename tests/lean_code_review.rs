@@ -6,6 +6,8 @@ mod common;
 mod commands;
 #[path = "lean_code_review/complete.rs"]
 mod complete;
+#[path = "lean_code_review/desks.rs"]
+mod desks;
 #[path = "lean_code_review/fix_start.rs"]
 mod fix_start;
 #[path = "lean_code_review/freshness.rs"]

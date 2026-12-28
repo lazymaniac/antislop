@@ -159,7 +159,7 @@ impl App {
         frame.render_widget(block, layout.card);
         if layout.pictured {
             let window = Rect::new(inner.x + 1, inner.y, RECEPTIONIST.0, RECEPTIONIST.1);
-            receptionist(window, frame.buffer_mut(), self.scene_tick());
+            receptionist(window, frame.buffer_mut(), theme, self.scene_tick());
         }
         let width = layout.text_width();
         let place = Rect::new(inner.x + layout.beside, inner.y, width, inner.height);

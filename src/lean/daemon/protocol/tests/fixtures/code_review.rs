@@ -1,7 +1,7 @@
 //! Frozen messages of the code review requests.
 
 use super::Fixture;
-use crate::lean::code_review::{CheckStatus, Scope};
+use crate::lean::code_review::{CheckStatus, Choices, Scope};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
 use serde_json::{Value, json};
 
@@ -14,6 +14,8 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         findings(),
         finding(),
         start(),
+        choose(),
+        agent_findings(),
         stop(),
         resume(),
         mark(),
@@ -122,14 +124,49 @@ fn finding() -> Fixture {
 }
 
 fn start() -> Fixture {
-    change(
+    let start = change(
         Q::StartCodeReview {
             conversation: "c".into(),
             operation_id: Some("o".into()),
             scope: Scope::Paths(vec!["src".into()]),
             commit: "abc".into(),
+            choices: Some(CHOICES),
         },
-        json!({"op":"start_code_review","conversation":"c","operation_id":"o","scope":{"paths":["src"]},"commit":"abc"}),
+        json!({"op":"start_code_review","conversation":"c","operation_id":"o","scope":{"paths":["src"]},"commit":"abc",
+            "choices":{"reviewers":24,"trifles":true}}),
+    );
+    // Earlier clients send no choices.
+    Fixture {
+        defaults: json!({"operation_id":null,"choices":null}),
+        optional: &["operation_id", "choices"],
+        ..start
+    }
+}
+
+const CHOICES: Choices = Choices {
+    reviewers: 24,
+    trifles: true,
+};
+
+fn choose() -> Fixture {
+    change(
+        Q::ChooseForCodeReview {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            choices: CHOICES,
+        },
+        json!({"op":"choose_for_code_review","conversation":"c","operation_id":"o",
+            "choices":{"reviewers":24,"trifles":true}}),
+    )
+}
+
+fn agent_findings() -> Fixture {
+    required(
+        Q::ReviewAgentFindings {
+            conversation: "c".into(),
+            role: "code-reviewer:3".into(),
+        },
+        json!({"op":"review_agent_findings","conversation":"c","role":"code-reviewer:3"}),
     )
 }
 

@@ -224,7 +224,6 @@ pub struct Details {
     pub daemon: PathBuf,
     pub conversation: String,
     pub drafts: Drafts,
-    pub(in crate::lean::tui) kept_draft_role: Option<String>,
     pub editing: bool,
     pub input_width: [usize; 2],
     pub key: String,
@@ -247,6 +246,8 @@ pub struct Details {
     pub check: usize,
     /// The selection moved: the next draw scrolls it into view.
     pub reveal_check: bool,
+    /// What an agent of a code review found.
+    pub(in crate::lean::tui) found: found::Found,
     /// How many check events the last task fetch had seen.
     pub fetched_checks: u64,
     pub fetch_failures: u32,

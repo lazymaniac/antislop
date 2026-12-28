@@ -45,6 +45,8 @@ pub enum Command {
     /// Tells what happened while the user was away once more.
     WhileAway,
     ToggleNotifications,
+    /// Between the finest pixels and those that every font has.
+    ToggleFinePixels,
     CodeReview,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
@@ -55,7 +57,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 13] = [
+pub(super) const COMMANDS: [(Command, &str); 14] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -86,6 +88,10 @@ pub(super) const COMMANDS: [(Command, &str); 13] = [
     (
         Command::ToggleOfficeView,
         "Graph style: switch classic / office (pixel-art agents)",
+    ),
+    (
+        Command::ToggleFinePixels,
+        "Pixels: switch fine / coarse (every font shows the coarse ones)",
     ),
     (
         Command::WhileAway,

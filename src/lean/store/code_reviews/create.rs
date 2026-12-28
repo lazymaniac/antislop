@@ -28,8 +28,8 @@ impl Store {
 
 fn insert_review(tx: &Transaction<'_>, conversation: &str, review: &NewCodeReview) -> Result<()> {
     tx.execute(
-        "INSERT INTO code_reviews(id,conversation_id,scope,snapshot,base,state,inventory,limits,revision,created_ms,updated_ms)
-         VALUES(?1,?2,?3,?4,?5,'running',?6,?7,1,?8,?8)",
+        "INSERT INTO code_reviews(id,conversation_id,scope,snapshot,base,state,inventory,limits,revision,created_ms,updated_ms,reviewers,trifles)
+         VALUES(?1,?2,?3,?4,?5,'running',?6,?7,1,?8,?8,?9,?10)",
         params![
             review.id,
             conversation,
@@ -38,7 +38,9 @@ fn insert_review(tx: &Transaction<'_>, conversation: &str, review: &NewCodeRevie
             review.base,
             serde_json::to_string(&review.inventory)?,
             serde_json::to_string(&review.limits)?,
-            now_ms()
+            now_ms(),
+            review.choices.reviewers,
+            review.choices.trifles
         ],
     )?;
     Ok(())

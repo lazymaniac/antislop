@@ -5,12 +5,36 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+Before you update from 0.1.0:
+
+- Its sessions and plans do not carry over. antislop refuses a database from
+  before this version (runtime schema 17) and leaves it untouched; move the old
+  state directory away to start with a new one.
+- Change `antislop.toml` by hand, because the old format is refused:
+  - merge `[routing.refactoring]` and `[routing.static_analysis]` into
+    `[routing.code_quality]`;
+  - merge `[routing.security]` and `[routing.performance]` into
+    `[routing.security_performance]`;
+  - remove `[routing.integration]`, `policy.required_gates` and
+    `policy.local_options`;
+  - set `schema_version = 6`.
+
+What is new. Four words come back in this list. A *rigor* is how much process a
+session gets, from a small change to a security fix. The *quality gates* are the
+reviews of the whole result that most rigors add at the end. The *hygiene checks*
+(numbers with H) are what every review of written code looks at, such as names,
+comments and duplicates. The *risks* (numbers with R) are failures to rule out for
+one kind of work, and a project can replace them.
+
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The
   first start also does this for tasks approved earlier. The checkout that runs
   your project's commands on the code before a task starts over when it grows
-  beyond 10 GB.
+  beyond 10 GB. Every agent also gets a temporary directory of its own, which is
+  deleted when the agent ends. Before, reviewers left copies of the project with
+  their build output in the temporary directory of the system, where nothing
+  deleted them.
 - antislop now recognizes Claude Code's "Trust this repository?" dialog, which
   Claude shows in a linked Git worktree, or a subfolder, of a repository it has
   never trusted. Before, agents waited at it and nothing told you. It now
@@ -28,6 +52,25 @@ from the commits since the last tag with `packaging/changelog.sh`.
   after a daemon restart, and a review of a change ends with a written summary.
   Agent findings can be wrong or incomplete, and a full review of a large project
   starts many agent turns and can take long. See "Code review" in the README.
+- The agents of a code review stay from its start to its end. Each reviewer takes
+  one portion of the files after another, reads it once for all lists of checks,
+  and has a fact checker beside it. Before, every part and every list started
+  new agents with names like "code check 843".
+- You choose how many reviewers work at once, before a code review and while it
+  runs (`+` and `-`). It starts at 16 and has no upper limit. Before, the number
+  followed from your profiles and could not be changed.
+- A code review of the whole project reports findings of medium severity and
+  above; `s` also asks for the low ones. A review of a change reports all.
+- Every view says what an agent of a code review works on: the files, the subject
+  of its checks and which list it is at. Its page lists what it found, and
+  `Enter` opens a finding on the review screen.
+- The pixel-art view of the graph looks right in terminals that draw its small
+  characters badly, such as Termius on a phone. Inside Zellij, tmux and GNU
+  screen antislop uses larger characters by itself. "Pixels: switch fine / coarse"
+  in the actions menu switches by hand, and the choice is kept.
+- A code review asks each question once. Eight shipped checks overlapped with
+  others, so the same defect was looked for, tested and paid for twice. Five of
+  them no longer judge code in a code review, and three ask something narrower.
 - Reviewers and code reviews check fourteen more things in code: events and
   states nothing handles, work cut off by a crash or restart, order or waiting
   that nothing limits, overlapping work and late or repeated replies, parts that
@@ -38,6 +81,18 @@ from the commits since the last tag with `packaging/changelog.sh`.
   settings, different failures treated alike, decisions taken from text meant for
   people, and scripts that publish something unchecked. The texts of the other
   checks now fit both a task and existing code.
+- Give the checks you add in `[review_risks]` numbers from R900: antislop ships
+  none from there on. If one of yours has a number that antislop uses now, the
+  configuration is refused until you rename it.
+- `sudo antislop setup gemini` keeps the settings that were there in a file beside
+  the new one, and says what it changes. Before, it replaced them. `antislop help`
+  lists this command and the options of `antislop bootstrap`.
+- The list of models for a profile takes only real rows from a CLI. Before, a
+  message such as "No models available" became a model that could be chosen. When
+  there is no list, the reason names the program and what it said.
+- Errors in `antislop.toml` name the file and the table to add, and tell a wrong
+  value from wrong TOML. `antislop doctor` warns about settings that change
+  nothing: `binary` beside `command`, and `effort` for Gemini.
 - The diff of an agent at work shows its new files too. Before, a change that
   only added files looked empty, although its card counted them.
 - A task that leaves the plan takes its agents with it. Before, their cards stayed
@@ -53,8 +108,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Critical, high, medium and low now mean the same everywhere: how much harm
   really follows. Before, no agent was told, and the same defect came back with
   different severities. An import or a name alone no longer sends a task back.
-- A code review shows a defect once, also when several agents report it, and names
-  the other checks that found it. The second agent corrects the severity, and what
+- A code review shows a defect once also when several agents report it, if the
+  second agent recognises it as the same, and names the other checks that found it. The second agent corrects the severity, and what
   it cannot test is listed apart with the reason instead of being decided by
   guess. Small findings of one check in one file come as one. Imports are judged
   only when a change is reviewed.
@@ -89,8 +144,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
   branches, task runtime directories, plan-base records, session checkouts,
   records and branches, and project state directories now have names of at most
   64 bytes (not counting `antislop/`), with no full UUID or 64-character hash.
-- Existing state is migrated automatically at start, keeping uncommitted files,
-  branch tips and cited runtime files:
+- State that already has runtime schema 17 gets the short names at start, and
+  keeps uncommitted files, branch tips and cited runtime files:
   - A running daemon defers the rename of its project state directory until it
     has stopped and antislop is reopened.
   - A start takes on no further resources after a few seconds, so a large
@@ -137,7 +192,7 @@ from the commits since the last tag with `packaging/changelog.sh`.
   planners name existing code to reuse, and reviewers report all defects at once.
 - The whitespace check (H002) is gone from reviews, because the runtime measures
   it. The shipped risk R022 (repeated code) is now part of H006.
-- Two checks join the final stage: a failure must say what failed and on what
+- Two checks join the quality gates: a failure must say what failed and on what
   (R331, code quality), and existing databases, configuration and clients must
   keep working (R332, testing).
 - Deleting a session removes everything it owned: its agents, checkouts, task
@@ -146,8 +201,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   session's branch stays when `main` does not contain it.
 - Directories left by sessions deleted earlier are reported when a project is
   opened; they are never removed on their own.
-- An agent CLI that dies before its first prompt is always started again; on a
-  busy machine the turn could fail instead.
+- An agent CLI that dies before its first prompt is started again also on a busy
+  machine, unless the error needs you, such as a missing login; with a fallback
+  profile it is started again once. Before, the turn could fail instead.
 - Opening a project waits up to a minute for a daemon that is still starting.
 - Long documents in the TUI are laid out with far fewer disk writes.
 - antislop can run a project's own checks on every committed code result:
@@ -157,7 +213,6 @@ from the commits since the last tag with `packaging/changelog.sh`.
   left to the reviewer. Nothing runs unless commands are configured.
 - Review tools accept harmless extra arguments, say which rounds have a review
   instead of failing, and repeat the reproduced scenario when it does not match.
-- `tests/run_parallel.py` runs the test binaries several at a time.
 - Plans split code tasks that combine separate outcomes. A task with five or
   more acceptance criteria is split or says why it cannot be, and the plan
   reviewer checks it.
@@ -170,7 +225,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
   Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in
   `[review_risks]` of `antislop.toml`. A task keeps the checks its review
-  started with. The goal, acceptance criteria and H001-H005 always stay.
+  started with. The goal, the acceptance criteria and the hygiene checks always
+  stay.
 - A code review asked for while a finished session cleans up is refused with
   that reason instead of failing in a checkout that is being removed.
 - The orchestrator merges a finished session into `main` itself, on request or
@@ -267,11 +323,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own
   acceptance criteria. Scope changes are accepted with the reviewed plan.
-- Remove the requirements ledger, its extraction stage and browser, and the
-  additional compliance audit and audit review. One final audit checks the
-  integrated result against the full request.
-- Runtime schema 17 requires fresh state after archiving an older runtime directory;
-  existing databases are left untouched and are not migrated.
+- antislop no longer turns your request into a separate list of requirements (the
+  "requirements ledger") that you had to browse and that was audited twice. One
+  final audit checks the whole result against your full request.
 
 - `antislop doctor` checks the configuration, the state directory and that
   every profile's CLI launches; a plan no longer starts while a CLI it needs
@@ -292,15 +346,14 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - The header shows the run stage and the conversation's token use, marked
   reported, estimated or unavailable.
 - The planner picks a team template for a plan (`small-change`, `feature`,
-  `refactoring`, `security-fix`, `research`, `document`) and says why; the
-  runtime adds only that team's quality gates and options, and the plan
+  `refactoring`, `security-fix`, `code-review`, `research`, `document`,
+  `no-quality-gates`) and says why; the runtime adds only that team's quality gates and options, and the plan
   reviewer sees the choice.
 - An earlier round's card shows that round's own findings.
 - The audit no longer wakes the orchestrator without end: a finding it
   answers but leaves open stands after one reminder, a malformed answer
   after three, and the user is told the audit is still open. Auditors list
   only open problems, and a rejected audit review is named as such.
-- Approval choices are picked with Alt+digit (Ctrl+Alt+digit still works).
 - A Gemini session stuck at its sign-in box fails at once as `login_required`
   instead of waiting with no progress.
 

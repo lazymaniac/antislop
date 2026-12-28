@@ -12,7 +12,6 @@ mod app {
     pub(super) mod confirm;
     mod conversation;
     mod diff;
-    mod ended_checks;
     pub(in crate::lean::tui) mod follow;
     mod graph;
     mod interview;

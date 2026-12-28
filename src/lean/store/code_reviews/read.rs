@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::code_review::{CheckResult, CheckStatus, Scope, Skipped, fold};
+use crate::lean::code_review::{CheckResult, CheckStatus, Choices, Scope, Skipped, fold};
 use crate::lean::tasks::{DETAIL_LIMIT, bound};
 use std::collections::BTreeMap;
 
@@ -80,7 +80,8 @@ fn review_row(db: &Connection, conversation: &str) -> Result<Option<CodeReview>>
     Ok(db
         .query_row(
             "SELECT id,conversation_id,scope,snapshot,base,state,reason,inventory,limits,revision,created_ms,updated_ms,
-             EXISTS(SELECT 1 FROM pauses p WHERE p.conversation_id=code_reviews.conversation_id)
+             EXISTS(SELECT 1 FROM pauses p WHERE p.conversation_id=code_reviews.conversation_id),
+             reviewers,trifles
              FROM code_reviews WHERE conversation_id=?1",
             [conversation],
             decode_review,
@@ -99,6 +100,10 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
         reason: row.get(6)?,
         inventory: json(row, 7)?,
         limits: json(row, 8)?,
+        choices: Choices {
+            reviewers: row.get(13)?,
+            trifles: row.get(14)?,
+        },
         revision: row.get::<_, i64>(9)? as u64,
         created_ms: row.get(10)?,
         updated_ms: row.get(11)?,

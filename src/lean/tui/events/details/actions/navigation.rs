@@ -104,6 +104,11 @@ impl App {
                 details.check = details.check.saturating_sub(1);
                 details.reveal_check = true;
             }
+            KeyCode::Down | KeyCode::Up if details.shows_findings() => {
+                details.found.step(key.code == KeyCode::Down);
+                details.reveal_check = true;
+            }
+            KeyCode::Enter => return self.open_selected_finding(),
             _ => return false,
         }
         true

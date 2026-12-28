@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 /// How many paths and skipped files a preview lists.
 const LISTED: usize = 5;
+const ONE_AT_A_TIME: &str = "This project runs one agent at a time, so one reviewer works whatever you choose (single_agent in the configuration).";
 /// What each source is called, by its [`Source::name`].
 const SOURCES: [(&str, &str); 5] = [
     ("size", "size"),
@@ -26,6 +27,9 @@ pub(super) fn preview_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
     skipped_rows(rows, &unreadable, "cannot be read", theme);
     skipped_rows(rows, &other, "skipped", theme);
     check_rows(rows, preview, theme);
+    if preview.one_at_a_time {
+        rows.text(1, ONE_AT_A_TIME, theme.warning());
+    }
 }
 
 fn summary(preview: &Preview) -> String {

@@ -161,9 +161,6 @@ impl App {
         if key.code != KeyCode::Char('i') || !overview || !plain {
             return false;
         }
-        if !self.prepare_message_editor() {
-            return true;
-        }
         let Some(details) = &mut self.details else {
             return false;
         };

@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::ValidationIssue;
-use crate::config::validation::{same_provider_warnings, string_array_from_text};
+use crate::config::validation::{ignored_binary, same_provider_warnings, string_array_from_text};
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -461,12 +461,30 @@ impl ConfigEditor {
 
     pub(super) fn draft_warnings(&self) -> Vec<ValidationIssue> {
         let providers = self.provider_by_entry();
-        self.name_and_text_of_profile_fields("fallback")
+        let shared = self
+            .name_and_text_of_profile_fields("fallback")
             .filter_map(|(name, text)| Some((name, string_array_from_text(text)?)))
             .flat_map(|(name, fallback)| {
                 same_provider_warnings(name, &fallback, |name| providers.get(name).copied())
-            })
-            .collect()
+            });
+        shared.chain(self.ignored_binaries()).collect()
+    }
+
+    /// The `binary` fields beside a `command`, which is what is started.
+    fn ignored_binaries(&self) -> impl Iterator<Item = ValidationIssue> {
+        let is_set = |path: [&str; 3]| {
+            let mut fields = self.fields.iter();
+            fields.any(|field| field.path == path && !field.input.text.trim().is_empty())
+        };
+        self.fields.iter().filter_map(move |field| {
+            let [table, name, leaf] = &field.path[..] else {
+                return None;
+            };
+            let has_both = leaf == "binary"
+                && is_set([table, name, "binary"])
+                && is_set([table, name, "command"]);
+            has_both.then(|| ignored_binary(table, name))
+        })
     }
 
     pub(super) fn draft_entry_names(&self) -> impl Iterator<Item = &str> {

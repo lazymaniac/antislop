@@ -4,6 +4,7 @@
 
 mod by_file;
 mod command;
+mod desks;
 mod fix;
 mod freshness;
 mod gate;
@@ -22,8 +23,9 @@ mod slot;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod work;
 
-use crate::lean::code_review::{HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
+use crate::lean::code_review::{Choices, HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
 use crate::lean::store::{CodeReview, PartChange, PartKind, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
 pub use by_file::Wanted;
@@ -40,8 +42,9 @@ impl Core {
         conversation: &str,
         scope: &Scope,
         resolved: &Resolved,
+        choices: Choices,
     ) -> Result<String> {
-        self.start_code_review_with(conversation, scope, resolved, runners())
+        self.start_code_review_with(conversation, scope, resolved, (choices, runners()))
     }
 
     /// Stops a running review; it is `stopped` once its parts have returned.
@@ -65,9 +68,9 @@ impl Core {
         conversation: &str,
         scope: &Scope,
         resolved: &Resolved,
-        dispatch: Dispatch,
+        (choices, dispatch): (Choices, Dispatch),
     ) -> Result<String> {
-        let review = layout::new_review(&self.config_snapshot(), scope, resolved)?;
+        let review = layout::new_review(&self.config_snapshot(), scope, resolved, choices)?;
         let slot = self.claim_code_review(conversation, &review.id)?;
         self.require_room_for_a_review(conversation)?;
         let repository = self.pin_reviewed_commit(conversation, &review.id, &review.snapshot)?;
@@ -194,6 +197,7 @@ impl Core {
         let found = self.stored_code_review(&slot.conversation);
         let found = found.inspect_err(|error| self.abandon_code_review(&slot, error))?;
         let missing = missing_work(&found).parts;
+        slot.seat(self.seats(found.choices));
         let shared = Arc::clone(&slot);
         let job = Job::new(slot, found, repository, dispatch);
         thread::spawn(move || job.run(missing));

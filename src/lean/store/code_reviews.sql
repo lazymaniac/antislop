@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS code_review_parts(
     content_ref TEXT CHECK (content_ref IS NULL OR json_valid(content_ref)),
     revision INTEGER NOT NULL,
     PRIMARY KEY(review, position));
+-- What each agent of a review took up, in order: a part, or a finding to check
+-- again after its fix.
+CREATE TABLE IF NOT EXISTS code_review_work(
+    id INTEGER PRIMARY KEY,
+    review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    part INTEGER,
+    finding INTEGER,
+    CHECK ((part IS NULL)<>(finding IS NULL)));
+CREATE INDEX IF NOT EXISTS code_review_work_by_role ON code_review_work(review, role, id);
+CREATE INDEX IF NOT EXISTS code_review_work_by_part ON code_review_work(review, part, id);
 CREATE TABLE IF NOT EXISTS code_review_results(
     review TEXT NOT NULL,
     part INTEGER NOT NULL,

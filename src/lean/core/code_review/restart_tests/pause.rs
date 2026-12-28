@@ -1,7 +1,7 @@
 //! A pause during a run, and a review asked for in a paused session.
 
 use super::*;
-use crate::lean::code_review::{Scope, resolve};
+use crate::lean::code_review::{Choices, Scope, resolve};
 use crate::lean::store::ReviewPart;
 use std::thread;
 
@@ -15,7 +15,7 @@ fn gated() -> (Dispatch, Gate) {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let open = Arc::new(AtomicBool::new(false));
     let (seen, release) = (ran.clone(), open.clone());
-    let dispatch: Dispatch = Arc::new(move |_, part| {
+    let dispatch: Dispatch = Arc::new(move |_, part, _| {
         seen.lock().unwrap().push(part.position);
         wait_until(|| release.load(Ordering::SeqCst));
         Ok(passed(part))
@@ -23,26 +23,26 @@ fn gated() -> (Dispatch, Gate) {
     (dispatch, Gate { ran, open })
 }
 
-/// The tracks that run side by side, each with one part at a time: one of
-/// commands and gates, and one per lane of judged parts.
-fn tracks(parts: &[ReviewPart]) -> usize {
-    let mut tracks = Vec::new();
+/// The desks that work side by side, each at one part at a time: the one of
+/// commands and gates, and one per portion of the judged parts.
+fn desks(parts: &[ReviewPart]) -> usize {
+    let mut desks = Vec::new();
     for part in parts.iter().filter(|part| part.kind != PartKind::Size) {
         let judged = part.kind == PartKind::Judged;
-        let lane = judged.then(|| (part.checks.clone(), part.reviewer.clone()));
-        if !tracks.contains(&lane) {
-            tracks.push(lane);
+        let portion = judged.then(|| (part.files.clone(), part.reviewer.clone()));
+        if !desks.contains(&portion) {
+            desks.push(portion);
         }
     }
-    tracks.len()
+    desks.len()
 }
 
-/// Pauses the session while one part of each track runs and lets those finish.
+/// Pauses the session while one part of each desk runs and lets those finish.
 /// Returns what ran up to then.
 fn paused_run(fixture: &Fixture) -> (String, Gate, Vec<u32>) {
     let (dispatch, gate) = gated();
     let review = fixture.start(dispatch).unwrap();
-    let first = tracks(&fixture.read().parts);
+    let first = desks(&fixture.read().parts);
     wait_until(|| gate.ran.lock().unwrap().len() == first);
     fixture.core.pause(&fixture.conversation, true).unwrap();
     gate.open.store(true, Ordering::SeqCst);
@@ -152,7 +152,12 @@ fn a_review_is_not_started_in_a_paused_session() {
     let resolved = resolve(&fixture.project, &Scope::Project).unwrap();
 
     let core = &fixture.core;
-    let refused = core.start_code_review(&fixture.conversation, &Scope::Project, &resolved);
+    let refused = core.start_code_review(
+        &fixture.conversation,
+        &Scope::Project,
+        &resolved,
+        Choices::for_scope(&Scope::Project),
+    );
 
     let reason = refused.unwrap_err().to_string();
     let expected = "the session is paused; continue it before starting a code review";

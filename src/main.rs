@@ -1,4 +1,7 @@
-use antislop::Result;
+use antislop::lean::{cli, daemon, mcp};
+use antislop::{Error, Result};
+use std::ffi::OsString;
+use std::path::Path;
 
 const HELP: &str = "\
 antislop — a team of CLI agents working on your project
@@ -13,11 +16,21 @@ usage:
                               show the durable activation result
   antislop activate --cancel --request-id ID [--state DIR]
                               cancel validation or a queued activation
-  antislop bootstrap ACTION --journal DIR [options] (see docs/bootstrap.md)
+  antislop bootstrap prepare --journal DIR --target FILE --candidate FILE
+                              prepare to replace the installed program FILE by the
+                              candidate; DIR is new and keeps copies of both
+  antislop bootstrap publish|resume|cancel|restore --journal DIR --exclusions TEXT
+                              replace it, go on after an interruption, give up, or
+                              put the earlier program back; TEXT says which updaters
+                              you stopped meanwhile, and each step asks you to confirm
+  antislop bootstrap status --journal DIR
+                              show how far the replacement is
   antislop init [--force]     write antislop.toml for the agent CLIs found on PATH
   antislop doctor [--config FILE] [--state DIR]
                               check the configuration and that every profile's CLI launches
   antislop setup agy          register antislop's MCP bridge in Agy's own MCP list (once)
+  sudo antislop setup gemini  let Gemini reach antislop (once); replaces Gemini's settings
+                              for the whole machine and keeps a copy of the earlier ones
 
 With no message in a terminal it opens the TUI; with a message, or when
 input is not a terminal, it prints the conversation line by line.
@@ -41,61 +54,75 @@ fn main() {
     }
 }
 
-fn run() -> Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("--version") if args.get(1).is_some_and(|arg| arg == "--json") => {
-            println!("{}", antislop::lean::daemon::version_info());
-            Ok(())
-        }
-        Some("--version") => {
+/// The arguments after the program's name.
+fn arguments() -> Result<Vec<String>> {
+    let text = |argument: OsString| {
+        argument.into_string().map_err(|argument| {
+            let argument = argument.display();
+            Error::Invalid(format!("the argument {argument} is not valid UTF-8"))
+        })
+    };
+    std::env::args_os().skip(1).map(text).collect()
+}
+
+fn version(options: &[String]) -> Result<()> {
+    match options {
+        [] => {
             // The build identity tells two installs of one version apart
             // and matches what a running daemon reports.
             let build = std::env::current_exe()
                 .ok()
-                .and_then(|path| antislop::lean::daemon::build_identity(&path).ok())
+                .and_then(|path| daemon::build_identity(&path).ok())
                 .map(|identity| format!(" (build {})", &identity[..12.min(identity.len())]))
                 .unwrap_or_default();
             println!("antislop {}{build}", env!("CARGO_PKG_VERSION"));
-            Ok(())
         }
+        [json] if json == "--json" => println!("{}", daemon::version_info()),
+        _ => return Err(Error::Invalid("usage: antislop --version [--json]".into())),
+    }
+    Ok(())
+}
+
+/// The project, configuration and state that an internal command works on.
+fn places(args: &[String]) -> Result<[&Path; 3]> {
+    match args {
+        [_, project, config, state] => Ok([project, config, state].map(Path::new)),
+        [command, ..] => Err(Error::Invalid(format!(
+            "{command} requires PROJECT CONFIG STATE"
+        ))),
+        [] => Err(Error::Invalid("no command".into())),
+    }
+}
+
+fn run() -> Result<()> {
+    let args = arguments()?;
+    match args.first().map(String::as_str) {
+        Some("--version") => version(&args[1..]),
         Some("help" | "--help" | "-h") => {
             print!("{HELP}");
             Ok(())
         }
         Some("__core") => {
-            antislop::require(args.len() == 4, "__core requires PROJECT CONFIG STATE")?;
-            antislop::lean::daemon::serve(
-                std::path::Path::new(&args[1]),
-                std::path::Path::new(&args[2]),
-                std::path::Path::new(&args[3]),
-            )
+            let [project, config, state] = places(&args)?;
+            daemon::serve(project, config, state)
         }
         Some("__runtime_preflight") => {
-            antislop::require(
-                args.len() == 4,
-                "__runtime_preflight requires PROJECT CONFIG STATE",
-            )?;
-            let checked = antislop::lean::daemon::runtime_preflight(
-                std::path::Path::new(&args[1]),
-                std::path::Path::new(&args[2]),
-                std::path::Path::new(&args[3]),
-            )?;
-            println!("{checked}");
+            let [project, config, state] = places(&args)?;
+            println!("{}", daemon::runtime_preflight(project, config, state)?);
             Ok(())
         }
         // Started by Agy as its stdio MCP server; see `antislop setup agy`.
-        Some("mcp-bridge") => antislop::lean::mcp::bridge(),
-        Some("setup") => antislop::lean::cli::setup(&args[1..]),
-        Some("init") => antislop::lean::cli::init(&args[1..]),
-        Some("doctor") => antislop::lean::cli::doctor(&args[1..]),
-        Some("stop") => antislop::lean::cli::stop(&args[1..]),
-        Some("bootstrap") => antislop::lean::cli::bootstrap(&args[1..]),
-        Some("activate") => antislop::lean::cli::activate(&args[1..]),
-        Some("chat") => antislop::lean::cli::chat(&args[1..]),
-        Some(command) if command.starts_with("__") => Err(antislop::Error::Invalid(format!(
+        Some("mcp-bridge") => mcp::bridge(),
+        Some("setup") => cli::setup(&args[1..]),
+        Some("init") => cli::init(&args[1..]),
+        Some("doctor") => cli::doctor(&args[1..]),
+        Some("stop") => cli::stop(&args[1..]),
+        Some("bootstrap") => cli::bootstrap(&args[1..]),
+        Some("activate") => cli::activate(&args[1..]),
+        Some("chat") => cli::chat(&args[1..]),
+        Some(command) if command.starts_with("__") => Err(Error::Invalid(format!(
             "unknown internal command: {command}"
         ))),
-        _ => antislop::lean::cli::chat(&args),
+        _ => cli::chat(&args),
     }
 }

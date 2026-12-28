@@ -6,6 +6,7 @@ use crate::lean::code_review::{PLAN_RUNNING, REVIEW_RUNNING};
 use crate::lean::*;
 use std::ops::Deref;
 use std::ptr;
+use std::sync::atomic::AtomicU32;
 use std::sync::{PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
@@ -24,6 +25,8 @@ pub(in crate::lean::core) struct Slot {
     parts: AtomicBool,
     /// Set once the track of the rechecks has its thread.
     pub(super) tracked: AtomicBool,
+    /// How many reviewers may work at the same time.
+    reviewers: AtomicU32,
 }
 
 /// The slot as the one thread that runs parts holds it; the job does not end
@@ -66,6 +69,14 @@ impl Slot {
 
     pub(super) fn runs_parts(&self) -> bool {
         self.parts.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn reviewers(&self) -> u32 {
+        self.reviewers.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn seat(&self, reviewers: u32) {
+        self.reviewers.store(reviewers, Ordering::SeqCst);
     }
 
     /// Nothing starts while the session is paused; stopping ends the wait.
@@ -176,6 +187,7 @@ impl Core {
             checkouts: Mutex::new(()),
             parts: AtomicBool::new(false),
             tracked: AtomicBool::new(false),
+            reviewers: AtomicU32::new(1),
         });
         self.register_code_review(&slot);
         Ok(slot)

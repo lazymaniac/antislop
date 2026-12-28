@@ -2,7 +2,7 @@
 
 use super::findings::press;
 use super::*;
-use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Scope};
+use crate::lean::code_review::{CHECK_SCOPE_AGAIN, Choices, Scope};
 use crate::lean::tui::review::{Failure, Hit, Kind, Tab};
 use crossterm::event::{KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::{Duration, Instant};
@@ -37,10 +37,12 @@ fn the_second_enter_starts_what_the_first_one_checked() {
     let (mut screen, start) = checked();
     let commit = "4f1c2ab0000000".to_owned();
     let scope = Scope::Project;
-    assert_eq!(
-        enter(&mut screen, start + LATER),
-        Act::Start { scope, commit }
-    );
+    let started = Act::Start {
+        choices: Choices::for_scope(&scope),
+        scope,
+        commit,
+    };
+    assert_eq!(enter(&mut screen, start + LATER), started);
     assert!(matches!(screen.check, ScopeCheck::Starting(_)));
     assert_eq!(enter(&mut screen, start + LATER * 2), Act::None);
 }

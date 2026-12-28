@@ -251,6 +251,8 @@ pub struct App {
     pub graph_grouping: graph::GroupingMode,
     /// Graph cards show their agents as pixel-art office workers.
     pub office_view: bool,
+    /// Whether pictures use the finest pixels, when the user chose.
+    pub(in crate::lean::tui) fine_pixels: Option<bool>,
     /// Where the look is kept for the next start. Without it a choice holds
     /// only until the end.
     pub(super) preferences: Option<crate::lean::preferences::Kept>,
@@ -469,6 +471,7 @@ macro_rules! initial_app {
             graph_collapsed: HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            fine_pixels: None,
             preferences: None,
             presence: Default::default(),
             graph_theme: None,
@@ -578,15 +581,6 @@ impl App {
 
     pub fn test_app_with_client_and_updates(client: Client, updates: UpdateSender) -> App {
         Self::bootstrap(client, updates)
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        // Backstop for paths that never reach shutdown_discovery: cancel
-        // every discovery run so its child and owned descendants are
-        // killed rather than abandoned with the frontend.
-        self.cancel_discovery();
     }
 }
 

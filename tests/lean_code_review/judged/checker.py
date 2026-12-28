@@ -4,9 +4,9 @@
 Files next to it steer it. `.fail.<role>` and `.hold.<role>` list lines of
 words: a check or confirm agent whose prompt holds all words of a line fails,
 or waits until the file is gone. `.joins` makes a confirm agent
-join its finding to one of another agent. `.meet` makes each lane wait for the other
-one, `.mutate` makes an agent change its checkout. Each run leaves a start and an end mark in
-`.marks`.
+join its finding to one of another agent. `.meet` holds a number: agents wait until so many
+reviewers have started. `.mutate` makes an agent change its checkout. Each run leaves a start
+and an end mark in `.marks`.
 
 The agent that writes the summary leaves its prompt in `.summary`; `.fail` and
 `.hold` steer it like the others.
@@ -35,10 +35,12 @@ def tool_schemas():
 
 
 def lines_of(path):
-    if not os.path.exists(path):
+    # The test may remove a control file at any moment.
+    try:
+        with open(path) as text:
+            return [line for line in text.read().splitlines() if line]
+    except FileNotFoundError:
         return []
-    with open(path) as text:
-        return [line for line in text.read().splitlines() if line]
 
 
 def agents_alive():
@@ -64,7 +66,7 @@ def built():
 def build():
     """Changes a source and leaves a new file and ignored build output."""
     os.makedirs("target", exist_ok=True)
-    open(os.path.join("target", role.replace(":", "-")), "w").close()
+    open(os.path.join("target", f"{role}-{len(built())}".replace(":", "-")), "w").close()
     change(subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.splitlines()[0])
 
 
@@ -78,6 +80,7 @@ def mark(event):
     status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True)
     entry = {"event": event, "role": role, "lane": lane, "files": [file[0] for file in files],
              "alive": agents_alive(), "dirty": bool(status.stdout), "built": built(),
+             "goes_on": "You go on with the same files" in prompt, "resumed": "resume" in sys.argv,
              "checkout": os.getcwd(), "told": [line for line in prompt.splitlines() if line.startswith(("- `", "Project commands "))]}
     with open(here + ".marks", "a") as record:
         record.write(json.dumps(entry) + "\n")
@@ -89,8 +92,9 @@ def matches(control):
 
 def meet():
     deadline = time.time() + 60
-    while os.path.exists(here + ".meet") and len({entry["lane"] for entry in marks()} - {"gate"}) < 2:
-        assert time.time() < deadline, "the other lane never started"
+    wanted = int((lines_of(here + ".meet") or ["0"])[0])
+    while len({entry["role"] for entry in marks() if entry["role"].startswith("code-reviewer:")}) < wanted:
+        assert time.time() < deadline, "the other reviewers never started"
         time.sleep(0.01)
 
 
@@ -104,7 +108,9 @@ def planted(path):
 
 
 def report():
-    checks = schemas["report_findings"]["checks"]["required"]
+    # The tool lists the checks of every turn on these files; the prompt those of this one.
+    known = schemas["report_findings"]["checks"]["properties"]
+    checks = [check for check in re.findall(r"^- (\S+): ", prompt, re.M) if check in known]
     paths = [path for path, _, _ in files]
     if gate:
         paths = subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.splitlines()
@@ -168,7 +174,7 @@ if not gate and matches(".fail." + kind):
     # Like a CLI whose login ended: it says so and stays; the runtime has to end it.
     with open("/dev/tty", "w") as screen:
         screen.write(f"\r\nNot logged in: the fixture fails this {kind} turn\r\n")
-elif kind == "code-check":
+elif kind == "code-reviewer":
     report()
 elif summary:
     summarise()

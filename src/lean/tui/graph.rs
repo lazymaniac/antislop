@@ -317,8 +317,8 @@ pub use canvas::Canvas;
 pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
 pub(super) use office::{
-    Attention, RECEPTIONIST, Resident, Tale, attention, names, receptionist, resident, sign_style,
-    tale,
+    Attention, RECEPTIONIST, Resident, Tale, attention, draws_fine_pixels, names, receptionist,
+    resident, sign_style, tale,
 };
 #[cfg(test)]
 #[path = "graph/tests.rs"]

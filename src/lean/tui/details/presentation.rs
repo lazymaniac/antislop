@@ -5,16 +5,22 @@ use unicode_width::UnicodeWidthStr;
 /// The widest hint that fits beside the tab numbers; a view without rounds
 /// does not offer to switch them, nor the conversation a session to show.
 pub fn details_footer_hint_for(key: &str, tab: usize, width: usize) -> String {
-    footer_hint_for(key, width, |width| details_footer_hint(tab, width))
+    let numbers = match width >= 45 {
+        true => format!("1–{} / ", tabs_for(key).len()),
+        false => String::new(),
+    };
+    footer_hint_for(key, &numbers, width, |width| {
+        details_footer_hint(tab, width)
+    })
 }
 
-fn footer_hint_for(key: &str, width: usize, hint: impl Fn(usize) -> &'static str) -> String {
-    let prefix = if width >= 45 {
-        format!("1–{} / ", tabs_for(key).len())
-    } else {
-        String::new()
-    };
-    let room = width.saturating_sub(UnicodeWidthStr::width(prefix.as_str()));
+fn footer_hint_for(
+    key: &str,
+    prefix: &str,
+    width: usize,
+    hint: impl Fn(usize) -> &'static str,
+) -> String {
+    let room = width.saturating_sub(UnicodeWidthStr::width(prefix));
     let rounds = key.contains(':') || planning_specialist(key).is_some();
     let shown = |width: usize| {
         let mut hint = hint(width).to_owned();
@@ -39,9 +45,13 @@ impl Details {
         // The legacy facade alone translates its integer selection. Workbench
         // content dispatches directly on the same typed tab as navigation.
         match self.workbench_tab {
-            Some(tab) => footer_hint_for(&self.key, width, |width| match tab {
+            // The row of tabs above shows the number of each.
+            Some(tab) => footer_hint_for(&self.key, "", width, |width| match tab {
                 crate::lean::tui::WorkbenchTab::Summary if self.shows_checks() => {
                     checks_hint(width)
+                }
+                crate::lean::tui::WorkbenchTab::Summary if self.shows_findings() => {
+                    findings_hint(width)
                 }
                 crate::lean::tui::WorkbenchTab::Summary if self.is_workbench_summary() => {
                     content_hint(width)
@@ -83,6 +93,16 @@ fn checks_hint(width: usize) -> &'static str {
         }
         45..=79 => "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · c comment · Esc",
         _ => "c com · Esc back",
+    }
+}
+
+fn findings_hint(width: usize) -> &'static str {
+    match width {
+        80.. => {
+            "Shift+←/→ tabs · ↑/↓ select finding · Enter open in code review · / search · ? help · Esc back"
+        }
+        45..=79 => "Shift+←/→ tabs · ↑/↓ select · Enter open · Esc",
+        _ => "↑/↓ · Enter · Esc back",
     }
 }
 

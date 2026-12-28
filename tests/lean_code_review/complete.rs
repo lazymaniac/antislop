@@ -27,11 +27,11 @@ const LEFT_OUT: [WorkKind; 7] = [
     WorkKind::Writing,
 ];
 /// Shipped checks that are not used like the others of their kind.
-const OF_TASKS: [&str; 8] = [
-    "R023", "R024", "R173", "R181", "R183", "R186", "R207", "R305",
+const OF_TASKS: [&str; 11] = [
+    "R023", "R024", "R173", "R181", "R183", "R186", "R202", "R207", "R208", "R210", "R305",
 ];
 const OF_CHANGES: [&str; 4] = ["R038", "R172", "R175", "R332"];
-const OF_EVERYTHING: [&str; 3] = ["R200", "R260", "R263"];
+const OF_EVERYTHING: [&str; 1] = ["R260"];
 
 /// The shipped risks, a custom one, a kind without any, and two commands.
 fn configure(config: &mut Config) {

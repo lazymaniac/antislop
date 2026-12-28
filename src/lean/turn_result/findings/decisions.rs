@@ -91,6 +91,7 @@ pub(super) fn require_decisions(decisions: &[Decision], part: &Part) -> Result<(
             &format!("decisions: {id} has more than one decision; keep one"),
         )?;
         require_earlier(decision, part)?;
+        require_no_trifle(decision, part)?;
     }
     let decided = |id: &&String| decisions.iter().any(|entry| &entry.finding == *id);
     let missing = part.candidates.iter().filter(|id| !decided(id));
@@ -100,6 +101,17 @@ pub(super) fn require_decisions(decisions: &[Decision], part: &Part) -> Result<(
         &format!(
             "decisions: no decision for {}; give exactly one per candidate",
             missing.join(", ")
+        ),
+    )
+}
+
+fn require_no_trifle(decision: &Decision, part: &Part) -> Result<()> {
+    let trifle = decision.verdict == Tested::Holds && decision.severity == Some(Severity::Low);
+    require(
+        !(part.no_trifles && trifle),
+        &format!(
+            "decisions ({}): this review leaves low findings out; reject it and give that as the reason",
+            decision.finding
         ),
     )
 }

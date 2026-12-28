@@ -5,7 +5,7 @@ use crate::support::helpers::{ENTER, RIGHT, escape, gone, open_writable, quit, s
 use crate::support::{Fixture, Foreground, Keyboard};
 use antislop::config::CodeReviewUse;
 use antislop::lean::code_review::{
-    Check, FindingState, NewFinding, Origin, PartFile, Scope, Severity, Source,
+    Check, Choices, FindingState, NewFinding, Origin, PartFile, Scope, Severity, Source,
 };
 use antislop::lean::code_size::Limits;
 use antislop::lean::store::{NewCodeReview, NewReviewPart, PartDone, PartKind, ReviewState, Store};
@@ -65,6 +65,7 @@ fn seed_review(store: &Store, conversation: &str) {
             check_of("cmd:1", Source::Command, "cargo test"),
         ],
         limits: Limits::default(),
+        choices: Choices::for_scope(&Scope::Project),
         parts: vec![
             part(PartKind::Size, "size:function_lines"),
             part(PartKind::Command, "cmd:1"),

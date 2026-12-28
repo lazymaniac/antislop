@@ -38,8 +38,14 @@ fn card_text(view: &View, key: &str) -> Option<String> {
         crate::lean::COMMENT_ORCHESTRATOR => {
             Some("Answers your comments and acts on them.".to_owned())
         }
-        _ => task_card_text(view, key),
+        _ => task_card_text(view, key).or_else(|| review_card_text(view, key)),
     }
+}
+
+/// What an agent of a code review works on, or worked on last.
+fn review_card_text(view: &View, key: &str) -> Option<String> {
+    let work = view.agents.get(key)?.review.as_ref()?;
+    Some(format!("{}: {}", work.place, work.activity()))
 }
 
 fn task_card_text(view: &View, key: &str) -> Option<String> {

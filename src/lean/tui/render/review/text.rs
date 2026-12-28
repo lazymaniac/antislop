@@ -1,10 +1,9 @@
 //! Words, cuts and styles the tabs share.
 
-use super::super::super::review::Finding;
 use super::super::super::theme::Theme;
 use super::super::super::view::wrap;
 use super::super::super::*;
-use crate::lean::code_review::{Outcome, Severity};
+use crate::lean::code_review::Severity;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -68,14 +67,4 @@ pub(super) fn wrapped(text: &str, width: u16) -> Vec<Line<'static>> {
 /// The severity where a line has room for one letter.
 pub(super) fn severity_letter(severity: Severity) -> String {
     severity.name()[..1].to_ascii_uppercase()
-}
-
-/// How far a fix of the finding came; nothing when it was never sent to one.
-pub(super) fn outcome_word(finding: &Finding) -> Option<&'static str> {
-    match finding.outcome? {
-        Outcome::Waiting | Outcome::Fixing | Outcome::Checking => Some("in fix"),
-        Outcome::Failing => Some("failing"),
-        Outcome::Left => Some("left"),
-        Outcome::Fixed => None,
-    }
 }

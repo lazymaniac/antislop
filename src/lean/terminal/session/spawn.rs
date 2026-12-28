@@ -1,4 +1,5 @@
 use super::super::*;
+use super::temporary::{self, Temporary};
 use crate::lean::{process_tree, store};
 
 struct PtyChild {
@@ -6,6 +7,7 @@ struct PtyChild {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     registration: Option<(std::sync::Weak<Core>, u32)>,
     marker: String,
+    temporary: Temporary,
 }
 
 impl Session {
@@ -29,6 +31,7 @@ impl Session {
             pending_resize: None,
             registration: pty.registration,
             marker: pty.marker,
+            temporary: Some(pty.temporary),
             exit_seen: None,
         })
     }
@@ -41,8 +44,14 @@ fn spawn_child(
     columns: u16,
     rows: u16,
 ) -> Result<PtyChild> {
-    let marker = process_marker(core)?;
+    let state = core
+        .upgrade()
+        .map(|core| core.state.clone())
+        .ok_or_else(|| invalid("daemon stopped"))?;
+    let marker = process_tree::marker(&state);
     command.env(process_tree::MARKER, &marker);
+    let temporary = Temporary::create(&state)?;
+    command.env(temporary::VARIABLE, temporary.path());
     let pair = NativePtySystem::default()
         .openpty(pty_size(columns, rows))
         .map_err(invalid)?;
@@ -54,13 +63,8 @@ fn spawn_child(
         child,
         registration,
         marker,
+        temporary,
     })
-}
-
-fn process_marker(core: &std::sync::Weak<Core>) -> Result<String> {
-    core.upgrade()
-        .map(|core| process_tree::marker(&core.state))
-        .ok_or_else(|| invalid("daemon stopped"))
 }
 
 fn register_child(

@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn check_and_confirm_roles_state_the_boundary_in_their_assignment() {
-        for role in ["code-check:p1", "code-confirm:p1"] {
+        for role in ["code-reviewer:p1", "code-verifier:p1"] {
             assert!(assignment_states_read_only(role), "{role}");
             assert!(!review_only_role(role), "{role}");
         }

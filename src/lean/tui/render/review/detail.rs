@@ -3,7 +3,6 @@
 use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen, title_of};
 use super::super::super::theme::{Paragraphs, Theme, wrapped_rows};
 use super::super::super::*;
-use super::text::outcome_word;
 use crate::lean::code_review::{FindingState, Origin};
 
 pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &mut Findings, theme: &Theme) {
@@ -79,13 +78,13 @@ fn paragraphs(
 
 /// The mark and the severity.
 fn head(findings: &Findings, finding: &Finding) -> String {
-    let mark = match outcome_word(finding) {
+    let mark = match finding.outcome_word() {
         _ if finding.state == FindingState::Outside => "outside the scope",
         Some("in fix") => "in fix",
         _ if findings.marks.shown(finding) => "[x]",
         _ => "[ ]",
     };
-    let failed = outcome_word(finding).filter(|_| !finding.in_fix());
+    let failed = finding.outcome_word().filter(|_| !finding.in_fix());
     let failed = failed.map_or_else(String::new, |word| format!("  {word}"));
     format!("{mark} {}{failed}", finding.severity.name())
 }

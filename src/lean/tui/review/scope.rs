@@ -1,6 +1,6 @@
 //! The form that names what to review.
 
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Choices, Scope};
 use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -61,7 +61,14 @@ pub enum Field {
     Commit,
     From,
     To,
+    /// How many reviewers work at the same time.
+    Reviewers,
+    /// Whether findings of low severity are reported.
+    Trifles,
 }
+
+/// What is chosen for every kind of scope.
+const CHOICES: [Field; 2] = [Field::Reviewers, Field::Trifles];
 
 impl Field {
     pub fn label(self) -> &'static str {
@@ -71,7 +78,13 @@ impl Field {
             Self::Commit => "Commit",
             Self::From => "From",
             Self::To => "To",
+            Self::Reviewers => "Reviewers",
+            Self::Trifles => "Severity",
         }
+    }
+
+    pub fn is_choice(self) -> bool {
+        CHOICES.contains(&self)
     }
 }
 
@@ -82,6 +95,9 @@ pub struct ScopeForm {
     pub kind: Kind,
     /// `None` is the kind itself.
     pub focus: Option<Field>,
+    /// What the user chose instead of the usual for the scope.
+    reviewers: Option<u32>,
+    trifles: Option<bool>,
     texts: [InputBuffer; 5],
     /// The paths of a prepared scope, which may be more than one.
     listed: Vec<String>,
@@ -90,6 +106,19 @@ pub struct ScopeForm {
 impl ScopeForm {
     pub fn text(&self, field: Field) -> &InputBuffer {
         &self.texts[field as usize]
+    }
+
+    pub fn choices(&self) -> Choices {
+        let usual = Choices::for_scope(&self.scope());
+        Choices {
+            reviewers: self.reviewers.unwrap_or(usual.reviewers),
+            trifles: self.trifles.unwrap_or(usual.trifles),
+        }
+    }
+
+    /// Whether the focused field takes what is typed.
+    pub fn typing(&self) -> bool {
+        self.focus.is_some_and(|field| !field.is_choice())
     }
 
     fn typed(&self, field: Field) -> String {
@@ -157,9 +186,20 @@ impl ScopeForm {
         self.focus = None;
     }
 
-    /// Tab and Shift+Tab move between the kind and its fields.
+    /// The arrows beside a choice.
+    pub fn choose(&mut self, field: Field, back: bool) {
+        self.focus = Some(field);
+        let choices = self.choices();
+        match field {
+            Field::Reviewers => self.reviewers = Some(choices.stepped(!back).reviewers),
+            Field::Trifles => self.trifles = Some(!choices.trifles),
+            _ => {}
+        }
+    }
+
+    /// Tab and Shift+Tab move between the kind, its fields and the choices.
     fn step_focus(&mut self, back: bool) {
-        let fields = self.kind.fields();
+        let fields = [self.kind.fields(), &CHOICES].concat();
         let now = self
             .focus
             .and_then(|focus| fields.iter().position(|field| *field == focus));
@@ -177,6 +217,11 @@ impl ScopeForm {
             (KeyCode::BackTab, _) => self.step_focus(true),
             (KeyCode::Left, None) => self.turn(true),
             (KeyCode::Right, None) => self.turn(false),
+            (code, Some(field)) if field.is_choice() => match code {
+                KeyCode::Left => self.choose(field, true),
+                KeyCode::Right | KeyCode::Char(' ') => self.choose(field, false),
+                _ => {}
+            },
             // Ctrl+J is a newline, which a one-line field cannot hold.
             (KeyCode::Char('j'), _) if control => {}
             (_, Some(field)) => self.texts[field as usize].edit_key(key),
@@ -185,7 +230,7 @@ impl ScopeForm {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if let Some(field) = self.focus {
+        if let Some(field) = self.focus.filter(|field| !field.is_choice()) {
             let text = sanitize_single_line_paste(text);
             self.texts[field as usize].insert_str(&text);
         }
