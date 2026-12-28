@@ -88,10 +88,12 @@ fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> 
 
 #[test]
 fn prompts_name_files_and_checks_without_contents_and_are_read_only() {
-    for prompt in prompts_for(Target::Existing, &[check("R001")], None) {
+    let rules = [reading_rules(), trying_rules()];
+    let prompts = prompts_for(Target::Existing, &[check("R001")], None);
+    for (prompt, rules) in prompts.iter().zip(rules) {
         assert!(prompt.contains("- src/a.rs lines 10-90"), "{prompt}");
         assert!(prompt.contains("- R001: TEXT_OF_R001"), "{prompt}");
-        assert!(prompt.contains(prompts::CHECKOUT_REVIEW), "{prompt}");
+        assert!(prompt.contains(&rules), "{prompt}");
         assert!(!prompt.contains(CONTENT), "{prompt}");
     }
 }

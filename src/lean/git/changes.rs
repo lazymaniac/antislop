@@ -69,7 +69,25 @@ fn add_untracked(dir: &Path, stat: &mut ChangeStat) -> Result<()> {
 
 /// The files below `dir` that git does not know yet and does not ignore.
 fn untracked(dir: &Path) -> Result<Vec<OsString>> {
-    let args = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    listed(dir, &["--others"])
+}
+
+/// What git ignores in the checkout `dir`: files, and directories that hold
+/// nothing else.
+pub(in crate::lean) fn ignored(dir: &Path) -> Result<Vec<PathBuf>> {
+    let listed = listed(dir, &["--others", "--ignored", "--directory"])?;
+    // Read as components, a path loses the slash that ends a directory.
+    let paths = listed.iter().map(|path| Path::new(path).components());
+    Ok(paths.map(|path| path.as_path().to_owned()).collect())
+}
+
+/// The files of the checkout `dir` that git knows or would add.
+pub(in crate::lean) fn not_ignored(dir: &Path) -> Result<Vec<OsString>> {
+    listed(dir, &["--cached", "--others"])
+}
+
+fn listed(dir: &Path, which: &[&str]) -> Result<Vec<OsString>> {
+    let args = [&["ls-files"], which, &["--exclude-standard", "-z", "--"]].concat();
     let listed = super::recovery::raw_git(dir, &args)?;
     let paths = listed.split(|byte| *byte == 0);
     let paths = paths.filter(|path| !path.is_empty());

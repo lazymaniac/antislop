@@ -21,7 +21,7 @@ pub(crate) use session::handles::{
     buffer, displayed_with_blank_lines, drain, quiet_for, scrollback_rows_text, tail,
     without_blank_rows,
 };
-pub(in crate::lean) use session::temporary::remove_leftovers;
+pub(in crate::lean) use session::temporary::{remove_leftovers, shared as shared_temporary};
 #[cfg(test)]
 pub(crate) use session::{disconnect_for_test, print_late_for_test};
 

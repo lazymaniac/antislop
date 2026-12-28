@@ -240,11 +240,24 @@ and take one portion after another:
 | Fix checker | Checks a finding again after its fix. |
 | Review summary writer | Writes the summary at the end of a review of a change. |
 
-Each reviewer and the fact checker with the same number share a copy of the
-project outside your checkout. They may build it, run its tests and try changes
-in it. Changed files are put back before each turn, while the build output stays,
-so only their first build takes long. It takes disk space for every reviewer, up
-to about 10 GB each, until the review ends or stops.
+None of them works in your checkout. All reviewers read in one copy of the
+project, in which they change nothing. A fact checker may have to change the code
+or add a test to prove a finding, so each one has a copy of its own, and what it
+changed there is put back before its next turn.
+
+Building costs far more time and memory than reading, so it works like this:
+
+- antislop builds once. The commands in [`[verification]`](#project-checks-verification)
+  run in a copy of their own. What they build is copied to where an agent first
+  builds something. This takes seconds and little disk space on a file system
+  that can share the data (APFS on a Mac, Btrfs or XFS on Linux). On any other
+  one, and in a project without such commands, the first build in each copy of
+  the project is a full one.
+- Only a few builds run at once, one for every four processors, in all your
+  projects together. The other agents go on reading meanwhile.
+
+The build output in such a copy is deleted when it passes 20 GB, and when the
+review ends or stops.
 
 Two things are up to you, before the review starts and while it runs:
 

@@ -1,12 +1,15 @@
 //! A judged or gate part: a check agent looks for problems, and a confirm
 //! agent with the same profile tests what it found, in a session of its own.
-//! Both sit at one desk and work on the reviewed commit, in the checkout of
-//! that desk or in the one of the gates. What they report is saved by their
-//! result tool, so only what is missing runs again.
+//! Both sit at one desk and work on the reviewed commit. The check agents of
+//! all desks read in one checkout that nobody changes. A confirm agent may have
+//! to change something to prove a finding, so it has a checkout of its own, and
+//! the agents of the gates, who never work at the same time, share one. What
+//! they report is saved by their result tool, so only what is missing runs
+//! again.
 
 use super::desks::Desk;
 use super::gate::commands_run;
-use super::job::{GATES_CHECKOUT, Job, independent_turn};
+use super::job::{Job, independent_turn};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
 use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
@@ -151,7 +154,7 @@ impl<'a> Judged<'a> {
         mut prompt: impl FnMut(&Brief<'_>, SessionContext, &mut TurnInputs) -> String,
     ) -> Result<String> {
         let role = turn.role;
-        let directory = self.directory()?;
+        let directory = self.directory(turn.shown.step)?;
         let dir = directory.to_string_lossy().into_owned();
         let brief = self.brief(&dir);
         let missing = || Error::Invalid("this part names no reviewer".into());
@@ -175,14 +178,15 @@ impl<'a> Judged<'a> {
         self.job.record_turn(position, &role)
     }
 
-    /// The project's directory in the checkout of the gates or of this desk.
-    fn directory(&self) -> Result<PathBuf> {
-        let name = match self.part.kind {
-            PartKind::Gate => GATES_CHECKOUT.to_owned(),
-            _ => format!("reviewer-{}", self.desk.name),
+    /// The project's directory in the checkout for a turn of this `step`.
+    fn directory(&self, step: Step) -> Result<PathBuf> {
+        let job = self.job;
+        let checkout = match (self.part.kind, step) {
+            (PartKind::Gate, _) => job.snapshot_checkout("gates")?,
+            (_, Step::Check) => job.reading_checkout()?,
+            _ => job.snapshot_checkout(&format!("checker-{}", self.desk.name))?,
         };
-        self.job
-            .at_project_prefix(&self.job.snapshot_checkout(&name)?)
+        job.at_project_prefix(&checkout)
     }
 
     fn brief<'b>(&'b self, dir: &'b str) -> Brief<'b> {

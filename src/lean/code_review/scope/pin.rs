@@ -5,10 +5,20 @@ use crate::lean::git;
 use crate::lean::tasks::valid_checkout_name;
 use crate::{Result, require};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 const REFS: &str = "refs/antislop/code-review";
 pub(super) const DIRECTORY: &str = "code-reviews";
+/// Twice what the baseline may take, because a copy of its build output is in
+/// each checkout. Beyond this size the output is deleted and copied again.
+const MAX_BYTES: u64 = 20_000_000_000;
+/// How often a checkout is put back whose index another git may hold, and the
+/// time between two tries.
+const TRIES: u32 = 20;
+const BETWEEN_TRIES: Duration = Duration::from_millis(100);
 
 /// The ref and checkouts of one review.
 pub struct Pin<'a> {
@@ -34,6 +44,32 @@ impl Pin<'_> {
         if !restored(&path, commit) {
             self.add(&path, commit)?;
         }
+        Ok(path)
+    }
+
+    /// Like [`Pin::checkout`], for one that others may be reading in: it is put
+    /// back, but never made again under them.
+    pub fn shared_checkout(&self, name: &str, commit: &str) -> Result<PathBuf> {
+        let path = self.directory()?.join(checked(name)?);
+        if !complete(&path) {
+            self.add(&path, commit)?;
+            return Ok(path);
+        }
+        let put_back = || {
+            (0..TRIES).any(|_| {
+                let done = restored(&path, commit);
+                if !done {
+                    thread::sleep(BETWEEN_TRIES);
+                }
+                done
+            })
+        };
+        // No git that still runs keeps the index locked for so long.
+        if !put_back() && remove_index_lock(&path)? {
+            put_back();
+        }
+        // What differs now is being written at this moment, and the next turn
+        // puts it back.
         Ok(path)
     }
 
@@ -119,6 +155,13 @@ impl Pin<'_> {
         Ok(format!("{REFS}/{review}"))
     }
 
+    /// The state directory that `checkout` belongs to, if a review made it.
+    pub(in crate::lean) fn state_of(checkout: &Path) -> Option<&Path> {
+        let reviews = checkout.parent()?.parent()?;
+        let state = reviews.parent()?;
+        (reviews.file_name()? == DIRECTORY).then_some(state)
+    }
+
     fn directory(&self) -> Result<PathBuf> {
         Ok(self.state.join(DIRECTORY).join(checked(self.review)?))
     }
@@ -155,6 +198,17 @@ fn review_names(names: impl Iterator<Item = String>) -> Vec<String> {
     names.filter(|name| valid_checkout_name(name)).collect()
 }
 
+/// Removes the lock that a git command left which was ended, and says whether
+/// there was one.
+fn remove_index_lock(checkout: &Path) -> Result<bool> {
+    let lock = git::ok(checkout, &["rev-parse", "--git-path", "index.lock"])?;
+    match fs::remove_file(checkout.join(lock)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Git keeps a new worktree locked until its files are all written.
 fn complete(checkout: &Path) -> bool {
     checkout.join(".git").is_file()
@@ -166,7 +220,7 @@ fn complete(checkout: &Path) -> bool {
 fn restored(checkout: &Path, commit: &str) -> bool {
     complete(checkout)
         && git::reset_to_commit(checkout, commit).is_ok()
-        && git::limit_build_output(checkout).is_ok()
+        && git::limit_build_output(checkout, MAX_BYTES).is_ok()
         && holds(checkout, commit)
 }
 

@@ -79,6 +79,12 @@ fn the_same_reviewers_take_one_portion_after_another() {
         "code-verifier:2",
     ];
     assert_eq!(roles(&marks), expected.map(String::from).into());
+    for mark in starts(&marks) {
+        let own = mark.role.replace("code-verifier:", "checker-");
+        let shared = mark.role.starts_with(REVIEWER);
+        let expected = if shared { "reviewers" } else { &*own };
+        assert!(mark.checkout.ends_with(&format!("/{expected}")), "{mark:?}");
+    }
 }
 
 #[test]

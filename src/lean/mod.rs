@@ -12,6 +12,7 @@ mod core;
 pub use crate::lean::core::Startup;
 pub use crate::lean::core::orchestration::comment_helpers::comment_label;
 mod agent_tools;
+pub mod build_turn;
 pub mod daemon;
 pub mod diff;
 pub mod doctor;

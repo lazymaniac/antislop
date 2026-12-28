@@ -74,7 +74,7 @@ fn prefix(state: &Path) -> String {
 
 /// The path is short, because a program that opens a socket in its temporary
 /// directory may use about a hundred characters for the whole path.
-fn shared() -> Result<PathBuf> {
+pub(in crate::lean) fn shared() -> Result<PathBuf> {
     // SAFETY: geteuid has no arguments or failure modes.
     let user = unsafe { libc::geteuid() };
     let path = std::fs::canonicalize("/tmp")?.join(format!("antislop-{user}"));
