@@ -9,20 +9,23 @@ pairs to docs/images as the project README screenshots.
 Usage:
   python3 scripts/render_captures.py RUN_DIR [--out DIR] [--only NAME ...]
 
-Requires Pillow (any environment with `pip install pillow`).
+Requires Pillow and ijson (any environment with `pip install pillow ijson`).
 """
 import argparse
 import re
-import sys
 from pathlib import Path
 
 import ijson
 from PIL import Image, ImageDraw, ImageFont
 
 CELL_W, CELL_H = 10, 20
+# The regular and the bold face of each font: its file and its number in there.
 FONT_CANDIDATES = (
-    "/System/Library/Fonts/Menlo.ttc",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    (("/System/Library/Fonts/Menlo.ttc", 0), ("/System/Library/Fonts/Menlo.ttc", 1)),
+    (
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 0),
+    ),
 )
 
 # (source fixture, geometry, output name) triples for the README screenshots.
@@ -48,12 +51,13 @@ def parse_color(value, default):
     return tuple(int(match.group(i)) for i in (1, 2, 3))
 
 
-def load_font(size):
-    for candidate in FONT_CANDIDATES:
-        path = Path(candidate)
-        if path.exists():
-            return ImageFont.truetype(str(path), size)
-    raise SystemExit("no monospaced font found; checked %s" % ", ".join(FONT_CANDIDATES))
+def load_fonts(size):
+    """The regular and the bold face of the first font that is installed."""
+    for faces in FONT_CANDIDATES:
+        if all(Path(path).exists() for path, _ in faces):
+            return [ImageFont.truetype(path, size, index=index) for path, index in faces]
+    checked = ", ".join(path for faces in FONT_CANDIDATES for path, _ in faces)
+    raise SystemExit(f"no monospaced font found; checked {checked}")
 
 
 def render(cells, width, height, font, font_bold):
@@ -68,13 +72,13 @@ def render(cells, width, height, font, font_bold):
         bg = parse_color(cell.get("bg"), (25, 34, 38))
         if "REVERSED" in modifiers:
             fg, bg = bg, fg
-        if "DIM" in modifiers or "FAINT" in modifiers:
+        if "DIM" in modifiers:
             base = parse_color(cell.get("bg"), (25, 34, 38))
             fg = tuple((c + b) // 2 for c, b in zip(fg, base))
         x, y = cell["x"] * CELL_W, cell["y"] * CELL_H
         if bg != (25, 34, 38):
             draw.rectangle((x, y, x + CELL_W - 1, y + CELL_H - 1), fill=bg)
-        if text == " " or text == "":
+        if text == " ":
             continue
         face = font_bold if "BOLD" in modifiers else font
         draw.text((x + CELL_W // 2, y + CELL_H // 2), text, font=face, fill=fg, anchor="mm")
@@ -85,7 +89,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--out", type=Path, default=Path("docs/images"))
-    parser.add_argument("--only", nargs="*", default=None)
+    names = [name for _, _, name in SHOTS]
+    parser.add_argument("--only", nargs="+", choices=names, metavar="NAME", help="of " + ", ".join(names))
     args = parser.parse_args()
 
     catalog = args.run_dir / "final-renders.json"
@@ -94,10 +99,9 @@ def main():
 
     wanted = {f"{fixture}@{geometry}": name for fixture, geometry, name in SHOTS}
     if args.only:
-        wanted = {k: v for k, v in wanted.items() if Path(v).name in args.only}
+        wanted = {k: v for k, v in wanted.items() if v in args.only}
 
-    font = load_font(17)
-    font_bold = load_font(17)
+    font, font_bold = load_fonts(17)
     with catalog.open("rb") as stream:
         for record in ijson.items(stream, "renders.item"):
             sample = record.get("sample")
