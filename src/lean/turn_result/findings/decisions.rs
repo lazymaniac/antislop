@@ -25,6 +25,7 @@ pub struct Decision {
     /// An older stored result says only whether the finding `holds`.
     #[serde(alias = "holds", deserialize_with = "tested")]
     pub verdict: Tested,
+    /// Always there when the finding holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
     /// Another finding that reports the same defect.
@@ -58,7 +59,7 @@ fn require_complete(decision: &Decision) -> Result<()> {
         &format!("decisions ({id}): give the reason from the files"),
     )?;
     require(
-        decision.severity.is_some(),
+        decision.severity.is_some() || decision.verdict != Tested::Holds,
         &format!("decisions ({id}): give the severity, also when the reported one is right"),
     )?;
     require(

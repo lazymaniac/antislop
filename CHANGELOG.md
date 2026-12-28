@@ -55,7 +55,8 @@ one kind of work, and a project can replace them.
 - The agents of a code review stay from its start to its end. Each reviewer takes
   one portion of the files after another, reads it once for all lists of checks,
   and has a fact checker beside it. Before, every part and every list started
-  new agents with names like "code check 843".
+  new agents with names like "code check 843". The two build and test in one
+  checkout of their own, so only their first build is a full one.
 - You choose how many reviewers work at once, before a code review and while it
   runs (`+` and `-`). It starts at 16 and has no upper limit. Before, the number
   followed from your profiles and could not be changed.

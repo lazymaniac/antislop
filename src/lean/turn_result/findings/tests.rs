@@ -65,7 +65,7 @@ fn a_check_entry_with_a_wrong_type_or_unknown_key_is_refused() {
 }
 
 #[test]
-fn a_decision_needs_a_severity_and_only_one_that_holds_repeats_another() {
+fn only_a_finding_that_holds_needs_a_severity_and_repeats_another() {
     let decide = |more: Value| {
         let mut decision = json!({"finding":"F2","verdict":"holds","reason":"Read it"});
         let fields = more.as_object().unwrap().clone();
@@ -74,6 +74,9 @@ fn a_decision_needs_a_severity_and_only_one_that_holds_repeats_another() {
     };
     let refused = |more: Value| decide(more).unwrap_err().to_string();
     assert!(refused(json!({})).contains("decisions (F2): give the severity"));
+    for verdict in ["rejected", "not_checked"] {
+        decide(json!({"verdict":verdict})).unwrap();
+    }
     let rejected = json!({"severity":"low","verdict":"rejected","same_as":"F1"});
     assert!(refused(rejected).contains("same_as needs verdict holds"));
     let unknown = json!({"severity":"low","verdict":"maybe"});

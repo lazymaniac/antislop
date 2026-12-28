@@ -116,10 +116,38 @@ pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
-/// Deletes what Git ignores in a checkout, such as build output, without any hook.
-pub(crate) fn remove_ignored(path: &Path) -> Result<()> {
+/// Build tools add output for every commit and never remove any.
+const MAX_CHECKOUT_BYTES: u64 = 10_000_000_000;
+
+/// Deletes what Git ignores in a checkout, such as build output, once the
+/// checkout is larger than `MAX_CHECKOUT_BYTES`. The next build is then a full
+/// one. No hook runs.
+pub(crate) fn limit_build_output(path: &Path) -> Result<()> {
+    let bytes = size(path).map_err(|error| {
+        Error::Invalid(format!("could not measure {}: {error}", path.display()))
+    })?;
+    if bytes <= MAX_CHECKOUT_BYTES {
+        return Ok(());
+    }
     let clean = ["clean", "--quiet", "--force", "-d", "-X"];
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
+}
+
+/// Bytes of the files below `path`, without following links. Build tools link
+/// one file into several directories; each link counts its share.
+fn size(path: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        bytes += if metadata.is_dir() {
+            size(&entry.path())?
+        } else {
+            metadata.len() / metadata.nlink().max(1)
+        };
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {

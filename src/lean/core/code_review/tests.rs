@@ -205,7 +205,10 @@ fn a_stopped_review_makes_no_further_checkout() {
         }
         let _ = entered.send(());
         wait_until(|| job.slot.was_stopped());
-        let made = [job.snapshot_checkout("late"), job.gates_checkout()];
+        let made = [
+            job.snapshot_checkout("late"),
+            job.snapshot_checkout("gates"),
+        ];
         let _ = asked.send(made.map(|checkout| checkout.is_ok()));
         Err(Error::Invalid("interrupted".into()))
     };

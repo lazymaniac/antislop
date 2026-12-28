@@ -240,6 +240,12 @@ and take one portion after another:
 | Fix checker | Checks a finding again after its fix. |
 | Review summary writer | Writes the summary at the end of a review of a change. |
 
+Each reviewer and the fact checker with the same number share a copy of the
+project outside your checkout. They may build it, run its tests and try changes
+in it. Changed files are put back before each turn, while the build output stays,
+so only their first build takes long. It takes disk space for every reviewer, up
+to about 10 GB each, until the review ends or stops.
+
 Two things are up to you, before the review starts and while it runs:
 
 | Choice | On the scope step | On the other tabs |

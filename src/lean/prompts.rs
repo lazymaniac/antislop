@@ -243,6 +243,9 @@ macro_rules! severity_scale {
 
 pub(crate) const FINDING_SEVERITY_SCALE: &str = severity_scale!("");
 
+pub(crate) const DECISION_SEVERITY: &str =
+    severity_scale!(" Needed when the finding holds; leave it out otherwise");
+
 pub(crate) const REVIEW_SEVERITY: &str = severity_scale!(
     " critical, high and medium send the task back; low is non-blocking and must not alone mark a satisfied check issue"
 );
@@ -625,6 +628,9 @@ pub(crate) const CANDIDATE_RESULT_INDEX_LABEL: &str = "Candidate result index";
 
 // tasks/prompts/requirements.rs
 pub(crate) const READ_ONLY_REVIEW: &str = "Review only: do not modify, create, delete or commit project files, or repair the reviewed result. Read files, inspect diffs and run checks that preserve the reviewed source. Report repairs for the worker; preserve user changes. Put temporary files, copies of the project and their build output under $TMPDIR, not directly in /tmp: $TMPDIR is yours alone and is deleted when you end, so a report states what you ran and saw instead of pointing there.";
+
+/// For the agents of a code review, who have a checkout of their own.
+pub(crate) const CHECKOUT_REVIEW: &str = "Review only: report problems, do not repair them, and commit nothing. This checkout belongs to you and to the agent who works on the same files before or after you. Build and test here, not in a copy: what Git ignores, such as build output, stays for the next turns, so only the first build is slow. You may change a file or add a test here to try something. Every file is put back to the reviewed commit before the next turn, so give lines as they are in that commit. Many agents work on this computer at the same time: run only what a check or a finding needs, for example one test instead of the whole suite. Put other temporary files under $TMPDIR, not directly in /tmp: it is yours alone and is deleted when you end, so a report states what you ran and saw instead of pointing there.";
 
 macro_rules! task_review_rules {
     ($closure:literal) => {
@@ -1136,7 +1142,6 @@ macro_rules! template {
          End with `report_findings`." };
     (GATE_COMMAND_RESULT) => { "- `{command}`: {status}. {note}" };
     (GATE_AGENT_PROMPT) => { "You are an independent quality gate in {dir}. Examine the whole scope below against your check and report the problems you find; a second agent tests your findings. Report only: do not repair, refactor or format anything. {read_only}\n\n\
-         You may build the project and run its tests and tools here; build output may stay in this checkout.\n\n\
          Files of the scope (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\
          Your check:\n{checks}\n\n\
          {commands}\n\n\
