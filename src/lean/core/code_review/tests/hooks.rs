@@ -36,9 +36,9 @@ fn the_checkouts_of_a_review_are_made_and_reused_without_a_hook_of_the_commit() 
     work_in(&agents);
     assert_eq!(pin.checkout("head", &commit).unwrap(), agents);
     assert_eq!(besides(&agents, &commit), "!! target/built");
-    let baseline = commands().unwrap();
+    let baseline = commands().unwrap().to_owned();
     work_in(&baseline);
-    assert_eq!(commands().unwrap(), baseline);
+    assert_eq!(*commands().unwrap(), *baseline);
     assert_eq!(besides(&baseline, &commit), "!! target/built");
 
     assert_eq!(hooks_run(ran.path()), [""; 0]);

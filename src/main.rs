@@ -1,4 +1,4 @@
-use antislop::lean::{cli, daemon, mcp};
+use antislop::lean::{build_turn, cli, daemon, mcp};
 use antislop::{Error, Result};
 use std::ffi::OsString;
 use std::path::Path;
@@ -111,6 +111,8 @@ fn run() -> Result<()> {
             println!("{}", daemon::runtime_preflight(project, config, state)?);
             Ok(())
         }
+        // Put before a build or a test by the agents of a code review.
+        Some("__build") => std::process::exit(build_turn::run(&args[1..])?),
         // Started by Agy as its stdio MCP server; see `antislop setup agy`.
         Some("mcp-bridge") => mcp::bridge(),
         Some("setup") => cli::setup(&args[1..]),

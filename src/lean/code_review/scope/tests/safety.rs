@@ -5,7 +5,7 @@ use crate::hash;
 use crate::lean::code_review::scope::Pin;
 use std::collections::BTreeMap;
 use std::fs::{File, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -198,6 +198,31 @@ fn a_changed_checkout_is_put_back() {
 }
 
 #[test]
+fn a_shared_checkout_is_put_back_and_never_made_again() {
+    let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
+    let pin = Pin {
+        repository: dir.path(),
+        state: state_dir.path(),
+        review: "review-5",
+    };
+    let commit = git::head(dir.path()).unwrap();
+    let path = pin.shared_checkout("reviewers", &commit).unwrap();
+    let made = path.metadata().unwrap().ino();
+    let source = fs::read(path.join("src/lib.rs")).unwrap();
+    write(&path, "left-behind", "by an agent\n");
+    write(&path, "src/lib.rs", "changed\n");
+    let lock = git::ok(&path, &["rev-parse", "--git-path", "index.lock"]).unwrap();
+    fs::write(path.join(&lock), "").unwrap();
+
+    assert_eq!(pin.shared_checkout("reviewers", &commit).unwrap(), path);
+
+    assert!(!path.join("left-behind").exists());
+    assert!(!path.join(lock).exists());
+    assert_eq!(fs::read(path.join("src/lib.rs")).unwrap(), source);
+    assert_eq!(path.metadata().unwrap().ino(), made);
+}
+
+#[test]
 fn build_output_stays_in_a_checkout_until_it_is_too_large() {
     let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
     let root = dir.path();
@@ -222,7 +247,7 @@ fn build_output_stays_in_a_checkout_until_it_is_too_large() {
 
     // Sparse: it has the size and takes no space.
     let output = fs::File::create(path.join("build/output")).unwrap();
-    output.set_len(10_000_000_001).unwrap();
+    output.set_len(20_000_000_001).unwrap();
     pin.checkout("head", &commit).unwrap();
     assert!(!path.join("build/output").exists());
     assert!(path.join("src/lib.rs").exists());

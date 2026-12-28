@@ -9,7 +9,28 @@ use crate::lean::core::migration::relocation::link::{
 };
 use crate::lean::paths::present;
 use crate::lean::*;
-use std::fs;
+use std::fs::{self, File};
+use std::ops::Deref;
+
+/// Build tools add output for every base. Beyond this size the baseline starts
+/// over, which costs one full build.
+const MAX_BYTES: u64 = 10_000_000_000;
+
+/// The baseline, for as long as a check needs it. Agents of a code review copy
+/// its build output, and wait for that until this is dropped.
+#[derive(Debug)]
+pub(in crate::lean::core) struct Baseline {
+    path: PathBuf,
+    _alone: File,
+}
+
+impl Deref for Baseline {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
 
 /// What is at the baseline's place, when it is not refused.
 enum Found {
@@ -37,23 +58,40 @@ impl Core {
         &self,
         project: &Path,
         base: &str,
-    ) -> Result<PathBuf> {
+    ) -> Result<Baseline> {
         let path = self.state.canonicalize()?.join(BASELINE);
-        match found_at(project, &path, &self.store.former_paths(&path)?)? {
+        let found = found_at(project, &path, &self.store.former_paths(&path)?)?;
+        if matches!(found, Found::Nothing) {
+            create_directory(directory_of(&path))?;
+        }
+        let alone = alone(directory_of(&path))?;
+        match found {
             Found::Usable => {
                 git::reset_to_commit(&path, base)?;
-                git::limit_build_output(&path)?;
-                return Ok(path);
+                git::limit_build_output(&path, MAX_BYTES)?;
+                return Ok(Baseline {
+                    path,
+                    _alone: alone,
+                });
             }
             Found::Stale => empty_stale(&path)?,
-            Found::Nothing => create_directory(directory_of(&path))?,
+            Found::Nothing => {}
         }
         // A check never prunes, which could drop a checkout waiting for repair.
         // This takes over the path's own registration, even one locked by a
         // creation that was killed.
         git::add_detached(project, &path, base)?;
-        Ok(path)
+        Ok(Baseline {
+            path,
+            _alone: alone,
+        })
     }
+}
+
+/// Waits until no agent copies the build output, which takes seconds.
+fn alone(directory: &Path) -> Result<File> {
+    let locked = File::open(directory).and_then(|file| file.lock().map(|()| file));
+    locked.map_err(|error| failed("lock", directory, error))
 }
 
 fn directory_of(baseline: &Path) -> &Path {

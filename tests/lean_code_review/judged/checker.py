@@ -5,7 +5,7 @@ Files next to it steer it. `.fail.<role>` and `.hold.<role>` list lines of
 words: a check or confirm agent whose prompt holds all words of a line fails,
 or waits until the file is gone. `.joins` makes a confirm agent
 join its finding to one of another agent. `.meet` holds a number: agents wait until so many
-reviewers have started. `.mutate` makes an agent change its checkout. Each run leaves a start
+reviewers have started. `.mutate` makes a fact checker change its checkout. Each run leaves a start
 and an end mark in `.marks`.
 
 The agent that writes the summary leaves its prompt in `.summary`; `.fail` and
@@ -167,7 +167,7 @@ while not gate and matches(".hold." + kind):
     time.sleep(0.01)
 if gate:
     build()
-elif os.path.exists(here + ".mutate"):
+elif kind == "code-verifier" and os.path.exists(here + ".mutate"):
     change(files[0][0])
 mark("end")
 if not gate and matches(".fail." + kind):

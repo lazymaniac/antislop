@@ -116,17 +116,14 @@ pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
-/// Build tools add output for every commit and never remove any.
-const MAX_CHECKOUT_BYTES: u64 = 10_000_000_000;
-
 /// Deletes what Git ignores in a checkout, such as build output, once the
-/// checkout is larger than `MAX_CHECKOUT_BYTES`. The next build is then a full
-/// one. No hook runs.
-pub(crate) fn limit_build_output(path: &Path) -> Result<()> {
+/// checkout is larger than `limit` bytes: build tools add output for every
+/// commit and never remove any. No hook runs.
+pub(crate) fn limit_build_output(path: &Path, limit: u64) -> Result<()> {
     let bytes = size(path).map_err(|error| {
         Error::Invalid(format!("could not measure {}: {error}", path.display()))
     })?;
-    if bytes <= MAX_CHECKOUT_BYTES {
+    if bytes <= limit {
         return Ok(());
     }
     let clean = ["clean", "--quiet", "--force", "-d", "-X"];

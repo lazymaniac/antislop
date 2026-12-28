@@ -4,7 +4,7 @@
 use super::{Check, CheckResult, CheckStatus, PartFile};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_size::{self, Place, Report, Unmeasured};
-use crate::lean::{prompt_context, prompts, tasks};
+use crate::lean::{build_turn, prompt_context, prompts, tasks};
 
 mod confirm;
 mod summary;
@@ -43,10 +43,32 @@ pub struct Brief<'a> {
     pub trifles: bool,
 }
 
+/// For a reviewer, who reads where all the others read.
+fn reading_rules() -> String {
+    format!(
+        prompts::template!(READING_REVIEW),
+        BUILD_TURN = build_rules(),
+        TEMPORARY = prompts::REVIEW_TEMPORARY
+    )
+}
+
+/// For an agent that may try things in the checkout it works in.
+fn trying_rules() -> String {
+    format!(
+        prompts::template!(TRYING_REVIEW),
+        BUILD_TURN = build_rules(),
+        TEMPORARY = prompts::REVIEW_TEMPORARY
+    )
+}
+
+fn build_rules() -> String {
+    format!(prompts::template!(BUILD_TURN), build = build_turn::prefix())
+}
+
 /// `reads_on` is for a reviewer that has just judged the same files by other
 /// checks and still has that conversation.
 pub fn check_prompt(brief: &Brief<'_>, reads_on: bool) -> String {
-    let read_only = prompts::CHECKOUT_REVIEW;
+    let read_only = reading_rules();
     let (files, target) = (file_list(brief.files), target_text(brief.target));
     let (checks, size) = (check_list(brief.checks), size_text(brief));
     let trifles = no_trifles(brief);
@@ -99,7 +121,7 @@ pub(in crate::lean) fn gate_check_prompt(
     format!(
         prompts::template!(GATE_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = prompts::CHECKOUT_REVIEW,
+        read_only = trying_rules(),
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),
