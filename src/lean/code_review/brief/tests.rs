@@ -91,7 +91,7 @@ fn prompts_name_files_and_checks_without_contents_and_are_read_only() {
     for prompt in prompts_for(Target::Existing, &[check("R001")], None) {
         assert!(prompt.contains("- src/a.rs lines 10-90"), "{prompt}");
         assert!(prompt.contains("- R001: TEXT_OF_R001"), "{prompt}");
-        assert!(prompt.contains(tasks::READ_ONLY_REVIEW), "{prompt}");
+        assert!(prompt.contains(prompts::CHECKOUT_REVIEW), "{prompt}");
         assert!(!prompt.contains(CONTENT), "{prompt}");
     }
 }

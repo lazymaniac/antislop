@@ -6,7 +6,7 @@
 
 use super::desks::Desk;
 use super::gate::commands_run;
-use super::job::{Job, independent_turn};
+use super::job::{GATES_CHECKOUT, Job, independent_turn};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
 use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
@@ -177,14 +177,12 @@ impl<'a> Judged<'a> {
 
     /// The project's directory in the checkout of the gates or of this desk.
     fn directory(&self) -> Result<PathBuf> {
-        let checkout = match self.part.kind {
-            PartKind::Gate => self.job.gates_checkout()?,
-            _ => {
-                let own = format!("reviewer-{}", self.desk.name);
-                self.job.snapshot_checkout(&own)?
-            }
+        let name = match self.part.kind {
+            PartKind::Gate => GATES_CHECKOUT.to_owned(),
+            _ => format!("reviewer-{}", self.desk.name),
         };
-        self.job.at_project_prefix(&checkout)
+        self.job
+            .at_project_prefix(&self.job.snapshot_checkout(&name)?)
     }
 
     fn brief<'b>(&'b self, dir: &'b str) -> Brief<'b> {

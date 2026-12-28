@@ -46,7 +46,7 @@ pub struct Brief<'a> {
 /// `reads_on` is for a reviewer that has just judged the same files by other
 /// checks and still has that conversation.
 pub fn check_prompt(brief: &Brief<'_>, reads_on: bool) -> String {
-    let read_only = tasks::READ_ONLY_REVIEW;
+    let read_only = prompts::CHECKOUT_REVIEW;
     let (files, target) = (file_list(brief.files), target_text(brief.target));
     let (checks, size) = (check_list(brief.checks), size_text(brief));
     let trifles = no_trifles(brief);
@@ -99,7 +99,7 @@ pub(in crate::lean) fn gate_check_prompt(
     format!(
         prompts::template!(GATE_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = tasks::READ_ONLY_REVIEW,
+        read_only = prompts::CHECKOUT_REVIEW,
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),

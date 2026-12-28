@@ -11,10 +11,6 @@ use crate::lean::paths::present;
 use crate::lean::*;
 use std::fs;
 
-/// Build tools add output for every base and never remove any. Beyond this size
-/// the baseline starts over, which costs one full build.
-const MAX_BYTES: u64 = 10_000_000_000;
-
 /// What is at the baseline's place, when it is not refused.
 enum Found {
     /// Nothing, or an empty directory.
@@ -35,8 +31,8 @@ impl Core {
     }
 
     /// One checkout serves every baseline, so its build output is reused until it
-    /// is larger than `MAX_BYTES`. No hook runs in it: a review checks commits
-    /// whose hooks nobody has read yet.
+    /// is too large. No hook runs in it: a review checks commits whose hooks
+    /// nobody has read yet.
     pub(in crate::lean::core) fn baseline_checkout(
         &self,
         project: &Path,
@@ -46,9 +42,7 @@ impl Core {
         match found_at(project, &path, &self.store.former_paths(&path)?)? {
             Found::Usable => {
                 git::reset_to_commit(&path, base)?;
-                if size(&path).map_err(|error| failed("measure", &path, error))? > MAX_BYTES {
-                    git::remove_ignored(&path)?;
-                }
+                git::limit_build_output(&path)?;
                 return Ok(path);
             }
             Found::Stale => empty_stale(&path)?,
@@ -60,23 +54,6 @@ impl Core {
         git::add_detached(project, &path, base)?;
         Ok(path)
     }
-}
-
-/// Bytes of the files below `path`, without following links. Build tools link
-/// one file into several directories; each link counts its share.
-fn size(path: &Path) -> std::io::Result<u64> {
-    use std::os::unix::fs::MetadataExt;
-    let mut bytes = 0;
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        bytes += if metadata.is_dir() {
-            size(&entry.path())?
-        } else {
-            metadata.len() / metadata.nlink().max(1)
-        };
-    }
-    Ok(bytes)
 }
 
 fn directory_of(baseline: &Path) -> &Path {

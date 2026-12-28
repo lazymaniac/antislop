@@ -4,7 +4,7 @@ use super::{Brief, check_list, indexed_file_list, size_text, target_text};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_review::{FindingState, NewFinding, finding_label, place_text};
 use crate::lean::store::ReviewFinding;
-use crate::lean::{prompt_context, prompts, tasks};
+use crate::lean::{prompt_context, prompts};
 use serde::Serialize;
 
 /// A finding of the check agent under the id the confirm agent decides on.
@@ -32,7 +32,7 @@ pub(in crate::lean) fn confirm_prompt(
     format!(
         prompts::template!(CONFIRM_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = tasks::READ_ONLY_REVIEW,
+        read_only = prompts::CHECKOUT_REVIEW,
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),

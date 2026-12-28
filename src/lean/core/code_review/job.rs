@@ -16,7 +16,7 @@ use std::sync::{MutexGuard, OnceLock};
 use std::thread;
 
 const STOPPED: &str = "stopped by you";
-const GATES_CHECKOUT: &str = "gates";
+pub(super) const GATES_CHECKOUT: &str = "gates";
 
 /// Runs one command, gate, judged or summary part. `Ok` finishes the part for good;
 /// `Err` says why it could not run and leaves it to be continued.
@@ -102,22 +102,13 @@ impl Job {
         Ok(self.sizes.get_or_init(|| measured).as_ref())
     }
 
-    /// The checkout `name` of the reviewed commit, unchanged: one that an
-    /// agent changed is made again. It is removed when the job ends.
+    /// The checkout `name` of the reviewed commit, in which agents may build and
+    /// try things: their changes are put back, and the build output stays. It is
+    /// removed when the job ends.
     pub fn snapshot_checkout(&self, name: &str) -> Result<PathBuf> {
         let _one = self.claim_checkouts()?;
         git::cancelled_by(&self.slot.cancel, || {
             self.pin().checkout(name, &self.review.snapshot)
-        })
-    }
-
-    /// The checkout that gates build and test in: put back to the reviewed
-    /// commit, while what git ignores stays.
-    pub fn gates_checkout(&self) -> Result<PathBuf> {
-        let _one = self.claim_checkouts()?;
-        git::cancelled_by(&self.slot.cancel, || {
-            self.pin()
-                .checkout_keeping_ignored(GATES_CHECKOUT, &self.review.snapshot)
         })
     }
 

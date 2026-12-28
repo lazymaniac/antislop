@@ -25,20 +25,11 @@ impl Pin<'_> {
         git::ok(self.repository, &["update-ref", &reference, commit]).map(drop)
     }
 
-    /// A detached worktree of `commit` called `name`, as git made it. One
-    /// that is missing, half made or changed, in its files, its index or its
-    /// `HEAD`, is made again.
+    /// A detached worktree of `commit` called `name`. What an agent changed in
+    /// it, in its files, its index or its `HEAD`, is put back; what git
+    /// ignores, such as build output, stays until it is too large. One that is
+    /// missing or cannot be put back is made again.
     pub fn checkout(&self, name: &str, commit: &str) -> Result<PathBuf> {
-        let path = self.directory()?.join(checked(name)?);
-        if !untouched(&path, commit) {
-            self.add(&path, commit)?;
-        }
-        Ok(path)
-    }
-
-    /// Like [`Pin::checkout`], but what changed is put back in place, so that
-    /// ignored files, such as build output, stay.
-    pub fn checkout_keeping_ignored(&self, name: &str, commit: &str) -> Result<PathBuf> {
         let path = self.directory()?.join(checked(name)?);
         if !restored(&path, commit) {
             self.add(&path, commit)?;
@@ -171,22 +162,17 @@ fn complete(checkout: &Path) -> bool {
             .is_ok_and(|lock| !checkout.join(lock).exists())
 }
 
-/// Whether the checkout holds `commit` and no file besides it.
-fn untouched(checkout: &Path, commit: &str) -> bool {
-    complete(checkout) && holds(checkout, commit, &["--ignored"])
-}
-
 /// A checkout that cannot be put back to `commit` is one to make again.
 fn restored(checkout: &Path, commit: &str) -> bool {
     complete(checkout)
         && git::reset_to_commit(checkout, commit).is_ok()
-        && holds(checkout, commit, &[])
+        && git::limit_build_output(checkout).is_ok()
+        && holds(checkout, commit)
 }
 
-/// Whether `commit` is checked out unchanged; `seen` widens what counts.
-fn holds(checkout: &Path, commit: &str, seen: &[&str]) -> bool {
+/// Whether `commit` is checked out unchanged, besides what git ignores.
+fn holds(checkout: &Path, commit: &str) -> bool {
     let status = ["status", "--porcelain", "--untracked-files=all"];
-    let status = [&status[..], seen].concat();
     git::head(checkout).is_ok_and(|head| head == commit)
         // A branch that an agent switched to would be seen by the next one.
         && git::ok(checkout, &["branch", "--show-current"]).is_ok_and(|branch| branch.is_empty())

@@ -166,7 +166,7 @@ fn a_missing_or_half_made_checkout_is_made_again_and_released() {
 }
 
 #[test]
-fn a_changed_checkout_is_made_again() {
+fn a_changed_checkout_is_put_back() {
     let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
     let root = dir.path();
     let pin = Pin {
@@ -195,6 +195,37 @@ fn a_changed_checkout_is_made_again() {
         assert_eq!(git::head(&path).unwrap(), commit);
         assert_eq!(run(&path, &["branch", "--show-current"]).trim(), "");
     }
+}
+
+#[test]
+fn build_output_stays_in_a_checkout_until_it_is_too_large() {
+    let (dir, state_dir) = (project(), tempfile::tempdir().unwrap());
+    let root = dir.path();
+    write(root, ".gitignore", "build/\n");
+    run(root, &["add", ".gitignore"]);
+    run(
+        root,
+        &["commit", "--quiet", "-m", "ignore the build output"],
+    );
+    let pin = Pin {
+        repository: root,
+        state: state_dir.path(),
+        review: "review-4",
+    };
+    let commit = git::head(root).unwrap();
+    let path = pin.checkout("head", &commit).unwrap();
+    write(&path, "build/output", "small");
+    write(&path, "src/lib.rs", "changed\n");
+    pin.checkout("head", &commit).unwrap();
+    assert!(path.join("build/output").exists());
+    assert_ne!(fs::read(path.join("src/lib.rs")).unwrap(), b"changed\n");
+
+    // Sparse: it has the size and takes no space.
+    let output = fs::File::create(path.join("build/output")).unwrap();
+    output.set_len(10_000_000_001).unwrap();
+    pin.checkout("head", &commit).unwrap();
+    assert!(!path.join("build/output").exists());
+    assert!(path.join("src/lib.rs").exists());
 }
 
 fn hashes(dir: &Path, found: &mut BTreeMap<PathBuf, String>) {
