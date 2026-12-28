@@ -26,8 +26,8 @@ src
   diagnostics
    toml_error(...)
    - PathPart,review_risks_path,walk_{table,item,value},record_path,span_contains,catalog_path,review_risks_path_fallback,
-     strip_trailing_comment,review_risks_header,safe_kind_token,toml_{location,diagnostic},unsupported_variant,
-     expected_type,syntax_diagnostic
+     strip_trailing_comment,review_risks_header,{of_known,is_work}_kind,safe_kind_token,toml_{location,diagnostic},
+     unsupported_variant,expected_type,syntax_diagnostic
   discovery
    discover_models(...)
    DiscoveryControl,DiscoveryRun,ModelListing(C)
@@ -40,12 +40,13 @@ src
    - OwnedChild,Wait,ReadStep,{Stdout,Stderr}Capture,catalog_listing,discover_models_with_control,wait_with_timeout,
      {reap,wait_for}_readers,set_nonblocking,poll_readable,read_chunk,drain_{stdout,stderr},push_line,discovery_state_hint
   model
+   CodeReviewUse,Effort,ProviderKind,RoleKind,WorkKind(E)
+    CodeReviewUse: of_kind(...); concerns(...)
+    ProviderKind: native_effort(...)
    CommandLine,Config,OrchestratorConfig,Policy,Profile,ProviderConfig,RiskCheck,RoleRouting,Verification(C)
     CommandLine - deserialize
     Config: warnings()
     Verification: is_empty()
-   Effort,ProviderKind,RoleKind,WorkKind(E)
-    ProviderKind: native_effort(...)
    = ALL
    - Raw
   resolution
@@ -53,6 +54,7 @@ src
    - provider_command,{command_and,merge}_args
   review_risks
    account_selection(...)
+   code_review_use(...)
    effective(...)
    encode_selection(...)
    problem_of(...)
@@ -246,7 +248,7 @@ src
     Source(E)
      name()
     = NAMES
-    - size_{checks,text},{command,risk,hygiene,gate}_checks,{size,gate}_title
+    - size_{checks,text},{command,risk,hygiene,gate}_checks,gate_text,{size,gate}_title
    model
     fold(...)
     markable(...)
@@ -276,7 +278,7 @@ src
     lanes(...)
     Lane(C)
     = PART_BYTES,PART_CHECKS=30
-    - Group,Packer,lane,profile_groups,judging_kind,file_parts,{directory,file}_ranges,pack
+    - Group,Packer,lanes_of,lane,profile_groups,judging_kind,file_parts,{directory,file}_ranges,pack
     - Packer: new,add,finish
    places
     comparable_line(...)
@@ -303,6 +305,11 @@ src
    refusal
     another_session_can(...)
     = CHECK_SCOPE_AGAIN="check the scope again",HOLDS_REVIEW,{PLAN,REVIEW,CODE_REVIEW}_RUNNING,PAUSED
+   reviewed
+    is_document(...)
+    Reviewed(C)
+     new(...)
+     fits(...)
    rigor
     recommend(...)
     Recommendation(C)
@@ -2119,7 +2126,8 @@ src
      TOOL_{ANSWER_AGENT,ANSWER_AGENT_REQUEST,ANSWER_AGENT_TARGET,DEFER_TO_USER,DEFER_TO_USER_EXPLANATION,DECIDE_APPROVAL,DECIDE_APPROVAL_REQUEST,DECIDE_APPROVAL_CHOICE,DECIDE_APPROVAL_EXPLANATION,RETRY_TASK,RESUME_TASK,CREATE_SESSION_PR,MERGE_SESSION_WITH_MAIN,REQUEST_REPLAN,REQUEST_REPLAN_REASON},
      {USER_SELECTED,PRESERVE}_TEAM_POLICY,TEAM_{POLICY_HEADING,METADATA_LABEL},CLEAN_IMPLEMENTER_{TITLE,FOCUS},
      CODE_QUALITY_TITLE,{CODE,LIGHT_CODE}_QUALITY_FOCUS,REVIEW_TESTING_{TITLE,FOCUS},
-     SECURITY_PERFORMANCE_AUDIT_{TITLE,FOCUS},OPTIONS_TASK_SUMMARY,OPTIONS_SECTION_LABEL="Options",
+     SECURITY_PERFORMANCE_AUDIT_{TITLE,FOCUS},{CODE_QUALITY,TESTING,SECURITY_PERFORMANCE}_GATE_CHECK,OPTIONS_TASK_SUMMARY,
+     OPTIONS_SECTION_LABEL="Options",
      {OPTIONS_REVIEWER,CODE_QUALITY_GATE,CODE_QUALITY_REVIEW,LIGHT_CODE_QUALITY_GATE,LIGHT_CODE_QUALITY_REVIEW,TESTING_GATE,TESTING_REVIEW,SECURITY_PERFORMANCE_GATE,AUDIT_REVIEW}_SUMMARY,
      FEATURE_ANALYSIS_{TITLE,FOCUS},FEATURE_ARCHITECTURE_{TITLE,FOCUS},FEATURE_UI_DESIGN_TITLE="UI Design",
      FEATURE_UI_DESIGN_FOCUS,FEATURE_PLANNING_RULES,INBOX_MESSAGE_LABEL="Message",TRANSFERRED_PROOF_{REVIEWER,WORKER},
@@ -4690,6 +4698,6 @@ src
    - UniqueJson: expecting,visit_{bool,i64,u64,f64,str,unit,seq,map}
  transport.rs
   = MCP_BODY
-· 395,576 LOC · input 3,640,705 · output 49,133 tokens · state 13d1b91400f5 · features constants,private · targets AGENTS.md
+· 396,067 LOC · input 3,645,457 · output 49,200 tokens · state 1bf6684f6399 · features constants,private · targets AGENTS.md
 ```
 <!-- hologram:end -->
