@@ -243,6 +243,9 @@ macro_rules! severity_scale {
 
 pub(crate) const FINDING_SEVERITY_SCALE: &str = severity_scale!("");
 
+pub(crate) const DECISION_SEVERITY: &str =
+    severity_scale!(" Needed when the finding holds; leave it out otherwise");
+
 pub(crate) const REVIEW_SEVERITY: &str = severity_scale!(
     " critical, high and medium send the task back; low is non-blocking and must not alone mark a satisfied check issue"
 );

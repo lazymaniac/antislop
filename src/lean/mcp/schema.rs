@@ -153,11 +153,11 @@ pub(super) fn confirm_findings() -> Value {
         json!({
             "finding":{"type":"string"},
             "verdict":{"enum":["holds","rejected","not_checked"],"description":prompts::DECISION_VERDICT},
-            "severity":finding_severity(),
+            "severity":{"enum":["critical","high","medium","low"],"description":prompts::DECISION_SEVERITY},
             "same_as":{"type":"string","description":prompts::DECISION_SAME_AS},
             "reason":{"type":"string"}
         }),
-        &["finding", "verdict", "severity", "reason"],
+        &["finding", "verdict", "reason"],
     );
     json!({"decisions":{"type":"array","items":decision}})
 }
