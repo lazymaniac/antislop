@@ -1,8 +1,9 @@
 use super::*;
 use crate::config::CodeReviewUse;
-use crate::lean::code_review::{FindingState, Origin, Severity, Source};
+use crate::lean::code_review::{FindingState, NewFinding, Origin, Severity, Source};
 use crate::lean::code_size::{Effect, Report, Rule, Unmeasured};
 use crate::lean::prompt_context::reference_text_in_prompt;
+use crate::lean::store::ReviewFinding;
 use std::fs;
 
 const CONTENT: &str = "FILE_CONTENT_SENTINEL";
@@ -80,7 +81,7 @@ fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> 
     let candidates = [candidate("CANDIDATE_PROBLEM")];
     [
         check_prompt(&brief),
-        confirm_prompt(&brief, &candidates, &mut TurnInputs::default()),
+        confirm_prompt(&brief, &candidates, &[], &mut TurnInputs::default()),
     ]
 }
 
@@ -207,7 +208,7 @@ fn candidates_are_untrusted_data_to_reproduce() {
     let block = reference_text_in_prompt(&prompt, prompts::CANDIDATE_FINDINGS_LABEL).unwrap();
     assert!(block.contains("finding-1") && block.contains("CANDIDATE_PROBLEM"));
     assert_eq!(prompt.matches("CANDIDATE_PROBLEM").count(), 1);
-    assert!(prompt.contains("Reject every candidate you cannot reproduce"));
+    assert!(prompt.contains("Reject a candidate when the code shows that it is wrong"));
 }
 
 #[test]
@@ -222,7 +223,7 @@ fn large_candidates_must_be_read_before_confirming() {
     };
     let mut inputs = TurnInputs::default();
     let problem = "long ".repeat(3000);
-    let prompt = confirm_prompt(&brief, &[candidate(&problem)], &mut inputs);
+    let prompt = confirm_prompt(&brief, &[candidate(&problem)], &[], &mut inputs);
     assert!(
         prompt.contains("read_turn_input with input=input-1"),
         "{prompt}"
@@ -253,4 +254,78 @@ fn a_command_without_a_result_is_not_given_as_run() {
     assert!(prompt.contains("- `make test`: not_reached. the command was stopped"));
     assert!(!prompt.contains(prompts::COMMANDS_RAN), "{prompt}");
     assert!(!prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+}
+
+fn reported(number: u32, state: FindingState) -> ReviewFinding {
+    ReviewFinding {
+        id: format!("id{number}"),
+        number,
+        part: 0,
+        check: "R002".into(),
+        origin: Origin::Judged,
+        severity: Severity::Low,
+        state,
+        path: Some("src/a.rs".into()),
+        line: Some(7),
+        end_line: None,
+        function: None,
+        problem: format!("KNOWN_PROBLEM_{number}"),
+        marked: false,
+        outcome: None,
+        outcome_note: String::new(),
+        fix: None,
+        unchecked: false,
+        also: Vec::new(),
+        revision: 1,
+    }
+}
+
+#[test]
+fn a_confirm_agent_compares_its_findings_with_those_of_others() {
+    let files = files();
+    let brief = Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files: &files,
+        checks: &[],
+        sizes: None,
+    };
+    let told = |candidates: &[Candidate], known: &[ReviewFinding]| {
+        confirm_prompt(&brief, candidates, known, &mut TurnInputs::default())
+    };
+    let one = [candidate("ONE")];
+    assert!(!told(&one, &[]).contains("same_as"), "nothing to compare");
+    let two = [candidate("ONE"), candidate("TWO")];
+    assert!(told(&two, &[]).contains("same_as"));
+
+    let known = [
+        reported(3, FindingState::Open),
+        reported(4, FindingState::Candidate),
+        reported(5, FindingState::NotChecked),
+    ];
+    let prompt = told(&one, &known);
+    let block = reference_text_in_prompt(&prompt, prompts::KNOWN_FINDINGS_LABEL).unwrap();
+    for line in [
+        "- F3 [low, confirmed] src/a.rs:7: KNOWN_PROBLEM_3",
+        "- F4 [low, not decided yet] src/a.rs:7: KNOWN_PROBLEM_4",
+        "- F5 [low, could not be tested] src/a.rs:7: KNOWN_PROBLEM_5",
+    ] {
+        assert!(block.contains(line), "{line:?} missing in {block}");
+    }
+}
+
+#[test]
+fn check_and_gate_agents_report_one_defect_once() {
+    let files = files();
+    let brief = Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files: &files,
+        checks: &[],
+        sizes: None,
+    };
+    let gate = gate_check_prompt(&brief, &[], &mut TurnInputs::default());
+    for prompt in [check_prompt(&brief), gate] {
+        assert!(prompt.contains(prompts::FINDING_RULES), "{prompt}");
+    }
 }

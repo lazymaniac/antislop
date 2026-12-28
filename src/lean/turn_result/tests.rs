@@ -146,7 +146,8 @@ mod tests {
             "H007": {"status": "ok", "note": "quality checked"},
             "H008": {"status": "ok", "note": "quality checked"},
             "H009": {"status": "ok", "note": "quality checked"},
-            "H010": {"status": "ok", "note": "quality checked"}
+            "H010": {"status": "ok", "note": "quality checked"},
+            "H011": {"status": "ok", "note": "quality checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -179,7 +180,8 @@ mod tests {
             "H007": {"status": "ok", "note": "quality checked"},
             "H008": {"status": "ok", "note": "quality checked"},
             "H009": {"status": "ok", "note": "quality checked"},
-            "H010": {"status": "ok", "note": "quality checked"}
+            "H010": {"status": "ok", "note": "quality checked"},
+            "H011": {"status": "ok", "note": "quality checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -213,7 +215,8 @@ mod tests {
                 "H007": {"status": "ok", "note": "quality checked"},
                 "H008": {"status": "ok", "note": "quality checked"},
                 "H009": {"status": "ok", "note": "quality checked"},
-                "H010": {"status": "ok", "note": "quality checked"}
+                "H010": {"status": "ok", "note": "quality checked"},
+                "H011": {"status": "ok", "note": "quality checked"}
             }}
         }))
         .unwrap();
@@ -335,7 +338,7 @@ mod tests {
         let mut spec = task();
         spec.kind = crate::config::WorkKind::Options;
         spec.change_kind = crate::lean::tasks::ChangeKind::None;
-        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
+        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::review_obligations(&spec, &crate::lean::risks::default_for_task(&spec))
             .into_iter().map(|(id, _)| (id, json!({"status":"ok","note":"Selection satisfies this obligation"}))).collect();
         let mut args = json!({"report":"Chosen approach is feasible; a regression test can confirm its premise.","checks":checks,"findings":[{"check":"goal","severity":"low","issue":"Optional test recommendation","where":"rationale"}]});
         let accepted = task_tool_result("review", &args).unwrap();

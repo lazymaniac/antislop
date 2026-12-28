@@ -137,6 +137,12 @@ fn fixed_places_are_counted_apart_from_those_the_findings_tab_lists() {
         line_with(&text, "Function lines").to_owned()
     };
     assert!(counted(&[("open", 1), ("fixed", 2)]).contains("1 place, 2 fixed"));
+    let others = counted(&[("not_checked", 1), ("repeated", 2)]);
+    let said = "1 not tested, 2 also found by another check";
+    assert!(
+        others.contains(said) && !others.contains("place"),
+        "{others}"
+    );
     let gone = counted(&[("fixed", 3)]);
     assert!(
         gone.contains("3 fixed") && !gone.contains("place"),

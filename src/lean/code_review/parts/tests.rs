@@ -210,16 +210,20 @@ fn generated_reviews_put_every_line_and_check_in_exactly_one_part() {
 }
 
 #[test]
-fn one_profile_keeps_the_inventory_order_and_whole_work_kinds() {
+fn one_profile_gets_whole_work_kinds_in_as_few_lanes_as_possible() {
     let config = config();
     let files = [file("a.rs", &[10])];
     let checks = checks_of(&config, &files);
     let lanes = lanes(&config, &checks, &files).unwrap();
     let lists = lists(&lanes);
 
-    assert_eq!(judged(&checks).len(), 67);
-    assert_eq!(lists.concat(), judged(&checks));
-    assert_eq!(lists.len(), 61_usize.div_ceil(PART_CHECKS));
+    assert_eq!(judged(&checks).len(), 68);
+    let place = |id: &&str| checks.iter().position(|check| check.id == **id);
+    assert!(lists.iter().all(|list| list.is_sorted_by_key(place)));
+    let mut listed = lists.concat();
+    listed.sort_by_key(place);
+    assert_eq!(listed, judged(&checks));
+    assert_eq!(lists.len(), listed.len().div_ceil(PART_CHECKS));
     assert!(lanes.iter().all(|lane| lane.reviewer.profile == "agent"));
     for source in checks.iter().map(|check| check.source) {
         let of_source: Vec<&str> = checks
@@ -292,9 +296,9 @@ fn documents_and_other_files_get_the_checks_that_fit_them() {
         parts.flat_map(|part| part.checks.clone()).collect()
     };
     let (documents, code) = (ids_of(&documents), ids_of(&code));
-    let expected = ["R088", "R089", "R090", "R200", "R260", "R263"];
+    let expected = ["H011", "R088", "R089", "R090", "R200", "R260", "R263"];
     assert_eq!(documents, BTreeSet::from(expected.map(str::to_owned)));
-    assert!(code.contains("H001") && !code.contains("R089"), "{code:?}");
+    assert!(code.contains("H003") && !code.contains("R089"), "{code:?}");
     assert!(code.is_superset(&["R200", "R260", "R263"].map(str::to_owned).into()));
     assert_covers_once(&lanes, &checks, &files);
 }

@@ -1,5 +1,8 @@
 mod changes;
+mod headers;
 mod languages;
+mod masking;
+mod nesting;
 
 use super::metrics::{Function, Metrics};
 use super::{files, mask, metrics};

@@ -182,7 +182,7 @@ again, and the next review starts in a new session.
 | Size | The limits of [`[code_size]`](#size-of-written-code-code_size). antislop measures them itself; `enabled = false` switches them off. |
 | Project commands | Each command of [`[verification]`](#project-checks-verification), run by antislop on the reviewed code in a separate checkout. |
 | Risks | The entries of the [`[review_risks]`](#reviewer-risk-catalog-review_risks) catalog in effect that [fit what is reviewed](#risks-in-a-code-review). Shipped entries you removed are listed as switched off. |
-| Hygiene | [H001, H003, H004 and H006–H010](#what-every-review-of-written-code-checks), on every file but documents. H005 is left out, because the size checks report the same places. |
+| Hygiene | [H003, H004 and H006–H011](#what-every-review-of-written-code-checks), on every file but documents, which only H011 judges. H001 runs when a change is reviewed. H005 is left out, because the size checks report the same places. |
 | Gates | Code quality and static analysis, regression and edge cases, security and performance. A gate agent may build the project and run its tests; the gates work in a checkout that is separate from your files. |
 
 Documents such as Markdown files get only the checks for written text. Checks of
@@ -196,8 +196,15 @@ one agent. A review keeps the profiles and limits it started with.
 
 A finding that an agent reports counts only after a second agent has confirmed
 it. That agent works in a new session, in a separate checkout of the reviewed
-commit, and is told to change nothing. A rejected finding is not listed. Measured
-sizes and failed commands need no second agent.
+commit, and is told to change nothing. It also weighs the harm itself, so the
+severity you see is its own. A rejected finding is not listed. One it could not
+test, for example because a tool is missing, is listed apart with the reason, for
+you to judge. Measured sizes and failed commands need no second agent.
+
+When several agents report the same defect, you see it once, under the check that
+reported it first, with the names of the others. Their checks stay failed. An
+agent also puts the small findings of one check in one file into one finding that
+lists every place.
 
 Each check ends with one of these results:
 
@@ -212,9 +219,21 @@ Each check ends with one of these results:
 ### Reading and marking findings
 
 The screen has three tabs: `1` Findings, `2` Coverage and `3` Fix. A finding has
-a severity (critical, high, medium or low), a place, what was seen and usually a
-suggested fix. Two groups are listed apart: "Notes: oversized tests and older
-code" and "Outside the scope".
+a severity, a place, what was seen and usually a suggested fix. Three groups are
+listed apart: "Could not be tested: please judge them", "Notes: oversized tests
+and older code" and "Outside the scope".
+
+The severity says how much harm really follows, whichever check found it. It
+means the same in a code review and in the review of a task:
+
+| Severity | Meaning |
+|---|---|
+| critical | Data loss, a security hole or complete failure in normal use. |
+| high | A wrong result, crash, hang or broken promise in a case that users or callers will meet. |
+| medium | Such harm only in a rare case, or code, tests or text so unclear or incomplete that the next person will go wrong. |
+| low | Nothing goes wrong: imports, names, wording, layout, small repetition. |
+
+In the review of a task everything but low sends the work back.
 
 `Enter` opens a finding. `g` groups by check or by file, `f` filters, `/` searches
 and `?` shows the screen's help. `Space` marks a finding or a whole group for fixing and
@@ -445,7 +464,7 @@ of antislop without this feature reject a file that contains it.
 
 ### What every review of written code checks
 
-Besides the task's goal and acceptance criteria, nine checks apply to written
+Besides the task's goal and acceptance criteria, ten checks apply to written
 code and cannot be turned off:
 
 | Check | What it asks |
@@ -458,10 +477,17 @@ code and cannot be turned off:
 | H007 | Each function does one thing. |
 | H008 | The code is hard to misuse. |
 | H009 | There is no clearly simpler solution. |
-| H010 | Names, layout and error handling follow the project. |
+| H010 | Names and layout follow the project. |
+| H011 | Every text introduces its context: a reader who knows the field but not this work can follow it. |
 
-They cover what the change adds or makes worse. For H004 and H006–H010 an issue
-must name the place and a better version; otherwise it does not block.
+They cover what the change adds or makes worse. For H001, H004 and H006–H011 an
+issue must name the place and a better version; otherwise it does not block. An
+import or a name alone never blocks.
+
+H011 also applies to tasks that write no code, such as a report, an analysis or a
+design. It asks that a text says what it is about, what it is for and what made it
+necessary, explains each term before using it, and goes from the basics to what
+builds on them. Every agent that writes gets the same rules.
 
 ### Provider fallback
 
@@ -623,7 +649,7 @@ and where it comes from.
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **107 checks** across the work kinds
+reviews — the "risks". The binary ships **108 checks** across the work kinds
 (implementation 25, security/performance 14, code quality 13, planning 10,
 architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a

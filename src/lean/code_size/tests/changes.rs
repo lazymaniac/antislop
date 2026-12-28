@@ -93,6 +93,28 @@ fn moving_old_code_does_not_make_it_new() {
 }
 
 #[test]
+fn a_moved_function_is_told_from_one_that_only_shares_its_name() {
+    let repository = Repository::new();
+    let other = function("run", 40).replace("step", "walk");
+    let old = [
+        ("a.rs", function("run", 45)),
+        ("b.rs", other.clone()),
+        ("c.rs", function("c", 5)),
+    ];
+    let base = repository.commit(&old);
+    // The new `run` comes first; the old one of `b.rs` moved to `z.rs`.
+    let new = [
+        ("a.rs", function("a", 5)),
+        ("b.rs", function("b", 5)),
+        ("c.rs", function("run", 42).replace("step", "swim")),
+        ("z.rs", other),
+    ];
+    let result = repository.commit(&new);
+    let expected = [(Rule::FunctionLines, 42, None, Effect::Fix)];
+    assert_eq!(brief(&repository.measure(&base, &result, &[])), expected);
+}
+
+#[test]
 fn a_file_counts_as_a_whole() {
     let repository = Repository::new();
     let short: String = (0..14).map(|n| function(&format!("f{n}"), 20)).collect();
@@ -103,7 +125,7 @@ fn a_file_counts_as_a_whole() {
 }
 
 #[test]
-fn trailing_spaces_count_only_on_added_lines_of_source() {
+fn trailing_spaces_count_only_on_added_lines_the_project_may_change() {
     let repository = Repository::new();
     let base = repository.commit(&[("a.rs", "fn a() {} \n".into())]);
     let files = [
@@ -111,15 +133,18 @@ fn trailing_spaces_count_only_on_added_lines_of_source() {
         ("ż.md", "line  \n".to_owned()),
         ("vendor/a.rs", "fn a() {} \n".to_owned()),
         ("made/a.rs", "fn a() {} \n".to_owned()),
+        ("b.rs", "// @generated\nfn a() {} \n".to_owned()),
+        ("a.tsv", "a\t\n".to_owned()),
+        ("a.toml", "a = 1 \n".to_owned()),
     ];
     let result = repository.commit(&files);
     let report = repository.measure(&base, &result, &["made/**"]);
-    assert_eq!(report.places.len(), 1, "{report:?}");
-    let place = &report.places[0];
-    assert_eq!(
-        (place.path.as_str(), place.line, place.rule),
-        ("a.rs", 2, Rule::TrailingSpaces)
-    );
+    let places = report.places.iter();
+    let places: Vec<_> = places
+        .map(|place| (place.path.as_str(), place.line, place.rule))
+        .collect();
+    let spaces = Rule::TrailingSpaces;
+    assert_eq!(places, [("a.rs", 2, spaces), ("a.toml", 1, spaces)]);
 }
 
 #[test]

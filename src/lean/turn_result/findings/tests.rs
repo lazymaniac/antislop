@@ -33,7 +33,8 @@ fn malformed_reports_and_decisions_say_what_to_fix() {
     );
     let empty = message("report_findings", &json!({}));
     assert!(empty.contains("checks: expected an object"), "{empty}");
-    let decisions = json!({"decisions":[{"finding":"f1","holds":false,"reason":" "}]});
+    let decisions =
+        json!({"decisions":[{"finding":"f1","verdict":"rejected","severity":"low","reason":" "}]});
     let reason = message("confirm_findings", &decisions);
     assert!(
         reason.contains("decisions (f1): give the reason"),
@@ -61,4 +62,40 @@ fn a_check_entry_with_a_wrong_type_or_unknown_key_is_refused() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_decision_needs_a_severity_and_only_one_that_holds_repeats_another() {
+    let decide = |more: Value| {
+        let mut decision = json!({"finding":"F2","verdict":"holds","reason":"Read it"});
+        let fields = more.as_object().unwrap().clone();
+        decision.as_object_mut().unwrap().extend(fields);
+        tool_result("confirm_findings", &json!({"decisions":[decision]}))
+    };
+    let refused = |more: Value| decide(more).unwrap_err().to_string();
+    assert!(refused(json!({})).contains("decisions (F2): give the severity"));
+    let rejected = json!({"severity":"low","verdict":"rejected","same_as":"F1"});
+    assert!(refused(rejected).contains("same_as needs verdict holds"));
+    let unknown = json!({"severity":"low","verdict":"maybe"});
+    assert!(refused(unknown).contains("unknown variant `maybe`"));
+
+    let blank = decide(json!({"severity":"low","same_as":" "})).unwrap();
+    let TurnResult::Confirmation { decisions } = &blank else {
+        panic!("{blank:?}");
+    };
+    assert_eq!(decisions[0].same_as, None);
+    assert_eq!(TurnResult::decode(&blank.encode().unwrap()), blank);
+}
+
+#[test]
+fn a_decision_stored_before_the_verdicts_is_still_read() {
+    let stored = json!({"type":"confirmation","decisions":[
+        {"finding":"F1","holds":true,"reason":"Seen"},
+        {"finding":"F2","holds":false,"reason":"Not there"}]});
+    let decoded = TurnResult::decode(&stored.to_string());
+    let TurnResult::Confirmation { decisions } = decoded else {
+        panic!("{decoded:?}");
+    };
+    let verdicts: Vec<Tested> = decisions.iter().map(|it| it.verdict).collect();
+    assert_eq!(verdicts, [Tested::Holds, Tested::Rejected]);
 }

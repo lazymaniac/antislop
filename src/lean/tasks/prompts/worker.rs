@@ -197,6 +197,7 @@ pub fn worker_turn_prompt(
             ),
         );
     }
+    push_paragraph(&mut prompt, prompts::CLEAR_TEXT_RULES);
     if !upstream.is_empty() {
         push_paragraph(&mut prompt, upstream);
     }

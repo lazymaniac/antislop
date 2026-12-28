@@ -29,7 +29,7 @@ pub use inventory::{Check, Source, check_title, inventory};
 pub use model::*;
 pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};
 pub use part::{CHECK_ROLE, CONFIRM_ROLE, Part, PartFile, SUMMARY_ROLE, finding_label};
-pub use part::{rechecked_finding, role_position, works_one_turn};
+pub use part::{finding_number, rechecked_finding, role_position, works_one_turn};
 pub use parts::{Lane, PART_BYTES, PART_CHECKS, lanes};
 pub use places::{Checkout, Lookup, Place, is_span_or_source, places};
 pub use places::{comparable_line, names_only_a_place, place_text};

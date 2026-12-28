@@ -106,7 +106,10 @@ pub(super) fn end(lines: &[Line], start: usize, body: &Body) -> Option<usize> {
         Body::Indented { from } => *from,
         Body::Braces { line, column } => matching_brace(lines, *line, *column).unwrap_or(*line),
     };
-    let closed = matches!(body, Body::Braces { .. }) && from > start;
+    // A `{}` on the header line of an indented body is only a value.
+    let value = from == start
+        && next_placed(lines, from).is_some_and(|(_, next)| next.indent > lines[start].indent);
+    let closed = matches!(body, Body::Braces { .. }) && !value;
     Some(indented_end(lines, start, from, closed))
 }
 

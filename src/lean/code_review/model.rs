@@ -88,6 +88,10 @@ pub enum FindingState {
     Note,
     Outside,
     Rejected,
+    /// The confirm agent could not test it, so the user has to judge it.
+    NotChecked,
+    /// It holds, but another finding already reports the same defect.
+    Repeated,
 }
 
 impl FindingState {
@@ -98,6 +102,8 @@ impl FindingState {
             Self::Note => "note",
             Self::Outside => "outside",
             Self::Rejected => "rejected",
+            Self::NotChecked => "not_checked",
+            Self::Repeated => "repeated",
         }
     }
 
@@ -191,7 +197,8 @@ fn distinct_notes(results: &[CheckResult], status: CheckStatus) -> Vec<String> {
 
 /// Whether a user may mark a finding, for instance to send it to a fix.
 pub fn markable(state: FindingState, outcome: Option<Outcome>) -> bool {
-    matches!(state, FindingState::Open | FindingState::Note)
+    use FindingState::{NotChecked, Note, Open};
+    matches!(state, Open | Note | NotChecked)
         && matches!(outcome, None | Some(Outcome::Failing | Outcome::Left))
 }
 
@@ -294,20 +301,24 @@ mod tests {
     #[test]
     fn names_are_the_stored_words() {
         use CheckStatus::{Failed, NotApplicable, NotReached, Passed, SwitchedOff};
-        use FindingState::{Candidate, Note, Open, Outside, Rejected};
+        use FindingState::{Candidate, NotChecked, Note, Open, Outside, Rejected, Repeated};
         for status in [Failed, Passed, NotApplicable, NotReached, SwitchedOff] {
             assert_eq!(serde_json::to_value(status).unwrap(), status.name());
         }
-        for state in [Candidate, Open, Note, Outside, Rejected] {
+        for state in [
+            Candidate, Open, Note, Outside, Rejected, NotChecked, Repeated,
+        ] {
             assert_eq!(serde_json::to_value(state).unwrap(), state.name());
         }
     }
 
     #[test]
     fn markable_holds_only_for_settled_open_findings_and_notes() {
-        use FindingState::{Candidate, Note, Open, Outside, Rejected};
+        use FindingState::{Candidate, NotChecked, Note, Open, Outside, Rejected, Repeated};
         use Outcome::{Checking, Failing, Fixed, Fixing, Left, Waiting};
-        let states = [Candidate, Open, Note, Outside, Rejected];
+        let states = [
+            Candidate, Open, Note, Outside, Rejected, NotChecked, Repeated,
+        ];
         let outcomes = [Waiting, Fixing, Checking, Fixed, Failing, Left];
         let outcomes: Vec<_> = [None].into_iter().chain(outcomes.map(Some)).collect();
         let allowed = [
@@ -317,6 +328,9 @@ mod tests {
             (Note, None),
             (Note, Some(Failing)),
             (Note, Some(Left)),
+            (NotChecked, None),
+            (NotChecked, Some(Failing)),
+            (NotChecked, Some(Left)),
         ];
         for state in states {
             for outcome in &outcomes {

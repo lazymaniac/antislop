@@ -5,8 +5,8 @@ mod tool_results;
 mod types;
 mod validation;
 
-pub use findings::Decision;
 pub(crate) use findings::NOT_RUN;
+pub use findings::{Decision, Tested};
 pub use review::task_tool_result;
 pub use tool_results::{SubmittedPlan, report_with_deliverables, tool_result};
 pub(crate) use tool_results::{addressed, required_text};

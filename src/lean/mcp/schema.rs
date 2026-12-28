@@ -121,7 +121,7 @@ pub(super) fn plain_review() -> Value {
 /// `report_findings`: a status per check of the part and the problems found.
 pub(super) fn report_findings() -> Value {
     let finding = object(
-        json!({"check":{"type":"string"},"severity":{"enum":["critical","high","medium","low"]},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"problem":{"type":"string"},"evidence":{"type":"string"},"suggestion":{"type":"string"}}),
+        json!({"check":{"type":"string"},"severity":finding_severity(),"path":{"type":"string"},"line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"problem":{"type":"string"},"evidence":{"type":"string"},"suggestion":{"type":"string"}}),
         &[
             "check",
             "severity",
@@ -143,11 +143,21 @@ pub(super) fn report_findings() -> Value {
     })
 }
 
-/// `confirm_findings`: whether each candidate finding holds.
+fn finding_severity() -> Value {
+    json!({"enum":["critical","high","medium","low"],"description":prompts::FINDING_SEVERITY_SCALE})
+}
+
+/// `confirm_findings`: what testing each candidate finding showed.
 pub(super) fn confirm_findings() -> Value {
     let decision = object(
-        json!({"finding":{"type":"string"},"holds":{"type":"boolean"},"reason":{"type":"string"}}),
-        &["finding", "holds", "reason"],
+        json!({
+            "finding":{"type":"string"},
+            "verdict":{"enum":["holds","rejected","not_checked"],"description":prompts::DECISION_VERDICT},
+            "severity":finding_severity(),
+            "same_as":{"type":"string","description":prompts::DECISION_SAME_AS},
+            "reason":{"type":"string"}
+        }),
+        &["finding", "verdict", "severity", "reason"],
     );
     json!({"decisions":{"type":"array","items":decision}})
 }

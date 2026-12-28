@@ -24,9 +24,14 @@ impl Filter {
             && admits(&self.origins, &finding.origin)
             && (self.sources.is_empty()
                 || source.is_some_and(|source| self.sources.contains(source.name())))
-            && admits(&self.checks, &finding.check)
+            && self.admits_check(finding)
             && (marked || !self.marked_only)
             && self.matches_text(finding, check)
+    }
+
+    fn admits_check(&self, finding: &Finding) -> bool {
+        let mut wanted = self.checks.iter();
+        self.checks.is_empty() || wanted.any(|check| finding.found_by(check))
     }
 
     fn matches_text(&self, finding: &Finding, check: Option<&CheckMeta>) -> bool {

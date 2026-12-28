@@ -4,7 +4,7 @@
 use super::super::super::super::review::PartInfo;
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
-use super::row::short_reason;
+use super::words::short_reason;
 use crate::lean::store::PartState;
 
 pub(super) const SUMMARY_TITLE: &str = "Written summary";

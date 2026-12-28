@@ -193,7 +193,7 @@ pub fn ui_rv_042() {
     gone(&mut tui, "src/lib.rs");
     tui.key(HOME);
     tui.key(ENTER);
-    tui.wait_text("H001");
+    tui.wait_text("H003");
     // The size checks are the last of the file.
     tui.key(END);
     tui.wait_for("a size result of the file", |display| {

@@ -6,7 +6,7 @@ use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::detail::draw_paragraphs;
 use super::super::rows::count;
-use super::row::state_look;
+use super::words::state_look;
 use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
 use crate::lean::code_review::CheckStatus;
 use std::collections::BTreeMap;

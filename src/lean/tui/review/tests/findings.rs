@@ -79,6 +79,7 @@ fn groups(screen: &ReviewScreen) -> Vec<String> {
     let name = |key: &GroupKey| match key {
         GroupKey::Check(check) => check.clone(),
         GroupKey::File(path) => path.clone().unwrap_or_default(),
+        GroupKey::NotChecked => "not tested".into(),
         GroupKey::Notes => "notes".into(),
         GroupKey::Outside => "outside".into(),
     };
@@ -286,4 +287,35 @@ fn control_keys_are_left_to_the_screen() {
     let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     assert_eq!(screen.key(key, Instant::now(), false), Act::None);
     assert_eq!(screen.marked(), Some(0));
+}
+
+#[test]
+fn findings_nobody_could_test_come_before_the_notes_and_may_be_marked() {
+    let mut rows = mixed();
+    let untested = finding(7, "R053", "high", "b.rs", 1);
+    rows.push(with(untested, "state", "not_checked"));
+    let mut screen = listing(rows);
+    let by_check = [
+        "cmd:1: 3",
+        "R053: 6 2 1",
+        "not tested: 7",
+        "notes: 4",
+        "outside: 5",
+    ];
+    assert_eq!(groups(&screen), by_check);
+    let markable = screen.findings.index.groups[2].markable;
+    assert_eq!(markable, 1);
+    letter(&mut screen, 'g');
+    assert_eq!(groups(&screen)[2], "not tested: 7");
+}
+
+#[test]
+fn a_finding_is_found_by_every_check_that_reported_it() {
+    let mut both = finding(1, "R053", "high", "a.rs", 1);
+    both.also = vec!["cmd:1".into()];
+    let mut screen = listing(vec![both, finding(2, "R053", "high", "a.rs", 9)]);
+    screen.findings.show_only_check("cmd:1");
+    assert_eq!(shown(&screen), [1]);
+    screen.findings.show_only_check("R053");
+    assert_eq!(shown(&screen), [1, 2]);
 }

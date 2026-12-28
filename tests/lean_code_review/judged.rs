@@ -46,13 +46,13 @@ fn assert_confirmed_and_rejected(agents: &Agents, review: &CodeReview, line: usi
     let found = agents.judged_findings(&review.id);
     let mut found: Vec<String> = found.iter().map(summary).collect();
     found.sort();
-    assert_eq!(found, [expected("H001", line), expected("R900", line)]);
-    assert_eq!(status(review, "H001"), CheckStatus::Failed);
+    assert_eq!(found, [expected("H003", line), expected("R900", line)]);
+    assert_eq!(status(review, "H003"), CheckStatus::Failed);
     assert_eq!(status(review, "R900"), CheckStatus::Failed);
-    let rejected = result(review, "H003");
+    let rejected = result(review, "H004");
     assert_eq!(rejected.status, CheckStatus::Passed, "{rejected:?}");
     assert!(rejected.note.contains("rejected"), "{rejected:?}");
-    assert_eq!(status(review, "H004"), CheckStatus::Passed);
+    assert_eq!(status(review, "H006"), CheckStatus::Passed);
 }
 
 #[test]
@@ -74,6 +74,30 @@ fn a_confirmed_candidate_is_a_finding_and_a_rejected_one_is_not() {
     let parts = judged_parts(&finished);
     assert!(parts.iter().all(|part| part.state == PartState::Done));
     assert_independent_turns(&agents, &finished);
+}
+
+#[test]
+fn a_defect_that_several_agents_report_is_one_finding() {
+    // Nothing here is measured, so that an agent reports first.
+    let source = "fn a() {}\n// PLANTED\n";
+    let agents = Agents::new(&[("src/a.rs", source.into())], false);
+    agents.set(".joins", "");
+    let review = agents.start();
+    let finished = agents.finished();
+
+    assert_eq!(finished.state, ReviewState::Complete);
+    let listed = agents.project.findings(&review).into_iter();
+    let judged = listed.filter(|finding| finding.origin == Origin::Judged);
+    let judged: Vec<_> = judged.collect();
+    assert_eq!(judged.len(), 1, "{judged:?}");
+    // Both lanes and the three gates report the planted line.
+    let mut checks = BTreeSet::from([judged[0].check.as_str()]);
+    checks.extend(judged[0].also.iter().map(String::as_str));
+    assert_eq!(checks.len(), 5, "{checks:?}");
+    assert!(checks.is_superset(&BTreeSet::from(["H003", "R900"])));
+    for check in checks {
+        assert_eq!(status(&finished, check), CheckStatus::Failed, "{check}");
+    }
 }
 
 /// Gives every profile a CLI that only shows a provider limit, and the working
@@ -141,7 +165,7 @@ fn failing_turns() -> Agents {
     let files = [("src/a.rs", big(true)), ("src/b.rs", big(false))];
     let agents = Agents::new(&files, false);
     agents.set(".fail.code-check", "R900 src/a.rs\n");
-    agents.set(".fail.code-confirm", "H001 src/a.rs\n");
+    agents.set(".fail.code-confirm", "H003 src/a.rs\n");
     agents
 }
 
@@ -170,10 +194,10 @@ fn a_failed_turn_leaves_its_checks_not_reached_and_only_it_runs_again() {
 
     assert_eq!(failed.state, ReviewState::Complete);
     assert_failed_parts(&failed);
-    for check in ["R900", "H001", "H003"] {
+    for check in ["R900", "H003", "H004"] {
         assert_not_reached(&failed, check);
     }
-    assert_eq!(status(&failed, "H004"), CheckStatus::Passed);
+    assert_eq!(status(&failed, "H006"), CheckStatus::Passed);
     assert!(agents.judged_findings(&review).is_empty());
     let before = agents.marks().len();
 
@@ -202,7 +226,7 @@ fn many_parts(single_agent: bool) -> Agents {
         .collect();
     let agents = Agents::new(&files, single_agent);
     agents.set(".fail.code-check", "R900 src/f02.rs\n");
-    agents.set(".fail.code-confirm", "H001 src/f03.rs\n");
+    agents.set(".fail.code-confirm", "H003 src/f03.rs\n");
     agents.set(".mutate", "");
     agents
 }
@@ -283,7 +307,7 @@ fn mark_size_finding(agents: &Agents, review: &str) {
 
 /// The risk lane is done and the confirm agent of the other one waits.
 fn held_confirm(agents: &Agents) -> String {
-    agents.set(".hold.code-confirm", "H001\n");
+    agents.set(".hold.code-confirm", "H003\n");
     let review = agents.start();
     agents.wait_for_starts("the confirm agent waits", |marks| {
         let waits = marks
@@ -322,8 +346,8 @@ fn a_stopped_review_keeps_what_was_saved_and_continues_the_rest() {
 
     assert_eq!(stopped.state, ReviewState::Stopped);
     assert_eq!(status(&stopped, "R900"), CheckStatus::Failed);
-    assert_eq!(status(&stopped, "H001"), CheckStatus::NotReached);
-    assert_eq!(status(&stopped, "H004"), CheckStatus::Passed);
+    assert_eq!(status(&stopped, "H003"), CheckStatus::NotReached);
+    assert_eq!(status(&stopped, "H006"), CheckStatus::Passed);
     let before = agents.marks().len();
     agents.unset(".hold.code-confirm");
     agents.project.core.continue_code_review(&review).unwrap();

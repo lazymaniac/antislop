@@ -96,10 +96,19 @@ impl Masker<'_> {
         }
         let shell = self.syntax.shape == Shape::Calls && self.syntax.heredocs;
         let escaped = shell && self.line.text.ends_with('\\');
-        if escaped {
+        let script = self.syntax.backticks;
+        if escaped || (script && self.stands_alone()) {
             return false;
         }
         self.quoted("'", self.syntax.escapes && !shell)
+    }
+
+    /// Whether nothing closes this quote on its line: it is an apostrophe in
+    /// the text of a page.
+    fn stands_alone(&self) -> bool {
+        let rest = self.chars[self.at + 1..].iter();
+        let rest: String = rest.take_while(|c| **c != '\n').collect();
+        !rest.contains('\'') && !rest.ends_with('\\')
     }
 
     /// Opening length and end of `r#"…"#`, `R"x(…)x"` or `@"…"`.

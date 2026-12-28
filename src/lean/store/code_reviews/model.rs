@@ -157,13 +157,15 @@ pub struct ReviewFinding {
     pub problem: String,
     pub marked: bool,
     pub outcome: Option<Outcome>,
-    /// What a fix reported, or why the finding was rejected. Cut to a short
-    /// length; [`FindingDetail::outcome_note`] is whole.
+    /// What a fix reported, or why the finding was rejected or could not be
+    /// tested. Cut to a short length; [`FindingDetail::outcome_note`] is whole.
     pub outcome_note: String,
     /// The newest fix that took the finding, unless its session was deleted.
     pub fix: Option<FixRef>,
     /// Its recheck gave no answer and may be repeated.
     pub unchecked: bool,
+    /// Other checks that reported the same defect.
+    pub also: Vec<String>,
     pub revision: u64,
 }
 

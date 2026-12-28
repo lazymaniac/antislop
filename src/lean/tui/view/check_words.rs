@@ -68,6 +68,7 @@ const FLAWS: &[(&str, &str)] = &[
     ("H008", "code that is easy to use the wrong way"),
     ("H009", "code more complicated than it has to be"),
     ("H010", "code that is hard to read"),
+    ("H011", "texts that do not explain what they are about"),
     // Analysis.
     ("R086", "mistakes in the numbers or their units"),
     ("R087", "gaps and guesses the report keeps quiet about"),
@@ -127,6 +128,7 @@ const FLAWS: &[(&str, &str)] = &[
         "R412",
         "different failures treated as if they were the same",
     ),
+    ("R415", "saved results used after their basis changed"),
     // Options.
     ("R231", "a first idea that won without real rivals"),
     ("R234", "a comparison that favors one option"),
@@ -172,7 +174,7 @@ const FLAWS: &[(&str, &str)] = &[
     ("R172", "cleanup that changes how it behaves"),
     ("R173", "abstractions nobody needs yet"),
     ("R175", "cleanup that wanders off into other code"),
-    ("R178", "old code or settings that do nothing"),
+    ("R178", "settings or options that do nothing"),
     ("R181", "code the analysis never looked at"),
     ("R183", "warnings behind a green result"),
     ("R184", "warnings switched off without a reason"),

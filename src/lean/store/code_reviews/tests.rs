@@ -12,6 +12,8 @@ use tempfile::TempDir;
 mod locks;
 #[path = "tests/marks.rs"]
 mod marks;
+#[path = "tests/repeats.rs"]
+mod repeats;
 #[path = "tests/storage.rs"]
 mod storage;
 #[path = "tests/texts.rs"]

@@ -283,8 +283,8 @@ fn of_no_file(view: View<'_>, check: &CheckInfo) -> bool {
     let unplaced = || {
         let mut found = view.findings.iter();
         found.any(|finding| {
-            let holds = matches!(finding.state, FindingState::Open | FindingState::Outside);
-            holds && finding.path.is_none() && finding.check == check.check
+            let stands = finding.state != FindingState::Note;
+            stands && finding.path.is_none() && finding.found_by(&check.check)
         })
     };
     !judges_files

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 
 mod gate;
+mod repeats;
 mod review_schema;
 
 fn part() -> Part {
@@ -18,7 +19,8 @@ fn part() -> Part {
     Part {
         checks: vec!["R001".into(), "size:nesting".into()],
         files: vec![file("src/a.rs", 10, 40), file("src/b.rs", 1, 5)],
-        candidates: vec!["f1".into(), "f2".into()],
+        candidates: vec!["F4".into(), "F6".into()],
+        known: vec!["F2".into(), "F5".into()],
         gate_files: None,
     }
 }
@@ -50,7 +52,7 @@ fn report(first: &str, second: &str, findings: Vec<Value>) -> Value {
 fn confirm(ids: &[&str]) -> Value {
     let decisions: Vec<_> = ids
         .iter()
-        .map(|id| json!({"finding":id,"holds":true,"reason":"Reproduced"}))
+        .map(|id| json!({"finding":id,"verdict":"holds","severity":"high","reason":"Reproduced"}))
         .collect();
     json!({"name":"confirm_findings","arguments":{"turn":"current","decisions":decisions}})
 }
@@ -131,7 +133,7 @@ fn a_confirm_role_must_decide_every_candidate() {
     assert_eq!(decisions["maxItems"], 2);
     assert_eq!(
         decisions["items"]["properties"]["finding"]["enum"],
-        json!(["f1", "f2"])
+        json!(["F4", "F6"])
     );
 }
 
@@ -205,18 +207,18 @@ fn unknown_missing_and_repeated_candidates_are_refused() {
     let shared = shared("code-confirm:p1", Some(part()));
     refused(
         &shared,
-        &confirm(&["f1", "f9"]),
-        "f9 is not a candidate; decide exactly these: f1, f2",
+        &confirm(&["F4", "F9"]),
+        "F9 is not a candidate; decide exactly these: F4, F6",
     );
-    refused(&shared, &confirm(&["f1"]), "no decision for f2");
+    refused(&shared, &confirm(&["F4"]), "no decision for F6");
     refused(
         &shared,
-        &confirm(&["f1", "f1", "f2"]),
-        "f1 has more than one decision",
+        &confirm(&["F4", "F4", "F6"]),
+        "F4 has more than one decision",
     );
-    let result = recorded(&shared, &confirm(&["f2", "f1"]));
+    let result = recorded(&shared, &confirm(&["F6", "F4"]));
     assert_eq!(result["type"], "confirmation");
-    assert_eq!(result["decisions"][0]["finding"], "f2");
+    assert_eq!(result["decisions"][0]["finding"], "F6");
 }
 
 #[test]

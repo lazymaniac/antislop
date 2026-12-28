@@ -15,7 +15,8 @@ pub(super) struct Function {
     pub nesting: usize,
     pub parameters: usize,
     pub test: bool,
-    pub body: u64,
+    /// Each line below the header, to know the function again elsewhere.
+    pub body: Vec<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -62,11 +63,7 @@ fn find_functions(lines: &[Line], syntax: &Syntax, tests: &[(usize, usize)]) -> 
 
 fn function(lines: &[Line], start: usize, header: header::Header) -> Function {
     let block = &lines[start..=header.end];
-    let mut body = DefaultHasher::new();
-    block
-        .iter()
-        .skip(1)
-        .for_each(|line| line.text.trim().hash(&mut body));
+    let body = block.iter().skip(1).filter(|line| line.code);
     Function {
         name: header.name,
         parent: String::new(),
@@ -75,8 +72,14 @@ fn function(lines: &[Line], start: usize, header: header::Header) -> Function {
         nesting: nesting::depth(block),
         parameters: header.parameters,
         test: false,
-        body: body.finish(),
+        body: body.map(line_hash).collect(),
     }
+}
+
+fn line_hash(line: &Line) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    line.text.trim().hash(&mut hasher);
+    hasher.finish()
 }
 
 fn recognize(
@@ -176,7 +179,7 @@ fn annotated_test(lines: &[Line], start: usize) -> bool {
 
 /// Items compiled only for tests, such as `#[cfg(test)] mod tests { … }`.
 fn test_ranges(lines: &[Line], braces: bool) -> Vec<(usize, usize)> {
-    let marked = |line: &Line| line.text.starts_with("#[cfg") && marks_test(&line.text);
+    let marked = |line: &Line| line.text.starts_with("#[cfg(") && marks_test(&line.text);
     (0..lines.len())
         .filter(|index| marked(&lines[*index]))
         .filter_map(|index| {

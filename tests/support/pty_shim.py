@@ -217,7 +217,7 @@ def judged_result():
         return "report_findings", {"checks": passed, "findings": []}
     candidates = inputs["confirm_findings"]["decisions"]["items"]["properties"]["finding"]["enum"]
     reason = "The fixture holds nothing"
-    decisions = [{"finding": key, "holds": False, "reason": reason} for key in candidates]
+    decisions = [{"finding": key, "verdict": "rejected", "severity": "low", "reason": reason} for key in candidates]
     return "confirm_findings", {"decisions": decisions}
 
 

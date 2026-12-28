@@ -1,90 +1,20 @@
+#[path = "validation/hygiene.rs"]
+mod hygiene;
+
 use super::*;
 use crate::lean::prompts;
+use hygiene::text_review_applies;
+pub use hygiene::*;
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
 
-/// Stable ids for the hygiene obligations appended to independent code
-/// reviews. Reserved in authored acceptance criteria so a verdict cannot
-/// have two different obligations under one coverage key. H002 is retired:
-/// the runtime measures whitespace itself.
-pub const HYGIENE_OBLIGATION_IDS: [&str; 9] = [
-    "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010",
-];
-
-const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 9] = [
-    (
-        "H001",
-        "Minimal imports: inspect the imports themselves, not a report about them; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
-    ),
-    (
-        "H003",
-        "Cleanup: no scratch, helper, temporary, log or cache artifact of finished work is left in the commit or, after a task, in the worker checkout; intentional source, tests, fixtures, declared outputs, required project files, and user or baseline files stay",
-    ),
-    (
-        "H004",
-        "Comments: code must be clear without them. Flag a comment that says what the code does. Allow a short one that says why the code is unusual: an outside constraint, a workaround, an order that matters. Documentation the project requires is no violation",
-    ),
-    (
-        "H005",
-        "Size: the runtime measured this change and its result is given with the changes; do not count again. For each place it lists as over a limit, judge the worker's reason: it is an issue when there is no reason or when a split would make the code clearer. Also flag a function cut into pieces that have no purpose of their own, or lines squeezed together to pass. Without a measurement, only check the added lines of source for spaces or tabs at the end",
-    ),
-    (
-        "H006",
-        "Reuse: a function, type, constant or rule must not repeat another one in the repository or in the same change. Search for it by behavior as well as by name, and say in the note what you searched for. The same rule in two places is an issue; code that only looks alike is not",
-    ),
-    (
-        "H007",
-        "Structure: each function does one thing at one level of detail. Logic stays apart from storage, network and screen code where the rest of the project keeps them apart",
-    ),
-    (
-        "H008",
-        "Hard to misuse: invalid state is ruled out by a type or checked on entry, and only what others need is visible outside. Several adjacent boolean parameters, or calls that work only in an order nothing enforces, are an issue",
-    ),
-    (
-        "H009",
-        "Simplicity: no abstraction with a single hypothetical use, no unreachable path, no old version left beside the new one, and no clearly shorter solution with the same behavior",
-    ),
-    (
-        "H010",
-        "Readability: names say what the code does in the project's own terms. Layout and error handling follow the neighbouring code; when flagging a departure, name the existing pattern",
-    ),
-];
-
-/// Whether an id belongs to the hygiene set.
-pub fn is_hygiene_obligation_id(id: &str) -> bool {
-    HYGIENE_OBLIGATION_IDS.contains(&id)
-}
-
-/// The hygiene obligations, in stable order.
-pub fn hygiene_obligations() -> Vec<(String, String)> {
-    HYGIENE_OBLIGATION_TEXT
-        .iter()
-        .map(|(id, text)| ((*id).to_owned(), (*text).to_owned()))
-        .collect()
-}
-
-/// Whether this is an independent task review that owes the hygiene checks:
-/// a `reviewer:` turn for a code-changing task that is not an Options task,
-/// an Options owner, an Options-prerequisite dependent, a report-only
-/// review, or an integration batch. Other review roles (plain `code-review`,
-/// `auditor`, `plan-reviewer`) keep the authored list.
-pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
-    role.strip_prefix("reviewer:").is_some()
-        && !task.integration_batch
-        && !is_report_only_review_task(task)
-        && task.changes_code()
-        && task.kind != WorkKind::Options
-        && task.options_for.is_none()
-        && !super::worker::has_options_prerequisite(task)
-}
-
 /// Obligations for a task-review turn: the authored goal, criteria and
 /// risks in their existing order, plus the hygiene checks when the review
-/// applies. An authored criterion colliding with a reserved H id is an
-/// error rather than a silent rename or overwrite.
+/// applies, or else the one on texts. An authored criterion colliding with a
+/// reserved H id is an error rather than a silent rename or overwrite.
 pub fn task_review_obligations(
     task: &TaskContract,
     role: &str,
@@ -101,8 +31,11 @@ pub fn task_review_obligations(
         )));
     }
     let mut result = obligations_for(task, selected_risks);
+    let hygiene = hygiene_obligations().into_iter();
     if task_review_applies(task, role) {
-        result.extend(hygiene_obligations());
+        result.extend(hygiene);
+    } else if text_review_applies(task, role) {
+        result.extend(hygiene.filter(|(id, _)| id == CONTEXT_CHECK));
     }
     Ok(result)
 }

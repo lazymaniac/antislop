@@ -23,7 +23,7 @@ impl Line {
 
 pub(super) struct Source {
     pub lines: Vec<Line>,
-    /// False when a text literal never ends: the file was misread.
+    /// False when a text literal or a comment never ends: the file was misread.
     pub complete: bool,
 }
 
@@ -131,7 +131,8 @@ impl Masker<'_> {
                 self.skip_char(&span);
             }
         }
-        self.complete &= !span.text;
+        // Perl's notes may run to the end of the file.
+        self.complete &= span.close == "=cut";
     }
 
     fn skip_char(&mut self, span: &Span<'_>) {

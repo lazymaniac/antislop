@@ -1,7 +1,7 @@
 //! The session that fixes marked findings: its confirmed scope and what every
 //! plan in it must hold.
 
-use super::{Freshness, finding_label, place_text};
+use super::{FindingState, Freshness, finding_label, place_text};
 use crate::lean::prompt_context::{markdown, untrusted};
 use crate::lean::prompts;
 use crate::lean::store::{FindingDetail, ReviewFinding};
@@ -55,11 +55,17 @@ fn entry(detail: &FindingDetail, freshness: Freshness) -> String {
     });
     let label = finding_label(finding.number);
     let block = untrusted(&label, &markdown(&data));
+    let untested = finding.state == FindingState::NotChecked;
     match freshness {
         Freshness::Outdated { reason } => format!(
             prompts::template!(FIX_OUTDATED),
             label = label,
             reason = reason,
+            block = block
+        ),
+        _ if untested => format!(
+            prompts::template!(FIX_NOT_CONFIRMED),
+            label = label,
             block = block
         ),
         _ => block,

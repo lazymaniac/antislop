@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::prompts;
 use crate::lean::turn_result::{TurnResult, task_tool_result};
 
 fn code_task(id: &str) -> TaskContract {
@@ -350,7 +351,7 @@ fn a_project_risk_catalog_never_replaces_the_hygiene_checks() {
 }
 
 #[test]
-fn hygiene_checks_skip_options_report_only_batch_non_code_and_other_review_roles() {
+fn tasks_that_write_no_code_are_checked_only_for_texts_and_a_batch_for_nothing() {
     let base = code_task("t1");
     assert!(!task_review_applies(&base, "code-review:t1"));
     assert!(!task_review_applies(&base, "auditor"));
@@ -400,7 +401,9 @@ fn hygiene_checks_skip_options_report_only_batch_non_code_and_other_review_roles
         )
         .unwrap();
         let authored = obligations_for(task, crate::lean::risks::default_for_task(task));
-        assert_eq!(ids(&reviewed), ids(&authored));
+        let mut expected = ids(&authored);
+        expected.extend((!task.integration_batch).then_some(CONTEXT_CHECK));
+        assert_eq!(ids(&reviewed), expected);
     }
 }
 
@@ -637,4 +640,48 @@ fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("checks.H003"));
+}
+
+// --- Texts --------------------------------------------------------------------
+
+#[test]
+fn every_worker_and_its_reviewer_know_how_texts_introduce_their_context() {
+    for kind in crate::config::WorkKind::ALL {
+        for change_kind in [ChangeKind::Code, ChangeKind::None] {
+            let mut task = code_task("t1");
+            (task.kind, task.change_kind) = (kind, change_kind);
+            let writer = worker_prompt("/p", &task);
+            assert!(writer.contains(prompts::CLEAR_TEXT_RULES), "{kind:?}");
+            let risks = crate::lean::risks::default_for_task(&task);
+            let reviewer = reviewer_prompt("/p", &task, "report", None, &risks);
+            assert_eq!(reviewer.matches("- H011: ").count(), 1, "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_report_that_explains_nothing_goes_back() {
+    let mut task = code_task("t1");
+    task.change_kind = ChangeKind::None;
+    task.kind = crate::config::WorkKind::Research;
+    let role = "reviewer:t1";
+    let review = |status: &str, note: &str| {
+        let obligations =
+            task_review_obligations(&task, role, &crate::lean::risks::default_for_task(&task));
+        let mut checks: serde_json::Map<String, serde_json::Value> = obligations
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| (id, serde_json::json!({"status": "ok", "note": "read"})))
+            .collect();
+        checks[CONTEXT_CHECK] = serde_json::json!({"status": status, "note": note});
+        let mut verdict = review_verdict(&task, checks, serde_json::json!([]));
+        settle_review(&task, role, &mut verdict);
+        verdict
+    };
+    assert!(review("ok", "every term is introduced").approved);
+    let verdict = review(
+        "issue",
+        "report.md:4 uses \"lease\" before it says what one is",
+    );
+    assert!(!verdict.approved, "{:?}", verdict.findings);
 }

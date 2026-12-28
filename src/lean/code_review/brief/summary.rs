@@ -3,8 +3,8 @@
 
 use super::indexed_file_list;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
-use crate::lean::code_review::{Check, CheckResult, CheckStatus, Outcome, PartFile, Skipped};
-use crate::lean::code_review::{check_title, place_text};
+use crate::lean::code_review::{Check, CheckResult, CheckStatus, FindingState, Outcome};
+use crate::lean::code_review::{PartFile, Skipped, check_title, place_text};
 use crate::lean::store::ReviewFinding;
 use crate::lean::{prompts, tasks};
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ pub(in crate::lean) struct Summarised<'a> {
     pub commit: &'a str,
     /// The changed files.
     pub files: &'a [PartFile],
-    /// The confirmed findings in the order of their numbers.
+    /// The findings that were not rejected, in the order of their numbers.
     pub findings: &'a [ReviewFinding],
     pub checks: &'a [Check],
     /// One result per check.
@@ -80,11 +80,15 @@ fn finding_line(finding: &ReviewFinding) -> String {
         Some(Outcome::Fixed) => ", fixed since",
         _ => "",
     };
+    let state = match finding.state {
+        FindingState::NotChecked => prompts::SUMMARY_NOT_CHECKED,
+        state => state.name(),
+    };
     format!(
         prompts::template!(SUMMARY_FINDING),
         number = finding.number,
         severity = finding.severity.name(),
-        state = finding.state.name(),
+        state = state,
         fixed = fixed,
         place = place,
         problem = one_line(&finding.problem)

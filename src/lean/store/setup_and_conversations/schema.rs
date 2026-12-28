@@ -101,6 +101,18 @@ pub(super) fn initialize_recovery_tables(connection: &Connection) -> Result<()> 
     Ok(())
 }
 
+/// Adds the finding that a repeated one stands behind.
+pub(super) fn add_repeated_findings(connection: &Connection) -> Result<()> {
+    let kept = "TEXT REFERENCES code_review_findings(id) ON DELETE CASCADE";
+    add_missing_column(connection, "code_review_findings", "same_as", kept)?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS code_review_findings_by_kept
+             ON code_review_findings(same_as)",
+        [],
+    )?;
+    Ok(())
+}
+
 fn add_missing_column(
     connection: &Connection,
     table: &str,

@@ -25,6 +25,7 @@ impl Grouping {
 pub enum GroupKey {
     Check(String),
     File(Option<String>),
+    NotChecked,
     Notes,
     Outside,
 }
@@ -32,6 +33,7 @@ pub enum GroupKey {
 impl GroupKey {
     fn of(finding: &Finding, grouping: Grouping) -> Self {
         match (finding.state, grouping) {
+            (FindingState::NotChecked, _) => Self::NotChecked,
             (FindingState::Note, _) => Self::Notes,
             (FindingState::Outside, _) => Self::Outside,
             (_, Grouping::Check) => Self::Check(finding.check.clone()),
@@ -39,12 +41,13 @@ impl GroupKey {
         }
     }
 
-    /// Notes and then places outside the scope come last.
+    /// What nobody could test, notes and places outside the scope come last.
     fn rank(&self) -> u8 {
         match self {
             Self::Check(_) | Self::File(_) => 0,
-            Self::Notes => 1,
-            Self::Outside => 2,
+            Self::NotChecked => 1,
+            Self::Notes => 2,
+            Self::Outside => 3,
         }
     }
 }

@@ -1611,9 +1611,9 @@ fn an_applied_change_gives_its_card_the_effect_and_the_full_coverage() {
     // the common checks and the kind's checklist — all answered ok.
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations_for(
+    let obligations = antislop::lean::tasks::review_obligations(
         &spec,
-        antislop::lean::risks::default_for_task(&spec),
+        &antislop::lean::risks::default_for_task(&spec),
     );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     assert_eq!(
@@ -2164,9 +2164,9 @@ fn a_read_only_card_says_not_applicable_and_counts_only_real_obligations() {
     assert_eq!(feedback["effect"], "README read; 3 notes filed");
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations_for(
+    let obligations = antislop::lean::tasks::review_obligations(
         &spec,
-        antislop::lean::risks::default_for_task(&spec),
+        &antislop::lean::risks::default_for_task(&spec),
     );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     // The invented id is counted nowhere; a domain risk that does not apply
