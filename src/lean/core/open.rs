@@ -186,9 +186,13 @@ fn spawn_native_reaper(core: &Arc<Core>) {
     }
     let weak = Arc::downgrade(core);
     std::thread::spawn(move || {
+        let mut swept = false;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
             let Some(core) = weak.upgrade() else { break };
+            if !std::mem::replace(&mut swept, true) {
+                core.sweep_approved_tasks();
+            }
             let _ = core.native.reap_idle();
             core.drain_worktree_cleanup();
             core.finish_idle_sessions();

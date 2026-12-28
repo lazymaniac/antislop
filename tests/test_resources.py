@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent / 'support'))
-from resources import SOURCE, external, process, resources
+from resources import DAY, SOURCE, external, process, prune_diagnostics, resources
 
 
 class ResourcesTest(unittest.TestCase):
@@ -182,6 +182,64 @@ subprocess.run(['git', '-C', 'repo', '-c', 'user.name=Fixture',
             uses = [path.read_text() for path in diagnostic.glob('run-*/agents.log')]
             self.assertEqual(len(uses), 1)
             self.assertIn('agy --effort high', uses[0])
+
+    def test_old_diagnostics_are_pruned_once_a_day(self):
+        import fcntl
+        import time
+        def run(root, name, days, exit_line):
+            path = root / name
+            path.mkdir()
+            (path / 'command.log').write_text(f"['suite']\ncwd=/\n{exit_line}")
+            os.utime(path, (time.time() - days * DAY,) * 2)
+        with resources() as (active, _, _):
+            root = active / 'diagnostics'
+            root.mkdir()
+            run(root, 'run-passed-old', 2, 'exit=0\n')
+            run(root, 'run-passed-new', 0.5, 'exit=0\n')
+            run(root, 'run-failed', 2, 'exit=101\n')
+            run(root, 'run-failed-old', 8, 'exit=101\n')
+            run(root, 'run-unfinished', 2, '')
+            run(root, 'other', 30, 'exit=0\n')
+            (root / 'run-link').symlink_to(root / 'other', target_is_directory=True)
+            kept = {'.pruned', 'run-passed-new', 'run-failed', 'run-unfinished', 'other', 'run-link'}
+            with (root / '.pruned').open('a') as other:
+                fcntl.flock(other, fcntl.LOCK_EX)
+                prune_diagnostics(root)
+            self.assertTrue((root / 'run-failed-old').exists(), 'two processes pruned at once')
+            prune_diagnostics(root)
+            self.assertEqual({path.name for path in root.iterdir()}, kept)
+            run(root, 'run-later', 8, 'exit=0\n')
+            prune_diagnostics(root)
+            self.assertTrue((root / 'run-later').exists(), 'pruned twice in a day')
+            os.utime(root / '.pruned', (time.time() - 2 * DAY,) * 2)
+            prune_diagnostics(root)
+            self.assertEqual({path.name for path in root.iterdir()}, kept)
+
+    def test_runner_prunes_only_the_default_diagnostics(self):
+        import subprocess
+        import time
+        with resources() as (active, _, env):
+            state = active / 'xdg'
+            root = state / 'antislop/test-diagnostics'
+            env.update(XDG_STATE_HOME=str(state), ANTISLOP_TEST_EXTERNAL_CWD='1')
+            for chosen in (True, False):
+                old = root / 'run-old'
+                old.mkdir(parents=True)
+                os.utime(old, (time.time() - 8 * DAY,) * 2)
+                if chosen:
+                    env['ANTISLOP_TEST_DIAGNOSTICS'] = str(root)
+                else:
+                    del env['ANTISLOP_TEST_DIAGNOSTICS']
+                # Ends once the old run is gone, or after a second when it stays.
+                code = ('import sys, time, pathlib\n'
+                        f'end = time.monotonic() + {1 if chosen else 60}\n'
+                        'while pathlib.Path(sys.argv[1]).exists() and time.monotonic() < end: time.sleep(0.01)')
+                subprocess.run([sys.executable, '-B', str(SOURCE / 'tests/support/run_test.py'),
+                                sys.executable, '-c', code, str(old)],
+                               env=env, check=True, capture_output=True)
+                self.assertEqual(old.exists(), chosen)
+                if chosen:
+                    old.rmdir()
 
     def test_missing_child_cleanup(self):
         with resources() as (active, _, env):

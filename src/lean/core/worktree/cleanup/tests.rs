@@ -489,9 +489,11 @@ fn approval_keeps_only_the_runtime_generation_that_produced_the_result() {
     let other = runtime::directory(&core.store, &core.state, &tasks[1]).unwrap();
     let outside = directory.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
-    for name in ["g0/run-1", "g1/run-2", "notes"] {
+    for name in ["g0/run-1", "g1/run-2", "g1/copy/target", "notes"] {
         std::fs::create_dir_all(owner.join(name)).unwrap();
     }
+    std::fs::write(owner.join("g1/measurements.txt"), "loose").unwrap();
+    task.report = Some("The copy is gone; the results are in g1/run-2.".into());
     std::os::unix::fs::symlink(&outside, owner.join("g2")).unwrap();
     task.input_generation = 1;
 
@@ -502,13 +504,35 @@ fn approval_keeps_only_the_runtime_generation_that_produced_the_result() {
         owner.join("g0/run-1").is_dir(),
         "a running task keeps every generation"
     );
+    assert!(owner.join("g1/copy").is_dir());
 
     core.set_status(&conversation, &mut task, status::APPROVED)
         .unwrap();
-    drain_until(&core, || !owner.join("g0").exists());
-    assert!(owner.join("g1/run-2").is_dir());
+    drain_until(&core, || {
+        !owner.join("g0").exists() && !owner.join("g1/copy").exists()
+    });
+    assert!(owner.join("g1/run-2").is_dir(), "the report cites it");
+    assert!(owner.join("g1/measurements.txt").is_file());
     assert!(owner.join("notes").is_dir() && owner.join("g2").is_symlink());
     assert!(outside.is_dir() && other.is_dir());
+}
+
+#[test]
+fn a_start_sweeps_only_the_tasks_that_were_approved_before_it() {
+    let (_directory, core, _conversation, tasks, _commit) = fixture();
+    let copies = [&tasks[0], &tasks[1]].map(|task| {
+        let runtime = runtime::directory(&core.store, &core.state, task).unwrap();
+        std::fs::create_dir_all(runtime.join("copy/target")).unwrap();
+        runtime.join("copy")
+    });
+    let mut approved = tasks[0].clone();
+    approved.status = status::APPROVED.into();
+    core.store.update_task(&approved).unwrap();
+
+    core.sweep_approved_tasks();
+
+    assert!(!copies[0].exists());
+    assert!(copies[1].is_dir(), "an unfinished task keeps its files");
 }
 
 #[test]
