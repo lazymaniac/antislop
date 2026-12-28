@@ -1,6 +1,6 @@
 use super::listing::{Titles, Wanted, page, titles};
 use super::*;
-use crate::config::WorkKind;
+use crate::config::{CodeReviewUse, WorkKind};
 use crate::lean::code_review::{Check, PartFile, Scope, check_title};
 use crate::lean::code_size::Limits;
 use crate::lean::store::{PartKind, PartState, ReviewState};
@@ -32,6 +32,7 @@ fn check(id: &str, source: Source, enabled: bool) -> Check {
         source,
         text: format!("text of {id}"),
         enabled,
+        used: CodeReviewUse::All,
     }
 }
 

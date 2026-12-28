@@ -478,6 +478,12 @@ pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performanc
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_FOCUS: &str = "Changed code paths examined for injection, unsafe input handling, secrets, privilege and trust-boundary problems, as well as needless work, quadratic behavior, blocking calls and memory growth";
 
+pub(crate) const CODE_QUALITY_GATE_CHECK: &str = "Static analysis is clean for the whole project: the formatter, compiler and linter covered every workspace member, target and feature without stopping early, their output holds no warning or finding that the exit code hides, and no suppression hides a real problem. Look also for what only the whole scope shows, such as code that nothing uses and dependency cycles between modules";
+
+pub(crate) const TESTING_GATE_CHECK: &str = "The automated tests pass when you run them, every test in the project is run by its commands, and together they exercise the real code paths, failures and edge cases of the scope. Where the scope reads stored data or configuration or is called from outside, they also use data, configuration and calls from an earlier version";
+
+pub(crate) const SECURITY_PERFORMANCE_GATE_CHECK: &str = "No path through the scope allows injection, unsafe input handling, a leak of secrets or a way around a privilege or trust boundary, and none repeats needless work, grows quadratically, blocks its callers or lets memory, files or logs grow without a limit. Follow the paths across files, which the checks of single parts do not";
+
 pub(crate) const OPTIONS_TASK_SUMMARY: &str =
     "Compare feasible approaches and select the best supported variant.";
 
@@ -784,7 +790,7 @@ pub(crate) const SIZE_GROUP_PARAMETERS: &str =
 pub(crate) const SIZE_REMOVE_SPACES: &str = "Remove the spaces or tabs at the end of the line.";
 
 // tasks/validation.rs
-pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
+pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. Where one speaks of the code, it means what this task changed. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
 
 /// Typed instead of the original prompt after a provider limit, which may
 /// have interrupted work already under way.
@@ -1091,14 +1097,14 @@ macro_rules! template {
     (CHECK_AGENT_PROMPT) => { "You are an independent code checker in {dir}. Look for problems in the part of the code named below; a second agent tests your findings. {read_only}\n\n\
          Files of this part (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\
          Checks of this part, each needs a status. Where a check speaks of a worker or a report, judge the code itself.\n{checks}\n{size}\n\
-         Status per check:\n- `failed`: the code violates the check; report at least one finding for it.\n- `passed`: you looked and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files, for example that a document contains no comparison of options.\n\
+         Status per check:\n- `failed`: the code violates the check; report at least one finding for it.\n- `passed`: you looked and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files, for example that the code has no user interface.\n\
          Report findings only for failed checks, each with a path and lines of this part, the problem, the evidence you read or ran, and a suggestion.\n\
          End with `report_findings`." };
     (GATE_COMMAND_RESULT) => { "- `{command}`: {status}. {note}" };
     (GATE_AGENT_PROMPT) => { "You are an independent quality gate in {dir}. Examine the whole scope below against your check and report the problems you find; a second agent tests your findings. Report only: do not repair, refactor or format anything. {read_only}\n\n\
          You may build the project and run its tests and tools here; build output may stay in this checkout.\n\n\
          Files of the scope (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\
-         Your check. Where it is worded as a change to make, judge whether the code meets it and leave the code as it is.\n{checks}\n\n\
+         Your check:\n{checks}\n\n\
          {commands}\n\n\
          Status of the check:\n- `failed`: the code violates it; report at least one finding.\n- `passed`: you examined it, with the tools it needs, and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files.\n- `not_run`: you could not run the tools the check needs; `note` gives the error as the tool gave it. Never report `passed` for what you could not run.\n\
          A finding may name any file of the reviewed commit, also one outside the scope. Give its path relative to this directory, its lines, the problem, the evidence you read or ran, and a suggestion.\n\

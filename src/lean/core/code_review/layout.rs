@@ -2,7 +2,7 @@
 //! that later configuration edits do not change it.
 
 use crate::config::{Config, RoleKind, WorkKind};
-use crate::lean::code_review::{Check, PartFile, Resolved, Scope, ScopeFile, Source};
+use crate::lean::code_review::{Check, PartFile, Resolved, Reviewed, Scope, ScopeFile, Source};
 use crate::lean::code_review::{inventory, lanes};
 use crate::lean::store::{NewCodeReview, NewReviewPart, PartKind};
 use crate::lean::*;
@@ -13,7 +13,7 @@ pub(super) fn new_review(
     scope: &Scope,
     resolved: &Resolved,
 ) -> Result<NewCodeReview> {
-    let inventory = inventory(config)?;
+    let inventory = inventory(config, Reviewed::new(scope, &resolved.files))?;
     let mut parts = parts(config, &inventory, &resolved.files)?;
     if scope.is_change() {
         parts.push(summary_part(config)?);

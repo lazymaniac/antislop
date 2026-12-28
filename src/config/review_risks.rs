@@ -9,7 +9,7 @@
 //! are not decode limits: an old, structurally valid pin remains readable
 //! even when it predates one of the limits below.
 
-use super::{Config, RiskCheck, WorkKind};
+use super::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::{Error, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -59,6 +59,17 @@ pub(crate) fn effective(config: &Config, kind: WorkKind) -> Vec<RiskCheck> {
     } else {
         shipped().get(&kind).cloned().unwrap_or_default()
     }
+}
+
+/// What a code review judges with a check of `kind`.
+pub(crate) fn code_review_use(kind: WorkKind, check: &RiskCheck) -> CodeReviewUse {
+    let rows = shipped().get(&kind).into_iter().flatten();
+    let of_shipped = || {
+        let mut same = rows.filter(|row| row.id == check.id);
+        same.find_map(|row| row.code_review)
+    };
+    let named = check.code_review.or_else(of_shipped);
+    named.unwrap_or_else(|| CodeReviewUse::of_kind(kind))
 }
 
 /// The original domain of a shipped ID. This remains known even when a
@@ -159,6 +170,7 @@ pub(crate) fn validate_text(text: &str, admission: bool) -> Result<()> {
             id: String::new(),
             problem: String::new(),
             detect: String::new(),
+            code_review: None,
         })
         .1;
         return Err(Error::Invalid(format!(
@@ -203,6 +215,7 @@ pub(crate) fn problem_of(rendered: &str) -> &str {
         id: String::new(),
         problem: String::new(),
         detect: String::new(),
+        code_review: None,
     };
     let how = render_check(&empty).1;
     let problem = rendered.split_once(&how);
@@ -216,6 +229,7 @@ pub(crate) fn rendered_risk_limit() -> usize {
         id: String::new(),
         problem: String::new(),
         detect: String::new(),
+        code_review: None,
     };
     debug_assert_eq!(render_check(&empty).1, " How to check: ");
     let limit = 2 * MAX_RISK_FIELD_BYTES + render_check(&empty).1.len();

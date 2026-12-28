@@ -13,7 +13,8 @@ mod tests;
 
 pub(in crate::lean) use summary::{Summarised, summary_prompt};
 
-/// The hygiene check that judges the measured size places.
+/// The hygiene check that judges the measured size places. New reviews leave it
+/// to the size checks; a review stored earlier can still hold it.
 pub(in crate::lean) const SIZE_CHECK: &str = "H005";
 
 /// What the checks are judged against.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::shipped_review_risks;
+use crate::lean::code_review::{Scope, ScopeFile};
 use std::collections::BTreeSet;
 
 fn config_with(extra: &str) -> Config {
@@ -7,8 +8,18 @@ fn config_with(extra: &str) -> Config {
     Config::from_toml(&format!("{example}\n{extra}")).unwrap()
 }
 
+fn files(paths: &[&str]) -> Vec<ScopeFile> {
+    let file = |path: &&str| ScopeFile::new(path, 1, "x");
+    paths.iter().map(file).collect()
+}
+
+/// The checks of a review of existing code.
+fn code() -> Reviewed {
+    Reviewed::new(&Scope::Project, &files(&["a.rs"]))
+}
+
 fn checks_of(config: &Config) -> Vec<Check> {
-    inventory(config).unwrap()
+    inventory(config, code()).unwrap()
 }
 
 fn ids(checks: &[Check], wanted: fn(Source) -> bool) -> BTreeSet<String> {
@@ -31,38 +42,122 @@ fn custom_risk(kind: &str, id: &str) -> String {
 }
 
 #[test]
-fn default_inventory_holds_every_check_of_every_source() {
+fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     let commands = ["cargo fmt --check", "cargo test"];
     let config = config_with(&format!("[verification]\ncommands = {commands:?}\n"));
     let checks = checks_of(&config);
 
     let size = Rule::ALL.map(|rule| format!("size:{}", rule.name()));
     let command = commands.map(|command| format!("cmd:{}", &hash(command)[..16]));
-    let risk: BTreeSet<String> = WorkKind::ALL.into_iter().flat_map(shipped_ids).collect();
-    let hygiene = tasks::HYGIENE_OBLIGATION_IDS.map(str::to_owned);
+    let mut hygiene = BTreeSet::from(tasks::HYGIENE_OBLIGATION_IDS.map(str::to_owned));
+    assert!(hygiene.remove("H005"), "the size checks answer for it");
     let gates = tasks::PREDEFINED_AGENT_POOL
         .iter()
         .filter(|agent| tasks::GATE_KINDS.contains(&agent.kind))
         .map(|agent| format!("gate:{}", agent.id))
         .collect::<BTreeSet<_>>();
+    let risks = ids(&checks, |s| matches!(s, Source::Risk(_)));
 
     assert_eq!(ids(&checks, |s| s == Source::Size), BTreeSet::from(size));
     assert_eq!(
         ids(&checks, |s| s == Source::Command),
         BTreeSet::from(command)
     );
-    assert_eq!(ids(&checks, |s| matches!(s, Source::Risk(_))), risk);
-    assert_eq!(
-        ids(&checks, |s| s == Source::Hygiene),
-        BTreeSet::from(hygiene)
-    );
+    assert_eq!(ids(&checks, |s| s == Source::Hygiene), hygiene);
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
-    assert_eq!((risk.len(), gates.len()), (93, 3));
-    assert_eq!(checks.len(), 5 + 2 + 93 + 9 + 3, "no id repeats");
+    assert_eq!((risks.len(), gates.len()), (59, 3));
+    assert_eq!(checks.len(), 5 + 2 + 59 + 8 + 3, "no id repeats");
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));
     assert!(disabled(&checks).is_empty());
+}
+
+#[test]
+fn checks_of_plans_reports_and_tasks_are_left_out() {
+    let all = files(&["a.rs", "README.md"]);
+    let commit = Scope::Commit("c1".into());
+    let checks = inventory(&config_with(""), Reviewed::new(&commit, &all)).unwrap();
+    let kinds = [
+        WorkKind::Planning,
+        WorkKind::Options,
+        WorkKind::Research,
+        WorkKind::Analysis,
+        WorkKind::Orchestration,
+    ];
+    for check in &checks {
+        if let Source::Risk(kind) = check.source {
+            assert!(!kinds.contains(&kind), "{}", check.id);
+        }
+        for word in [
+            "worker",
+            "acceptance criteri",
+            "the diff",
+            "this change",
+            "verdict",
+        ] {
+            let hygiene = check.source == Source::Hygiene;
+            assert!(
+                hygiene || !check.text.contains(word),
+                "{}: {word}",
+                check.id
+            );
+        }
+    }
+}
+
+#[test]
+fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
+    let config = config_with("");
+    let found = |scope: Scope, paths: &[&str]| -> BTreeSet<String> {
+        let checks = inventory(&config, Reviewed::new(&scope, &files(paths))).unwrap();
+        ids(&checks, |source| matches!(source, Source::Risk(_)))
+    };
+    let set = |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).into()).collect() };
+    let code = found(Scope::Project, &["a.rs"]);
+    let change = found(Scope::WorkingDiff, &["a.rs"]);
+    let both = found(Scope::Project, &["a.rs", "README.md"]);
+    let documents = found(Scope::WorkingDiff, &["README.md"]);
+
+    assert_eq!(&change - &code, set(&["R038", "R172", "R175", "R332"]));
+    assert_eq!(&both - &code, set(&["R088", "R089", "R090"]));
+    let everywhere = set(&["R200", "R260", "R263"]);
+    assert_eq!(documents, &(&both - &code) | &everywhere);
+}
+
+#[test]
+fn a_review_of_documents_starts_no_gate_and_no_check_of_code() {
+    let reviewed = Reviewed::new(&Scope::Project, &files(&["README.md", "docs/a.rst"]));
+    let checks = inventory(&config_with(""), reviewed).unwrap();
+    let of_code = |source| matches!(source, Source::Gate(_) | Source::Hygiene);
+    assert!(ids(&checks, of_code).is_empty());
+}
+
+#[test]
+fn a_project_says_what_a_code_review_judges_with_its_own_entry() {
+    let shipped = custom_risk("code_quality", "R181");
+    let own = custom_risk("planning", "R900") + "code_review = \"code\"\n";
+    let off = custom_risk("implementation", "R901") + "code_review = \"never\"\n";
+    let checks = checks_of(&config_with(&(shipped + &own + &off)));
+    let listed = ids(&checks, |source| matches!(source, Source::Risk(_)));
+
+    assert!(
+        !listed.contains("R181"),
+        "it keeps the use it is shipped with"
+    );
+    assert!(listed.contains("R900") && !listed.contains("R901"));
+}
+
+#[test]
+fn gates_are_told_to_judge_and_not_to_change() {
+    for check in checks_of(&config_with("")) {
+        let Source::Gate(kind) = check.source else {
+            continue;
+        };
+        let mut agents = PREDEFINED_AGENT_POOL.iter();
+        let agent = agents.find(|agent| agent.kind == kind).unwrap();
+        assert_ne!(check.text, agent.focus, "{}", check.id);
+    }
 }
 
 #[test]
@@ -88,17 +183,23 @@ fn custom_risk_appears_under_its_kind() {
 
 #[test]
 fn emptied_list_disables_its_shipped_risks() {
-    let checks = checks_of(&config_with("[review_risks]\nanalysis = []\n"));
-    assert_eq!(disabled(&checks), shipped_ids(WorkKind::Analysis));
+    let checks = checks_of(&config_with("[review_risks]\nsecurity_performance = []\n"));
+    assert_eq!(
+        disabled(&checks),
+        shipped_ids(WorkKind::SecurityPerformance)
+    );
 }
 
 #[test]
 fn replaced_list_disables_only_the_missing_shipped_risks() {
-    let kept = shipped_ids(WorkKind::Analysis).pop_first().unwrap();
-    let extra = custom_risk("analysis", &kept) + &custom_risk("analysis", "R900");
+    let kept = shipped_ids(WorkKind::SecurityPerformance)
+        .pop_first()
+        .unwrap();
+    let extra =
+        custom_risk("security_performance", &kept) + &custom_risk("security_performance", "R900");
     let checks = checks_of(&config_with(&extra));
 
-    let mut missing = shipped_ids(WorkKind::Analysis);
+    let mut missing = shipped_ids(WorkKind::SecurityPerformance);
     missing.remove(&kept);
     assert_eq!(disabled(&checks), missing);
     let replaced = checks.iter().find(|check| check.id == kept).unwrap();
@@ -124,7 +225,7 @@ fn invalid_catalog_returns_the_existing_error() {
     let mut config = config_with(&custom_risk("analysis", "R900"));
     config.review_risks.get_mut(&WorkKind::Analysis).unwrap()[0].id = "bad".into();
     let expected = risks::try_effective_for_kind(&config, WorkKind::Analysis).unwrap_err();
-    let error = inventory(&config).unwrap_err();
+    let error = inventory(&config, code()).unwrap_err();
     assert_eq!(error.to_string(), expected.to_string());
 }
 
@@ -134,4 +235,12 @@ fn checks_survive_storage() {
     let stored = serde_json::to_string(&checks).unwrap();
     let read: Vec<Check> = serde_json::from_str(&stored).unwrap();
     assert_eq!(read, checks);
+}
+
+#[test]
+fn a_check_stored_without_its_use_still_judges_every_file() {
+    let mut stored = serde_json::to_value(&checks_of(&config_with(""))[0]).unwrap();
+    assert!(stored.as_object_mut().unwrap().remove("used").is_some());
+    let read: Check = serde_json::from_value(stored).unwrap();
+    assert_eq!(read.used, CodeReviewUse::All);
 }

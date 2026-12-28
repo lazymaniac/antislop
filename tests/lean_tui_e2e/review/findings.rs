@@ -3,6 +3,7 @@
 use super::{prepare_sources, restart, store, switch_to};
 use crate::support::helpers::{ENTER, RIGHT, escape, gone, open_writable, quit, settle};
 use crate::support::{Fixture, Foreground, Keyboard};
+use antislop::config::CodeReviewUse;
 use antislop::lean::code_review::{
     Check, FindingState, NewFinding, Origin, PartFile, Scope, Severity, Source,
 };
@@ -34,6 +35,7 @@ fn check_of(id: &str, source: Source, text: &str) -> Check {
         source,
         text: text.into(),
         enabled: true,
+        used: CodeReviewUse::All,
     }
 }
 

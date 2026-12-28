@@ -184,6 +184,56 @@ pub struct RiskCheck {
     pub id: String,
     pub problem: String,
     pub detect: String,
+    /// What a code review judges with it; without a value the shipped entry of
+    /// the same id decides, then the work kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_review: Option<CodeReviewUse>,
+}
+
+/// What a code review, which has no task and no report, judges with a check.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeReviewUse {
+    Never,
+    /// Every file that is no document.
+    Code,
+    /// As `Code`, but only in the review of a change.
+    Change,
+    Documents,
+    #[default]
+    All,
+}
+
+impl CodeReviewUse {
+    /// The use of the checks of a work kind that do not name one. The other
+    /// kinds judge a plan, a report or how a task went.
+    pub fn of_kind(kind: WorkKind) -> Self {
+        match kind {
+            WorkKind::Architecture
+            | WorkKind::Implementation
+            | WorkKind::CodeQuality
+            | WorkKind::Testing
+            | WorkKind::SecurityPerformance
+            | WorkKind::UiDesign => Self::Code,
+            WorkKind::Writing => Self::Documents,
+            WorkKind::Options
+            | WorkKind::Planning
+            | WorkKind::Research
+            | WorkKind::Analysis
+            | WorkKind::Delivery
+            | WorkKind::Orchestration => Self::Never,
+        }
+    }
+
+    /// Whether it is about documents, or else about the other files.
+    pub fn concerns(self, documents: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Code | Self::Change => !documents,
+            Self::Documents => documents,
+            Self::All => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
