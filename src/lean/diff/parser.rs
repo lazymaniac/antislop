@@ -125,7 +125,7 @@ fn update_metadata(file: &mut FileDiff, text: &str) {
         if from != "/dev/null" && file.status == "deleted" {
             file.path = path(from);
         }
-    } else if text.starts_with("Binary files ") {
+    } else if text.starts_with("Binary files ") || text == "GIT binary patch" {
         file.binary = true;
     }
 }

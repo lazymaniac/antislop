@@ -38,6 +38,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
   settings, different failures treated alike, decisions taken from text meant for
   people, and scripts that publish something unchecked. The texts of the other
   checks now fit both a task and existing code.
+- The diff of an agent at work shows its new files too. Before, a change that
+  only added files looked empty, although its card counted them.
 - An entry of `[review_risks]` can say what a code review judges with it, in the
   field `code_review`. Older versions reject a file that uses it. See "Risks in a
   code review" in the README.
