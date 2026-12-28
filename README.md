@@ -254,7 +254,8 @@ Building costs far more time and memory than reading, so it works like this:
   one, and in a project without such commands, the first build in each copy of
   the project is a full one.
 - Only a few builds run at once, one for every four processors, in all your
-  projects together. The other agents go on reading meanwhile.
+  projects together. A command that stops using the processor, such as a test
+  that hangs, no longer counts. The other agents go on reading meanwhile.
 
 The build output in such a copy is deleted when it passes 20 GB, and when the
 review ends or stops.

@@ -5,9 +5,11 @@
 //! inherit; macOS hides the environment of its own platform binaries, so the
 //! parent links still count.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// The environment variable that tags an agent CLI and its descendants.
 pub(crate) const MARKER: &str = "ANTISLOP_AGENT";
@@ -119,8 +121,36 @@ pub(crate) fn listing_contains(fragment: &str) -> bool {
     })
 }
 
+/// The processor time that `root` and each of its descendants has used, by
+/// process; `None` when the system does not tell.
+pub(crate) fn processor_times(root: i32) -> Option<HashMap<i32, Duration>> {
+    let table = listed(&["-A", "-o", "pid=,ppid=,time="]);
+    let mut family = descendants(&table, root);
+    family.push(root);
+    let family = table.iter().filter(|process| family.contains(&process.pid));
+    let times: Option<HashMap<_, _>> = family
+        .map(|process| Some((process.pid, processor_time(process.line.trim())?)))
+        .collect();
+    times.filter(|times| times.contains_key(&root))
+}
+
+/// Reads `[days-][hours:]minutes:seconds[.fraction]`.
+fn processor_time(text: &str) -> Option<Duration> {
+    let (days, time) = text.split_once('-').unwrap_or(("0", text));
+    let mut seconds = 0.0;
+    for field in time.split(':') {
+        seconds = seconds * 60.0 + field.parse::<f64>().ok()?;
+    }
+    let days: f64 = days.parse().ok()?;
+    Duration::try_from_secs_f64(days * 86_400.0 + seconds).ok()
+}
+
 fn processes() -> Vec<Process> {
-    let Ok(output) = Command::new("ps").args(listing()).output() else {
+    listed(listing())
+}
+
+fn listed(arguments: &[&str]) -> Vec<Process> {
+    let Ok(output) = Command::new("ps").args(arguments).output() else {
         return Vec::new();
     };
     String::from_utf8_lossy(&output.stdout)
@@ -191,6 +221,20 @@ fn kill(pids: &[i32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processor_time_is_read_as_each_system_writes_it() {
+        for (text, seconds) in [
+            ("0:01.50", 1.5),
+            ("75:02.25", 4502.25),
+            ("01:02:03", 3723.0),
+            ("2-01:00:00", 176_400.0),
+        ] {
+            let read = processor_time(text).map(|time| time.as_secs_f64());
+            assert_eq!(read, Some(seconds), "{text}");
+        }
+        assert_eq!(processor_time("?"), None);
+    }
 
     #[test]
     fn a_listing_line_gives_pid_parent_and_the_rest() {
