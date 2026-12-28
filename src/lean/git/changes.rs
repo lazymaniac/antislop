@@ -1,5 +1,10 @@
 use super::*;
 use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::File;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::process::Output;
+
 pub fn diff_stat(dir: &Path, base: &str, result: &str) -> Result<String> {
     ok(dir, &["diff", "--stat", base, result])
 }
@@ -45,15 +50,9 @@ pub fn change_stat(dir: &Path, base: &str, rev: Option<&str>) -> Result<ChangeSt
 fn add_untracked(dir: &Path, stat: &mut ChangeStat) -> Result<()> {
     /// Bytes whose lines are counted; beyond them only files are.
     const READ: u64 = 8 << 20;
-    let args = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-    let listed = super::recovery::raw_git(dir, &args)?;
     let mut left = READ;
-    for path in listed
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let path = dir.join(std::ffi::OsStr::from_bytes(path));
+    for path in untracked(dir)? {
+        let path = dir.join(path);
         stat.files += 1;
         // The agent may move it away at any time.
         let size = path
@@ -68,6 +67,15 @@ fn add_untracked(dir: &Path, stat: &mut ChangeStat) -> Result<()> {
     Ok(())
 }
 
+/// The files below `dir` that git does not know yet and does not ignore.
+fn untracked(dir: &Path) -> Result<Vec<OsString>> {
+    let args = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    let listed = super::recovery::raw_git(dir, &args)?;
+    let paths = listed.split(|byte| *byte == 0);
+    let paths = paths.filter(|path| !path.is_empty());
+    Ok(paths.map(|path| OsString::from_vec(path.into())).collect())
+}
+
 /// The lines git would count: none in a binary file, and the last one even
 /// without its end.
 fn lines(bytes: &[u8]) -> u64 {
@@ -79,35 +87,79 @@ fn lines(bytes: &[u8]) -> u64 {
     ends + u64::from(!bytes.ends_with(b"\n"))
 }
 
-/// The change from `base` to `rev`, or to the working tree when `rev` is
-/// `None`, as a unified patch with unquoted UTF-8 paths and renames.
+/// The change from `base` to `rev`, or to the working tree with its new files
+/// when `rev` is `None`, as a unified patch with unquoted UTF-8 paths and
+/// renames. The patch of a working tree is only for reading: it names a binary
+/// or very large file without its content.
 pub fn patch(dir: &Path, base: &str, rev: Option<&str>) -> Result<String> {
+    let Some(rev) = rev else {
+        return working_patch(dir, base);
+    };
     make_patch(dir, base, rev, false)
+}
+
+/// `dir` is the top of its checkout.
+fn working_patch(dir: &Path, base: &str) -> Result<String> {
+    /// Git takes a larger file for a binary one.
+    const LARGE: &str = "core.bigFileThreshold=8m";
+    super::snapshots::with_scratch_index(dir, |index| {
+        announce_untracked(dir, index)?;
+        let mut diff = command(dir);
+        diff.env("GIT_INDEX_FILE", index).args(["-c", LARGE]);
+        patch_text(diff.args(PATCH).arg(base).output()?)
+    })
+}
+
+/// Enters the new files into `index` as empty ones, so that git compares them
+/// with the working tree. An agent may remove one at any time, which is why
+/// they are not added from there.
+fn announce_untracked(dir: &Path, index: &Path) -> Result<()> {
+    let mut new = untracked(dir)?;
+    new.retain(|path| comparable(&dir.join(path)));
+    if new.is_empty() {
+        return Ok(());
+    }
+    let entry = format!("100644 {}\t", ok(dir, &["hash-object", "/dev/null"])?);
+    let entries: Vec<_> = new
+        .iter()
+        .map(|path| [entry.as_bytes(), path.as_bytes()].concat())
+        .collect();
+    let args = ["update-index", "--replace", "-z", "--index-info"];
+    super::session_merge::run_git(dir, Some(index), &args, &entries).map(drop)
+}
+
+/// Git fails on a file it cannot read, and a folder here is a repository of
+/// its own.
+fn comparable(path: &Path) -> bool {
+    let kind = path.symlink_metadata().map(|file| file.file_type());
+    kind.is_ok_and(|kind| kind.is_symlink() || kind.is_file() && File::open(path).is_ok())
 }
 
 // Explicit artifact inputs are overlaid separately; composing source views
 // must not replay runtime files accidentally captured by older workers.
 pub(super) fn source_patch(dir: &Path, base: &str, rev: &str) -> Result<String> {
-    make_patch(dir, base, Some(rev), true)
+    make_patch(dir, base, rev, true)
 }
 
-fn make_patch(dir: &Path, base: &str, rev: Option<&str>, source_only: bool) -> Result<String> {
-    let mut args = vec![
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        "--no-color",
-        "--no-ext-diff",
-        "--binary",
-        "--full-index",
-        "-M",
-        base,
-    ];
-    args.extend(rev);
+const PATCH: [&str; 7] = [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--full-index",
+    "-M",
+];
+
+fn make_patch(dir: &Path, base: &str, rev: &str, source_only: bool) -> Result<String> {
+    let mut args = [&PATCH[..], &["--binary", base, rev]].concat();
     if source_only {
         args.extend(["--", ".", ":(top,exclude).antislop"]);
     }
-    let output = git(dir, &args)?;
+    patch_text(git(dir, &args)?)
+}
+
+fn patch_text(output: Output) -> Result<String> {
     crate::require(
         output.status.success(),
         &format!(

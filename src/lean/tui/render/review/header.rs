@@ -87,7 +87,10 @@ pub(super) fn tab_row(screen: &ReviewScreen, review: &ReviewInfo, theme: &Theme)
     let mut row = Row::default();
     for tab in Tab::ALL {
         let count = match tab {
-            Tab::Findings => grouped(review.findings(Some("open"))),
+            Tab::Findings => {
+                let open = review.findings(Some("open"));
+                grouped(open + review.findings(Some("not_checked")))
+            }
             Tab::Coverage => checks(review),
             Tab::Fix => grouped(screen.marked().unwrap_or_default()),
         };

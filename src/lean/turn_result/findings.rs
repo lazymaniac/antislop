@@ -7,24 +7,20 @@ use crate::lean::code_review::{
     place_text,
 };
 use crate::{Result, invalid, require};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+mod decisions;
 #[cfg(test)]
 mod tests;
 
+pub(super) use decisions::confirm_tool;
+pub use decisions::{Decision, Tested};
+use decisions::{decision_line, require_decisions};
+
 /// The status of a gate that could not run its tools.
 pub(crate) const NOT_RUN: &str = "not_run";
-
-/// The confirm agent's answer on one candidate finding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Decision {
-    pub finding: String,
-    pub holds: bool,
-    pub reason: String,
-}
 
 /// A finding as the `report_findings` tool takes it.
 #[derive(Deserialize)]
@@ -45,21 +41,6 @@ pub(super) fn report_tool(args: &Value) -> Result<TurnResult> {
         checks: check_results(&args["checks"])?,
         findings: new_findings(&args["findings"])?,
     })
-}
-
-pub(super) fn confirm_tool(args: &Value) -> Result<TurnResult> {
-    let decisions: Vec<Decision> = serde_json::from_value(args["decisions"].clone())
-        .map_err(|error| invalid(format!("decisions: {error}")))?;
-    let blank = decisions
-        .iter()
-        .find(|entry| entry.reason.trim().is_empty());
-    if let Some(decision) = blank {
-        return Err(invalid(format!(
-            "decisions ({}): give the reason from the files",
-            decision.finding
-        )));
-    }
-    Ok(TurnResult::Confirmation { decisions })
 }
 
 fn check_results(checks: &Value) -> Result<Vec<CheckResult>> {
@@ -173,11 +154,6 @@ fn finding_line(finding: &NewFinding) -> String {
     format!("{} {place}: {}", finding.check, finding.problem)
 }
 
-fn decision_line(decision: &Decision) -> String {
-    let verdict = if decision.holds { "holds" } else { "rejected" };
-    format!("{} {verdict}: {}", decision.finding, decision.reason)
-}
-
 fn require_checks(checks: &[CheckResult], part: &Part) -> Result<()> {
     let listed = part.checks.join(", ");
     let unknown = checks
@@ -224,6 +200,7 @@ fn require_findings(checks: &[CheckResult], findings: &[NewFinding], part: &Part
             None => require_inside(index, finding, part)?,
         }
     }
+    require_grouped(findings)?;
     let found = |id: &str| findings.iter().any(|finding| finding.check == id);
     let mut failed = checks
         .iter()
@@ -235,6 +212,22 @@ fn require_findings(checks: &[CheckResult], findings: &[NewFinding], part: &Part
         ))),
         None => Ok(()),
     }
+}
+
+/// Small findings of one check in one file belong together.
+fn require_grouped(findings: &[NewFinding]) -> Result<()> {
+    let small = |finding: &&NewFinding| finding.severity == Severity::Low;
+    let mut seen = HashSet::new();
+    let again = findings
+        .iter()
+        .filter(small)
+        .find(|finding| !seen.insert((&finding.check, &finding.path)));
+    let Some(finding) = again else { return Ok(()) };
+    Err(invalid(format!(
+        "findings: {} has more than one low finding in {}; make them one that lists the other places in its evidence",
+        finding.check,
+        finding.path.as_deref().unwrap_or_default()
+    )))
 }
 
 fn require_failed_check(index: usize, finding: &NewFinding, checks: &[CheckResult]) -> Result<()> {
@@ -287,31 +280,6 @@ fn require_inside(index: usize, finding: &NewFinding, part: &Part) -> Result<()>
         part.files.iter().any(|file| file.covers(path, first, last)),
         &format!(
             "findings[{index}]: lines {first}-{last} of {path} are outside this part; its files are: {files}"
-        ),
-    )
-}
-
-fn require_decisions(decisions: &[Decision], part: &Part) -> Result<()> {
-    let listed = part.candidates.join(", ");
-    for (index, decision) in decisions.iter().enumerate() {
-        let id = &decision.finding;
-        require(
-            part.candidates.contains(id),
-            &format!("decisions: {id} is not a candidate; decide exactly these: {listed}"),
-        )?;
-        require(
-            !decisions[..index].iter().any(|other| &other.finding == id),
-            &format!("decisions: {id} has more than one decision; keep one"),
-        )?;
-    }
-    let decided = |id: &&String| decisions.iter().any(|entry| &entry.finding == *id);
-    let missing = part.candidates.iter().filter(|id| !decided(id));
-    let missing: Vec<&str> = missing.map(String::as_str).collect();
-    require(
-        missing.is_empty(),
-        &format!(
-            "decisions: no decision for {}; give exactly one per candidate",
-            missing.join(", ")
         ),
     )
 }

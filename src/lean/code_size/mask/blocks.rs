@@ -36,10 +36,11 @@ impl Masker<'_> {
             return true;
         }
         let word = before.rsplit(|c: char| !is_name(c)).next().unwrap_or("");
-        before
-            .chars()
-            .last()
-            .is_none_or(|c| "(,=:[!&|?{};~+".contains(c))
+        before.ends_with("=>")
+            || before
+                .chars()
+                .last()
+                .is_none_or(|c| "(,=:[!&|?{};~+".contains(c))
             || matches!(
                 word,
                 "return" | "if" | "unless" | "and" | "or" | "not" | "when" | "split"
@@ -87,14 +88,20 @@ impl Masker<'_> {
     }
 
     pub(super) fn heredoc(&mut self) -> bool {
-        if !self.syntax.heredocs || !self.sees("<<") || self.sees("<<<<") {
+        let shell = self.syntax.shape == Shape::Calls;
+        if !self.syntax.heredocs || !self.sees("<<") || (shell && self.in_arithmetic()) {
             return false;
+        }
+        if shell && self.sees("<<<") {
+            // A here-string: the text follows on the same line.
+            "<<<".chars().for_each(|c| self.push(c));
+            self.at += 3;
+            return true;
         }
         let rest: String = self.chars[self.at + 2..]
             .iter()
             .take_while(|c| **c != '\n')
             .collect();
-        let shell = self.syntax.shape == Shape::Calls && !rest.starts_with('<');
         let start = rest.trim_start_matches(|c| "<-~\"'\\".contains(c) || (shell && c == ' '));
         let name: String = start.chars().take_while(|c| is_name(*c)).collect();
         if !name.starts_with(|c: char| c.is_uppercase() || c == '_') {
@@ -108,9 +115,20 @@ impl Masker<'_> {
         true
     }
 
+    /// Whether `((` is open on this line, where `<<` shifts a number.
+    fn in_arithmetic(&self) -> bool {
+        let text = &self.line.text;
+        text.rfind("((")
+            .is_some_and(|open| !text[open..].contains("))"))
+    }
+
     pub(super) fn skip_heredocs(&mut self) {
         for name in std::mem::take(&mut self.heredocs) {
-            while self.at < self.chars.len() && !self.heredoc_ends(&name) {}
+            let mut ended = false;
+            while !ended && self.at < self.chars.len() {
+                ended = self.heredoc_ends(&name);
+            }
+            self.complete &= ended;
         }
     }
 

@@ -1,16 +1,17 @@
 //! What a check agent and a confirm agent are told. Prompts name files and
 //! line ranges; the agents read the contents in their checkout.
 
-use super::{Check, CheckResult, CheckStatus, NewFinding, PartFile};
+use super::{Check, CheckResult, CheckStatus, PartFile};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_size::{self, Place, Report, Unmeasured};
 use crate::lean::{prompt_context, prompts, tasks};
-use serde::Serialize;
 
+mod confirm;
 mod summary;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::lean) use confirm::{Candidate, confirm_prompt};
 pub(in crate::lean) use summary::{Summarised, summary_prompt};
 
 /// The hygiene check that judges the measured size places. New reviews leave it
@@ -40,14 +41,6 @@ pub struct Brief<'a> {
     pub sizes: Option<&'a Report>,
 }
 
-/// A finding of the check agent under the id the confirm agent decides on.
-#[derive(Clone, Debug, Serialize)]
-pub struct Candidate {
-    pub id: String,
-    #[serde(flatten)]
-    pub finding: NewFinding,
-}
-
 pub fn check_prompt(brief: &Brief<'_>) -> String {
     format!(
         prompts::template!(CHECK_AGENT_PROMPT),
@@ -57,6 +50,7 @@ pub fn check_prompt(brief: &Brief<'_>) -> String {
         target = target_text(brief.target),
         checks = check_list(brief.checks),
         size = size_text(brief),
+        FINDING_RULES = prompts::FINDING_RULES,
     )
 }
 
@@ -81,6 +75,7 @@ pub(in crate::lean) fn gate_check_prompt(
         target = target_text(brief.target),
         checks = check_list(brief.checks),
         commands = command_list(commands),
+        FINDING_RULES = prompts::FINDING_RULES,
     )
 }
 
@@ -117,28 +112,6 @@ fn command_line(ran: &CommandResult) -> String {
         command = ran.command,
         status = ran.result.status.name(),
         note = ran.result.note
-    )
-}
-
-pub(in crate::lean) fn confirm_prompt(
-    brief: &Brief<'_>,
-    candidates: &[Candidate],
-    inputs: &mut TurnInputs,
-) -> String {
-    let candidates = inputs.block(
-        prompts::CANDIDATE_FINDINGS_LABEL,
-        &prompt_context::markdown(&candidates),
-        ReadFor::Review,
-    );
-    format!(
-        prompts::template!(CONFIRM_AGENT_PROMPT),
-        dir = brief.dir,
-        read_only = tasks::READ_ONLY_REVIEW,
-        files = indexed_file_list(brief.files, inputs),
-        target = target_text(brief.target),
-        checks = check_list(brief.checks),
-        size = size_text(brief),
-        candidates = candidates,
     )
 }
 

@@ -84,8 +84,10 @@ impl<'a> Judged<'a> {
         if candidates.is_empty() {
             return Ok(());
         }
-        let prompt =
-            |brief: &Brief<'_>, inputs: &mut TurnInputs| confirm_prompt(brief, &candidates, inputs);
+        let known = store.judged_elsewhere(&self.job.review.id, self.part.position)?;
+        let prompt = |brief: &Brief<'_>, inputs: &mut TurnInputs| {
+            confirm_prompt(brief, &candidates, &known, inputs)
+        };
         let failure = self.turn(CONFIRM_ROLE, prompt)?;
         require(undecided()?.is_empty(), &failure)
     }

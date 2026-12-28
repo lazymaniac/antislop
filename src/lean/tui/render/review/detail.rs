@@ -64,9 +64,15 @@ fn paragraphs(
     let mut paragraphs = vec![
         (marker + &head(findings, finding), theme.title()),
         (check.to_owned(), theme.title()),
-        (origin(finding.origin).to_owned(), theme.dim()),
+        (origin(finding).to_owned(), theme.dim()),
         (finding.location(), theme.text()),
     ];
+    if !finding.also.is_empty() {
+        let others = finding.also.iter();
+        let others: Vec<&str> = others.map(|id| title_of(&findings.checks, id)).collect();
+        let also = format!("Also found by: {}", others.join(", "));
+        paragraphs.insert(2, (also, theme.dim()));
+    }
     paragraphs.extend(texts(detail, finding, theme));
     paragraphs
 }
@@ -84,19 +90,31 @@ fn head(findings: &Findings, finding: &Finding) -> String {
     format!("{mark} {}{failed}", finding.severity.name())
 }
 
-fn origin(origin: Origin) -> &'static str {
-    match origin {
+fn origin(finding: &Finding) -> &'static str {
+    match finding.origin {
+        _ if not_tested(finding) => "judged, but a second agent could not test it",
         Origin::Judged => "judged, confirmed by a second agent",
         Origin::Measured => "measured",
         Origin::Command => "command",
     }
 }
 
+/// Whether the note of `finding` says why it could not be tested; a fix writes
+/// its own.
+fn not_tested(finding: &Finding) -> bool {
+    finding.state == FindingState::NotChecked && finding.outcome.is_none()
+}
+
 /// The long texts, or what stands in for them while they are not here.
 fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Vec<(String, Style)> {
     let held = detail.text.as_ref().filter(|text| text.id == finding.id);
     if let Some(text) = held {
-        return sections(text, theme);
+        let note = if not_tested(finding) {
+            "Why it could not be tested"
+        } else {
+            "Fix"
+        };
+        return sections(text, note, theme);
     }
     let failed = detail.failed.as_ref().filter(|(id, _)| *id == finding.id);
     let waiting = match failed {
@@ -106,7 +124,8 @@ fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Vec<(String, Styl
     vec![waiting]
 }
 
-fn sections(text: &FindingText, theme: &Theme) -> Vec<(String, Style)> {
+/// `note` is what the outcome note is called.
+fn sections(text: &FindingText, note: &str, theme: &Theme) -> Vec<(String, Style)> {
     let section = |name: &str, body: &str| {
         let body = if body.is_empty() { "none" } else { body };
         [
@@ -121,7 +140,7 @@ fn sections(text: &FindingText, theme: &Theme) -> Vec<(String, Style)> {
     ]
     .concat();
     if !text.outcome_note.is_empty() {
-        sections.extend(section("Fix", &text.outcome_note));
+        sections.extend(section(note, &text.outcome_note));
     }
     sections
 }

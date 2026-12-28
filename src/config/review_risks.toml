@@ -247,6 +247,11 @@ id = "R412"
 problem = "Failures that need different reactions are treated alike: temporary and permanent, missing and unreadable, unknown and no, cancelled and failed."
 detect = "For each failed read, call, or check see what the code concludes from it, and whether it then replaces data, gives up, repeats, or reports the wrong thing."
 
+[[review_risks.implementation]]
+id = "R415"
+problem = "A saved result, approval, or cached value is used after what it was based on has changed."
+detect = "For each stored or remembered value list what it depends on, change that after the value was saved, and check that it is renewed or refused before it is used."
+
 # options (6 risks)
 [[review_risks.options]]
 id = "R231"
@@ -443,8 +448,8 @@ code_review = "change"
 
 [[review_risks.code_quality]]
 id = "R178"
-problem = "Dead code or a replaced mechanism remains, or an option, parameter, or handler is accepted but changes nothing."
-detect = "Look for unused symbols and settings, unreachable paths, shims of a replaced mechanism, and inputs that no path uses or that are ignored instead of refused."
+problem = "An option, setting, parameter, or handler is accepted but has no effect."
+detect = "Follow each input the code accepts to what it changes; one that no path uses, or that is ignored where it does not apply, has to be refused or removed."
 
 [[review_risks.code_quality]]
 id = "R305"
@@ -482,8 +487,8 @@ code_review = "never"
 
 [[review_risks.code_quality]]
 id = "R331"
-problem = "After a failure the cause cannot be found: the error or log does not say what failed and on what."
-detect = "For each failure path, read the message a user or log gets and check that it names the operation, the object, and the underlying cause."
+problem = "An error that is reported does not say what failed, on what, and why."
+detect = "Read each message that a user or log gets about a failure and check that it names the operation, the object, and the underlying cause."
 
 [[review_risks.code_quality]]
 id = "R413"

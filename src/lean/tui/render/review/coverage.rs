@@ -3,6 +3,7 @@
 
 mod detail;
 mod row;
+mod words;
 mod written;
 
 use super::super::super::review::{Coverage, Findings, Grouping, Held, ReviewInfo};
@@ -71,7 +72,7 @@ fn draw_totals(
     let count = |status: CheckStatus| {
         let found = review.results.iter();
         let found = found.filter(|check| check.status == status).count();
-        format!("{found} {}", row::state_name(status))
+        format!("{found} {}", words::state_name(status))
     };
     let totals = STATES.map(count).join("   ");
     let text = match filter_text(coverage) {
@@ -84,7 +85,9 @@ fn draw_totals(
 
 fn filter_text(coverage: &Coverage) -> String {
     let states = coverage.filter.states.iter();
-    let mut parts: Vec<String> = states.map(|&state| row::state_name(state).into()).collect();
+    let mut parts: Vec<String> = states
+        .map(|&state| words::state_name(state).into())
+        .collect();
     if !coverage.filter.text.is_empty() {
         parts.push(format!("/{}", coverage.filter.text.text));
     }
@@ -112,7 +115,7 @@ fn draw_menu(frame: &mut Frame, area: Rect, coverage: &Coverage, cursor: usize, 
     let choices = STATES.map(|state| menu::Entry {
         heading: "State (none = all)",
         checked: coverage.filter.states.contains(&state),
-        label: row::state_name(state).into(),
+        label: words::state_name(state).into(),
     });
     menu::draw_entries(frame, area, &choices, cursor, theme);
 }

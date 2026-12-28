@@ -852,6 +852,14 @@ impl View {
         super::flow_editor::downstream_unfinished_dependents(self, task_id)
     }
 
+    /// The agents of the session without those whose task has left the plan.
+    pub(super) fn current_agents(&self) -> impl Iterator<Item = &String> {
+        self.agents.keys().filter(|key| {
+            crate::lean::task_role(key)
+                .is_none_or(|(id, _)| self.tasks.iter().any(|task| task.id == id))
+        })
+    }
+
     pub fn task_bottleneck_count(&self, task_id: &str) -> usize {
         self.task_downstream_dependents(task_id).len()
     }

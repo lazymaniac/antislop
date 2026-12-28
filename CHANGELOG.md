@@ -38,6 +38,35 @@ from the commits since the last tag with `packaging/changelog.sh`.
   settings, different failures treated alike, decisions taken from text meant for
   people, and scripts that publish something unchecked. The texts of the other
   checks now fit both a task and existing code.
+- The diff of an agent at work shows its new files too. Before, a change that
+  only added files looked empty, although its card counted them.
+- A task that leaves the plan takes its agents with it. Before, their cards stayed
+  on the graph and in the list of agents, and an old failure looked like a new one.
+- A message to a finished task is a correction: the task starts again, and so does
+  the finished work that builds on it. antislop now says how many tasks that is
+  and asks before it sends one. The same goes for a message to all tasks.
+- Every text an agent writes now has to introduce its context, from a report or a
+  design down to a single comment: what it is about, what it is for and what made
+  it necessary, each term explained before it is used, and the basics before what
+  builds on them. The agents are told so, and a new check sends back a text that
+  its reader cannot follow. It applies to every task and to code reviews.
+- Critical, high, medium and low now mean the same everywhere: how much harm
+  really follows. Before, no agent was told, and the same defect came back with
+  different severities. An import or a name alone no longer sends a task back.
+- A code review shows a defect once, also when several agents report it, and names
+  the other checks that found it. The second agent corrects the severity, and what
+  it cannot test is listed apart with the reason instead of being decided by
+  guess. Small findings of one check in one file come as one. Imports are judged
+  only when a change is reviewed.
+- Reviewers and code reviews check that a saved result, approval or cached value
+  is not used after what it was based on has changed. Dead code and the handling
+  of errors are now asked by one check each instead of two.
+- antislop measures functions it did not see before: Rust functions visible in a
+  path, generic methods and methods with any return type in C#, Java and Kotlin,
+  typed arrow functions, and functions on one line. Blocks whose brace stands on
+  a line of its own and `else` branches count as nesting. More functions can be
+  over the limit in your project than before. A file whose quotes or comments
+  never end is reported as not measured instead of measured wrongly.
 - An entry of `[review_risks]` can say what a code review judges with it, in the
   field `code_review`. Older versions reject a file that uses it. See "Risks in a
   code review" in the README.

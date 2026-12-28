@@ -23,10 +23,7 @@ pub fn role_position(role: &str) -> Option<u32> {
 /// The number of the finding that a confirm agent of `role` checks again after
 /// a fix.
 pub fn rechecked_finding(role: &str) -> Option<u32> {
-    role.strip_prefix(CONFIRM_ROLE)?
-        .strip_prefix('F')?
-        .parse()
-        .ok()
+    finding_number(role.strip_prefix(CONFIRM_ROLE)?)
 }
 
 /// Whether `role` is an agent of a review, which has one turn only.
@@ -39,12 +36,19 @@ pub fn finding_label(number: u32) -> String {
     format!("F{number}")
 }
 
+/// The number in a label that [`finding_label`] made.
+pub fn finding_number(label: &str) -> Option<u32> {
+    label.strip_prefix('F')?.parse().ok()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Part {
     pub checks: Vec<String>,
     pub files: Vec<PartFile>,
     /// Ids of the findings to decide; empty for a check agent.
     pub candidates: Vec<String>,
+    /// Ids of findings of other parts that a candidate may repeat.
+    pub known: Vec<String>,
     /// Set for the check agent of a gate, which may say that it could not run
     /// and may name any of these files of the reviewed commit, each with its
     /// number of lines.

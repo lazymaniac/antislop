@@ -134,8 +134,7 @@ impl WorkUnits {
             });
         }
         let mut remaining: Vec<_> = view
-            .agents
-            .keys()
+            .current_agents()
             .filter(|key| !result.by_stage.contains_key(*key))
             .cloned()
             .collect();

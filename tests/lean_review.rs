@@ -1004,7 +1004,7 @@ else:
     );
     assert_eq!(
         obligation_ids_of(&core, &task.plan_id, "t1"),
-        ["goal", "C1", "R9001", "R086"]
+        ["goal", "C1", "R9001", "R086", "H011"]
     );
     // A stale generation cannot register a review turn.
     assert!(
@@ -1025,7 +1025,7 @@ else:
     let reopened = Core::open(&dir.path().join("state"), config).unwrap();
     assert_eq!(
         obligation_ids_of(&reopened, &task.plan_id, "t1"),
-        ["goal", "C1", "R9001", "R086"]
+        ["goal", "C1", "R9001", "R086", "H011"]
     );
     // A new generation under B previews B, not A.
     let fresh = reopened
@@ -1038,6 +1038,6 @@ else:
         .remove(0);
     assert_eq!(
         obligation_ids_of(&reopened, &fresh.plan_id, "fresh"),
-        ["goal", "C1", "R9002"]
+        ["goal", "C1", "R9002", "H011"]
     );
 }

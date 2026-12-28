@@ -536,7 +536,7 @@ mod round_tests {
         let old = store.task_round(&task.id, 1).unwrap();
         assert_eq!(old["spec"]["goal"], "A goal");
         assert_eq!(old["spec"]["acceptance_criteria"][0]["text"], "A criteria");
-        assert_eq!(obligation_ids(&old), ["goal", "C1", "R900", "R901"]);
+        assert_eq!(obligation_ids(&old), ["goal", "C1", "R900", "R901", "H011"]);
         assert_eq!(
             old["obligations"][2]["text"],
             "Original A risk. How to check: inspect A"
@@ -550,7 +550,7 @@ mod round_tests {
         // Current round uses the generation-1 pin.
         let current = store.task_round(&task.id, 2).unwrap();
         assert_eq!(current["spec"]["goal"], "B goal");
-        assert_eq!(obligation_ids(&current), ["goal", "C1", "R999"]);
+        assert_eq!(obligation_ids(&current), ["goal", "C1", "R999", "H011"]);
         assert_eq!(
             current["obligations"][2]["text"],
             "Config B risk. How to check: inspect B"
@@ -571,7 +571,7 @@ mod round_tests {
         store.update_task(&empty).unwrap();
         assert_eq!(
             obligation_ids(&store.task_round(&empty.id, 1).unwrap()),
-            ["goal", "C1"]
+            ["goal", "C1", "H011"]
         );
         // Older snapshots can lack the generation field and have no reviewer
         // turns for this round. The current-round fallback must release the
@@ -591,7 +591,7 @@ mod round_tests {
             .unwrap();
         assert_eq!(
             obligation_ids(&store.task_round(&empty.id, 1).unwrap()),
-            ["goal", "C1"]
+            ["goal", "C1", "H011"]
         );
 
         // Genuine legacy review: shipped defaults for the saved spec.
@@ -623,9 +623,9 @@ mod round_tests {
             serde_json::from_value(legacy_round["spec"].clone()).unwrap();
         assert_eq!(
             obligation_ids(&legacy_round),
-            crate::lean::tasks::obligations_for(
+            crate::lean::tasks::review_obligations(
                 &contract,
-                crate::lean::risks::default_for_task(&contract)
+                &crate::lean::risks::default_for_task(&contract)
             )
             .into_iter()
             .map(|(id, _)| id)
@@ -695,7 +695,7 @@ mod round_tests {
         store.update_task(&marked).unwrap();
         assert_eq!(
             obligation_ids(&store.task_round(&marked.id, 1).unwrap()),
-            ["goal", "C1", "R900"]
+            ["goal", "C1", "R900", "H011"]
         );
         store
             .db()

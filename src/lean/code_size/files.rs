@@ -64,6 +64,13 @@ pub(in crate::lean) fn is_foreign(path: &str) -> bool {
     path.split('/').any(|part| FOREIGN.contains(&part)) || path.contains(".min.")
 }
 
+/// Whether spaces and tabs at the end of a line may be content in `path`, or
+/// are not the project's to remove. A tab there can be an empty last column.
+pub(super) fn keeps_spaces(path: &str) -> bool {
+    let table = matches!(extension(path).as_str(), "csv" | "tsv");
+    table || is_document(path) || is_foreign(path)
+}
+
 pub(in crate::lean) fn is_generated(text: &str) -> bool {
     let head: String = text.split_inclusive('\n').take(5).collect();
     let head = head.to_ascii_lowercase();

@@ -58,7 +58,7 @@ fn lanes_of<'a>(
     }
     let mut lanes = Vec::new();
     for group in profile_groups(config, checks)? {
-        let lists = pack(group.blocks, PART_CHECKS, |_| 1);
+        let lists = check_lists(&group.blocks);
         let group_lanes = lists
             .iter()
             .map(|checks| lane(&group.reviewer, checks, &files));
@@ -147,6 +147,21 @@ fn file_ranges(file: &ScopeFile) -> impl Iterator<Item = (PartFile, usize)> {
         };
         (part, range.iter().map(|(bytes, _)| bytes).sum())
     })
+}
+
+/// Lists of at most `PART_CHECKS`. A block that fits one list is not split and
+/// goes into the last list with room for it, since each list is one more agent
+/// that reads all files.
+fn check_lists<'a>(blocks: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
+    let mut lists: Vec<Vec<&str>> = Vec::new();
+    for piece in blocks.iter().flat_map(|block| block.chunks(PART_CHECKS)) {
+        let mut open = lists.iter_mut().rev();
+        match open.find(|list| list.len() + piece.len() <= PART_CHECKS) {
+            Some(list) => list.extend(piece),
+            None => lists.push(piece.to_vec()),
+        }
+    }
+    lists
 }
 
 /// Fills groups up to `limit` in order. A block that fits a group is not

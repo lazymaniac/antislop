@@ -34,13 +34,24 @@ fn skip_generics(text: &str) -> &str {
     if !text.starts_with(['<', '[']) {
         return text;
     }
+    let mut previous = ' ';
     for (at, c) in text.char_indices() {
-        depth += i32::from("<[".contains(c)) - i32::from(">]".contains(c));
+        let arrow = c == '>' && matches!(previous, '-' | '=');
+        depth += i32::from("<[".contains(c)) - i32::from(">]".contains(c) && !arrow);
         if depth == 0 {
             return text[at + 1..].trim_start();
         }
+        previous = c;
     }
     text
+}
+
+/// `text` without the types in `<…>` that it starts with.
+pub(super) fn skip_angles(text: &str) -> &str {
+    match text.starts_with('<') {
+        true => skip_generics(text),
+        false => text,
+    }
 }
 
 fn split(text: &str) -> Vec<&str> {

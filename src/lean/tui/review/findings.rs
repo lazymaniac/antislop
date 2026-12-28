@@ -241,7 +241,8 @@ impl Findings {
 
     pub fn open_menu(&mut self) {
         let rows = self.listing.rows.iter().filter(|row| !row.fixed());
-        let mut checks: BTreeSet<String> = rows.map(|row| row.check.clone()).collect();
+        let reported = rows.flat_map(|row| row.also.iter().chain([&row.check]));
+        let mut checks: BTreeSet<String> = reported.cloned().collect();
         checks.extend(self.filter.checks.iter().cloned());
         self.menu = Some(Menu::new(checks));
     }

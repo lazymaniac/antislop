@@ -147,9 +147,19 @@ fn hygiene_checks() -> impl Iterator<Item = Check> {
     let obligations = tasks::hygiene_obligations().into_iter();
     let judged = obligations.filter(|(id, _)| id != SIZE_CHECK);
     judged.map(|(id, text)| Check {
-        used: CodeReviewUse::Code,
+        used: hygiene_use(&id),
         ..Check::new(id, Source::Hygiene, text)
     })
+}
+
+/// Imports are a matter of style, so they are judged only while the code is
+/// being changed. Documents hold text to follow as well as code does.
+fn hygiene_use(id: &str) -> CodeReviewUse {
+    match id {
+        "H001" => CodeReviewUse::Change,
+        tasks::CONTEXT_CHECK => CodeReviewUse::All,
+        _ => CodeReviewUse::Code,
+    }
 }
 
 fn gate_checks() -> impl Iterator<Item = Check> {

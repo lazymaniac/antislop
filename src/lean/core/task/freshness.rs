@@ -330,9 +330,9 @@ mod tests {
             serde_json::from_value(preview.spec.clone()).unwrap();
         assert_eq!(
             obligation_ids(&preview),
-            crate::lean::tasks::obligations_for(
+            crate::lean::tasks::review_obligations(
                 &contract,
-                crate::lean::risks::effective_for_task(&core.config_snapshot(), &contract)
+                &crate::lean::risks::effective_for_task(&core.config_snapshot(), &contract)
             )
             .into_iter()
             .map(|(id, _)| id)
@@ -357,7 +357,10 @@ mod tests {
             .get_or_pin_review_risks(&proj.id, 0, 0, &pinned)
             .unwrap();
         let shown = core.task_checks(&plan[0].plan_id, "proj").unwrap();
-        assert_eq!(obligation_ids(&shown), ["goal", "C1", "R900", "R901"]);
+        assert_eq!(
+            obligation_ids(&shown),
+            ["goal", "C1", "R900", "R901", "H011"]
+        );
         let entries = shown.obligations.as_ref().unwrap().as_array().unwrap();
         assert_eq!(
             entries[2]["text"],
@@ -376,7 +379,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             obligation_ids(&core.task_checks(&plan[0].plan_id, "empty").unwrap()),
-            ["goal", "C1"]
+            ["goal", "C1", "H011"]
         );
 
         // A missing required pin (marker survives, payload deleted)

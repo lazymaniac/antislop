@@ -4,6 +4,9 @@ use super::extent::{self, Body};
 use super::mask::Line;
 use super::parameters;
 
+mod called;
+pub(super) use called::called;
+
 pub(super) struct Header {
     pub name: String,
     pub parameters: usize,
@@ -26,7 +29,8 @@ const INTRODUCERS: &[&str] = &[
     "constructor",
     "destructor",
 ];
-const NOT_FUNCTIONS: &[&str] = &[
+/// Words that stand before a bracket without naming a function.
+const STATEMENTS: &[&str] = &[
     "if",
     "else",
     "elif",
@@ -45,28 +49,30 @@ const NOT_FUNCTIONS: &[&str] = &[
     "return",
     "do",
     "try",
-    "loop",
     "guard",
     "new",
+    "case",
+    "throw",
+    "await",
+    "yield",
+    "sizeof",
+];
+/// Words that begin something else than a function.
+const DECLARATIONS: &[&str] = &[
+    "loop",
     "class",
     "record",
     "interface",
     "enum",
-    "object",
     "namespace",
     "type",
     "typedef",
     "var",
-    "case",
     "select",
     "end",
-    "throw",
-    "await",
-    "yield",
     "go",
     "defer",
     "assert",
-    "sizeof",
 ];
 
 pub(super) fn is_name(c: char) -> bool {
@@ -82,8 +88,15 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
+fn begins_other(word: &str) -> bool {
+    STATEMENTS.contains(&word) || DECLARATIONS.contains(&word)
+}
+
 pub(super) fn excluded(text: &str) -> bool {
-    words(text).any(|word| NOT_FUNCTIONS.contains(&word.to_ascii_lowercase().as_str()))
+    words(text).any(|word| {
+        let word = word.to_ascii_lowercase();
+        word == "object" || begins_other(&word)
+    })
 }
 
 /// Byte offsets around the first whole `word` that introduces a function.
@@ -109,16 +122,26 @@ pub(super) fn introduced(lines: &[Line], start: usize, braces: bool) -> Option<H
         let opens = whole || matches!(body, Body::Braces { .. });
         return opens.then(|| build(lines, start, braces, (name, after)))?;
     }
-    let plain = before.replace("(crate)", "").replace("(super)", "");
-    if plain.contains(['=', '.', ',', '(', ':', '$', '-']) || excluded(&plain) {
+    let plain = after_visibility(before);
+    if plain.contains(['=', '.', ',', '(', ':', '$', '-']) || excluded(plain) {
         return None;
     }
     let (name, end) = name_after(line, after)?;
     build(lines, start, braces, (name, end))
 }
 
+/// What follows Rust's `pub(crate)` or `pub(in path)`.
+fn after_visibility(before: &str) -> &str {
+    let place = before
+        .strip_prefix("pub")
+        .filter(|rest| rest.starts_with('('));
+    let end = place.and_then(parameters::group_end);
+    place.zip(end).map_or(before, |(place, end)| &place[end..])
+}
+
 fn name_after(line: &str, from: usize) -> Option<(String, usize)> {
     let rest = line[from..].trim_start_matches([' ', '\t', '*']);
+    let rest = parameters::skip_angles(rest);
     let receiver = rest.starts_with('(');
     let rest = if receiver {
         &rest[parameters::group_end(rest)?..]
@@ -179,66 +202,45 @@ fn build(
     })
 }
 
+/// Where `name = …`, `name: type = …` or `name: …` sets its value.
+fn assignment(line: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut colon = None;
+    for (at, c) in line.char_indices() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            '=' if line[at..].starts_with("=>") => break,
+            '=' if depth <= 0 => return Some(at),
+            ':' if depth <= 0 => colon = colon.or(Some(at)),
+            _ => {}
+        }
+    }
+    colon
+}
+
 /// `name = (args) => …` and `name = arg => …`.
 pub(super) fn arrow(lines: &[Line], start: usize) -> Option<Header> {
     let line = &lines[start].text;
-    let at = line.find(['=', ':'])?;
+    let at = assignment(line)?;
     let rest = line[at + 1..].trim_start();
     let rest = rest.strip_prefix("async").unwrap_or(rest).trim_start();
     let name = assigned_name(&line[..=at])?;
     let signature = extent::signature(lines, start, true);
     let tail = signature.text.get(line.len() - rest.len()..)?;
+    let tail = parameters::skip_angles(tail);
     let argument = if tail.starts_with('(') {
         parameters::group_end(tail)?
     } else {
         tail.find(|c: char| !is_name(c))?
     };
-    let head = tail[argument..].split("=>").next()?;
-    let arrow = tail[argument..].contains("=>") && !head.contains(['(', '=', ',']);
+    let (head, _) = tail[argument..].split_once("=>")?;
+    let typed = head.trim_start().starts_with(':');
+    let arrow = !head.contains(['(', '=']) && (typed || !head.contains(','));
     (argument > 0 && arrow).then_some(())?;
     Some(Header {
         name,
         parameters: parameters::count(tail).max(usize::from(!tail.starts_with('('))),
         end: extent::end(lines, start, &signature.body)?,
     })
-}
-
-/// `type name(args) modifiers {`.
-///
-/// Inside another function (`local`) this is mostly a macro that takes a
-/// block, unless its argument list is empty.
-pub(super) fn called(lines: &[Line], start: usize, local: bool) -> Option<Header> {
-    let line = &lines[start].text;
-    let annotated = line.starts_with('@');
-    let skipped = if annotated { annotations_end(line) } else { 0 };
-    let open = skipped + line[skipped..].find('(')?;
-    let before = line[skipped..open].trim_end();
-    let at = before
-        .rfind(|c: char| !is_path(c) && c != '#')
-        .map_or(0, |at| at + 1);
-    let name = before.get(at..)?;
-    let lead = &before[..at];
-    if !name.starts_with(|c: char| is_name(c) || "~#".contains(c))
-        || (local && !line[open..].starts_with("()"))
-        || lead.contains(['=', '(', ')', '.', '@', '#', '"', '+', '|', '!', '?', '}'])
-        || excluded(before)
-    {
-        return None;
-    }
-    let signature = extent::signature(lines, start, true);
-    let group = signature.text.get(open..)?;
-    if !matches!(signature.body, Body::Braces { .. }) || !opens_body(group)? {
-        return None;
-    }
-    Some(Header {
-        name: name.to_owned(),
-        parameters: parameters::count(group),
-        end: extent::end(lines, start, &signature.body)?,
-    })
-}
-
-/// Whether what follows the arguments may stand between a header and its body.
-fn opens_body(group: &str) -> Option<bool> {
-    let after = group.get(parameters::group_end(group)?..)?.trim();
-    Some(!after.contains('=') && !after.starts_with(['.', ',', ')', '?', '&', '|']))
 }

@@ -123,6 +123,7 @@ fn consultation_prompt(
         team.name(),
         report_requirements(kind)?,
         regime_lens(team),
+        prompts::CLEAR_TEXT_RULES,
         blocks.join("\n\n")
     ))
 }

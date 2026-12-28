@@ -856,7 +856,8 @@ fn reuses_recovered_task_reviewer_verdict(receipt: bool) {
                 "R087": {"status": "ok", "note": "checked"},
                 "R241": {"status": "ok", "note": "checked"},
                 "R243": {"status": "ok", "note": "checked"},
-                "R244": {"status": "ok", "note": "checked"}
+                "R244": {"status": "ok", "note": "checked"},
+                "H011": {"status": "ok", "note": "checked"}
             }
         }
     })

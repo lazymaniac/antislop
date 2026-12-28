@@ -4,7 +4,7 @@
 use super::locks::{MANY, held_at_sync};
 use super::storage::{MARKER, cells_holding};
 use super::*;
-use crate::lean::turn_result::{Decision, TurnResult};
+use crate::lean::turn_result::{Decision, Tested, TurnResult};
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -55,7 +55,9 @@ fn report(findings: Vec<NewFinding>) -> TurnResult {
 fn rejection(labels: impl Iterator<Item = usize>) -> TurnResult {
     let decide = |number: usize| Decision {
         finding: format!("F{number}"),
-        holds: false,
+        verdict: Tested::Rejected,
+        severity: None,
+        same_as: None,
         reason: reason(number),
     };
     TurnResult::Confirmation {

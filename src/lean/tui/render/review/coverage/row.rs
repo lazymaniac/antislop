@@ -1,4 +1,4 @@
-//! One line of the coverage list, and the words for a state.
+//! One line of the coverage list.
 
 use super::super::super::super::review::{CheckInfo, Coverage, CoverageGroup, CoverageKey};
 use super::super::super::super::review::{CoverageLine, FileCheck, FileRow, Findings, Item};
@@ -6,10 +6,10 @@ use super::super::super::super::review::{ReviewInfo, Skipped, SkippedFile, title
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::row::NARROW;
-use super::super::rows::count;
 use super::super::text::{cursor_style, fit_end, marker, one_line, padded};
+use super::words::{Places, check_note, note, places, state_look, summary};
 use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
-use crate::lean::code_review::{CheckStatus, Source};
+use crate::lean::code_review::CheckStatus;
 use unicode_width::UnicodeWidthStr;
 
 /// The state column: "not reached" and two spaces.
@@ -21,102 +21,6 @@ const LEAD: usize = 5;
 /// With less room than this for title and note, the title takes all of it.
 const NOTE_FROM: usize = 16;
 const TITLE_MOST: usize = 40;
-
-pub(super) fn state_name(status: CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Failed => "failed",
-        CheckStatus::Passed => "passed",
-        CheckStatus::NotApplicable => "n/a",
-        CheckStatus::NotReached => "not reached",
-        CheckStatus::SwitchedOff => "switched off",
-    }
-}
-
-/// The mark, the word, the word on a narrow terminal and their style. Marks are
-/// no states of their own: ASCII has too few of them to tell all apart.
-pub(super) fn state_look(
-    status: CheckStatus,
-    theme: &Theme,
-) -> (&'static str, &'static str, &'static str, Style) {
-    let bold = |style: Style| style.add_modifier(Modifier::BOLD);
-    match status {
-        CheckStatus::Failed => ("✕", "FAILED", "FAIL", bold(theme.error())),
-        CheckStatus::Passed => ("✓", "passed", "ok", theme.ok()),
-        CheckStatus::NotApplicable => ("−", "n/a", "n/a", theme.dim()),
-        CheckStatus::NotReached => ("?", "not reached", "?", bold(theme.warning())),
-        CheckStatus::SwitchedOff => (" ", "switched off", "off", theme.metadata()),
-    }
-}
-
-/// How often a failed check found something: "12 places". Those a fix removed
-/// are named apart, because the Findings tab does not list them.
-fn places(inside: u64, outside: u64, fixed: u64) -> String {
-    let listed = match outside {
-        0 => (inside > 0 || fixed == 0).then(|| count(inside, "place")),
-        _ => Some(format!("{inside} in scope, {outside} outside")),
-    };
-    let fixed = (fixed > 0).then(|| format!("{fixed} fixed"));
-    let said: Vec<String> = listed.into_iter().chain(fixed).collect();
-    said.join(", ")
-}
-
-/// The last line of a reason says what happened: a command's output ends with
-/// its error.
-pub(super) fn short_reason(note: &str) -> &str {
-    let mut lines = note.lines().rev();
-    let last = lines.find(|line| !line.trim().is_empty());
-    last.unwrap_or_default().trim()
-}
-
-/// What a row says beside the title; `counted` are the places of a failure.
-fn note(status: CheckStatus, reason: &str, counted: &str) -> String {
-    let reason = short_reason(reason);
-    match status {
-        CheckStatus::SwitchedOff => "in antislop.toml".into(),
-        CheckStatus::NotReached if reason.is_empty() => "not run yet".into(),
-        CheckStatus::Failed => {
-            let said = [counted, reason].into_iter();
-            let said: Vec<&str> = said.filter(|part| !part.is_empty()).collect();
-            said.join("; ")
-        }
-        _ => reason.into(),
-    }
-}
-
-/// The note of a result of the whole review, with the files it has not reached.
-fn check_note(check: &CheckInfo) -> String {
-    // A command's note repeats the counts and names its log.
-    let repeated = check.status == CheckStatus::Failed && check.source == Some(Source::Command);
-    let reason = if repeated { "" } else { &check.note };
-    let number = |state: &str| check.findings.get(state).copied().unwrap_or_default();
-    let counted = places(number("open"), number("outside"), number("fixed"));
-    let said = note(check.status, reason, &counted);
-    match check.files_left {
-        0 => said,
-        left if said.is_empty() => format!("{} left", count(left, "file")),
-        left => format!("{said}, {} left", count(left, "file")),
-    }
-}
-
-/// What a file row says of its checks, and the result that stands for them.
-fn summary(file: &FileRow) -> (String, CheckStatus) {
-    let clean = file.passed + file.not_applicable;
-    match (file.failed, file.not_reached) {
-        (0, 0) => {
-            let said = format!("no findings, {}", count(clean, "check"));
-            (said, CheckStatus::Passed)
-        }
-        (0, left) => {
-            let said = format!("{} not reached", count(left, "check"));
-            (said, CheckStatus::NotReached)
-        }
-        (failed, 0) => (format!("{failed} failed"), CheckStatus::Failed),
-        (failed, left) => {
-            let said = format!("{failed} failed, {left} not reached");
-            (said, CheckStatus::Failed)
-        }
-    }
-}
 
 /// What the lines of one frame share.
 pub(super) struct Rows<'a> {
@@ -195,7 +99,11 @@ impl<'a> Rows<'a> {
     fn in_file(&self, found: &FileCheck) -> Vec<Span<'static>> {
         let counted = match (found.places, found.fixed) {
             (0, 0) => String::new(),
-            (open, fixed) => places(open, 0, fixed),
+            (inside, fixed) => places(&Places {
+                inside,
+                fixed,
+                ..Places::default()
+            }),
         };
         let note = note(found.status, &found.note, &counted);
         self.judged(&found.check, found.status, &note)

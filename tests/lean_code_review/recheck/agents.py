@@ -82,7 +82,8 @@ def confirm():
         recheck()
     holds = not rechecking or any(planted(path) for path in listed_files())
     candidates = schemas()["confirm_findings"]["decisions"]["items"]["properties"]["finding"]["enum"]
-    decisions = [{"finding": key, "holds": holds, "reason": "read the file"} for key in candidates]
+    verdict = "holds" if holds else "rejected"
+    decisions = [{"finding": key, "verdict": verdict, "severity": "high", "reason": "read the file"} for key in candidates]
     _fixture_tool("confirm_findings", decisions=decisions)
     time.sleep(600)
 

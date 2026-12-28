@@ -25,6 +25,7 @@ pub(in crate::lean) use text::{Exception, note, refusal, unmeasured_text, with_e
 
 use crate::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// `[code_size]` of the configuration: the largest values that need no
@@ -128,17 +129,27 @@ pub struct Report {
 pub fn measure(dir: &Path, base: &str, result: &str, limits: &Limits) -> Result<Report> {
     let mut report = Report::default();
     let mut measured = Vec::new();
+    let mut generated = HashSet::new();
     change::read(dir, base, result, limits, |file| {
+        generated.extend(generated_path(&file));
         measured.extend(measure_file(file, &mut report.unmeasured));
     })?;
     report.places = compare::places(&measured, limits);
     let spaces = change::trailing_spaces(dir, base, result, limits)?;
-    report.places.extend(spaces.into_iter().map(space));
+    let written = spaces.into_iter();
+    let written = written.filter(|(path, _)| !generated.contains(path));
+    report.places.extend(written.map(space));
     Ok(report)
 }
 
 /// The values of both sides of `file`, adding it to `unmeasured` when its
 /// functions cannot be read.
+fn generated_path(file: &change::FileChange) -> Option<String> {
+    let side = file.after.as_ref()?;
+    let text = side.text.as_deref()?;
+    files::is_generated(text).then(|| side.path.clone())
+}
+
 fn measure_file(
     file: change::FileChange,
     unmeasured: &mut Vec<Unmeasured>,

@@ -7,7 +7,7 @@ use crate::lean::tasks::{DETAIL_LIMIT, bound};
 /// The columns [`decode_finding`] reads, then the references of the long texts.
 /// The newest fix of the finding and whether its recheck may be repeated are
 /// read with them.
-fn columns() -> String {
+pub(super) fn columns() -> String {
     let newest = "FROM code_review_fixes x WHERE x.finding=code_review_findings.id
          ORDER BY x.rowid DESC LIMIT 1";
     let unchecked = format!(
@@ -15,10 +15,12 @@ fn columns() -> String {
          JOIN code_review_fixes x ON x.finding=u.finding AND x.conversation_id=u.conversation_id
          WHERE u.finding=code_review_findings.id AND {NEWEST})"
     );
+    let also = "SELECT json_group_array(DISTINCT r.check_id) FROM code_review_findings r
+         WHERE r.same_as=code_review_findings.id AND r.check_id<>code_review_findings.check_id";
     format!(
         "id,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,
          marked,outcome,outcome_note,revision,content_ref,outcome_note_ref,
-         (SELECT x.conversation_id {newest}),(SELECT x.rowid {newest}),({unchecked})"
+         (SELECT x.conversation_id {newest}),(SELECT x.rowid {newest}),({unchecked}),({also})"
     )
 }
 
@@ -32,7 +34,8 @@ struct StoredFinding {
 impl Store {
     /// Up to `limit` findings changed after the `(revision, number)` pair of
     /// the last row a reader got, in that order; start with `(0, 0)`.
-    /// Candidates and rejected candidates are no findings.
+    /// Candidates and rejected candidates are no findings, and a repeated one
+    /// is seen by the finding it stands behind.
     pub fn code_review_findings(
         &self,
         review: &str,
@@ -42,7 +45,7 @@ impl Store {
         let db = self.db();
         let mut statement = db.prepare(&format!(
             "SELECT {} FROM code_review_findings
-             WHERE review=?1 AND (revision,number)>(?2,?3) AND state NOT IN ('candidate','rejected')
+             WHERE review=?1 AND (revision,number)>(?2,?3) AND state NOT IN ('candidate','rejected','repeated')
              ORDER BY revision,number LIMIT ?4",
             columns()
         ))?;
@@ -186,7 +189,7 @@ fn refusal(tx: &Transaction<'_>, review: &str, id: &str, marking: bool) -> Resul
     )))
 }
 
-fn decode_finding(row: &Row<'_>) -> rusqlite::Result<ReviewFinding> {
+pub(super) fn decode_finding(row: &Row<'_>) -> rusqlite::Result<ReviewFinding> {
     let line = |column| -> rusqlite::Result<Option<usize>> {
         Ok(row.get::<_, Option<i64>>(column)?.map(|line| line as usize))
     };
@@ -208,6 +211,7 @@ fn decode_finding(row: &Row<'_>) -> rusqlite::Result<ReviewFinding> {
         outcome_note: row.get(14)?,
         fix: fix_ref(row)?,
         unchecked: row.get::<_, Option<bool>>(20)?.unwrap_or(false),
+        also: json(row, 21)?,
         revision: row.get::<_, i64>(15)? as u64,
     })
 }

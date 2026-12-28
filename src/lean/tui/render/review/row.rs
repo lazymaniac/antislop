@@ -72,6 +72,7 @@ fn group_title(findings: &Findings, key: &GroupKey, room: usize, theme: &Theme) 
         GroupKey::Check(id) => title_of(&findings.checks, id),
         GroupKey::File(Some(path)) => return fit_end(path, room, theme),
         GroupKey::File(None) => "no file",
+        GroupKey::NotChecked => "Could not be tested: please judge them",
         GroupKey::Notes => "Notes: oversized tests and older code",
         GroupKey::Outside => "Outside the scope",
     };

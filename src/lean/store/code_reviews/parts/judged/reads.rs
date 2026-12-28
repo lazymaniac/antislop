@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::lean::code_review::brief::Candidate;
-use crate::lean::code_review::{Part, finding_label};
+use crate::lean::code_review::{FindingState, Part, finding_label};
+use crate::lean::store::code_reviews::findings::{columns, decode_finding};
 
 impl Store {
     /// The part a check or confirm agent of `role` is to work on and, for a
@@ -25,6 +26,8 @@ impl Store {
         };
         let candidates = candidate_rows(&db, &found.review, position)?;
         found.part.candidates = candidates.into_iter().map(|(_, id)| id).collect();
+        let known = known_rows(&db, &found.review, position)?.into_iter();
+        found.part.known = known.map(|row| finding_label(row.number)).collect();
         Ok(Some((found.part, found.gate_commit)))
     }
 
@@ -63,6 +66,21 @@ impl Store {
         candidates
             .map(|(row, id)| self.candidate(review, &row, id))
             .collect()
+    }
+
+    /// What agents of other parts reported in the files of the candidates of
+    /// this part, unless it was rejected or stands behind another.
+    pub(in crate::lean) fn judged_elsewhere(
+        &self,
+        review: &str,
+        position: u32,
+    ) -> Result<Vec<ReviewFinding>> {
+        let mut rows = known_rows(&self.db(), review, position)?;
+        rows.retain(|row| {
+            let gone = [FindingState::Rejected, FindingState::Repeated];
+            !gone.contains(&row.state)
+        });
+        Ok(rows)
     }
 
     /// The finding in row `row` as a candidate a confirm agent decides on.
@@ -130,6 +148,21 @@ fn part_row(db: &Connection, conversation: &str, position: u32) -> Result<Option
         },
     );
     Ok(found.optional()?)
+}
+
+/// The findings of other parts that a candidate of this part may repeat. One
+/// that is decided while the agent works stays among them.
+fn known_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<ReviewFinding>> {
+    let own = "FROM code_review_findings c WHERE c.review=?1 AND c.part=?2 AND c.state='candidate'";
+    let mut statement = db.prepare(&format!(
+        "SELECT {} FROM code_review_findings
+         WHERE review=?1 AND part<>?2 AND state<>'note'
+         AND path IN (SELECT c.path {own}) AND number<(SELECT MAX(c.number) {own})
+         ORDER BY number",
+        columns()
+    ))?;
+    let rows = statement.query_map(params![review, position], decode_finding)?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 /// The row id and candidate id of every undecided finding of a part.

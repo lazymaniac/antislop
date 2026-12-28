@@ -201,6 +201,13 @@ impl AgentMessageSend {
     }
 }
 
+/// Who a message goes to and what it says.
+pub(super) fn address(text: &str) -> (&str, &str) {
+    text.strip_prefix('@')
+        .and_then(|rest| rest.split_once(char::is_whitespace))
+        .unwrap_or((ORCHESTRATOR, text))
+}
+
 pub(super) fn addressed_deliveries(
     view: &View,
     conversation: &str,
@@ -208,10 +215,7 @@ pub(super) fn addressed_deliveries(
     text: &str,
     delivery: crate::lean::store::Delivery,
 ) -> std::result::Result<Vec<crate::lean::store::AgentMessage>, String> {
-    let (recipient, body) = text
-        .strip_prefix('@')
-        .and_then(|rest| rest.split_once(char::is_whitespace))
-        .unwrap_or((ORCHESTRATOR, text));
+    let (recipient, body) = address(text);
     let recipients = if recipient == "all" {
         view.tasks
             .iter()

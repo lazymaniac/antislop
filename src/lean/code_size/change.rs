@@ -132,6 +132,7 @@ pub(super) fn trailing_spaces(
 fn space_place(line: &str) -> Option<(String, usize)> {
     let place = line.strip_suffix(": trailing whitespace.")?;
     let (path, line) = place.rsplit_once(':')?;
-    let source = !path.starts_with('+') && !files::is_document(path) && !files::is_foreign(path);
-    source.then_some((path.to_owned(), line.parse().ok()?))
+    // The added line itself follows, after a `+`.
+    let counts = !path.starts_with('+') && !files::keeps_spaces(path);
+    counts.then_some((path.to_owned(), line.parse().ok()?))
 }

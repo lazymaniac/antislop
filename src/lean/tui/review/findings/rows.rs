@@ -30,6 +30,9 @@ pub struct Finding {
     /// Its recheck gave no answer and may be repeated.
     #[serde(default)]
     pub unchecked: bool,
+    /// Other checks that reported the same defect.
+    #[serde(default)]
+    pub also: Vec<String>,
     pub revision: u64,
 }
 
@@ -47,6 +50,11 @@ impl Finding {
         self.outcome == Some(Outcome::Fixed)
     }
 
+    /// Whether `check` reported it, alone or with others.
+    pub fn found_by(&self, check: &str) -> bool {
+        self.check == check || self.also.iter().any(|other| other == check)
+    }
+
     /// `path:line`, as far as the finding names one.
     pub fn location(&self) -> String {
         match &self.path {
@@ -60,6 +68,9 @@ impl Finding {
         self.check = sanitize_line(&self.check);
         self.path = self.path.map(|path| sanitize(&path).replace('\n', " "));
         self.outcome_note = sanitize_line(&self.outcome_note);
+        for check in &mut self.also {
+            *check = sanitize_line(check);
+        }
         self
     }
 }

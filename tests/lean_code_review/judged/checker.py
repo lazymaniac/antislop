@@ -3,7 +3,8 @@
 
 Files next to it steer it. `.fail.<role>` and `.hold.<role>` list lines of
 words: a check or confirm agent whose prompt holds all words of a line fails,
-or waits until the file is gone. `.meet` makes each lane wait for the other
+or waits until the file is gone. `.joins` makes a confirm agent
+join its finding to one of another agent. `.meet` makes each lane wait for the other
 one, `.mutate` makes an agent change its checkout. Each run leaves a start and an end mark in
 `.marks`.
 
@@ -83,7 +84,7 @@ def mark(event):
 
 
 def matches(control):
-    return any(all(word in prompt for word in line.split()) for line in lines_of(here + control))
+    return any(all(word in own for word in line.split()) for line in lines_of(here + control))
 
 
 def meet():
@@ -123,13 +124,18 @@ def report():
 
 
 def confirm():
-    """Confirms the first candidate and rejects the others; all of a gate's."""
-    candidates = schemas["confirm_findings"]["decisions"]["items"]["properties"]["finding"]["enum"]
+    """Confirms the first candidate and rejects the others; all of a gate's.
+    Where `.joins` is, the first one repeats the first finding of others."""
+    fields = schemas["confirm_findings"]["decisions"]["items"]["properties"]
+    candidates = fields["finding"]["enum"]
     decisions = [
-        {"finding": candidate, "holds": gate or index == 0,
+        {"finding": candidate, "verdict": "holds" if gate or index == 0 else "rejected", "severity": "high",
          "reason": "the line shows it" if gate or index == 0 else "the line does not show it"}
         for index, candidate in enumerate(candidates)
     ]
+    others = [other for other in fields.get("same_as", {}).get("enum", []) if other not in candidates]
+    if others and os.path.exists(here + ".joins"):
+        decisions[0]["same_as"] = others[0]
     _fixture_tool("confirm_findings", decisions=decisions)
 
 
@@ -143,8 +149,10 @@ role = _fixture_tool("current_turn")["role"]
 kind = role.split(":")[0]
 schemas = tool_schemas()
 summary = kind == "code-review-summary"
-gate = not summary and "gate:" in prompt
-lane = "summary" if summary else "gate" if gate else "risk" if "R900" in prompt else "hygiene"
+# Without the findings of the other lane, which a confirm agent is told as well.
+own = "\n".join(line for line in prompt.splitlines() if not re.match(r"- F\d+ \[", line))
+gate = not summary and "gate:" in own
+lane = "summary" if summary else "gate" if gate else "risk" if "R900" in own else "hygiene"
 files = re.findall(r"^- (\S+) lines (\d+)-(\d+)$", prompt, re.M)
 mark("start")
 if not gate and not summary:

@@ -1127,9 +1127,9 @@ fn test_recover_task_review_manual_snapshot() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(ids, ["goal", "C1", "R9001", "R022"], "{shown:?}");
-    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["total"], 4);
-    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["ok"], 4);
+    assert_eq!(ids, ["goal", "C1", "R9001", "R022", "H011"], "{shown:?}");
+    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["total"], 5);
+    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["ok"], 5);
     assert_eq!(
         updated.verdict.as_ref().unwrap()["coverage"]["R9001"]["status"],
         "ok"

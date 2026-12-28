@@ -60,7 +60,7 @@ fn assert_every_kind_of_result(review: &CodeReview) {
     );
     assert_eq!(command_status(review, PLACED), CheckStatus::Failed);
     assert_eq!(command_status(review, CHECKOUT), CheckStatus::Passed);
-    for check in ["size:trailing_spaces", "H001", "R900", "gate:code-quality"] {
+    for check in ["size:trailing_spaces", "H003", "R900", "gate:code-quality"] {
         let found = result(review, check);
         assert_eq!(found.status, CheckStatus::Failed, "{found:?}");
     }

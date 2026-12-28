@@ -634,13 +634,13 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     });
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     let schema = &review["inputSchema"]["properties"]["checks"];
-    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"]));
+    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"]));
     assert!(schema["properties"]["R9001"].is_object());
     assert!(schema["properties"]["R086"].is_object());
     assert!(schema["properties"].get("R001").is_none());
     assert_eq!(
         review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"],
-        json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"])
+        json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"])
     );
     // An explicit empty pin requires only goal and authored criteria.
     let list = scoped_tool_list(&State {
@@ -652,7 +652,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     assert_eq!(
         review["inputSchema"]["properties"]["checks"]["required"],
-        json!(["goal", "C1", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"])
+        json!(["goal", "C1", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"])
     );
 }
 
@@ -1039,7 +1039,7 @@ fn review_selection_limits_cover_real_mcp_artifacts() {
     }))
     .unwrap();
 
-    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
+    let obligations = crate::lean::tasks::review_obligations(&contract, &selected);
     let checks = obligations
         .iter()
         .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
@@ -1183,7 +1183,7 @@ fn many_small_review_checks_leave_absolute_body_headroom() {
         "jsonrpc":"2.0", "id":1, "result":{"prompt":prompt}
     }))
     .unwrap();
-    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
+    let obligations = crate::lean::tasks::review_obligations(&contract, &selected);
     let checks = obligations
         .iter()
         .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))

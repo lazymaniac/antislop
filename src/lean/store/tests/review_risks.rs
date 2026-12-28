@@ -261,7 +261,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     assert_large_catalog_settlement(&contract, &selected);
     assert_goal_and_criteria_without_risks(&contract);
     let checks: serde_json::Map<String, Value> =
-        crate::lean::tasks::obligations_for(&contract, &selected)
+        crate::lean::tasks::review_obligations(&contract, &selected)
             .into_iter()
             .map(|(id, _)| (id, json!({"status": "ok", "note": "x"})))
             .collect();
@@ -607,7 +607,8 @@ fn historical_oversized_pins_are_read_and_carried_exactly() {
         .obligation_projection(&source.id, 0, &contract)
         .unwrap();
     let projection = projection.as_array().unwrap();
-    assert_eq!(projection.len(), historical.len() + 2);
+    // The goal, the criterion and the check of its texts.
+    assert_eq!(projection.len(), historical.len() + 3);
     assert_eq!(projection[2]["id"], historical[0].id);
     assert_eq!(projection[2]["text"], historical[0].text);
     drop(store);
@@ -1034,7 +1035,7 @@ fn assert_large_catalog_verdict_rules(
     contract: &crate::lean::tasks::TaskContract,
     selected: &[(String, String)],
 ) {
-    let obligations = crate::lean::tasks::obligations_for(contract, selected);
+    let obligations = crate::lean::tasks::review_obligations(contract, selected);
     let error = |verdict| review_error(contract, selected, verdict).unwrap();
     let (first, last) = (&selected[0].0, &selected[selected.len() - 1].0);
 
@@ -1123,7 +1124,7 @@ fn assert_large_catalog_settlement(
 /// An empty risk selection still owes the goal and the authored criteria, and
 /// leaves no extra room for discretionary bytes.
 fn assert_goal_and_criteria_without_risks(contract: &crate::lean::tasks::TaskContract) {
-    let obligations = crate::lean::tasks::obligations_for(contract, Vec::<(String, String)>::new());
+    let obligations = crate::lean::tasks::review_obligations(contract, &[]);
     assert!(obligations.len() > 1);
     assert_eq!(review_error(contract, &[], all_ok(&obligations)), None);
     for (id, _) in &obligations {

@@ -28,12 +28,14 @@ impl Store {
         Ok(id.optional()?)
     }
 
-    /// A fixed finding counts as `fixed` and no more by its state.
+    /// A fixed finding counts as `fixed` and no more by its state, and one that
+    /// stands behind another is fixed with it.
     pub fn code_review_finding_counts(&self, review: &str) -> Result<FindingCounts> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT check_id,IIF(outcome='fixed',outcome,state),COUNT(*)
-             FROM code_review_findings WHERE review=?1 GROUP BY 1,2",
+            "SELECT f.check_id,IIF(COALESCE(k.outcome,f.outcome)='fixed','fixed',f.state),COUNT(*)
+             FROM code_review_findings f LEFT JOIN code_review_findings k ON k.id=f.same_as
+             WHERE f.review=?1 GROUP BY 1,2",
         )?;
         let rows = statement.query_map([review], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)?))
@@ -46,18 +48,22 @@ impl Store {
         Ok(counts)
     }
 
-    /// The findings that hold against a check, whether in the scope or outside
-    /// it. Notes, candidates and rejected ones fail no check.
+    /// The findings that stand against a check: in the scope or outside it,
+    /// also when another check reports the same defect or nobody could test it.
+    /// Notes, candidates and rejected ones fail no check.
     pub fn code_review_failing_places(&self, review: &str) -> Result<Vec<FailingPlace>> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT check_id,part,path,outcome IS 'fixed' FROM code_review_findings
-             WHERE review=?1 AND state IN (?2,?3)",
+            "SELECT f.check_id,f.part,f.path,COALESCE(k.outcome,f.outcome) IS 'fixed'
+             FROM code_review_findings f LEFT JOIN code_review_findings k ON k.id=f.same_as
+             WHERE f.review=?1 AND f.state IN (?2,?3,?4,?5)",
         )?;
         let states = params![
             review,
             word(FindingState::Open)?,
-            word(FindingState::Outside)?
+            word(FindingState::Outside)?,
+            word(FindingState::NotChecked)?,
+            word(FindingState::Repeated)?
         ];
         let rows = statement.query_map(states, |row| {
             Ok(FailingPlace {

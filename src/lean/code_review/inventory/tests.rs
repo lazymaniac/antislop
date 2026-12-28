@@ -51,6 +51,10 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     let command = commands.map(|command| format!("cmd:{}", &hash(command)[..16]));
     let mut hygiene = BTreeSet::from(tasks::HYGIENE_OBLIGATION_IDS.map(str::to_owned));
     assert!(hygiene.remove("H005"), "the size checks answer for it");
+    assert!(
+        hygiene.remove("H001"),
+        "imports are judged in a change only"
+    );
     let gates = tasks::PREDEFINED_AGENT_POOL
         .iter()
         .filter(|agent| tasks::GATE_KINDS.contains(&agent.kind))
@@ -65,8 +69,8 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     );
     assert_eq!(ids(&checks, |s| s == Source::Hygiene), hygiene);
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
-    assert_eq!((risks.len(), gates.len()), (59, 3));
-    assert_eq!(checks.len(), 5 + 2 + 59 + 8 + 3, "no id repeats");
+    assert_eq!((risks.len(), gates.len()), (60, 3));
+    assert_eq!(checks.len(), 5 + 2 + 60 + 8 + 3, "no id repeats");
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));
@@ -111,7 +115,9 @@ fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
     let config = config_with("");
     let found = |scope: Scope, paths: &[&str]| -> BTreeSet<String> {
         let checks = inventory(&config, Reviewed::new(&scope, &files(paths))).unwrap();
-        ids(&checks, |source| matches!(source, Source::Risk(_)))
+        ids(&checks, |source| {
+            matches!(source, Source::Risk(_) | Source::Hygiene)
+        })
     };
     let set = |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).into()).collect() };
     let code = found(Scope::Project, &["a.rs"]);
@@ -119,9 +125,12 @@ fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
     let both = found(Scope::Project, &["a.rs", "README.md"]);
     let documents = found(Scope::WorkingDiff, &["README.md"]);
 
-    assert_eq!(&change - &code, set(&["R038", "R172", "R175", "R332"]));
+    assert_eq!(
+        &change - &code,
+        set(&["H001", "R038", "R172", "R175", "R332"])
+    );
     assert_eq!(&both - &code, set(&["R088", "R089", "R090"]));
-    let everywhere = set(&["R200", "R260", "R263"]);
+    let everywhere = set(&["H011", "R200", "R260", "R263"]);
     assert_eq!(documents, &(&both - &code) | &everywhere);
 }
 
@@ -129,8 +138,9 @@ fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
 fn a_review_of_documents_starts_no_gate_and_no_check_of_code() {
     let reviewed = Reviewed::new(&Scope::Project, &files(&["README.md", "docs/a.rst"]));
     let checks = inventory(&config_with(""), reviewed).unwrap();
-    let of_code = |source| matches!(source, Source::Gate(_) | Source::Hygiene);
-    assert!(ids(&checks, of_code).is_empty());
+    assert!(ids(&checks, |source| matches!(source, Source::Gate(_))).is_empty());
+    let hygiene = ids(&checks, |source| source == Source::Hygiene);
+    assert_eq!(hygiene, BTreeSet::from([tasks::CONTEXT_CHECK.to_owned()]));
 }
 
 #[test]

@@ -68,7 +68,7 @@ fn defined(config: &Config, change: bool) -> BTreeMap<String, bool> {
         on.extend(of_kind(risks::effective_for_kind, kind));
     }
     let hygiene = ids(tasks::hygiene_obligations());
-    on.extend(hygiene.filter(|id| id != "H005"));
+    on.extend(hygiene.filter(|id| id != "H005" && (change || id != "H001")));
     let agents = tasks::PREDEFINED_AGENT_POOL.iter();
     let gates = agents.filter(|agent| tasks::GATE_KINDS.contains(&agent.kind));
     on.extend(gates.map(|agent| format!("gate:{}", agent.id)));

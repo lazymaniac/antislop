@@ -6,7 +6,7 @@ use super::{CHECKOUT, Fix, Recheck};
 use crate::lean::code_review::brief::{Brief, Target, confirm_prompt};
 use crate::lean::code_review::{CONFIRM_ROLE, Check, PartFile, finding_label};
 use crate::lean::store::ReviewFinding;
-use crate::lean::turn_result::TurnResult;
+use crate::lean::turn_result::{Tested, TurnResult};
 use crate::lean::*;
 use std::slice;
 
@@ -38,7 +38,7 @@ impl Recheck<'_> {
             reviewer,
         );
         let answer = core.turn(setup, &self.slot.cancel, |_, inputs| {
-            let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), inputs);
+            let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), &[], inputs);
             Ok(format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE))
         })?;
         match answer {
@@ -100,5 +100,9 @@ fn held(answer: &str) -> Result<bool> {
         return Err(undecided());
     };
     let decision = decisions.first().ok_or_else(undecided)?;
-    Ok(decision.holds)
+    match decision.verdict {
+        Tested::Holds => Ok(true),
+        Tested::Rejected => Ok(false),
+        Tested::NotChecked => Err(Error::Invalid(decision.reason.clone())),
+    }
 }

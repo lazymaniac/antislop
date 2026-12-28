@@ -913,6 +913,43 @@ mod snapshot_tests {
         assert_eq!(growing, (6, 4, 1));
     }
 
+    #[test]
+    fn the_text_of_a_growing_change_shows_new_files_like_the_commit_it_becomes() {
+        let project = repo();
+        let path = project.path();
+        let base = head(path).unwrap();
+        let shown = |rev: Option<&str>| {
+            let files = crate::lean::diff::parse(&patch(path, &base, rev).unwrap());
+            let file = |file: crate::lean::diff::FileDiff| {
+                (file.path, file.status, file.added, file.binary)
+            };
+            files.into_iter().map(file).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(None), []);
+        std::fs::write(path.join("zażółć new.txt"), "1\n2\nno end").unwrap();
+        assert_eq!(shown(None).len(), 1, "a change of new files only");
+
+        std::fs::write(path.join("a.txt"), "a\nmore\n").unwrap();
+        std::fs::remove_file(path.join("b.txt")).unwrap();
+        std::fs::create_dir(path.join("b.txt")).unwrap();
+        std::fs::write(path.join("b.txt/inside.txt"), "in place of a file\n").unwrap();
+        std::fs::write(path.join("picture.bin"), b"\x89PNG\0\n\n\n").unwrap();
+        std::fs::write(path.join("empty.txt"), "").unwrap();
+        std::os::unix::fs::symlink("a.txt", path.join("link")).unwrap();
+        std::fs::create_dir(path.join("target")).unwrap();
+        std::fs::write(path.join("target/built.txt"), "ignored\n").unwrap();
+        ok(path, &["init", "--quiet", "nested"]).unwrap();
+        let index = std::fs::read(path.join(".git/index")).unwrap();
+        let growing = shown(None);
+        assert_eq!(std::fs::read(path.join(".git/index")).unwrap(), index);
+        assert_eq!(growing.len(), 7, "{growing:?}");
+        assert!(growing.contains(&("picture.bin".into(), "added".into(), 0, true)));
+
+        std::fs::remove_dir_all(path.join("nested")).unwrap();
+        let result = commit_all(path, CommitPurpose::TestFixture).unwrap();
+        assert_eq!(shown(Some(&result)), growing);
+    }
+
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();

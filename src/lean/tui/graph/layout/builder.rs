@@ -110,13 +110,13 @@ fn task_index(view: &View) -> HashMap<&str, usize> {
         .collect()
 }
 
+/// The agents with a card of their own, which nobody has who works on a task.
 fn extra_agents<'a>(
     view: &'a View,
     work: &crate::lean::tui::work_units::WorkUnits,
 ) -> Vec<&'a str> {
     let mut agents: Vec<_> = view
-        .agents
-        .keys()
+        .current_agents()
         .map(String::as_str)
         .filter(|key| {
             work.card_key(key) == *key
@@ -124,8 +124,7 @@ fn extra_agents<'a>(
                     *key,
                     PLAN_REVIEWER | ORCHESTRATOR | AUDITOR | crate::lean::PLANNER
                 )
-                && !crate::lean::task_role(key)
-                    .is_some_and(|(id, _)| view.tasks.iter().any(|task| task.id == id))
+                && crate::lean::task_role(key).is_none()
         })
         .collect();
     agents.sort_unstable();

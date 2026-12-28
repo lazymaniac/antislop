@@ -89,7 +89,19 @@ fn bind_candidates(properties: &mut Value, part: &Part) {
     let decisions = &mut properties["decisions"];
     decisions["minItems"] = part.candidates.len().into();
     decisions["maxItems"] = part.candidates.len().into();
-    decisions["items"]["properties"]["finding"] = json!({"enum":part.candidates});
+    let fields = &mut decisions["items"]["properties"];
+    fields["finding"] = json!({"enum":part.candidates});
+    let mut others = part.known.clone();
+    // The last candidate has the highest number, so no other can repeat it.
+    let earlier = part.candidates.len().saturating_sub(1);
+    others.extend_from_slice(&part.candidates[..earlier]);
+    if others.is_empty() {
+        fields
+            .as_object_mut()
+            .map(|fields| fields.remove("same_as"));
+    } else {
+        fields["same_as"]["enum"] = json!(others);
+    }
 }
 
 /// Refuses a result that does not fit the part, before the turn can end, and

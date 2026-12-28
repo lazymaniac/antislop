@@ -3,6 +3,7 @@
 use super::findings::{finding, listing, named_review, with};
 use super::rendering::{lines, modes, themed};
 use super::*;
+use crate::lean::code_review::FindingState;
 use crate::lean::tui::review::Finding;
 use crate::lean::tui::tests::key_ctrl;
 use crate::lean::tui::theme::Theme;
@@ -166,12 +167,15 @@ fn marks_hidden_by_a_filter_are_named_while_there_is_room() {
 
 fn opened_detail(row: Finding, size: (u16, u16)) -> String {
     let id = row.id.clone();
+    let untested = row.state == FindingState::NotChecked;
+    let note = if untested { "No database here." } else { "" };
     let mut app = app_listing(vec![row]);
     drawn(&mut app, size);
     key(&mut app, KeyCode::Enter);
     let result = Ok(serde_json::from_value(json!({
         "id": id, "revision": 1, "problem": "The path is not checked.",
-        "evidence": "join(name)", "suggestion": "Reject parent parts."
+        "evidence": "join(name)", "suggestion": "Reject parent parts.",
+        "outcome_note": note
     }))
     .unwrap());
     screen(&mut app).apply(Reply::Finding { id, result });
@@ -206,6 +210,25 @@ fn the_detail_shows_every_field_below_and_above_90_columns() {
             let beside = text.contains("by check") && text.contains("▼ [ ]");
             assert_eq!(beside, size.0 >= 90, "{text}");
         }
+    }
+}
+
+#[test]
+fn the_detail_names_the_other_checks_and_why_nobody_could_test_it() {
+    let mut row = finding(1, "R053", "high", "src/a.rs", 88);
+    row.also = vec!["cmd:1".into(), "size:function_lines".into()];
+    let text = opened_detail(row.clone(), (120, 40));
+    let named = "Also found by: cargo test, Function lines";
+    assert!(text.contains(named), "{text}");
+    assert!(!text.contains("could not"), "{text}");
+
+    let text = opened_detail(with(row, "state", "not_checked"), (120, 40));
+    for part in [
+        "judged, but a second agent could not test it",
+        "Why it could not be tested",
+        "Could not be tested: please judge them",
+    ] {
+        assert!(text.contains(part), "{part:?} missing in\n{text}");
     }
 }
 

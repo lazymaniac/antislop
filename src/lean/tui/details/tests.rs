@@ -159,10 +159,8 @@ fn an_applicable_code_task_lists_the_hygiene_checks() {
             .filter(|id| id.starts_with('H'))
             .collect::<Vec<_>>()
     };
-    assert!(
-        ids(&task).is_empty(),
-        "no hygiene checks without code changes"
-    );
+    let texts = [crate::lean::tasks::CONTEXT_CHECK];
+    assert_eq!(ids(&task), texts, "without code changes only texts");
     task["spec"]["change_kind"] = "code".into();
     task["spec"]["kind"] = "implementation".into();
     assert_eq!(ids(&task), crate::lean::tasks::HYGIENE_OBLIGATION_IDS);

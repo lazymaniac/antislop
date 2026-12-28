@@ -1371,7 +1371,7 @@ summary and `090–099` first-open offer.
 - **Expected Design Results:**
   1. The list is grouped by file, with what belongs to no single file under `Whole project`.
   2. The filter hides `src/lib.rs`.
-  3. The opened file lists its checks, the hygiene checks such as `H001` and the size checks such as `Function lines` with their results.
+  3. The opened file lists its checks, the hygiene checks such as `H003` and the size checks such as `Function lines` with their results.
 
 ### Additional case `UI-RV-060`: Fix Two of Three Findings While the Review Works
 - **Component / Surface:** Code Review Screen → `3 Fix`

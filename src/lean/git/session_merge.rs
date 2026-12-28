@@ -445,7 +445,7 @@ fn working_tree(
 ) -> Result<String> {
     let directory = tempfile::tempdir()?;
     let index = directory.path().join("index");
-    run_git(worktree, Some(&index), &["read-tree", main], &[])?;
+    run_git::<&str>(worktree, Some(&index), &["read-tree", main], &[])?;
     // Unlike `git add`, this also takes ignored files the merge would
     // overwrite, and records files that are missing as deleted.
     run_git(
@@ -454,7 +454,7 @@ fn working_tree(
         &["update-index", "--add", "--remove", "-z", "--stdin"],
         &local_candidates(worktree, main, incoming, left_out)?,
     )?;
-    run_git(worktree, Some(&index), &["write-tree"], &[])
+    run_git::<&str>(worktree, Some(&index), &["write-tree"], &[])
 }
 
 /// The `incoming` paths that differ from `main` in one of the `trees`.
@@ -494,7 +494,12 @@ fn restore_paths(worktree: &Path, tree: &str, target: &str, paths: &[String]) ->
 }
 
 /// Run Git with NUL-separated paths on stdin and, optionally, another index.
-fn run_git(dir: &Path, index: Option<&Path>, args: &[&str], paths: &[String]) -> Result<String> {
+pub(super) fn run_git<P: AsRef<[u8]>>(
+    dir: &Path,
+    index: Option<&Path>,
+    args: &[&str],
+    paths: &[P],
+) -> Result<String> {
     let mut command = command(dir);
     command
         .args(args)
@@ -506,7 +511,10 @@ fn run_git(dir: &Path, index: Option<&Path>, args: &[&str], paths: &[String]) ->
     }
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().expect("piped stdin");
-    let written = paths.iter().try_for_each(|path| write!(input, "{path}\0"));
+    let written = paths.iter().try_for_each(|path| {
+        input.write_all(path.as_ref())?;
+        input.write_all(b"\0")
+    });
     drop(input);
     let output = child.wait_with_output()?;
     crate::require(
