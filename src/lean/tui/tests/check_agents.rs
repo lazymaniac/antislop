@@ -2,13 +2,13 @@
 //! shown to work on.
 
 use super::*;
-use crate::lean::code_review::{AgentWork, Step, SUMMARY_ROLE};
-use crate::lean::tui::graph::{agent_heading, Graph};
+use crate::lean::code_review::{AgentWork, SUMMARY_ROLE, Step};
+use crate::lean::tui::graph::{Graph, agent_heading};
 use crate::lean::tui::palette::{Kind, Picker};
-use crate::lean::tui::view::{agent_name, View};
+use crate::lean::tui::view::{View, agent_name};
 use crate::lean::tui::work_units::{WorkUnitId, WorkUnits};
-use crate::lean::tui::{workbench, Theme};
-use serde_json::{json, Value};
+use crate::lean::tui::{Theme, workbench};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 mod findings;

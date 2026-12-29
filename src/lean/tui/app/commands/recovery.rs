@@ -1,6 +1,6 @@
 use super::super::super::*;
 use super::super::attention_jump::LandingEnd;
-use crate::lean::{RecoveryAction, COMMENT_ORCHESTRATOR, PLANNER};
+use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, RecoveryAction};
 
 impl App {
     /// Opens actions for the named or selected step, falling back to a
@@ -136,8 +136,7 @@ impl App {
         let agent = self.view.agents.get(role);
         let running = agent.is_some_and(|agent| agent.running);
         let status = if running { "working" } else { "stopped" };
-        let default_reason =
-            "Restart only this code review agent in a fresh session with the current configuration.";
+        let default_reason = "Restart only this code review agent in a fresh session with the current configuration.";
         let reason = if running {
             default_reason
         } else {

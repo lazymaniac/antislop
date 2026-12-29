@@ -952,6 +952,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 396,606 LOC · input 3,661,413 · output 5,987 tokens · state 7cc622555255 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 396,600 LOC · input 3,661,400 · output 5,987 tokens · state 9536f900c75f · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->
