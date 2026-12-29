@@ -180,7 +180,7 @@ fn basis(brief: &Brief<'_>) -> Vec<Speech> {
     let ready: Vec<_> = task
         .depends_on
         .iter()
-        .filter_map(|id| view.tasks.iter().find(|task| task.id == *id))
+        .filter_map(|id| view.task_by_id(id))
         .filter(|task| task.status == status::APPROVED)
         .collect();
     if ready.len() > TOLD {

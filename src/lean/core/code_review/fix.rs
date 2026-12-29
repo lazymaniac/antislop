@@ -75,11 +75,7 @@ impl Core {
     }
 
     fn create_fix_session(&self, fix: &NewFix<'_>) -> Result<String> {
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         self.store.begin_fix_session(fix)
     }

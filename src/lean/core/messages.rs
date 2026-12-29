@@ -43,11 +43,7 @@ impl Core {
             !self.activity.plan_running(conversation),
             "a plan is already running",
         )?;
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         let message = self.store.add_message(conversation, "user", prompt)?;
         let turn =
             self.store

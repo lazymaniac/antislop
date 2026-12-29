@@ -458,11 +458,7 @@ fn assert_mode_badges(theme: &Theme) {
         badge(&mut picker, size, "NAV", "delete confirmation");
 
         let mut comment = app();
-        comment.editor = Some(Editor {
-            target: "worker:t1".into(),
-            input: InputBuffer::new(),
-            diff_anchor: None,
-        });
+        comment.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
         badge(&mut comment, size, "TXT", "comment editor");
 
         let mut config = app();
@@ -701,11 +697,7 @@ fn separator_owner_states(theme: &Theme) {
         "worker:t1",
     ] {
         let mut owner = app();
-        owner.editor = Some(Editor {
-            diff_anchor: None,
-            target: target.into(),
-            input: InputBuffer::default(),
-        });
+        owner.editor = Some(Editor::new(target, InputBuffer::default()));
         application_cells(&draw(&mut owner, (240, 40)), theme, "editor title variant");
     }
     for state in 0..3 {

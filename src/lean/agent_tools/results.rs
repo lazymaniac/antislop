@@ -99,10 +99,7 @@ impl Core {
         result: &TurnResult,
     ) -> Result<()> {
         if let Some((id, reviewer)) = task_role(role) {
-            let task = self
-                .store
-                .task_by_id(id)?
-                .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+            let task = self.store.require_task(id)?;
             self.store.assert_task_inputs(&task)?;
             let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
             if reviewer && matches!(result, TurnResult::Review { .. }) {

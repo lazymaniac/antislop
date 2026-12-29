@@ -41,6 +41,7 @@ impl Rule {
             Self::FileLines => "file_lines",
             Self::Nesting => "nesting",
             Self::Parameters => "parameters",
+            Self::Branches => "branches",
             Self::TrailingSpaces => "trailing_spaces",
         }
     }
@@ -68,6 +69,7 @@ impl Place {
             }
             Rule::Nesting => format!("nesting {value}, at most {limit}"),
             Rule::Parameters => format!("{value} parameters, at most {limit}"),
+            Rule::Branches => format!("{value} branches, at most {limit}"),
             Rule::TrailingSpaces => "spaces or tabs at the end of the line".to_owned(),
         };
         let base = self.base.map(|base| format!(", {base} before the change"));

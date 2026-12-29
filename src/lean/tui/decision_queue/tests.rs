@@ -1,10 +1,15 @@
 use super::*;
 use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket};
 use crate::lean::tui::render::direction::Action;
+use crate::lean::tui::tests::{
+    approval_requested, chat_app_with_a_queued_approval, event, frame_text,
+    interview_question_event, key_press as key, raised,
+};
+use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::workspace::ProjectConn;
 use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
 use crate::transport;
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
@@ -17,73 +22,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-/// One plain key press, as the frontend's own route receives it.
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-/// The chat surface with one CLI approval waiting as the head of the
-/// decision queue: the two options a dialog offers, nothing written to
-/// send, and the focus whose keys the head may hold.
-fn chat_app_with_a_queued_approval() -> App {
-    let mut app = App::test_app();
-    app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
-    app.view.apply(&approval_requested(
-        3,
-        "capture",
-        "user",
-        "Run the capture check",
-    ));
-    app
-}
-
-/// Which option of the queued decision `id` the frontend has raised as the
-/// one a confirm posts, which is the option the dock highlights: the same
-/// record the dock reads, since a head nobody moved keeps the answer it
-/// arrived with.
-fn raised(app: &App, id: &QueueId) -> usize {
-    app.raised_options
-        .get(&(app.active_conversation_key(), id.clone()))
-        .copied()
-        .unwrap_or(0)
-}
-
-pub(super) fn event(seq: u64, kind: &str, payload: Value) -> Value {
-    json!({"seq": seq, "kind": kind, "payload": payload})
-}
-
-pub(super) fn approval_requested(seq: u64, request: &str, decider: &str, summary: &str) -> Value {
-    event(
-        seq,
-        "approval_requested",
-        json!({
-            "request": request,
-            "role": "worker:t1",
-            "provider": "codex",
-            "summary": summary,
-            "decider": decider,
-            "options": [
-                {"id": "allow", "label": "Allow", "decision": "allow_once"},
-                {"id": "deny", "label": "Deny", "decision": "deny"}
-            ]
-        }),
-    )
-}
-
-pub(super) fn question_requested(seq: u64) -> Value {
-    event(
-        seq,
-        "interview_question",
-        json!({
-            "id": "scope",
-            "context": "Confirm the work scope.",
-            "question": "Which scope should the team take?",
-            "options": [{"label": "Queue only"}, {"label": "Queue and render"}]
-        }),
-    )
-}
 
 fn session_completed(seq: u64) -> Value {
     event(
@@ -162,12 +100,6 @@ pub(in crate::lean::tui) fn assert_no_dispatch(updates: &UpdateReceiver) {
         dispatch_reply(updates, Duration::from_millis(150)).is_none(),
         "a guarded confirmation dispatched an RPC"
     );
-}
-
-pub(super) fn frame_text(app: &mut App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal_text(&terminal)
 }
 
 fn assert_compact_retry_dock(app: &mut App, action: SessionActionKind, details: &str, hint: &str) {
@@ -1035,12 +967,11 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
                 }
                 if malformed && (width, height) == (40, 8) {
                     let area = app.completion_error_scroll.area;
-                    assert!(app.mouse(crossterm::event::MouseEvent {
-                        kind: crossterm::event::MouseEventKind::ScrollUp,
-                        column: area.x,
-                        row: area.y,
-                        modifiers: KeyModifiers::NONE,
-                    }));
+                    assert!(app.mouse(mouse_event(
+                        crossterm::event::MouseEventKind::ScrollUp,
+                        area.x,
+                        area.y
+                    )));
                     let previous = dock_rows(&mut app, &mut terminal, &theme);
                     assert_ne!(previous[start], current[start]);
                     assert_eq!(&previous[..start], &current[..start]);
@@ -3221,7 +3152,7 @@ fn queue_orders_every_kind_by_arrival_seq() {
         approval_requested(9, "late", "user", "Allow the later command?"),
         approval_requested(3, "early", "user", "Allow the earlier command?"),
         session_completed(7),
-        question_requested(5),
+        interview_question_event(5),
     ]);
     assert_eq!(
         slots(&app.decision_queue()),
@@ -3236,11 +3167,11 @@ fn queue_orders_every_kind_by_arrival_seq() {
 
 #[test]
 fn question_dock_fits_descriptions_and_scrolls_past_three_quarters() {
-    use crossterm::event::{MouseEvent, MouseEventKind};
+    use crossterm::event::MouseEventKind;
 
     for (height, fits) in [(36, true), (15, false)] {
         let mut app = App::test_app();
-        let mut question = question_requested(1);
+        let mut question = interview_question_event(1);
         question["payload"]["options"][0]["description"] =
             json!("First description\nSecond description\nThird description");
         question["payload"]["options"][1]["description"] =
@@ -3257,12 +3188,11 @@ fn question_dock_fits_descriptions_and_scrolls_past_three_quarters() {
         } else {
             assert!(painted.contains("PgUp/PgDn / Mouse wheel"));
             for _ in 0..8 {
-                app.mouse(MouseEvent {
-                    kind: MouseEventKind::ScrollDown,
-                    column: app.direction_area.x + 2,
-                    row: app.direction_area.y + 2,
-                    modifiers: KeyModifiers::NONE,
-                });
+                app.mouse(mouse_event(
+                    MouseEventKind::ScrollDown,
+                    app.direction_area.x + 2,
+                    app.direction_area.y + 2,
+                ));
                 terminal.draw(|frame| app.draw(frame)).unwrap();
             }
             assert!(terminal_text(&terminal).contains("Last description 👩‍💻"));
@@ -3283,7 +3213,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
         input_owner::{InputKind, InputOwner},
         view::TaskRow,
     };
-    use crossterm::event::{MouseEvent, MouseEventKind};
+    use crossterm::event::MouseEventKind;
 
     for screen in [Screen::Graph, Screen::Workbench] {
         let mut app = App::test_app();
@@ -3307,12 +3237,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
             None
         };
         let mut navigation = app.navigation.clone();
-        let wheel = MouseEvent {
-            kind: MouseEventKind::ScrollDown,
-            column: 8,
-            row: 6,
-            modifiers: KeyModifiers::NONE,
-        };
+        let wheel = mouse_event(MouseEventKind::ScrollDown, 8, 6);
 
         apply_page(
             &mut app,
@@ -3345,7 +3270,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
             matches!(app.submission(&approval), Submit::Sending { answer, .. } if answer == "deny")
         );
 
-        apply_page(&mut app, vec![question_requested(4)]);
+        apply_page(&mut app, vec![interview_question_event(4)]);
         assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
         apply_page(
             &mut app,
@@ -3374,7 +3299,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
         }
 
         // A later prompt restores focus even when the previous one was dismissed.
-        apply_page(&mut app, vec![question_requested(6)]);
+        apply_page(&mut app, vec![interview_question_event(6)]);
         assert_eq!(app.input_owner(InputKind::Key), InputOwner::Interview);
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Enter));
@@ -3386,7 +3311,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
 fn all_three_kinds_share_one_queue() {
     let app = projected([
         approval_requested(3, "cli", "user", "Allow the command?"),
-        question_requested(5),
+        interview_question_event(5),
         session_completed(7),
         session_completed(11),
     ]);
@@ -3409,7 +3334,7 @@ fn all_three_kinds_share_one_queue() {
 fn replay_rebuilds_the_same_head() {
     let events = [
         approval_requested(3, "early", "user", "Allow the earlier command?"),
-        question_requested(5),
+        interview_question_event(5),
         session_completed(7),
         approval_requested(9, "late", "user", "Allow the later command?"),
     ];
@@ -3454,7 +3379,7 @@ fn re_publish_keeps_arrival_position() {
 fn escalation_moves_an_item_into_the_queue() {
     let app = projected([
         approval_requested(2, "cli", "orchestrator", "Allow the command?"),
-        question_requested(5),
+        interview_question_event(5),
         session_completed(7),
         event(11, "approval_escalated", json!({"request": "cli"})),
     ]);
@@ -4291,7 +4216,7 @@ fn attention_items_carry_the_docks_identity_and_arrival() {
     store
         .ask_interview_question(
             &conversation,
-            &serde_json::from_value(question_requested(0)["payload"].clone()).unwrap(),
+            &serde_json::from_value(interview_question_event(0)["payload"].clone()).unwrap(),
         )
         .unwrap();
     store.escalate_approval(&conversation, &request).unwrap();
@@ -4351,8 +4276,6 @@ fn attention_items_carry_the_docks_identity_and_arrival() {
 
 #[test]
 fn selecting_non_head_decision_renders_and_acts_only_on_it_then_restores_oldest() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-
     let (mut app, updates) = replay_app();
     // Queue three outstanding decisions in arrival order:
     // 1. approval:first (seq 3)
@@ -4365,7 +4288,7 @@ fn selecting_non_head_decision_renders_and_acts_only_on_it_then_restores_oldest(
         vec![
             approval_requested(3, "first", "user", "First approval summary"),
             approval_requested(4, "orch-held", "orchestrator", "Orchestrator held summary"),
-            question_requested(5),
+            interview_question_event(5),
             approval_requested(7, "second", "user", "Second approval summary"),
             session_completed(9),
         ],
@@ -4403,12 +4326,7 @@ fn selecting_non_head_decision_renders_and_acts_only_on_it_then_restores_oldest(
         .iter()
         .find_map(|(rect, action)| matches!(action, Action::Highlight(1)).then_some(*rect))
         .expect("second option highlight rect");
-    app.mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: highlight_rect.x,
-        row: highlight_rect.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(highlight_rect.x, highlight_rect.y));
     assert_eq!(raised(&app, &QueueId::Approval("second".into())), 1);
     assert_eq!(raised(&app, &QueueId::Approval("first".into())), 0);
 
@@ -4484,7 +4402,7 @@ fn stale_or_unseen_decision_submission_is_guarded() {
         &mut app,
         vec![
             approval_requested(3, "orch-only", "orchestrator", "Orch held"),
-            question_requested(5),
+            interview_question_event(5),
         ],
     );
     // Cannot select or submit an orchestrator-held or nonexistent approval.
@@ -4500,7 +4418,7 @@ fn stale_or_unseen_decision_submission_is_guarded() {
     // Question submission is guarded while history replay is pending.
     switched(&mut app, "session-b");
     switched(&mut app, "session-a");
-    apply_history_page(&mut app, vec![question_requested(5)], true);
+    apply_history_page(&mut app, vec![interview_question_event(5)], true);
     assert!(app.history_replay_pending());
     app.send_interview_answer("Interview answer (scope)\nQueue only".into());
     assert_no_dispatch(&updates);
@@ -4519,7 +4437,7 @@ fn a_later_live_page_does_not_block_a_question_answer() {
         vec![event(3, "message", json!({"author": "user", "text": "go"}))],
         true,
     );
-    apply_page(&mut app, vec![question_requested(5)]);
+    apply_page(&mut app, vec![interview_question_event(5)]);
     app.history_bounds[&app.active_conversation_key()].store(7, Ordering::SeqCst);
     assert!(app.history_replay_pending());
 
@@ -4536,11 +4454,11 @@ fn a_later_live_page_does_not_block_a_question_answer() {
 #[test]
 fn a_reopened_conversation_blocks_question_answers_until_its_replay_catches_up() {
     let (mut app, updates) = replay_app();
-    apply_page(&mut app, vec![question_requested(5)]);
+    apply_page(&mut app, vec![interview_question_event(5)]);
     switched(&mut app, "session-b");
     switched(&mut app, "session-a");
     apply_page(&mut app, vec![]);
-    apply_history_page(&mut app, vec![question_requested(5)], true);
+    apply_history_page(&mut app, vec![interview_question_event(5)], true);
 
     assert!(app.key(key(KeyCode::Enter)));
     assert_no_dispatch(&updates);
@@ -4605,7 +4523,7 @@ impl Target {
     fn event(self) -> Value {
         match self {
             Self::Approval => approval_requested(5, "a", "user", "rm -rf build"),
-            Self::Question => question_requested(5),
+            Self::Question => interview_question_event(5),
             Self::Completion => session_completed(5),
             Self::Stop => event(5, "notice", json!({"text": "stopped"})),
         }
@@ -4886,12 +4804,7 @@ fn draw_at(app: &mut App, (width, height): (u16, u16), theme: &Theme) -> Vec<Str
 }
 
 fn pointer(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16)) {
-    app.mouse(MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(mouse_event(kind, column, row));
 }
 
 fn click(app: &mut App, cell: (u16, u16)) {
@@ -5214,11 +5127,11 @@ fn a_normal_arrival_and_a_directly_opened_panel_take_the_first_enter() {
 /// A focused question in a reopened conversation whose replay has not caught up.
 fn reopened_question_app() -> (App, UpdateReceiver) {
     let (mut app, updates) = replay_app();
-    apply_page(&mut app, vec![question_requested(5)]);
+    apply_page(&mut app, vec![interview_question_event(5)]);
     switched(&mut app, "session-b");
     switched(&mut app, "session-a");
     apply_page(&mut app, vec![]);
-    apply_history_page(&mut app, vec![question_requested(5)], true);
+    apply_history_page(&mut app, vec![interview_question_event(5)], true);
     app.history_bounds[&app.active_conversation_key()].store(7, Ordering::SeqCst);
     dock(&mut app);
     assert!(app.interview_visible());

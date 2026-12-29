@@ -7,12 +7,12 @@ pub(super) fn agent_message_signature(request: &AgentMessage) -> Result<String> 
         "operation_id must be a UUID",
     )?;
     crate::require(!request.text.trim().is_empty(), "the message is empty")?;
-    Ok(crate::hash(serde_json::to_vec(&(
+    crate::hash_json(&(
         &request.conversation,
         &request.plan,
         &request.recipient,
         &request.text,
-    ))?))
+    ))
 }
 
 pub(super) fn existing_agent_message(

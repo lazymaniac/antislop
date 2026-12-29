@@ -4,9 +4,11 @@ use crate::lean::diff;
 use crate::lean::store::PlansPage;
 use crate::lean::tui::palette::{Command, Help, Kind, Picker};
 use crate::lean::tui::planview::PlanView;
+use crate::lean::tui::tests::mouse_event;
+use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::view::{TaskRow, View};
 use crate::lean::tui::{keymap, planhistory};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect, style::Style};
 use serde_json::{from_value, json};
 use std::os::unix::net::UnixListener;
@@ -64,13 +66,7 @@ impl Surface {
 fn draw(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect()
+    terminal_text(&terminal)
 }
 
 fn drag(app: &mut App, column: u16, row: u16) {
@@ -79,12 +75,7 @@ fn drag(app: &mut App, column: u16, row: u16) {
         (MouseEventKind::Drag(MouseButton::Left), column + 3),
         (MouseEventKind::Up(MouseButton::Left), column + 3),
     ] {
-        app.text_selection.mouse(MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        });
+        app.text_selection.mouse(mouse_event(kind, column, row));
     }
 }
 

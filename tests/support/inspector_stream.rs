@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::{sanitize::VISITED_BYTES, theme::MATERIALIZED_ROWS};
 
 #[test]
@@ -193,13 +194,7 @@ fn actual_app_draw_inspector_suffix_work() {
         assert!(app.inspector_hits.iter().any(
             |(_, action)| matches!(action, InspectorAction::Pty(key) if key == crate::lean::PLANNER)
         ));
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = terminal_text(&terminal);
         assert!(text.contains("Latest submitted plan"));
         assert!(text.contains("plan plan"));
         if let Some(previous) = previous {
@@ -302,7 +297,7 @@ fn inspector_keeps_space_combining_and_accounts_for_plan_presence_scan() {
 
 #[test]
 fn inspector_wheel_reaches_late_goal_rows_without_moving_the_canvas() {
-    use crate::lean::tui::{App, tests::terminal_text};
+    use crate::lean::tui::App;
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::{Terminal, backend::TestBackend};
 

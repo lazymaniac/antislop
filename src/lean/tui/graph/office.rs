@@ -180,7 +180,7 @@ pub(in crate::lean::tui) fn sign_style(attention: Attention) -> Style {
 /// The task row behind a worker's or reviewer's stage.
 fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
     let (id, _) = task_role(stage)?;
-    view.tasks.iter().find(|task| task.id == id)
+    view.task_by_id(id)
 }
 
 fn color(rgb: Rgb) -> Color {

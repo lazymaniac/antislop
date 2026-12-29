@@ -92,7 +92,8 @@ fn applies_receipt(role: &str) -> bool {
 }
 
 pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    let mut statement = tx.prepare(
+    query_column(
+        tx,
         "SELECT DISTINCT conversation_id FROM turns
          WHERE status='running' AND (role IN ('orchestrator','comment-orchestrator')
              OR role='planner' AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id))
@@ -100,10 +101,8 @@ pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>>
                           WHERE c.owner_kind='turn' AND c.owner_id=turns.id)
            AND NOT EXISTS(SELECT 1 FROM parked_turns p
                           WHERE p.turn_id=turns.id AND p.stage<>'settled')",
-    )?;
-    Ok(statement
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?)
+        [],
+    )
 }
 
 pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
@@ -352,15 +351,14 @@ fn repair_persisted(tx: &Transaction<'_>, task: &str, turn: &str) -> Result<bool
 }
 
 fn running_turn_rows(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    let mut statement = tx.prepare(
+    query_column(
+        tx,
         "SELECT id FROM turns WHERE status='running'
            AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
            AND NOT EXISTS(SELECT 1 FROM parked_turns p
                           WHERE p.turn_id=turns.id AND p.stage<>'settled')",
-    )?;
-    Ok(statement
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?)
+        [],
+    )
 }
 
 fn record_turn_interruption(tx: &Transaction<'_>, turn: &str, details: &TurnDetails) -> Result<()> {
@@ -376,15 +374,10 @@ fn record_turn_interruption(tx: &Transaction<'_>, turn: &str, details: &TurnDeta
 }
 
 pub(super) fn unfinished_plans(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
-    let mut statement = tx.prepare(
-        "SELECT DISTINCT conversation_id, plan_id FROM tasks
+    query_rows(tx, "SELECT DISTINCT conversation_id, plan_id FROM tasks
          WHERE status IN ('queued','working','reviewing')
            AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
-             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
-    )?;
-    Ok(statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?)
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| Ok((row.get(0)?, row.get(1)?)))
 }
 
 impl Store {
@@ -511,14 +504,9 @@ fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult
 }
 
 fn unfinished_task_rows(tx: &Transaction<'_>) -> Result<Vec<(String, Option<String>, String)>> {
-    let mut statement = tx.prepare(
-        "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
+    query_rows(tx, "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
            AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
-             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))",
-    )?;
-    Ok(statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-        .collect::<std::result::Result<_, _>>()?)
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
 }
 
 fn interrupted_report(
@@ -799,12 +787,12 @@ fn query_claims(
     condition: &str,
     values: &[&dyn ToSql],
 ) -> Result<Vec<InterruptionClaim>> {
-    let mut statement = db.prepare(&format!(
-        "SELECT {CLAIM_COLS} FROM interruption_claims WHERE {condition}"
-    ))?;
-    Ok(statement
-        .query_map(values, decode_claim)?
-        .collect::<std::result::Result<_, _>>()?)
+    query_rows(
+        db,
+        &format!("SELECT {CLAIM_COLS} FROM interruption_claims WHERE {condition}"),
+        values,
+        decode_claim,
+    )
 }
 
 fn newest_claim(

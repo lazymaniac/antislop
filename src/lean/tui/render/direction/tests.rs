@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::tui::decision_queue::{QueueId, Submit};
+use crate::lean::tui::tests::left_press;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
@@ -52,15 +53,7 @@ fn draw(app: &mut App, width: u16, height: u16, theme: &Theme) -> Terminal<TestB
     terminal
 }
 
-fn painted(terminal: &Terminal<TestBackend>) -> String {
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect()
-}
+use crate::lean::tui::tests::terminal_text as painted;
 
 /// The queue head at the smallest terminal the TUI supports, in every
 /// rendering mode: 12 columns leave 10 for a row, so the head line has to
@@ -417,12 +410,7 @@ fn a_double_click_on_a_send_target_answers_no_decision() {
     let theme = Theme::from_env();
     let head = QueueId::Approval("run".into());
     let click = |app: &mut App, column, row| {
-        app.mouse(event::MouseEvent {
-            kind: event::MouseEventKind::Down(event::MouseButton::Left),
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        });
+        app.mouse(left_press(column, row));
     };
     for draft in ["one line", "a draft\nof\nfour\nlines"] {
         for target in ["button", "key row", "cancel"] {
@@ -738,11 +726,10 @@ fn the_queue_is_still_indicated_while_an_editor_owns_the_dock() {
     for (color, ascii) in [(true, false), (false, true)] {
         let theme = Theme::new(color, ascii);
         let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
-        app.editor = Some(Editor {
-            diff_anchor: None,
-            target: "task:t1".into(),
-            input: InputBuffer::with_text("a comment for the writer"),
-        });
+        app.editor = Some(Editor::new(
+            "task:t1",
+            InputBuffer::with_text("a comment for the writer"),
+        ));
         // 24 rows leave the head row to the footer; 30 rows inset the body a
         // row, the editor box covers the footer, and only the frame's last
         // row still carries the queue.

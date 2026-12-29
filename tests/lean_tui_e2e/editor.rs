@@ -3,6 +3,7 @@
 //! 005, 007).
 
 use super::*;
+use crate::common::tui::mouse_event;
 use crate::support::Foreground;
 use crate::support::helpers::leave_autofocused_composer;
 use antislop::lean::tui::{clipboard, sanitize::sanitize, selection::TextSelection};
@@ -1289,18 +1290,5 @@ fn selection_storage_bounded() {
             Some(expected.as_str()),
             "origin {origin} unpinned the selection"
         );
-    }
-}
-
-fn mouse_event(
-    kind: crossterm::event::MouseEventKind,
-    column: u16,
-    row: u16,
-) -> crossterm::event::MouseEvent {
-    crossterm::event::MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: crossterm::event::KeyModifiers::NONE,
     }
 }

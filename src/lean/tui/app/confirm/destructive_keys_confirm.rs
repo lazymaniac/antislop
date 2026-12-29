@@ -3,9 +3,11 @@ use crate::lean::daemon::{Client, socket};
 use crate::lean::tui::config::ConfigEditor;
 use crate::lean::tui::decision_queue::PromptFocus;
 use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
+use crate::lean::tui::tests::terminal_text;
+use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::view::Comment;
 use crate::lean::tui::{Kind, WorkbenchTab};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, from_str, from_value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -88,12 +90,7 @@ fn swallows_and_dismisses(app: &mut App, open: impl Fn(&mut App), requests: &Rec
             MouseEventKind::Down(MouseButton::Left),
             MouseEventKind::ScrollDown,
         ] {
-            app.mouse(MouseEvent {
-                kind,
-                column: 1,
-                row: 0,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(mouse_event(kind, 1, 0));
         }
         asks(app, &action);
         assert!(app.help.is_none());
@@ -371,11 +368,7 @@ fn send_chat(app: &mut App) {
 }
 
 fn send_comment(app: &mut App) {
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "plan".into(),
-        input: InputBuffer::with_text("remark"),
-    });
+    app.editor = Some(Editor::new("plan", InputBuffer::with_text("remark")));
     app.submit_comment();
     assert!(app.sending_comment && app.editor.is_none());
 }
@@ -556,13 +549,7 @@ fn the_modal_fits_the_smallest_terminal() {
             terminal
                 .draw(|frame| app.draw_with_theme(frame, &Theme::new(false, true)))
                 .unwrap();
-            let text: String = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect();
+            let text: String = terminal_text(&terminal);
             let (question, effect) = action.question_and_effect();
             for word in question.split(' ') {
                 assert!(text.contains(word), "{width}x{height} {word}: {text}");
@@ -607,12 +594,7 @@ fn unlink_by_clicking_the_linked_task() {
     'search: for row in area.top()..area.bottom() {
         for column in area.left()..area.right() {
             app.graph_link_source = Some("t1".into());
-            app.mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column,
-                row,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(column, row));
             if app.confirm.is_some() {
                 break 'search;
             }
@@ -657,13 +639,7 @@ fn a_narrow_unlink_question_names_both_long_ids() {
         terminal
             .draw(|frame| app.draw_with_theme(frame, &Theme::new(false, ascii)))
             .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        let text: String = terminal_text(&terminal);
         for part in ["Unlink pa~ha", "from com~ga?", "y yes n no"] {
             assert!(text.contains(part), "{part}: {text}");
         }

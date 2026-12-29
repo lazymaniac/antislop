@@ -244,6 +244,7 @@ pub(in crate::lean::tui) fn formatted_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
     use ratatui::{Terminal, backend::TestBackend};
     use std::path::Path;
     #[test]
@@ -293,13 +294,7 @@ mod tests {
                 )
             })
             .unwrap();
-        let screen = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let screen = terminal_text(&terminal);
         assert!(screen.contains("COMPLETE TAIL"));
         inspector.scroll(false, usize::MAX);
         assert_eq!(

@@ -66,20 +66,21 @@ fn rewrite_run_contexts(tx: &Transaction<'_>, former: &Path, current: &Path) -> 
 }
 
 fn contexts_naming(tx: &Transaction<'_>, former: &Path) -> Result<Vec<StoredContext>> {
-    let mut statement = tx.prepare(
+    query_rows(
+        tx,
         "SELECT turn_id,cwd,add_dirs,provider_session_id FROM run_contexts
          WHERE instr(cwd,?1)>0 OR instr(provider_session_id,?1)>0
          OR EXISTS(SELECT 1 FROM json_each(add_dirs) WHERE instr(value,?1)>0)",
-    )?;
-    let rows = statement.query_map([utf8(former)?], |row| {
-        Ok(StoredContext {
-            turn: row.get(0)?,
-            cwd: row.get(1)?,
-            add_dirs: row.get(2)?,
-            session: row.get(3)?,
-        })
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        [utf8(former)?],
+        |row| {
+            Ok(StoredContext {
+                turn: row.get(0)?,
+                cwd: row.get(1)?,
+                add_dirs: row.get(2)?,
+                session: row.get(3)?,
+            })
+        },
+    )
 }
 
 fn rewrite_context(
@@ -144,16 +145,17 @@ fn rewrite_turn_sessions(tx: &Transaction<'_>, former: &Path, current: &Path) ->
 }
 
 fn sessions_naming(tx: &Transaction<'_>, former: &Path) -> Result<Vec<StoredSession>> {
-    let mut statement = tx.prepare(
+    query_rows(
+        tx,
         "SELECT t.id,t.session_id,r.cwd FROM turns t
          LEFT JOIN run_contexts r ON r.turn_id=t.id WHERE instr(t.session_id,?1)>0",
-    )?;
-    let rows = statement.query_map([utf8(former)?], |row| {
-        Ok(StoredSession {
-            turn: row.get(0)?,
-            session: row.get(1)?,
-            cwd: row.get(2)?,
-        })
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        [utf8(former)?],
+        |row| {
+            Ok(StoredSession {
+                turn: row.get(0)?,
+                session: row.get(1)?,
+                cwd: row.get(2)?,
+            })
+        },
+    )
 }

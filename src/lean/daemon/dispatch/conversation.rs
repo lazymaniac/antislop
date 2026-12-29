@@ -279,6 +279,12 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             core.continue_code_review(&code_review::review_id(context, &conversation)?)?;
             Value::Null
         }
+        RestartReviewAgent {
+            conversation, role, ..
+        } => {
+            context.check_conversation(&conversation)?;
+            json!(core.restart_review_agent(&conversation, &role)?)
+        }
         ChooseForCodeReview {
             conversation,
             choices,

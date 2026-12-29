@@ -379,10 +379,7 @@ impl Core {
                 String::new(),
             )
         };
-        Ok(crate::hash(serde_json::to_vec(&(
-            self.plan_revision_token(conversation, plan)?,
-            files,
-        ))?))
+        crate::hash_json(&(self.plan_revision_token(conversation, plan)?, files))
     }
 
     pub(in crate::lean) fn final_audit_current(

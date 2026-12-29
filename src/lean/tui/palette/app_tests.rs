@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::tests::terminal_text;
 
 #[test]
 fn picker_backspace_removes_one_grapheme_and_keeps_chat_draft_isolated() {
@@ -76,13 +77,7 @@ fn recommendation_notice_preserves_focus_and_explicit_picker_preselects_rigor() 
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         if width == 80 {
-            let screen = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let screen = terminal_text(&terminal);
             assert!(screen.contains("Orchestrator recommends: security-fix"));
             assert!(screen.contains("Security-sensitive change"));
             assert!(screen.contains("small-change"));

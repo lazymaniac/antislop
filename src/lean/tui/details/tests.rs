@@ -2,15 +2,7 @@ use super::*;
 use crate::lean::store::SessionInfo;
 use crate::lean::tui::WorkbenchTab;
 
-fn screen(terminal: &Terminal<TestBackend>) -> String {
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>()
-}
+use crate::lean::tui::tests::terminal_text as screen;
 
 #[test]
 fn a_panel_without_a_terminal_says_what_it_waits_for() {

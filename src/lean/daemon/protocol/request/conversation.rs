@@ -86,6 +86,11 @@ impl ConversationRequest {
                 conversation,
                 operation_id,
             } => (conversation, operation_id, "continue_code_review"),
+            Self::RestartReviewAgent {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "restart_review_agent"),
             Self::ChooseForCodeReview {
                 conversation,
                 operation_id,

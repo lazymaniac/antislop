@@ -22,7 +22,6 @@ pub(super) struct Execution<'a> {
     worktree: Option<PathBuf>,
     _worktree_lease: Option<WorktreeLease<'a>>,
     workdir: PathBuf,
-    project_text: String,
     add_dirs: Vec<PathBuf>,
     upstream: String,
     worker: String,
@@ -66,74 +65,6 @@ impl InterruptedRound {
             Self::SettleVerdict { .. } | Self::ContinueReviewer { .. } => status::REVIEWING,
             Self::ContinueWorker { .. } | Self::FinishWorkerResult(_) => status::WORKING,
         }
-    }
-}
-
-struct Prepared {
-    spec: TaskContract,
-    config: Arc<Config>,
-    project: PathBuf,
-    worktree: Option<PathBuf>,
-    workdir: PathBuf,
-    add_dirs: Vec<PathBuf>,
-    upstream: String,
-    worker: String,
-    reviewer: String,
-    integration_repairs: u64,
-}
-
-impl Prepared {
-    fn load(core: &Core, conversation: &str, task: &mut Task) -> Result<Self> {
-        let spec = Execution::load_spec(core, task)?;
-        let project = PathBuf::from(core.store.conversation(conversation)?.project);
-        let worktree = worker::writer_worktree(core, task, &spec, &project)?;
-        let (workdir, add_dirs) = worker::task_directories(core, task, &spec, &project, &worktree)?;
-        if git::is_repository(&workdir) {
-            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",params![task.id,task.input_generation,git::head(&workdir)?])?;
-        }
-        let mut upstream = if spec.integration_batch {
-            String::new()
-        } else {
-            core.upstream(&task.plan_id, &spec)?
-        };
-        if let Some(owner_id) = spec.options_for.as_deref()
-            && let Some(owner) = core.store.task_in_plan_by_id(&task.plan_id, owner_id)?
-            && let Some(base) = owner.base.as_deref()
-        {
-            let head = git::head(&workdir)?;
-            upstream.push_str(&format!(
-                prompts::template!(OPTIONS_REVIEW_CHECKOUT),
-                owner_id = owner_id,
-                base = base,
-                head = head
-            ));
-        }
-        if let Some(conflict) = task
-            .feedback
-            .as_ref()
-            .and_then(|f| f.get("checkpoint_merge"))
-        {
-            upstream.push_str(&format!(
-                prompts::template!(CHECKPOINT_REVIEW_CONTEXT),
-                conflict = conflict
-            ));
-        }
-        Ok(Self {
-            spec,
-            config: core.config_snapshot(),
-            project,
-            worktree,
-            workdir,
-            add_dirs,
-            upstream,
-            worker: format!("worker:{}", task.id),
-            reviewer: format!("reviewer:{}", task.id),
-            integration_repairs: task
-                .feedback
-                .as_ref()
-                .and_then(|f| f["integration_repairs"].as_u64())
-                .unwrap_or(0),
-        })
     }
 }
 
@@ -213,24 +144,60 @@ impl<'a> Execution<'a> {
         cancel: &'a AtomicBool,
         worktree_lease: Option<WorktreeLease<'a>>,
     ) -> Result<Self> {
-        let prepared = Prepared::load(core, conversation, task)?;
+        let spec = Self::load_spec(core, task)?;
+        let project = PathBuf::from(core.store.conversation(conversation)?.project);
+        let worktree = worker::writer_worktree(core, task, &spec, &project)?;
+        let (workdir, add_dirs) = worker::task_directories(core, task, &spec, &project, &worktree)?;
+        if git::is_repository(&workdir) {
+            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",params![task.id,task.input_generation,git::head(&workdir)?])?;
+        }
+        let mut upstream = if spec.integration_batch {
+            String::new()
+        } else {
+            core.upstream(&task.plan_id, &spec)?
+        };
+        if let Some(owner_id) = spec.options_for.as_deref()
+            && let Some(owner) = core.store.task_in_plan_by_id(&task.plan_id, owner_id)?
+            && let Some(base) = owner.base.as_deref()
+        {
+            let head = git::head(&workdir)?;
+            upstream.push_str(&format!(
+                prompts::template!(OPTIONS_REVIEW_CHECKOUT),
+                owner_id = owner_id,
+                base = base,
+                head = head
+            ));
+        }
+        if let Some(conflict) = task
+            .feedback
+            .as_ref()
+            .and_then(|f| f.get("checkpoint_merge"))
+        {
+            upstream.push_str(&format!(
+                prompts::template!(CHECKPOINT_REVIEW_CONTEXT),
+                conflict = conflict
+            ));
+        }
         Ok(Self {
             core,
             conversation,
-            task,
             cancel,
-            spec: prepared.spec,
-            config: prepared.config,
-            project: prepared.project,
-            worktree: prepared.worktree,
             _worktree_lease: worktree_lease,
-            project_text: prepared.workdir.to_string_lossy().into_owned(),
-            workdir: prepared.workdir,
-            add_dirs: prepared.add_dirs,
-            upstream: prepared.upstream,
-            worker: prepared.worker,
-            reviewer: prepared.reviewer,
-            integration_repairs: prepared.integration_repairs,
+            spec,
+            config: core.config_snapshot(),
+            project,
+            worktree,
+            workdir,
+            add_dirs,
+            upstream,
+            worker: format!("worker:{}", task.id),
+            reviewer: format!("reviewer:{}", task.id),
+            integration_repairs: task
+                .feedback
+                .as_ref()
+                .and_then(|f| f["integration_repairs"].as_u64())
+                .unwrap_or(0),
+            task,
         })
     }
 

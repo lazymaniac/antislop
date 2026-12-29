@@ -3,6 +3,8 @@
 use super::*;
 use crate::lean::tui::decision_queue::{QueueId, Submit};
 use crate::lean::tui::render::direction::Action;
+use crate::lean::tui::tests::left_press;
+use crate::lean::tui::tests::terminal_text;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 
@@ -34,12 +36,7 @@ fn click(app: &mut App, area: Rect, rect: Rect) {
         area.contains(rect.as_position()),
         "the dock painted its row off screen: {rect:?}"
     );
-    app.mouse(event::MouseEvent {
-        kind: event::MouseEventKind::Down(event::MouseButton::Left),
-        column: rect.x + 1,
-        row: rect.y,
-        modifiers: event::KeyModifiers::NONE,
-    });
+    app.mouse(left_press(rect.x + 1, rect.y));
 }
 
 #[test]
@@ -181,13 +178,7 @@ fn check_approval_choice_after_refusal(raise_while_sending: bool) {
     );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let area = terminal.get_frame().area();
-    let screen = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
+    let screen = terminal_text(&terminal);
     assert!(
         screen.contains("> 2. Deny"),
         "the click did not move the highlight the dock paints: {screen:?}"
@@ -229,13 +220,7 @@ fn first_click_raises_a_queued_option_and_the_second_confirms() {
     assert_eq!(app.submission(&head), Submit::Idle, "a raise posts nothing");
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let area = terminal.get_frame().area();
-    let screen = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
+    let screen = terminal_text(&terminal);
     assert!(
         screen.contains("> 2. Deny"),
         "the raised option becomes the highlighted one: {screen:?}"

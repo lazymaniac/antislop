@@ -70,11 +70,7 @@ pub(super) fn identity(path: &Path) -> Result<Identity> {
         mode: after.mode(),
         uid: after.uid(),
         gid: after.gid(),
-        sha256: hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        sha256: crate::digest_hex(&hasher.finalize()),
     })
 }
 

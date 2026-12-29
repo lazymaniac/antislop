@@ -20,7 +20,7 @@ impl Core {
         let id = required_text(args, "evidence")?;
         let reference = self.authorized_evidence(conversation, &id)?;
         let text = self.store.evidence_text(&reference)?;
-        let binding = crate::hash(serde_json::to_vec(&(conversation, role, turn, &reference))?);
+        let binding = crate::hash_json(&(conversation, role, turn, &reference))?;
         let (text, cursor) = page_text(&text, &binding, args)?;
         Ok(json!({"evidence":reference,"text":text,"complete":cursor.is_none(),"cursor":cursor}))
     }

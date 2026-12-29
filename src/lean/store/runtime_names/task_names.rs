@@ -40,20 +40,23 @@ pub(in crate::lean::store) fn backfill_tasks(tx: &Transaction<'_>) -> Result<()>
 
 /// In order of creation, which decides who gets the wider of two colliding names.
 pub(super) fn unnamed_tasks(tx: &Transaction<'_>) -> Result<Vec<StoredTask>> {
-    let mut statement = tx.prepare(&format!(
-        "SELECT id,plan_id,spec FROM tasks t WHERE NOT EXISTS(\
+    query_rows(
+        tx,
+        &format!(
+            "SELECT id,plan_id,spec FROM tasks t WHERE NOT EXISTS(\
          SELECT 1 FROM runtime_names r \
          WHERE r.namespace='checkout' AND r.identity={TASK_IDENTITY_SQL}) \
          ORDER BY created_ms ASC, rowid ASC"
-    ))?;
-    let rows = statement.query_map([], |row| {
-        Ok(StoredTask {
-            id: row.get(0)?,
-            plan: row.get(1)?,
-            spec: row.get(2)?,
-        })
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        ),
+        [],
+        |row| {
+            Ok(StoredTask {
+                id: row.get(0)?,
+                plan: row.get(1)?,
+                spec: row.get(2)?,
+            })
+        },
+    )
 }
 
 fn adopt_legacy_task(tx: &Transaction<'_>, identity: &str, task: &StoredTask) -> Result<()> {

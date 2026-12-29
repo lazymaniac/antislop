@@ -6,11 +6,12 @@
 
 use super::*;
 use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
+use crate::lean::tui::tests::left_press;
 use crate::lean::tui::tests::{
-    chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
+    approval_event, chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
     chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
 };
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::KeyModifiers;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 
@@ -308,21 +309,7 @@ fn a_digit_behind_the_head_is_text_and_not_an_action() {
     let mut app = chat_app_with_a_queued_completion();
     let completion = decision_queue::QueueId::Completion(9);
     // A dialog queued ahead of it, which is what makes the completion second.
-    app.view.apply(&json!({
-        "seq": 3,
-        "kind": "approval_requested",
-        "payload": {
-            "request": "capture",
-            "role": "worker:t1",
-            "provider": "codex",
-            "summary": "Run the capture check",
-            "decider": "user",
-            "options": [
-                {"id": "allow", "label": "Allow", "decision": "allow_once"},
-                {"id": "deny", "label": "Deny", "decision": "deny"}
-            ]
-        }
-    }));
+    app.view.apply(&approval_event());
     let head = decision_queue::QueueId::Approval("capture".into());
     assert_eq!(
         app.decision_queue()
@@ -450,11 +437,10 @@ fn a_queued_head_holds_the_chat_keys_and_leaves_every_other_surface() {
 
     // The agent composer keeps the Enter that sends its comment.
     let mut app = chat_app_with_a_queued_approval();
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "task:t1".into(),
-        input: InputBuffer::with_text("a comment for the writer"),
-    });
+    app.editor = Some(Editor::new(
+        "task:t1",
+        InputBuffer::with_text("a comment for the writer"),
+    ));
     assert!(app.key(key_press(KeyCode::Enter)));
     assert!(app.sending_comment, "the composer lost its Enter");
     assert_eq!(
@@ -661,12 +647,7 @@ fn sending_before_the_task_loads_says_so_and_keeps_the_message() {
         let shown = row.trim_end().trim_end_matches("TXT").trim();
         assert_eq!(shown, "✗ the task is still loading; the message is kept");
         for column in 0..width {
-            app.mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column,
-                row: y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(column, y));
             let details = app.details.as_ref().unwrap();
             assert!(
                 details.editing
@@ -732,11 +713,7 @@ fn text_owners_insert_every_printable() {
         (
             "comment editor",
             |app| {
-                app.editor = Some(Editor {
-                    diff_anchor: None,
-                    target: "worker:t1".into(),
-                    input: InputBuffer::new(),
-                });
+                app.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
             },
             |app| app.editor.as_ref().unwrap().input.text.clone(),
         ),
@@ -833,16 +810,6 @@ fn arrive(app: &mut App, event: Value) {
         idle: false,
         observer: false,
     });
-}
-
-fn approval_event() -> Value {
-    json!({"seq": 3, "kind": "approval_requested", "payload": {
-    "request": "capture", "role": "worker:t1", "provider": "codex",
-    "summary": "Run the capture check", "decider": "user",
-    "options": [
-        {"id": "allow", "label": "Allow", "decision": "allow_once"},
-        {"id": "deny", "label": "Deny", "decision": "deny"}
-    ]}})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

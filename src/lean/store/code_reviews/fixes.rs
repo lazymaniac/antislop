@@ -25,7 +25,7 @@ impl Store {
     /// Creates the session of a fix in planning and hands it its findings,
     /// which lose their mark. Returns the session.
     pub(in crate::lean) fn begin_fix_session(&self, fix: &NewFix<'_>) -> Result<String> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let request = self.content.encode(&fix.scope.request)?;
         self.transaction(|tx| {
             let conversation = insert_conversation(tx, fix.project)?.id;
@@ -41,14 +41,13 @@ impl Store {
 
     /// The numbers of the findings this session fixes; none for any other.
     pub(in crate::lean) fn fixed_finding_numbers(&self, conversation: &str) -> Result<Vec<u32>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_column(
+            &self.db(),
             "SELECT f.number FROM code_review_fixes x
              JOIN code_review_findings f ON f.id=x.finding
              WHERE x.conversation_id=?1 ORDER BY f.number",
-        )?;
-        let rows = statement.query_map([conversation], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            [conversation],
+        )
     }
 }
 

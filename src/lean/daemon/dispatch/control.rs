@@ -107,11 +107,7 @@ fn identity(context: &Context<'_>) -> Result<Value> {
 }
 
 fn stop_all(core: &Core) -> Result<()> {
-    let lifecycle = core
-        .locks
-        .session_lifecycle
-        .lock()
-        .expect("session lifecycle mutex");
+    let lifecycle = core.locks.lifecycle();
     std::fs::write(core.state.join("stopped"), [])?;
     let processes = core.store.recorded_processes();
     let turns = core.store.interrupt_running_turns();

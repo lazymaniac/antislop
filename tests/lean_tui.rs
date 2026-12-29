@@ -316,11 +316,7 @@ fn escape_never_quits_and_q_quits_views_while_editors_keep_text() {
     app.open_details("orchestrator".into());
     assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
     app.details = None;
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "plan:p1".into(),
-        input: InputBuffer::new(),
-    });
+    app.editor = Some(Editor::new("plan:p1", InputBuffer::new()));
     assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
     assert_eq!(app.editor.as_ref().unwrap().input.text, "q");
     assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
@@ -352,11 +348,7 @@ fn large_multiline_paste_keeps_the_cursor_and_last_line_visible() {
     assert_eq!(cursor.y, 10);
     assert_eq!(terminal.backend().buffer()[(3, cursor.y)].symbol(), "f");
 
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: app.input.clone(),
-    });
+    app.editor = Some(Editor::new("worker:t1", app.input.clone()));
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let cursor = terminal.get_cursor_position().unwrap();
     assert_eq!(cursor.y, 9);
@@ -379,11 +371,7 @@ fn full_width_drafts_show_the_cursor_after_the_last_character() {
             " "
         );
 
-        app.editor = Some(Editor {
-            diff_anchor: None,
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text(text),
-        });
+        app.editor = Some(Editor::new("worker:t1", InputBuffer::with_text(text)));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
         let (col, _) = app
@@ -422,13 +410,7 @@ fn long_activity_labels_fit_the_grouped_canvas_card() {
     app.view.activity = Some("a".repeat(LARGE_PASTE_BYTES - 1));
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let rendered: String = crate::common::tui::terminal_text(&terminal);
     assert!(!rendered.contains(" now "));
     assert!(rendered.contains(&"a".repeat(20)));
     let header: String = terminal.backend().buffer().content[..120]
@@ -667,13 +649,7 @@ fn app_interaction_sequences_editing_and_paste() {
             app.draw(f);
         })
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text: String = crate::common::tui::terminal_text(&terminal);
     assert!(
         text.contains("aaaa"),
         "the full paste remains visible in the input"
@@ -706,11 +682,10 @@ fn help_key_follows_the_active_view_and_preserves_navigation() {
             app.diff = Some(DiffView::new("t1".into()));
         }
         if help == Help::Comment {
-            app.editor = Some(Editor {
-                diff_anchor: None,
-                target: "diff:t1:src/main.rs:3".into(),
-                input: InputBuffer::with_text("comment draft?"),
-            });
+            app.editor = Some(Editor::new(
+                "diff:t1:src/main.rs:3",
+                InputBuffer::with_text("comment draft?"),
+            ));
         }
 
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
@@ -790,11 +765,7 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     assert_eq!(app.input.text, "?");
     assert!(app.help.is_none());
 
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::new(),
-    });
+    app.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
     app.key(question_mark);
     assert_eq!(app.editor.as_ref().unwrap().input.text, "?");
     assert!(app.help.is_none());
@@ -914,11 +885,7 @@ fn app_modal_ownership_and_isolation() {
     assert_eq!(app.input.text, "draft to preserve");
 
     // 3. Comment editor modal ownership
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::new(),
-    });
+    app.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
     assert!(app.editor.is_some());
 
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
@@ -1379,13 +1346,7 @@ fn enter_opens_workbench_and_graph_detail_state_remains_renderable() {
     app.navigation.screen = Screen::Graph;
     app.graph_expanded = Some("worker:t1".into());
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let initial_text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let initial_text: String = crate::common::tui::terminal_text(&terminal);
     assert!(
         initial_text.contains("Alpha card content"),
         "{initial_text}"
@@ -1898,13 +1859,7 @@ fn app_incoming_updates_and_rendering() {
             app.draw(f);
         })
         .unwrap();
-    let text1: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text1: String = crate::common::tui::terminal_text(&terminal);
     assert!(text1.contains("No messages in this conversation."));
 
     // 2. Incoming updates: message, task, notice
@@ -1923,13 +1878,7 @@ fn app_incoming_updates_and_rendering() {
             app.draw(f);
         })
         .unwrap();
-    let text2: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text2: String = crate::common::tui::terminal_text(&terminal);
     assert!(text2.contains("Welcome to the test project"));
     assert!(text2.contains("Step 1 completed successfully"));
 }
@@ -1977,13 +1926,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_wide: String = term_wide
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text_wide: String = crate::common::tui::terminal_text(&term_wide);
     assert!(text_wide.contains("esc back"));
 
     // 80x24 (compact stacked)
@@ -1993,13 +1936,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_compact: String = term_compact
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text_compact: String = crate::common::tui::terminal_text(&term_compact);
     assert!(text_compact.contains("enter send"));
 
     // 11x4 (below minimum 12x5)
@@ -2009,13 +1946,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_tiny: String = term_tiny
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text_tiny: String = crate::common::tui::terminal_text(&term_tiny);
     let text_tiny_norm = text_tiny.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(text_tiny_norm.contains("Terminal too small (min. 12x5 required)"));
 
@@ -2038,11 +1969,10 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     );
 
     // Comment editor cursor bounds
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("y".repeat(120)),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t1",
+        InputBuffer::with_text("y".repeat(120)),
+    ));
     term_min
         .draw(|f| {
             app.draw(f);
@@ -2098,13 +2028,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_overlay: String = term_overlay
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text_overlay: String = crate::common::tui::terminal_text(&term_overlay);
     assert!(!text_overlay.contains("See the whole plan."));
     assert!(!text_overlay.contains("Dependencies on the left"));
     assert!(!text_overlay.contains(" now "));
@@ -2480,11 +2404,10 @@ fn tui_comment_send_retention_and_protection_on_error() {
     app.conversation = "conv-xyz".into();
 
     // Open comment editor for task t1
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("important comment draft"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t1",
+        InputBuffer::with_text("important comment draft"),
+    ));
 
     // Submit comment
     app.submit_comment();
@@ -2524,11 +2447,10 @@ fn tui_comment_send_retention_and_protection_on_error() {
     app.submit_comment();
     let req_id_2 = app.comment_request_id;
     let editor_2 = app.pending_comment.clone().unwrap();
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t2".into(),
-        input: InputBuffer::with_text("inny edytor otwarty"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t2",
+        InputBuffer::with_text("inny edytor otwarty"),
+    ));
     app.apply_update(Update::CommentResult {
         conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
@@ -2582,20 +2504,18 @@ fn tui_duplicate_send_blocking_for_chat_and_comments() {
 
     // 2. Comment duplicate send
     app.sending = false;
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "task:t1".into(),
-        input: InputBuffer::with_text("comment one"),
-    });
+    app.editor = Some(Editor::new(
+        "task:t1",
+        InputBuffer::with_text("comment one"),
+    ));
     app.submit_comment();
     assert!(app.sending_comment);
 
     // Reopen editor and attempt duplicate submit
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "task:t1".into(),
-        input: InputBuffer::with_text("comment two"),
-    });
+    app.editor = Some(Editor::new(
+        "task:t1",
+        InputBuffer::with_text("comment two"),
+    ));
     app.submit_comment();
     assert_eq!(
         app.notice.as_deref(),
@@ -2684,11 +2604,10 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
 
     // 3. Comment: Alt+Enter and Ctrl+J insert newlines
     app.sending = false;
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("comment line1"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t1",
+        InputBuffer::with_text("comment line1"),
+    ));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     app.editor
         .as_mut()
@@ -2817,11 +2736,10 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     let conv_a_send_id = app.send_request_id;
     assert!(app.sending);
 
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("comment from A"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t1",
+        InputBuffer::with_text("comment from A"),
+    ));
     app.submit_comment();
     let conv_a_comment_id = app.comment_request_id;
     assert!(app.sending_comment);
@@ -2839,11 +2757,10 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // Active state in Conv-B
     app.input = InputBuffer::with_text("active draft in B");
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t9".into(),
-        input: InputBuffer::with_text("active comment in B"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t9",
+        InputBuffer::with_text("active comment in B"),
+    ));
     app.details = Some(Details::new("worker:t9".into()));
     app.diff = Some(DiffView::new("t9".into()));
 
@@ -2878,11 +2795,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
         operation_id: String::new(),
         generation: 1,
         request_id: conv_a_comment_id,
-        editor: Editor {
-            diff_anchor: None,
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text("comment from A"),
-        },
+        editor: Editor::new("worker:t1", InputBuffer::with_text("comment from A")),
         result: Err("comment error in the old conversation".into()),
     });
     // Active Conv-B comment editor remains pristine:
@@ -3043,11 +2956,10 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     app.input.cursor = 12;
     app.input.preferred_col = Some(15);
 
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("working comment"),
-    });
+    app.editor = Some(Editor::new(
+        "worker:t1",
+        InputBuffer::with_text("working comment"),
+    ));
     app.editor.as_mut().unwrap().input.cursor = 5;
     app.editor.as_mut().unwrap().input.preferred_col = Some(5);
 
@@ -3058,11 +2970,10 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     app.send_request_id = 101;
 
     app.sending_comment = true;
-    app.pending_comment = Some(Editor {
-        diff_anchor: None,
-        target: "worker:t3".into(),
-        input: InputBuffer::with_text("comment t3 being sent"),
-    });
+    app.pending_comment = Some(Editor::new(
+        "worker:t3",
+        InputBuffer::with_text("comment t3 being sent"),
+    ));
     app.comment_request_id = 102;
 
     app.details = Some(Details::new("worker:t1".into()));
@@ -3147,11 +3058,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
         operation_id: String::new(),
         generation: 1,
         request_id: 102,
-        editor: Editor {
-            diff_anchor: None,
-            target: "worker:t3".into(),
-            input: InputBuffer::with_text("comment t3 being sent"),
-        },
+        editor: Editor::new("worker:t3", InputBuffer::with_text("comment t3 being sent")),
         result: Err("database error after A->B->A".into()),
     });
     // Comment flight flag cleared:
@@ -3243,11 +3150,10 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
     );
 
     // 4. Send comment: editor is cleared and comment is in flight
-    app.editor = Some(Editor {
-        diff_anchor: None,
-        target: "task:t5".into(),
-        input: InputBuffer::with_text("important task feedback"),
-    });
+    app.editor = Some(Editor::new(
+        "task:t5",
+        InputBuffer::with_text("important task feedback"),
+    ));
     app.submit_comment();
     let comment_req = app.comment_request_id;
     assert!(app.sending_comment);
@@ -3567,13 +3473,7 @@ fn tui_cards_structural_entries_and_actual_delivery_states() {
     // 4. Render on a terminal and review buffer symbols
     let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let text: String = term
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text: String = crate::common::tui::terminal_text(&term);
     assert!(text.contains("You"));
     assert!(text.contains("orchestrator"));
     assert!(text.contains("delivered"));
@@ -3720,13 +3620,7 @@ fn tui_malicious_output_sanitization_on_buffer() {
 
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let text: String = term
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
+    let text: String = crate::common::tui::terminal_text(&term);
     assert!(!text.contains('\x1b'));
     assert!(!text.contains("c3RlYWw="));
     assert!(!text.contains('\u{202e}'));
@@ -4859,7 +4753,6 @@ fn test_adaptive_graph_collision_and_routing_safety() {
 #[test]
 fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
     use antislop::lean::tui::{graph::Graph, view::TaskRow};
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     let mut app = App::test_app();
     app.view.tasks = vec![
         TaskRow {
@@ -4886,12 +4779,10 @@ fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
         app.graph_viewport,
     );
     let node = graph.node("reviewer:t2").unwrap();
-    app.mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: inner.x + node.x + 3 - app.offset.0,
-        row: inner.y + node.y + 2 - app.offset.1,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(crate::common::tui::left_press(
+        inner.x + node.x + 3 - app.offset.0,
+        inner.y + node.y + 2 - app.offset.1,
+    ));
     assert_eq!(
         app.selected, "worker:t2",
         "clicking a stage address selects its shared work card"
@@ -7829,13 +7720,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         });
         let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        let text: String = crate::common::tui::terminal_text(&terminal);
         assert!(text.contains("reload exploded"), "{text}");
         assert!(text.contains("providers is empty"), "{text}");
     }
@@ -7984,7 +7869,7 @@ mod text_selection_acceptance {
         selection::TextSelection,
         view::{Entry, TaskRow},
     };
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use crossterm::event::{MouseButton, MouseEventKind};
 
     #[test]
     fn text_selection_copies_rendered_graphemes_and_clears_on_content_change() {
@@ -7997,12 +7882,7 @@ mod text_selection_acceptance {
         };
         let mut buffer = render();
         selection.draw_scrolled(&mut buffer, Some(area), "details:0".into(), 0);
-        let mouse = |kind, column| MouseEvent {
-            kind,
-            column,
-            row: 3,
-            modifiers: KeyModifiers::NONE,
-        };
+        let mouse = |kind, column| crate::common::tui::mouse_event(kind, column, 3);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5));
@@ -8067,12 +7947,7 @@ mod text_selection_acceptance {
             let (x, y) = hit.unwrap_or_else(|| {
                 panic!("selection text must be visible in mode {mode}: {buffer:?}")
             });
-            let mouse = |kind| MouseEvent {
-                kind,
-                column: x + 2,
-                row: y,
-                modifiers: KeyModifiers::NONE,
-            };
+            let mouse = |kind| crate::common::tui::mouse_event(kind, x + 2, y);
             app.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
             app.mouse(mouse(MouseEventKind::Up(MouseButton::Left)));
             app.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
@@ -8136,12 +8011,7 @@ mod text_selection_acceptance {
             buffer
         };
         selection.draw_scrolled(&mut render("one", "café"), Some(area), "chat".into(), 10);
-        let mouse = |kind, column| MouseEvent {
-            kind,
-            column,
-            row: 1,
-            modifiers: KeyModifiers::NONE,
-        };
+        let mouse = |kind, column| crate::common::tui::mouse_event(kind, column, 1);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 3));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3));
@@ -8416,7 +8286,7 @@ fn checks_three_rounds_ignore_reverse_ordered_old_replies() {
 #[test]
 fn selection_at_minimum_terminal_with_real_ascii_and_no_color_environment() {
     use antislop::lean::tui::selection::TextSelection;
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use crossterm::event::{MouseButton, MouseEventKind};
     if std::env::var_os("ANTISLOP_SELECTION_ENV_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -8450,12 +8320,7 @@ fn selection_at_minimum_terminal_with_real_ascii_and_no_color_environment() {
     for _ in 0..2 {
         let mut buffer = render();
         selection.draw_scrolled(&mut buffer, Some(area), "wrapped".into(), 0);
-        let mouse = |kind, column, row| MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        };
+        let mouse = |kind, column, row| crate::common::tui::mouse_event(kind, column, row);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 11, 0));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 3, 1));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3, 1));
@@ -10077,13 +9942,7 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
 
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let rendered: String = crate::common::tui::terminal_text(&terminal);
     assert!(
         rendered.contains("Daemon B later approval"),
         "must render B's selected later decision:\n{rendered}"
@@ -10463,13 +10322,7 @@ fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback()
 
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let rendered: String = crate::common::tui::terminal_text(&terminal);
     assert!(
         rendered.contains("raw socket EOF from provider"),
         "session stop must present actual raw reason even with no tasks:\n{rendered}"
@@ -10479,7 +10332,7 @@ fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback()
 #[test]
 fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
-    use crossterm::event::{self, MouseButton, MouseEventKind};
+    use crossterm::event;
 
     let state = test_tempdir();
     let proj = test_tempdir();
@@ -10620,13 +10473,7 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     let render = |app: &mut App, terminal: &mut Terminal<TestBackend>| -> String {
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect()
+        crate::common::tui::terminal_text(terminal)
     };
     let screen = render(&mut app, &mut terminal);
     assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
@@ -10677,12 +10524,7 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
                 .contains("Approve billing rollout")
         })
         .expect("background decision row must be rendered");
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 30,
-        row,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(crate::common::tui::left_press(30, row));
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && app.has_pending_attention_landing() {
         if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {

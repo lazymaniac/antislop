@@ -25,6 +25,10 @@ impl App {
                 Some("The final audit is running or has no interrupted result to retry.".into());
             return;
         }
+        if let Some(role) = self.review_agent_target(&named) {
+            self.unblock = Some(self.review_agent_unblock(&role));
+            return;
+        }
         if self.targets_orchestrator(&named) {
             self.unblock = Some(unblock::Unblock::orchestrator());
             return;
@@ -95,16 +99,60 @@ impl App {
                 self.open_landed_summary(role, raw_reason);
                 true
             }
+            other if crate::lean::code_review::is_review_agent(other) => {
+                let reason = recorded
+                    .or_else(|| {
+                        self.view
+                            .agents
+                            .get(other)
+                            .map(|agent| agent.activity.as_str())
+                            .filter(|text| !text.trim().is_empty())
+                    })
+                    .unwrap_or("code review agent stopped");
+                let title = view::capitalized(&view::agent_name(other));
+                let surface = unblock::Unblock::review_agent(other, &title, status, reason);
+                self.suspend_overlays_for_landing(LandingEnd::Recovery);
+                self.unblock = Some(surface);
+                true
+            }
             _ => false,
         }
+    }
+
+    fn review_agent_target(&self, named: &Option<String>) -> Option<String> {
+        if let Some(role) = named.as_deref() {
+            return crate::lean::code_review::is_review_agent(role).then(|| role.to_owned());
+        }
+        self.selected_work_stage()
+            .filter(|role| crate::lean::code_review::is_review_agent(role))
+            .or_else(|| {
+                crate::lean::code_review::is_review_agent(&self.selected)
+                    .then(|| self.selected.clone())
+            })
+    }
+
+    fn review_agent_unblock(&self, role: &str) -> unblock::Unblock {
+        let title = view::capitalized(&view::agent_name(role));
+        let agent = self.view.agents.get(role);
+        let running = agent.is_some_and(|agent| agent.running);
+        let status = if running { "working" } else { "stopped" };
+        let default_reason = "Restart only this code review agent in a fresh session with the current configuration.";
+        let reason = if running {
+            default_reason
+        } else {
+            agent
+                .map(|agent| agent.activity.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or(default_reason)
+        };
+        unblock::Unblock::review_agent(role, &title, status, reason)
     }
 
     fn targets_orchestrator(&self, named: &Option<String>) -> bool {
         matches!(
             named.as_deref(),
             Some(ORCHESTRATOR | PLANNER | COMMENT_ORCHESTRATOR)
-        ) || (named.is_none() && self.selected == ORCHESTRATOR)
-            || self.view.plan.is_none()
+        ) || (named.is_none() && (self.selected == ORCHESTRATOR || self.view.plan.is_none()))
     }
 
     fn unblock_task(&self, named: Option<String>) -> Option<&view::TaskRow> {

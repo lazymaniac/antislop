@@ -3,7 +3,7 @@
 
 #[path = "plan_revision.rs"]
 mod plan_revision;
-pub(in crate::lean) use plan_revision::RevisionLease;
+pub(in crate::lean) use plan_revision::{DirectRevision, RevisionApply, RevisionLease};
 pub use plan_revision::{FindingAction, FindingDestination, PlanRevision};
 #[path = "history.rs"]
 mod history;
@@ -44,6 +44,28 @@ mod revision_jobs;
 pub(in crate::lean) mod runtime_moves;
 pub(in crate::lean) mod runtime_names;
 mod task_progress;
+
+/// Collect a bounded or explicitly materialized query. Streaming readers keep
+/// their statement so they can stop at a byte budget.
+pub(in crate::lean) fn query_rows<T>(
+    db: &Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+    decode: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    Ok(db
+        .prepare(sql)?
+        .query_map(values, decode)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(in crate::lean) fn query_column<T: rusqlite::types::FromSql>(
+    db: &Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+) -> Result<Vec<T>> {
+    query_rows(db, sql, values, |row| row.get(0))
+}
 
 pub struct Store {
     connection: Mutex<Connection>,

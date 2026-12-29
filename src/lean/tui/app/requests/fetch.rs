@@ -198,33 +198,27 @@ fn result_fetch_worker(shared: Arc<ResultFetchShared>) {
         }
     }
 }
-use crate::lean::tui::UpdateSender;
 
-struct TaskFetch {
-    conversation: ConversationKey,
-    plan: String,
-    generation: u64,
-    request_id: u64,
-    key: String,
-    round: u64,
-    history_id: String,
-    selected_round: Option<u64>,
-    checks_only: bool,
-    dialogue: bool,
-    client: Client,
-    updates: UpdateSender,
+enum DetailSource {
+    Task {
+        plan: String,
+        history_id: String,
+        round: u64,
+        checks_only: bool,
+    },
+    Run {
+        plan: Option<String>,
+    },
 }
 
-struct RunFetch {
-    client: Client,
-    updates: UpdateSender,
+struct DetailFetch {
     conversation: ConversationKey,
-    plan: Option<String>,
     generation: u64,
     request_id: u64,
     key: String,
     selected: Option<u64>,
     dialogue: bool,
+    source: DetailSource,
 }
 
 impl App {
@@ -295,108 +289,58 @@ impl App {
         }));
     }
 
-    /// Fetches the stored task behind the open details. The request carries
-    /// the task id, the plan and the task's round, and replies are matched
-    /// against all of them plus this conversation's generation and the
-    /// request id, so a late answer can never paste one round's data into
-    /// another round's or another plan's details.
+    /// Capture the plan, target and round together. A late reply must still
+    /// identify the original selection, even after the panel has changed.
     pub(in crate::lean::tui) fn fetch_task(&mut self) {
-        let Some(fetch) = self.prepare_task_fetch() else {
-            self.fetch_run();
+        let conversation = self.active_conversation_key();
+        let Some(details) = self.details.as_mut() else {
             return;
         };
-        std::thread::spawn(move || run_task_fetch(fetch));
-    }
-
-    fn prepare_task_fetch(&mut self) -> Option<TaskFetch> {
-        let (plan, id, key, selected_round, round) = self.task_fetch_identity()?;
-        self.task_request_id += 1;
-        let request_id = self.task_request_id;
-        let latest = self.task_row_round(&key).unwrap_or(0);
-        self.mark_task_fetch(&id, &plan, round, latest);
-        Some(TaskFetch {
-            conversation: self.active_conversation_key(),
-            plan,
-            generation: self.generation,
-            request_id,
-            key,
-            round,
-            history_id: self
-                .details
-                .as_ref()
-                .and_then(|d| d.task_uuid.clone())
-                .unwrap_or_else(|| id.clone()),
-            selected_round,
-            dialogue: self.navigation.presentation().tab == WorkbenchTab::Conversation,
-            checks_only: self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.shows_checks()),
-            client: self.client.clone(),
-            updates: self.updates.clone(),
-        })
-    }
-
-    fn task_fetch_identity(&self) -> Option<(String, String, String, Option<u64>, u64)> {
-        let plan = self.view.plan.clone()?;
-        let details = self.details.as_ref()?;
-        let id = details.task_id()?.to_owned();
-        let key = details.key.clone();
         let selected = details.selected_round;
-        let round = selected.or_else(|| self.task_row_round(&key)).unwrap_or(0);
-        Some((plan, id, key, selected, round))
-    }
-
-    fn mark_task_fetch(&mut self, id: &str, plan: &str, round: u64, latest: u64) {
-        let checks = self.view.task_check_events.get(id).copied().unwrap_or(0);
-        if let Some(details) = self
-            .details
-            .as_mut()
-            .filter(|details| details.task_id() == Some(id))
-        {
-            details.fetch_in_flight = true;
+        let source = if let Some(id) = details.task_id() {
+            let Some(plan) = self.view.plan.clone() else {
+                return;
+            };
+            let latest = self.view.task_by_id(id).map_or(0, |task| task.round);
+            let round = selected.unwrap_or(latest);
+            let history_id = details.task_uuid.clone().unwrap_or_else(|| id.to_owned());
+            details.fetched_checks = self.view.task_check_events.get(id).copied().unwrap_or(0);
             details.latest_observed = latest;
-            details.fetched_events = self.view.after;
             details.fetched_round = Some(round);
-            details.fetched_generation = Some(self.generation);
-            details.fetched_plan = Some(plan.to_owned());
-            details.fetched_checks = checks;
-        }
-    }
-
-    pub(in crate::lean::tui) fn fetch_run(&mut self) {
-        let Some(fetch) = self.prepare_run_fetch() else {
+            DetailSource::Task {
+                plan,
+                history_id,
+                round,
+                checks_only: details.shows_checks(),
+            }
+        } else if details.key != "conversation" {
+            details.latest_observed = self.view.latest_agent_round(&details.key);
+            DetailSource::Run {
+                plan: self.view.plan.clone(),
+            }
+        } else {
             return;
         };
-        std::thread::spawn(move || run_run_fetch(fetch));
-    }
 
-    fn prepare_run_fetch(&mut self) -> Option<RunFetch> {
-        let details = self
-            .details
-            .as_ref()
-            .filter(|details| details.task_id().is_none() && details.key != "conversation")?;
         self.task_request_id += 1;
-        let request_id = self.task_request_id;
-        let key = details.key.clone();
-        let selected = details.selected_round;
-        let plan = self.view.plan.clone();
-        let fetch = RunFetch {
-            dialogue: self.navigation.presentation().tab == WorkbenchTab::Conversation,
-            client: self.client.clone(),
-            updates: self.updates.clone(),
-            conversation: self.active_conversation_key(),
-            plan,
+        details.fetch_in_flight = true;
+        details.fetched_events = self.view.after;
+        details.fetched_generation = Some(self.generation);
+        details.fetched_plan = self.view.plan.clone();
+        let fetch = DetailFetch {
+            conversation,
             generation: self.generation,
-            request_id,
-            key,
+            request_id: self.task_request_id,
+            key: details.key.clone(),
             selected,
+            dialogue: self.navigation.presentation().tab == WorkbenchTab::Conversation,
+            source,
         };
-        let latest = self.latest_round_for_key(&fetch.key);
-        if let Some(details) = self.details.as_mut() {
-            mark_run_fetch(details, &fetch, latest, self.view.after);
-        }
-        Some(fetch)
+        let client = self.client.clone();
+        let updates = self.updates.clone();
+        std::thread::spawn(move || {
+            let _ = updates.send(fetch.execute(&client));
+        });
     }
 
     pub fn open_details(&mut self, key: String) {
@@ -555,7 +499,7 @@ impl App {
         if let Some(details) = &mut self.details {
             details.task_uuid = details
                 .task_id()
-                .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
+                .and_then(|id| self.view.task_by_id(id))
                 .and_then(|task| task.uuid.clone());
             if details.task_id().is_some() {
                 details.prepare_workbench_details(None, self.navigation.presentation().tab);
@@ -568,104 +512,68 @@ impl App {
 #[path = "fetch_tests.rs"]
 mod result_fetch_tests;
 
-fn mark_run_fetch(details: &mut Details, fetch: &RunFetch, latest: u64, events: u64) {
-    details.fetch_in_flight = true;
-    details.fetched_generation = Some(fetch.generation);
-    details.fetched_plan = fetch.plan.clone();
-    details.latest_observed = latest;
-    details.fetched_events = events;
-}
-
-fn run_task_fetch(fetch: TaskFetch) {
-    let result = inspection::task_snapshot(
-        &fetch.client,
-        &fetch.conversation.conversation,
-        &fetch.plan,
-        &fetch.history_id,
-        fetch.selected_round,
-        fetch.checks_only,
-    )
-    .and_then(|mut snapshot| {
-        if fetch.dialogue {
-            inspection::load_prompts(
-                &fetch.client,
-                &fetch.conversation.conversation,
-                &fetch.key,
-                &mut snapshot.task,
-            )?;
+impl DetailFetch {
+    fn execute(self, client: &Client) -> Update {
+        let Self {
+            conversation,
+            generation,
+            request_id,
+            key,
+            selected,
+            dialogue,
+            source,
+        } = self;
+        let id = &conversation.conversation;
+        let (plan, round, result) = match source {
+            DetailSource::Task {
+                plan,
+                history_id,
+                round,
+                checks_only,
+            } => {
+                let snapshot = inspection::task_snapshot(
+                    client,
+                    id,
+                    &plan,
+                    &history_id,
+                    selected,
+                    checks_only,
+                );
+                (Some(plan), Some(round), snapshot)
+            }
+            DetailSource::Run { plan } => (
+                plan,
+                None,
+                inspection::run_snapshot(client, id, &key, selected),
+            ),
+        };
+        let result = result.and_then(|mut snapshot| {
+            if dialogue {
+                inspection::load_prompts(client, id, &key, &mut snapshot.task)?;
+            }
+            Ok(snapshot)
+        });
+        match result {
+            Ok(snapshot) => Update::Task {
+                conversation,
+                plan,
+                generation,
+                request_id,
+                key,
+                round: round.unwrap_or_else(|| snapshot.task["round"].as_u64().unwrap_or(0)),
+                task: snapshot.task,
+                documents: snapshot.documents,
+            },
+            Err(error) => Update::TaskFailed {
+                conversation,
+                plan: plan.unwrap_or_default(),
+                generation,
+                request_id,
+                key,
+                error: error.to_string(),
+            },
         }
-        Ok(snapshot)
-    });
-    let update = task_fetch_update(fetch, result);
-    let _ = update.0.send(update.1);
-}
-
-fn task_fetch_update(
-    fetch: TaskFetch,
-    result: crate::Result<inspection::Snapshot>,
-) -> (UpdateSender, Update) {
-    let update = match result {
-        Ok(task) => Update::Task {
-            conversation: fetch.conversation,
-            plan: Some(fetch.plan),
-            generation: fetch.generation,
-            request_id: fetch.request_id,
-            key: fetch.key,
-            round: fetch.round,
-            task: task.task,
-            documents: task.documents,
-        },
-        Err(error) => Update::TaskFailed {
-            conversation: fetch.conversation,
-            generation: fetch.generation,
-            plan: fetch.plan,
-            request_id: fetch.request_id,
-            key: fetch.key,
-            error: error.to_string(),
-        },
-    };
-    (fetch.updates, update)
-}
-
-fn run_run_fetch(fetch: RunFetch) {
-    let result = inspection::run_snapshot(
-        &fetch.client,
-        &fetch.conversation.conversation,
-        &fetch.key,
-        fetch.selected,
-    )
-    .and_then(|mut snapshot| {
-        if fetch.dialogue {
-            inspection::load_prompts(
-                &fetch.client,
-                &fetch.conversation.conversation,
-                &fetch.key,
-                &mut snapshot.task,
-            )?;
-        }
-        Ok(snapshot)
-    });
-    let update = match result {
-        Ok(task) => Update::Task {
-            conversation: fetch.conversation,
-            plan: fetch.plan,
-            generation: fetch.generation,
-            request_id: fetch.request_id,
-            key: fetch.key,
-            round: task.task["round"].as_u64().unwrap_or(0),
-            task: task.task,
-            documents: task.documents,
-        },
-        Err(error) => Update::TaskFailed {
-            conversation: fetch.conversation,
-            plan: fetch.plan.unwrap_or_default(),
-            generation: fetch.generation,
-            request_id: fetch.request_id,
-            key: fetch.key,
-            error: error.to_string(),
-        },
-    };
-    let _ = fetch.updates.send(update);
+    }
 }
 
 impl App {

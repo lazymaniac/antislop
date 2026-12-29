@@ -3,6 +3,7 @@
 use super::{Store, now_ms};
 use crate::lean::COMMENT_PREFIX;
 use crate::lean::content::Content;
+use crate::lean::store::query_rows;
 use crate::lean::turn_result::{REFRAMING_FIELDS, TurnResult};
 use crate::{Error, Result, require};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -58,7 +59,7 @@ impl Store {
         result: &TurnResult,
     ) -> Result<bool> {
         let fields = result.validated_reframing_fields()?;
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let mut written = Vec::new();
         let outcome = (|| -> Result<bool> {
@@ -134,10 +135,16 @@ impl Store {
             payload["source_text"] = primary.1.clone().into();
             let mut source_messages = Vec::new();
             for (seq, stored) in source_rows {
-                let mut statement = tx.prepare("SELECT image_id,mime_type,bytes,name FROM message_images WHERE message_seq=?1 ORDER BY image_id")?;
-                let images = statement.query_map([seq as i64], |row| {
-                    Ok(json!({"image_id":row.get::<_,String>(0)?,"mime_type":row.get::<_,String>(1)?,"bytes":row.get::<_,i64>(2)?,"name":row.get::<_,String>(3)?}))
-                })?.collect::<std::result::Result<Vec<_>, _>>()?;
+                let images = query_rows(
+                    &tx,
+                    "SELECT image_id,mime_type,bytes,name FROM message_images WHERE message_seq=?1 ORDER BY image_id",
+                    [seq as i64],
+                    |row| {
+                        Ok(
+                            json!({"image_id":row.get::<_,String>(0)?,"mime_type":row.get::<_,String>(1)?,"bytes":row.get::<_,i64>(2)?,"name":row.get::<_,String>(3)?}),
+                        )
+                    },
+                )?;
                 source_messages.push(json!({"seq":seq,"text":stored,"images":images}));
             }
             payload["source_messages"] = source_messages.into();
@@ -187,10 +194,12 @@ impl Store {
         conversation: &str,
     ) -> Result<Vec<InterviewReframingRecord>> {
         let db = self.db();
-        let mut statement = db.prepare("SELECT entry_seq FROM interview_reframings WHERE conversation_id=?1 AND state IN ('pending','claimed') ORDER BY created_ms,entry_seq")?;
-        let entries: Vec<u64> = statement
-            .query_map([conversation], |row| row.get::<_, i64>(0).map(|v| v as u64))?
-            .collect::<std::result::Result<_, _>>()?;
+        let entries: Vec<u64> = query_rows(
+            &db,
+            "SELECT entry_seq FROM interview_reframings WHERE conversation_id=?1 AND state IN ('pending','claimed') ORDER BY created_ms,entry_seq",
+            [conversation],
+            |row| row.get::<_, i64>(0).map(|v| v as u64),
+        )?;
         entries
             .into_iter()
             .map(|entry| {
@@ -438,14 +447,12 @@ fn interview_entry(db: &Connection, conversation: &str) -> Result<Option<Intervi
     if !interviewing {
         return Ok(None);
     }
-    let mut statement = db.prepare(
+    let rows = query_rows(
+        db,
         "SELECT seq,payload FROM events WHERE conversation_id=?1 AND kind='workflow' ORDER BY seq",
+        [conversation],
+        |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?)),
     )?;
-    let rows = statement
-        .query_map([conversation], |row| {
-            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut previous_phase: Option<String> = None;
     let mut previous_seq = 0;
     let mut candidates = Vec::new();
@@ -535,18 +542,18 @@ fn reframing_boundary(
     }
     // CROSS JOIN keeps the bounded event range outermost; each message is
     // then a primary-key lookup.
-    let mut statement = db.prepare(
+    let messages = query_rows(
+        db,
         "SELECT m.seq,m.text,e.seq FROM events e CROSS JOIN messages m ON m.seq=json_extract(e.payload,'$.seq') WHERE e.conversation_id=?1 AND e.seq>?2 AND e.kind='message' AND m.conversation_id=?1 AND m.author='user' ORDER BY m.seq",
-    )?;
-    let messages = statement
-        .query_map(params![conversation, entry.previous_seq as i64], |row| {
+        params![conversation, entry.previous_seq as i64],
+        |row| {
             Ok((
                 row.get::<_, i64>(0)? as u64,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)? as u64,
             ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+        },
+    )?;
     let before = if entry.restart {
         messages
             .iter()

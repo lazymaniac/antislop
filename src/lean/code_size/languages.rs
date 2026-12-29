@@ -17,6 +17,7 @@ pub(super) const PLAIN: Syntax = Syntax {
     long_brackets: false,
     heredocs: false,
     patterns: false,
+    markup: false,
 };
 
 const SLASH: Syntax = Syntax {
@@ -76,218 +77,139 @@ const NESTED: Syntax = Syntax {
     ..CALLS
 };
 
-const LANGUAGES: &[(&[&str], Syntax)] = &[
-    (
-        &[
-            "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "mm", "java", "cs", "d", "vala",
-            "glsl", "hlsl", "ino", "cu",
-        ],
-        CALLS,
-    ),
-    (
-        &["dart", "groovy"],
-        Syntax {
+pub(super) fn known(extension: &str) -> Option<Syntax> {
+    Some(match extension {
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "mm" | "java" | "cs" | "d"
+        | "vala" | "glsl" | "hlsl" | "ino" | "cu" => CALLS,
+        "dart" | "groovy" => Syntax {
             single_quotes: true,
             ..CALLS
         },
-    ),
-    (
-        &["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"],
-        Syntax {
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => Syntax {
             single_quotes: true,
             backticks: true,
             patterns: true,
+            markup: true,
             triple_quotes: false,
             raw_text: false,
             ..CALLS
         },
-    ),
-    (
-        &["rs"],
-        Syntax {
+        "rs" => Syntax {
             triple_quotes: false,
             ..NESTED
         },
-    ),
-    (&["swift", "kt", "kts", "scala", "sc"], NESTED),
-    (
-        &["go"],
-        Syntax {
+        "swift" | "kt" | "kts" | "scala" | "sc" => NESTED,
+        "go" => Syntax {
             backticks: true,
             ..SLASH
         },
-    ),
-    (&["zig", "v", "odin", "sol"], SLASH),
-    (
-        &["php"],
-        Syntax {
+        "zig" | "v" | "odin" | "sol" => SLASH,
+        "php" => Syntax {
             line_comments: &["//", "#"],
             single_quotes: true,
             heredocs: true,
             ..SLASH
         },
-    ),
-    (
-        &["py", "pyi", "pyx", "ex", "exs"],
-        Syntax {
+        "py" | "pyi" | "pyx" | "ex" | "exs" => Syntax {
             triple_quotes: true,
             ..HASH
         },
-    ),
-    (&["fish", "nim", "coffee"], HASH),
-    (&["r", "awk"], HASH_BRACES),
-    (
-        &["tcl"],
-        Syntax {
+        "fish" | "nim" | "coffee" => HASH,
+        "r" | "awk" => HASH_BRACES,
+        "tcl" => Syntax {
             single_quotes: false,
             ..HASH_BRACES
         },
-    ),
-    (
-        &["ps1", "psm1"],
-        Syntax {
+        "ps1" | "psm1" => Syntax {
             block_comments: &[("<#", "#>")],
             escapes: false,
             ..HASH_BRACES
         },
-    ),
-    (
-        &["jl"],
-        Syntax {
+        "jl" => Syntax {
             block_comments: &[("#=", "=#")],
             single_quotes: false,
             triple_quotes: true,
             ..HASH
         },
-    ),
-    (
-        &["rb", "cr"],
-        Syntax {
+        "rb" | "cr" => Syntax {
             block_comments: &[("=begin", "=end")],
             patterns: true,
             ..SCRIPT
         },
-    ),
-    (
-        &["pl", "pm", "t"],
-        Syntax {
+        "pl" | "pm" | "t" => Syntax {
             braces: true,
             block_comments: PERL_NOTES,
             patterns: true,
             ..SCRIPT
         },
-    ),
-    (
-        &["sh", "bash", "zsh", "ksh"],
-        Syntax {
+        "sh" | "bash" | "zsh" | "ksh" => Syntax {
             shape: Shape::Calls,
             braces: true,
             ..SCRIPT
         },
-    ),
-    (
-        &["lua"],
-        Syntax {
+        "lua" => Syntax {
             block_comments: &[("--[[", "]]"), ("--[==[", "]==]"), ("--[=[", "]=]")],
             single_quotes: true,
             long_brackets: true,
             ..DASH
         },
-    ),
-    (
-        &["sql"],
-        Syntax {
+        "sql" => Syntax {
             block_comments: &[("/*", "*/")],
             single_quotes: true,
             escapes: false,
             ..DASH
         },
-    ),
-    (&["adb", "ads", "vhd", "vhdl"], DASH),
-    (
-        &["hs", "elm", "purs", "idr", "agda"],
-        Syntax {
+        "adb" | "ads" | "vhd" | "vhdl" => DASH,
+        "hs" | "elm" | "purs" | "idr" | "agda" => Syntax {
             line_comments: &["--"],
             block_comments: &[("{-", "-}")],
             ..CLAUSES
         },
-    ),
-    (
-        &["ml", "mli", "sml"],
-        Syntax {
+        "ml" | "mli" | "sml" => Syntax {
             block_comments: &[("(*", "*)")],
             ..CLAUSES
         },
-    ),
-    (
-        &["fs", "fsx"],
-        Syntax {
+        "fs" | "fsx" => Syntax {
             line_comments: &["//"],
             block_comments: &[("(*", "*)")],
             triple_quotes: true,
             ..CLAUSES
         },
-    ),
-    (
-        &["erl", "hrl"],
-        Syntax {
+        "erl" | "hrl" => Syntax {
             line_comments: &["%"],
             single_quotes: true,
             ..CLAUSES
         },
-    ),
-    (
-        &[
-            "lisp", "cl", "el", "scm", "ss", "rkt", "clj", "cljs", "cljc",
-        ],
-        Syntax {
+        "lisp" | "cl" | "el" | "scm" | "ss" | "rkt" | "clj" | "cljs" | "cljc" => Syntax {
             shape: Shape::Forms,
             line_comments: &[";"],
             block_comments: &[("#|", "|#")],
             ..PLAIN
         },
-    ),
-    (
-        &["f", "f90", "f95", "f03", "f08"],
-        Syntax {
+        "f" | "f90" | "f95" | "f03" | "f08" => Syntax {
             line_comments: &["!"],
             single_quotes: true,
             escapes: false,
             ..PLAIN
         },
-    ),
-    (
-        &["pas", "pp", "dpr"],
-        Syntax {
+        "pas" | "pp" | "dpr" => Syntax {
             line_comments: &["//"],
             block_comments: &[("{", "}"), ("(*", "*)")],
             single_quotes: true,
             escapes: false,
             ..PLAIN
         },
-    ),
-    (
-        &["vb", "bas", "vbs"],
-        Syntax {
+        "vb" | "bas" | "vbs" => Syntax {
             line_comments: &["'"],
             escapes: false,
             ..PLAIN
         },
-    ),
-    (
-        &["vim"],
-        Syntax {
+        "vim" => Syntax {
             line_comments: &["\""],
             double_quotes: false,
             single_quotes: true,
             ..PLAIN
         },
-    ),
-];
-
-pub(super) fn known(extension: &str) -> Option<Syntax> {
-    let found = LANGUAGES
-        .iter()
-        .find(|(names, _)| names.contains(&extension));
-    found.map(|(_, syntax)| *syntax)
+        _ => return None,
+    })
 }

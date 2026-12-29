@@ -50,7 +50,7 @@ const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 10] = [
     ),
     (
         "H010",
-        "Readability: names say what the code does in the project's own terms. Layout follows the neighbouring code; when flagging a departure, name the existing pattern",
+        "Readability: names say what the code does in the project's own terms, and a number or text whose meaning its place does not show has a name. Layout and conventions follow the project's written rules, where it has any, and the neighbouring code; when flagging a departure, name the rule or the existing pattern",
     ),
     (
         CONTEXT_CHECK,

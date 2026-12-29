@@ -2,9 +2,7 @@ use super::super::super::view::Comment;
 use super::*;
 
 pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
-    let task = details
-        .task_id()
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id));
+    let task = details.task_id().and_then(|id| view.task_by_id(id));
     let task_id = details.task_id().unwrap_or_default().to_owned();
     match (&details.task, task) {
         (_, None) => records.push(record(

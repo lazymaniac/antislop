@@ -207,11 +207,7 @@ impl Core {
     fn finish_if_still_idle(&self, conversation: &Conversation) -> Option<Result<()>> {
         // Match plan publication and deletion: plans precede the lifecycle fence.
         let plans = self.activity.plans.lock().expect("plans mutex");
-        let lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let lifecycle = self.locks.lifecycle();
         if !self.is_idle_with_plans(&conversation.id, &plans) {
             return None;
         }

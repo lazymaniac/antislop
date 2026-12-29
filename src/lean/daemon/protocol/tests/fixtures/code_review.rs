@@ -18,6 +18,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         agent_findings(),
         stop(),
         resume(),
+        restart_review_agent(),
         mark(),
         preview_fix(),
         fix_findings(),
@@ -187,6 +188,17 @@ fn resume() -> Fixture {
             operation_id: Some("o".into()),
         },
         json!({"op":"continue_code_review","conversation":"c","operation_id":"o"}),
+    )
+}
+
+fn restart_review_agent() -> Fixture {
+    change(
+        Q::RestartReviewAgent {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            role: "code-reviewer:1".into(),
+        },
+        json!({"op":"restart_review_agent","conversation":"c","operation_id":"o","role":"code-reviewer:1"}),
     )
 }
 

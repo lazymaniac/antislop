@@ -113,8 +113,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let db = self.db();
-        let mut query = db.prepare(
-            "SELECT c.id,c.message FROM comments c JOIN turns t ON t.id=?2 AND t.conversation_id=c.conversation_id
+        let claims = query_rows(&db, "SELECT c.id,c.message FROM comments c JOIN turns t ON t.id=?2 AND t.conversation_id=c.conversation_id
              WHERE c.conversation_id=?1 AND c.status='open' AND c.message>0 AND c.message<=t.upto_message
                AND c.id IN (SELECT value FROM json_each(?3))
                AND c.target NOT LIKE 'diff:%'
@@ -128,14 +127,7 @@ impl Store {
                  WHERE e.conversation_id=?1 AND e.turn_id=t.id AND e.kind='turn_started'
                    AND a.value=c.id
                ) END)
-             ORDER BY c.id",
-        )?;
-        let claims = query
-            .query_map(
-                params![conversation, turn, serde_json::to_string(ids)?, planning],
-                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+             ORDER BY c.id", params![conversation, turn, serde_json::to_string(ids)?, planning], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))?;
         crate::require(
             claims.len() == ids.len(),
             "use distinct IDs of open comments assigned to this role",
@@ -152,7 +144,7 @@ impl Store {
         references: ReplanReferences<'_>,
         answered: u64,
     ) -> Result<bool> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let text = self.content.encode(reason)?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -210,7 +202,7 @@ impl Store {
         upto: u64,
         ids: &[u64],
     ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let payload = self.encode_event_payload("plan_proposed", payload)?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -263,12 +255,11 @@ impl Store {
         // A rejected candidate has task rows but no published document yet.
         // Both orchestration sessions need its specs when revising it.
         let db = self.db();
-        let mut statement = db.prepare(
+        let specs = query_column::<String>(
+            &db,
             "SELECT spec FROM tasks WHERE conversation_id=?1 AND plan_id=?2 ORDER BY position",
+            params![conversation, plan],
         )?;
-        let specs = statement
-            .query_map(params![conversation, plan], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         if specs.is_empty() {
             Ok(None)
         } else {
@@ -297,33 +288,36 @@ impl Store {
         filter: &str,
         values: impl rusqlite::Params,
     ) -> Result<Vec<Comment>> {
-        let mut statement = db.prepare(&format!(
-            "SELECT id,plan_id,target,label,text,status,message FROM comments
+        query_rows(
+            db,
+            &format!(
+                "SELECT id,plan_id,target,label,text,status,message FROM comments
              WHERE {filter} ORDER BY id"
-        ))?;
-        let rows = statement.query_map(values, |row| {
-            Ok(Comment {
-                id: row.get::<_, i64>(0)? as u64,
-                plan_id: row.get(1)?,
-                target: row.get(2)?,
-                label: row.get(3)?,
-                text: self.content.sql_text(row, 4)?,
-                status: row.get(5)?,
-                message: row.get::<_, i64>(6)? as u64,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            ),
+            values,
+            |row| {
+                Ok(Comment {
+                    id: row.get::<_, i64>(0)? as u64,
+                    plan_id: row.get(1)?,
+                    target: row.get(2)?,
+                    label: row.get(3)?,
+                    text: self.content.sql_text(row, 4)?,
+                    status: row.get(5)?,
+                    message: row.get::<_, i64>(6)? as u64,
+                })
+            },
+        )
     }
 
     /// Messages for `role` not yet delivered, oldest first.
     pub fn pending_mail(&self, conversation: &str, role: &str) -> Result<Vec<Mail>> {
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT id,sender,recipient,kind,text,created_ms FROM mail
+        query_rows(
+            &self.db(),
+            "SELECT id,sender,recipient,kind,text,created_ms,NULL,NULL FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn IS NULL ORDER BY id",
-        )?;
-        let rows = statement.query_map(params![conversation, role], |row| self.queued_mail(row))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            params![conversation, role],
+            |row| self.mail_from_row(row),
+        )
     }
 
     /// Mail handed to the interrupted turn `origin` that no result confirmed.
@@ -333,19 +327,23 @@ impl Store {
         role: &str,
         origin: &str,
     ) -> Result<Vec<Mail>> {
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT id,sender,recipient,kind,text,created_ms FROM mail
+        query_rows(
+            &self.db(),
+            "SELECT id,sender,recipient,kind,text,created_ms,NULL,NULL FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn=?3
                AND EXISTS(SELECT 1 FROM turns WHERE id=?3 AND status<>'done') ORDER BY id",
-        )?;
-        let rows = statement.query_map(params![conversation, role, origin], |row| {
-            self.queued_mail(row)
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            params![conversation, role, origin],
+            |row| self.mail_from_row(row),
+        )
     }
 
-    fn queued_mail(&self, row: &Row<'_>) -> rusqlite::Result<Mail> {
+    pub(super) fn mail_from_row(&self, row: &Row<'_>) -> rusqlite::Result<Mail> {
+        let delivered_turn: Option<String> = row.get(6)?;
+        let state = if delivered_turn.is_some() {
+            "delivered"
+        } else {
+            "queued"
+        };
         Ok(Mail {
             id: row.get::<_, i64>(0)? as u64,
             sender: row.get(1)?,
@@ -353,37 +351,32 @@ impl Store {
             kind: row.get(3)?,
             text: self.content.sql_text(row, 4)?,
             created_ms: row.get(5)?,
-            delivered_turn: None,
-            delivered_ms: None,
-            state: "queued".into(),
+            delivered_turn,
+            delivered_ms: row.get(7)?,
+            state: state.into(),
         })
     }
 
     pub fn pending_mail_conversations(&self) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT DISTINCT conversation_id FROM mail WHERE delivered_turn IS NULL AND kind!='copy'")?;
-        Ok(statement
-            .query_map([], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+        query_column(
+            &self.db(),
+            "SELECT DISTINCT conversation_id FROM mail WHERE delivered_turn IS NULL AND kind!='copy'",
+            [],
+        )
     }
 
     pub fn pending_mail_targets(&self, conversation: &str) -> Result<Vec<MailTarget>> {
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT m.recipient,MAX(m.id),t.id,t.plan_id FROM mail m LEFT JOIN tasks t
+        query_rows(&self.db(), "SELECT m.recipient,MAX(m.id),t.id,t.plan_id FROM mail m LEFT JOIN tasks t
              ON t.conversation_id=m.conversation_id AND m.recipient IN ('worker:' || t.id,'reviewer:' || t.id,'code-review:' || t.id)
              WHERE m.conversation_id=?1 AND m.delivered_turn IS NULL AND m.kind!='copy'
-             GROUP BY m.recipient ORDER BY MIN(m.id)")?;
-        Ok(statement
-            .query_map([conversation], |row| {
+             GROUP BY m.recipient ORDER BY MIN(m.id)", [conversation], |row| {
                 Ok(MailTarget {
                     role: row.get(0)?,
                     newest: row.get::<_, i64>(1)? as u64,
                     task_id: row.get(2)?,
                     plan_id: row.get(3)?,
                 })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+            })
     }
 }
 

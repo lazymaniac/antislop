@@ -8,10 +8,7 @@ impl Store {
         query: &str,
         read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>> {
-        let db = self.db();
-        let mut statement = db.prepare(query)?;
-        let rows = statement.query_map([], read)?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_rows(&self.db(), query, [], read)
     }
 
     pub(in crate::lean) fn checkout_names(&self) -> Result<Vec<String>> {

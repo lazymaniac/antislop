@@ -113,7 +113,7 @@ impl Graph {
         }) else {
             return;
         };
-        if let Some(task) = view.tasks.iter().find(|task| task.id == frame.task) {
+        if let Some(task) = view.task_by_id(&frame.task) {
             Self::draw_frame_title(canvas, frame, task, true, false, theme);
         }
         for (x, y, style) in self.expanded_entry_arrows(theme) {
@@ -212,7 +212,7 @@ impl Graph {
         theme: &Theme,
     ) {
         let selected = group == Some(frame.key.as_str());
-        let Some(task) = view.tasks.iter().find(|task| task.id == frame.task) else {
+        let Some(task) = view.task_by_id(&frame.task) else {
             return;
         };
         Self::draw_frame_title(

@@ -169,6 +169,7 @@ impl App {
         if reply.conversation == self.active_conversation_key()
             && reply.request_id == self.task_request_id
             && self
+                .view
                 .task_row_round(&reply.key)
                 .is_some_and(|current| current != reply.round && actual == current)
         {
@@ -181,7 +182,7 @@ impl App {
     }
 
     fn task_reply_matches_current_round(&self, reply: &TaskSnapshotReply) -> bool {
-        match self.task_row_round(&reply.key) {
+        match self.view.task_row_round(&reply.key) {
             Some(current) => {
                 self.details
                     .as_ref()

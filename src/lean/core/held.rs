@@ -112,11 +112,11 @@ impl Core {
 
     fn held_turns(&self, conversation: &str) -> Result<Option<HeldWork>> {
         let db = self.store.db();
-        let mut statement = db.prepare(
+        let roles = crate::lean::store::query_column::<String>(
+            &db,
             "SELECT DISTINCT role FROM turns WHERE conversation_id=?1 AND status='running'",
+            [conversation],
         )?;
-        let roles = statement.query_map([conversation], |row| row.get::<_, String>(0))?;
-        let roles = roles.collect::<std::result::Result<Vec<_>, _>>()?;
         // A review's own agent turns are part of its job, not work
         // that continuing it would start beside it.
         let mut others = roles.iter().filter(|role| !is_review_agent(role));

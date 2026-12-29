@@ -1,6 +1,17 @@
 //! Bounded readable names for branches, checkouts and state directories.
 //! Everything here is a pure function of its arguments.
 
+/// Use the base ID if available, then try -2, -3, … until it can be reserved.
+pub(in crate::lean) fn unique_id(base: &str, mut reserve: impl FnMut(&str) -> bool) -> String {
+    let mut id = base.to_owned();
+    let mut suffix = 2;
+    while !reserve(&id) {
+        id = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    id
+}
+
 /// Longest name in bytes, without the fixed `antislop/` branch prefix.
 pub const MAX: usize = 64;
 /// Longest readable part of a compact name in bytes.

@@ -184,7 +184,7 @@ pub(super) fn provider_of<'a>(view: &'a View, key: &str) -> Option<&'a str> {
         _ => {}
     }
     if let Some((id, _)) = task_role(key) {
-        let task = view.tasks.iter().find(|task| task.id == id)?;
+        let task = view.task_by_id(id)?;
         let (first, second) = if task.status == "reviewing" {
             ("reviewer", "worker")
         } else {

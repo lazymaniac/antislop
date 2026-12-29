@@ -6,13 +6,10 @@ use super::*;
 use crate::lean::mail::parse_mail_address;
 use crate::lean::tasks::status;
 use crate::lean::tui::flow_editor::downstream;
-use crate::lean::tui::view::TaskRow;
 
 /// How many finished tasks start again when `recipient` gets a message.
 pub(super) fn reopened(view: &View, recipient: &str) -> usize {
     let (id, role) = parse_mail_address(recipient);
-    let addressed = |task: &TaskRow| task.id == id || task.uuid.as_deref() == Some(id);
-    let addressee = view.tasks.iter().find(|task| addressed(task));
     let finished = view
         .tasks
         .iter()
@@ -20,7 +17,9 @@ pub(super) fn reopened(view: &View, recipient: &str) -> usize {
     if recipient == "all" {
         return finished.count();
     }
-    let Some(to) = addressee else { return 0 };
+    let Some(to) = view.task_by_id_or_uuid(id) else {
+        return 0;
+    };
     // A question to the reviewer changes nothing for the others.
     let later = (role == "worker").then(|| downstream(view, &to.id));
     finished

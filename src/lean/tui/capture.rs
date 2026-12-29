@@ -1699,11 +1699,7 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             }
         }
         "comment-editor-empty" => {
-            app.editor = Some(Editor {
-                diff_anchor: None,
-                target: "task:t1".into(),
-                input: InputBuffer::with_text(""),
-            })
+            app.editor = Some(Editor::new("task:t1", InputBuffer::with_text("")))
         }
         "palette-empty" => app.picker = Some(Picker::new(Kind::Projects)),
         "flow-editor-waiting" | "flow-editor-error" => {
@@ -1715,29 +1711,24 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
         "help" => app.help = Some(Help::Graph),
         "palette" => app.picker = Some(Picker::new(Kind::Rigor)),
         "comment-editor" => {
-            app.editor = Some(Editor {
-                diff_anchor: None,
-                target: "task:t1".into(),
-                input: InputBuffer::with_text("Review this exact task range 👩‍💻"),
-            })
+            app.editor = Some(Editor::new(
+                "task:t1",
+                InputBuffer::with_text("Review this exact task range 👩‍💻"),
+            ))
         }
         "reject-reason-editor" => {
-            app.editor = Some(Editor {
-                diff_anchor: None,
-                target: "reject:task:t1".into(),
-                input: InputBuffer::with_text(
+            app.editor = Some(Editor::new(
+                "reject:task:t1",
+                InputBuffer::with_text(
                     "The acceptance evidence does not cover the required behavior.",
                 ),
-            })
+            ))
         }
         "recovery-guidance-editor" => {
-            app.editor = Some(Editor {
-                diff_anchor: None,
-                target: "recovery:task:t4".into(),
-                input: InputBuffer::with_text(
-                    "Keep the existing branch and rerun the focused checks.",
-                ),
-            })
+            app.editor = Some(Editor::new(
+                "recovery:task:t4",
+                InputBuffer::with_text("Keep the existing branch and rerun the focused checks."),
+            ))
         }
         "unblock" | "unblock-manual-fix" | "unblock-error" => {
             app.unblock = Some(unblock::Unblock::new(
@@ -2105,15 +2096,11 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
     match fixture.id {
         "graph-waiting" => app
             .view
-            .tasks
-            .iter()
-            .find(|task| task.id == "t1")
+            .task_by_id("t1")
             .is_some_and(|task| task.status == "waiting" && task.reason.is_some()),
         "graph-error" => app
             .view
-            .tasks
-            .iter()
-            .find(|task| task.id == "t1")
+            .task_by_id("t1")
             .is_some_and(|task| task.status == "failed" && task.reason.is_some()),
         "session-completion" => {
             matches!(workbench_summary::project(&app.view, "conversation"), workbench_summary::Summary::Completion(completion) if completion.actions.len() == 3 && completion.branch.as_deref() == Some("feature/capture"))
@@ -3052,11 +3039,7 @@ fn office_elapsed_inputs(app: &App) -> Value {
 }
 
 fn office_task_status<'a>(app: &'a App, id: &str) -> Option<&'a str> {
-    app.view
-        .tasks
-        .iter()
-        .find(|task| task.id == id)
-        .map(|task| task.status.as_str())
+    app.view.task_by_id(id).map(|task| task.status.as_str())
 }
 
 /// The View invariants an office fixture declares, independent of whether the
@@ -3105,9 +3088,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
             office_task_status(app, "down") == Some("waiting")
                 && app
                     .view
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == "down")
+                    .task_by_id("down")
                     .is_some_and(|task| task.reason.is_some())
                 && app.selected == "worker:down"
         }
@@ -3126,9 +3107,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
             office_task_status(app, "broken") == Some("failed")
                 && app
                     .view
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == "broken")
+                    .task_by_id("broken")
                     .is_some_and(|task| task.reason.is_some())
         }
         "office-completed" => {
@@ -3141,9 +3120,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
                 && office_task_status(app, "d") == Some("queued")
                 && app
                     .view
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == "d")
+                    .task_by_id("d")
                     .is_some_and(|task| task.depends_on.len() == 2)
                 && running("worker:b")
                 && running("worker:c")

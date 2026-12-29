@@ -319,11 +319,7 @@ fn record_message_and_wake(
     // prepares its branch, without holding the shared lifecycle fence.
     let operation = core.operation(conversation)?;
     let message = {
-        let _lifecycle = core
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = core.locks.lifecycle();
         core.require_accepting()?;
         core.store.conversation(conversation)?;
         if images.is_empty() {
@@ -334,11 +330,7 @@ fn record_message_and_wake(
         }
     };
     before_wake()?;
-    let _lifecycle = core
-        .locks
-        .session_lifecycle
-        .lock()
-        .expect("session lifecycle mutex");
+    let _lifecycle = core.locks.lifecycle();
     require(
         !operation.cancel.load(Ordering::SeqCst),
         "message wake cancelled",

@@ -48,9 +48,6 @@ pub(in crate::lean::store) fn append_mail_event(
 ) -> Result<()> {
     let mut payload = serde_json::to_value(mail)?;
     payload["text"] = stored_text.into();
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,NULL,'mail',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, payload.to_string()],
-    )?;
+    mail_and_events::insert_event(tx, conversation, None, None, "mail", &payload)?;
     Ok(())
 }

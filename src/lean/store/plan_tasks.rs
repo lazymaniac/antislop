@@ -98,12 +98,11 @@ impl Store {
     /// Compact task instructions, without opening report or verdict contents.
     pub(in crate::lean) fn plan_specs(&self, plan: &str) -> Result<Vec<Value>> {
         let db = self.db();
-        let mut query = db.prepare(
+        let records = query_column::<String>(
+            &db,
             "SELECT spec FROM tasks WHERE plan_id=?1 AND status<>'superseded' ORDER BY position",
+            [plan],
         )?;
-        let records = query
-            .query_map([plan], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         records
             .into_iter()
             .map(|record| serde_json::from_str(&record).map_err(Into::into))
@@ -183,22 +182,22 @@ impl Store {
 
     /// The writers of the newest plan that have started.
     pub(in crate::lean) fn change_bases(&self, conversation: &str) -> Result<Vec<ChangeBasis>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT id,status,base,result FROM tasks
              WHERE conversation_id=?1 AND base IS NOT NULL AND plan_id=(
                  SELECT plan_id FROM tasks WHERE conversation_id=?1
                  ORDER BY created_ms DESC, rowid DESC LIMIT 1)",
-        )?;
-        let rows = statement.query_map([conversation], |row| {
-            Ok(ChangeBasis {
-                task: row.get(0)?,
-                status: row.get(1)?,
-                base: row.get(2)?,
-                result: row.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [conversation],
+            |row| {
+                Ok(ChangeBasis {
+                    task: row.get(0)?,
+                    status: row.get(1)?,
+                    base: row.get(2)?,
+                    result: row.get(3)?,
+                })
+            },
+        )
     }
 
     pub(in crate::lean) fn active_plan_tasks(
@@ -229,6 +228,11 @@ impl Store {
             tasks.push(self.decode_task_row(row)?);
         }
         Ok(tasks)
+    }
+
+    pub(in crate::lean) fn require_task(&self, id: &str) -> Result<Task> {
+        self.task_by_id(id)?
+            .ok_or_else(|| crate::invalid("task no longer exists"))
     }
 
     pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
@@ -271,17 +275,17 @@ impl Store {
 
     /// The checks of one round of a task, as JSON entries.
     pub fn checks(&self, task: &str, round: u32) -> Result<Vec<Value>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT check_id,state,status,note FROM checks
              WHERE task_id=?1 AND round=?2 ORDER BY updated_ms, check_id",
-        )?;
-        let rows = statement.query_map(params![task, round], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?, "state": row.get::<_, String>(1)?,
-                "status": row.get::<_, Option<String>>(2)?, "note": row.get::<_, String>(3)?,
-            }))
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            params![task, round],
+            |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?, "state": row.get::<_, String>(1)?,
+                    "status": row.get::<_, Option<String>>(2)?, "note": row.get::<_, String>(3)?,
+                }))
+            },
+        )
     }
 }

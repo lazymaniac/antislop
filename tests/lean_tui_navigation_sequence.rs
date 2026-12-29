@@ -438,13 +438,7 @@ fn screen_text(screen: &antislop::lean::terminal::Screen) -> String {
 fn draw(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect()
+    crate::common::tui::terminal_text(&terminal)
 }
 
 #[test]

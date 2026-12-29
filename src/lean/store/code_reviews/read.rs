@@ -60,19 +60,19 @@ impl Store {
         after: &str,
         limit: usize,
     ) -> Result<Vec<Skipped>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT path,reason,unreadable FROM code_review_skipped
              WHERE review=?1 AND path>?2 ORDER BY path LIMIT ?3",
-        )?;
-        let rows = statement.query_map(params![review, after, limit as i64], |row| {
-            Ok(Skipped {
-                path: row.get(0)?,
-                reason: row.get(1)?,
-                unreadable: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            params![review, after, limit as i64],
+            |row| {
+                Ok(Skipped {
+                    path: row.get(0)?,
+                    reason: row.get(1)?,
+                    unreadable: row.get(2)?,
+                })
+            },
+        )
     }
 }
 
@@ -115,12 +115,13 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
 }
 
 pub(super) fn part_rows(db: &Connection, review: &str) -> Result<Vec<ReviewPart>> {
-    let mut statement = db.prepare(
+    query_rows(
+        db,
         "SELECT position,kind,files,checks,state,turn_id,reason,content_ref,revision,reviewer
          FROM code_review_parts WHERE review=?1 ORDER BY position",
-    )?;
-    let rows = statement.query_map([review], decode_part)?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        [review],
+        decode_part,
+    )
 }
 
 fn decode_part(row: &Row<'_>) -> rusqlite::Result<ReviewPart> {

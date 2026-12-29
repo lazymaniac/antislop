@@ -2,6 +2,7 @@
 //! programming language. It reads the structure of the text (comments, text
 //! literals, brackets and indentation) instead of a grammar per language.
 
+mod branches;
 mod change;
 mod compare;
 mod extent;
@@ -38,6 +39,7 @@ pub struct Limits {
     pub max_file_lines: usize,
     pub max_nesting: usize,
     pub max_parameters: usize,
+    pub max_branches: usize,
     /// Globs from the repository root that are not measured.
     pub exclude: Vec<String>,
 }
@@ -50,6 +52,7 @@ impl Default for Limits {
             max_file_lines: 299,
             max_nesting: 3,
             max_parameters: 5,
+            max_branches: 10,
             exclude: Vec::new(),
         }
     }
@@ -78,15 +81,17 @@ pub enum Rule {
     FileLines,
     Nesting,
     Parameters,
+    Branches,
     TrailingSpaces,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 5] = [
+    pub const ALL: [Rule; 6] = [
         Self::FunctionLines,
         Self::FileLines,
         Self::Nesting,
         Self::Parameters,
+        Self::Branches,
         Self::TrailingSpaces,
     ];
 }

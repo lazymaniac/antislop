@@ -106,16 +106,12 @@ impl Store {
     pub(in crate::lean) fn attention_snapshot(&self) -> Result<AttentionSnapshot> {
         let mut connection = self.db();
         let db = connection.transaction()?;
-        let conversations = db
-            .prepare("SELECT id,project,created_ms FROM conversations ORDER BY created_ms,id")?
-            .query_map([], |row| {
-                Ok(Conversation {
-                    id: row.get(0)?,
-                    project: row.get(1)?,
-                    created_ms: row.get(2)?,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let conversations = query_rows(
+            &db,
+            "SELECT id,project,created_ms FROM conversations ORDER BY created_ms,id",
+            [],
+            Conversation::from_row,
+        )?;
         let mut items = Vec::new();
         let mut failures = Vec::new();
         for conversation in &conversations {

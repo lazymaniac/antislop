@@ -99,6 +99,7 @@ fn a_started_review_has_the_size_findings_and_a_result_for_every_check() {
 
 fn assert_size_statuses(review: &CodeReview) {
     let expected = [
+        ("size:branches", CheckStatus::Passed),
         ("size:file_lines", CheckStatus::Passed),
         ("size:function_lines", CheckStatus::Failed),
         ("size:nesting", CheckStatus::Passed),

@@ -1,5 +1,5 @@
 use super::{Execution, InterruptedRound, RoundState};
-use super::{review, worker};
+use super::{review::ReviewStart, worker};
 use crate::lean::core::task::feedback_helpers::land;
 use crate::lean::core::task::verification::{Report, Step, Subject};
 use crate::lean::daemon::activation::gate_approval;
@@ -21,11 +21,9 @@ enum WorkerTurn {
     Answered(String),
 }
 
-/// The committed review or the interrupted reviewer turn a round goes on from.
-#[derive(Default)]
-struct ReviewStart {
-    committed: Option<store::TaskTurnResult>,
-    origin: Option<String>,
+enum WorkerChanges {
+    Commit,
+    AlreadyCommitted,
 }
 
 enum Verification {
@@ -106,17 +104,10 @@ impl Execution<'_> {
             .store
             .completed_task_output(self.task)?
             .to_string();
-        let Some(finished) = self.finish_worker_report(round, raw)? else {
+        let Some(finished) = self.finish_worker_report(raw, WorkerChanges::Commit)? else {
             return Ok(false);
         };
-        let Some(verdict) = review::parse_verdict(
-            self.core,
-            self.conversation,
-            self.task,
-            answer,
-            &finished.report,
-        )?
-        else {
+        let Some(verdict) = self.parse_verdict(answer, &finished.report)? else {
             return Ok(false);
         };
         // The pin of this generation, which the parked reviewer was given.
@@ -146,7 +137,7 @@ impl Execution<'_> {
         else {
             return Ok(false);
         };
-        let review = ReviewStart::default();
+        let review = ReviewStart::New;
         self.review_and_settle(round, state, (finished, verified), review, started)
     }
 
@@ -162,14 +153,8 @@ impl Execution<'_> {
             (Some(changes), Some(report)) => Some(format!("{changes}\n{}", report.for_reviewer())),
             (changes, _) => changes.clone(),
         };
-        let Some(completed) = self.review_round(
-            round,
-            state,
-            &finished.report,
-            changes.as_deref(),
-            review.committed,
-            review.origin,
-        )?
+        let Some(completed) =
+            self.review_round(round, state, &finished.report, changes.as_deref(), review)?
         else {
             return Ok(false);
         };
@@ -207,7 +192,7 @@ impl Execution<'_> {
             let Some(report) = report else {
                 return Ok(None);
             };
-            let Some(finished) = self.finish_worker_report(round, report)? else {
+            let Some(finished) = self.finish_worker_report(report, WorkerChanges::Commit)? else {
                 return Ok(None);
             };
             if gate_approval(self.core, self.task)? {
@@ -337,31 +322,22 @@ impl Execution<'_> {
             InterruptedRound::SettleVerdict {
                 worker_result,
                 review,
-            } => {
-                let committed = Some(review);
-                (
-                    worker_result,
-                    ReviewStart {
-                        committed,
-                        origin: None,
-                    },
-                )
-            }
+            } => (worker_result, ReviewStart::Answered(review)),
             InterruptedRound::ContinueReviewer {
                 origin,
                 worker_result,
-            } => {
-                let origin = Some(origin);
-                (
-                    worker_result,
-                    ReviewStart {
-                        committed: None,
-                        origin,
-                    },
-                )
-            }
+            } => (worker_result, ReviewStart::Continues(origin)),
         };
-        let Some(finished) = self.reconcile_reviewed_worker(worker_result)? else {
+        let raw = match worker_result {
+            Some(result) => result.result,
+            None => self
+                .core
+                .store
+                .completed_task_output(self.task)?
+                .to_string(),
+        };
+        let Some(finished) = self.finish_worker_report(raw, WorkerChanges::AlreadyCommitted)?
+        else {
             return Ok(false);
         };
         self.continue_review(round, state, finished, review, started)
@@ -380,7 +356,7 @@ impl Execution<'_> {
             return Ok(false);
         }
         let mut verified = None;
-        if review.committed.is_some() {
+        if matches!(review, ReviewStart::Answered(_)) {
             self.task.remove_feedback("unsettled_review");
         } else {
             match self.verify_commit()? {
@@ -392,77 +368,58 @@ impl Execution<'_> {
         self.review_and_settle(round, state, (finished, verified), review, started)
     }
 
-    fn reconcile_reviewed_worker(
+    fn finish_worker_report(
         &mut self,
-        worker_result: Option<store::TaskTurnResult>,
+        raw: String,
+        mode: WorkerChanges,
     ) -> Result<Option<FinishedWorker>> {
-        let raw = match worker_result {
-            Some(result) => result.result,
-            None => self
-                .core
-                .store
-                .completed_task_output(self.task)?
-                .to_string(),
-        };
+        let path = self.worktree.as_deref();
         let Some(completed) = worker::complete_report(
             self.core,
             self.conversation,
             self.task,
             &self.spec,
-            self.worktree.as_deref(),
+            path,
             raw,
         )?
         else {
             return Ok(None);
         };
-        self.task.report = Some(completed.report.clone());
-        let mut changes = worker::committed_changes(self.task, self.worktree.as_deref())?;
-        if let Some(path) = self.worktree.as_deref() {
-            let measured = |text| {
-                self.core
-                    .with_change_size(path, self.task, &self.spec, text)
-            };
-            changes = changes.map(measured);
-        }
-        Ok(Some(FinishedWorker {
-            report: completed.report,
-            summary: completed.effect,
-            changes,
-        }))
-    }
-
-    fn finish_worker_report(&mut self, round: u32, raw: String) -> Result<Option<FinishedWorker>> {
-        let Some(completed) = worker::complete_report(
-            self.core,
-            self.conversation,
-            self.task,
-            &self.spec,
-            self.worktree.as_deref(),
-            raw,
-        )?
-        else {
-            return Ok(None);
+        let changes = match mode {
+            WorkerChanges::AlreadyCommitted => {
+                self.task.report = Some(completed.report.clone());
+                worker::committed_changes(self.task, path)?
+            }
+            WorkerChanges::Commit => {
+                let changes = worker::commit_round(
+                    self.task,
+                    &self.spec,
+                    path,
+                    &completed.report,
+                    &completed.commit_message,
+                )?;
+                if let Some(path) = path {
+                    self.core
+                        .validate_artifact_delta(self.task, &self.spec, path)?;
+                }
+                changes
+            }
         };
-        let mut changes = worker::commit_round(
-            self.task,
-            &self.spec,
-            self.worktree.as_deref(),
-            round,
-            &completed.report,
-            &completed.effect.0,
-            &completed.commit_message,
-        )?;
-        if let Some(path) = self.worktree.as_deref() {
-            self.core
-                .validate_artifact_delta(self.task, &self.spec, path)?;
-            let measured = |text| {
+        let changes = match path {
+            Some(path) => changes.map(|text| {
                 self.core
                     .with_change_size(path, self.task, &self.spec, text)
-            };
-            changes = changes.map(measured);
-        }
-        if let Some(result) = &self.task.result {
-            self.core.store.db().execute("INSERT INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3) ON CONFLICT(task_id,generation) DO UPDATE SET revision=excluded.revision",rusqlite::params![self.task.id,self.task.input_generation,result])?;
+            }),
+            None => changes,
+        };
+        if matches!(mode, WorkerChanges::Commit)
+            && let Some(result) = &self.task.result
+        {
+            self.core.store.db().execute(
+                "INSERT INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)
+                 ON CONFLICT(task_id,generation) DO UPDATE SET revision=excluded.revision",
+                rusqlite::params![self.task.id, self.task.input_generation, result],
+            )?;
         }
         Ok(Some(FinishedWorker {
             report: completed.report,
@@ -524,61 +481,6 @@ impl Execution<'_> {
         Ok(recheck)
     }
 
-    fn worker_report(
-        &self,
-        round: u32,
-        state: &RoundState,
-        recheck: bool,
-        recovery_origin: Option<String>,
-        failure: Option<&str>,
-    ) -> Result<Option<String>> {
-        worker::run(worker::WorkerRound {
-            core: self.core,
-            conversation: self.conversation,
-            task: self.task,
-            cancel: self.cancel,
-            spec: &self.spec,
-            workdir: &self.workdir,
-            project_text: &self.project_text,
-            add_dirs: &self.add_dirs,
-            upstream: &self.upstream,
-            worker: &self.worker,
-            round,
-            state,
-            recheck,
-            recovery_origin,
-            failure,
-        })
-    }
-
-    fn review_round(
-        &mut self,
-        round: u32,
-        state: &RoundState,
-        report: &str,
-        changes: Option<&str>,
-        committed: Option<store::TaskTurnResult>,
-        recovery_origin: Option<String>,
-    ) -> Result<Option<review::CompletedReview>> {
-        review::run(review::ReviewRound {
-            core: self.core,
-            conversation: self.conversation,
-            task: self.task,
-            cancel: self.cancel,
-            spec: &self.spec,
-            workdir: &self.workdir,
-            add_dirs: &self.add_dirs,
-            upstream: &self.upstream,
-            reviewer: &self.reviewer,
-            round,
-            findings: &state.findings,
-            report,
-            changes,
-            committed,
-            recovery_origin,
-        })
-    }
-
     fn settle_round(
         &mut self,
         state: &mut RoundState,
@@ -589,9 +491,8 @@ impl Execution<'_> {
     ) -> Result<bool> {
         let obligations = tasks::review_obligations(&self.spec, selected_risks);
         let incomplete = !tasks::settle(&mut verdict, &obligations).is_empty();
-        let report = finished.report.clone();
-        self.save_round_verdict(&verdict, finished, selected_risks)?;
-        self.sweep_runtime(&report, &verdict, started);
+        self.save_round_verdict(&verdict, finished.summary, &obligations)?;
+        self.sweep_runtime(&finished.report, &verdict, started);
         if incomplete {
             return self.incomplete();
         }
@@ -600,33 +501,6 @@ impl Execution<'_> {
             return Ok(false);
         }
         self.update_progress(state, verdict)
-    }
-
-    fn save_round_verdict(
-        &mut self,
-        verdict: &Verdict,
-        finished: FinishedWorker,
-        selected_risks: &[(String, String)],
-    ) -> Result<()> {
-        review::record_checks(
-            self.core,
-            self.conversation,
-            self.task,
-            &self.spec,
-            verdict,
-            selected_risks,
-        )?;
-        review::save_verdict(review::VerdictSave {
-            core: self.core,
-            task: self.task,
-            spec: &self.spec,
-            verdict: verdict.clone(),
-            report: &finished.report,
-            changes: finished.changes.as_deref(),
-            summary_effect: Some(finished.summary),
-            repairs: self.integration_repairs,
-            selected_risks: selected_risks.to_vec(),
-        })
     }
 
     /// Removes runtime entries the settled round no longer cites. A sweep
@@ -699,12 +573,7 @@ impl Execution<'_> {
                 self.cancel,
             );
         }
-        let _integration = self
-            .core
-            .locks
-            .integrating
-            .lock()
-            .expect("integration mutex");
+        let _integration = self.core.locks.integration();
         if self.core.defer_agent_work(self.conversation, self.task)? {
             return Ok(());
         }

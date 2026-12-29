@@ -369,9 +369,7 @@ fn stale_report_checkpoint_replays_over_approved_dependency_after_restart() {
         &mut tasks[1],
         &report,
         Some(&worktree),
-        6,
         "Readiness report refreshed",
-        "Updated readiness evidence",
         "docs: refresh readiness evidence",
     )
     .unwrap()
@@ -420,9 +418,7 @@ fn stale_report_checkpoint_replays_over_approved_dependency_after_restart() {
         &mut tasks[1],
         &report,
         Some(&worktree),
-        7,
         "Attempt an unauthorized file",
-        "This change is forbidden",
         "docs: attempt unauthorized file",
     )
     .unwrap_err()
@@ -1184,9 +1180,7 @@ print(json.dumps({{'event':'result', 'result':{{'conversation_id':role, 'status'
             &mut tasks[consumer],
             &report,
             Some(&worktree),
-            wave + 1,
             "Report reviewed against current inputs",
-            "Refreshed report",
             "docs: refresh readiness report",
         )
         .unwrap();
@@ -1326,9 +1320,7 @@ print(json.dumps({{'event':'result', 'result':{{'conversation_id':role, 'status'
         &mut tasks[consumer],
         &report,
         Some(&worktree),
-        3,
         "Invalid report",
-        "Invalid change",
         "docs: attempt forbidden change",
     )
     .unwrap_err()

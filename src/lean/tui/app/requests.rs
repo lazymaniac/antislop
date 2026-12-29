@@ -20,16 +20,6 @@ impl App {
         });
     }
 
-    /// The round of the task row behind a details key, if the row is shown.
-    pub(in crate::lean::tui) fn task_row_round(&self, key: &str) -> Option<u64> {
-        let (id, _) = crate::lean::task_role(key)?;
-        self.view
-            .tasks
-            .iter()
-            .find(|task| task.id == id)
-            .map(|task| task.round)
-    }
-
     /// Refetches an open details panel once its task has moved on to a new
     /// round, so the stored report it shows never belongs to a past round.
     pub(in crate::lean::tui) fn refetch_stale_details(&mut self) {
@@ -53,13 +43,13 @@ impl App {
         }
         let now = details
             .selected_round
-            .or_else(|| self.task_row_round(&details.key))
+            .or_else(|| self.view.task_row_round(&details.key))
             .or(details.fetched_round)
             .unwrap_or(0);
         details.fetched_round != Some(now)
             || self.checks_are_stale(details)
             || self.session_is_stale(details)
-            || self.latest_round(details) != details.latest_observed
+            || self.latest_round_for_key(&details.key) != details.latest_observed
     }
 
     fn checks_are_stale(&self, details: &Details) -> bool {
@@ -83,12 +73,9 @@ impl App {
     }
 
     pub(super) fn latest_round_for_key(&self, key: &str) -> u64 {
-        self.task_row_round(key)
+        self.view
+            .task_row_round(key)
             .unwrap_or_else(|| self.view.latest_agent_round(key))
-    }
-
-    fn latest_round(&self, details: &Details) -> u64 {
-        self.latest_round_for_key(&details.key)
     }
 }
 

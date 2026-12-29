@@ -293,16 +293,12 @@ fn worker_prompt_parts(task: &TaskContract) -> (&'static str, &'static str) {
 
 pub(super) fn has_options_prerequisite(task: &TaskContract) -> bool {
     let base = format!("{}-options", task.id);
-    let base = if base.len() > 240 {
-        format!("task-{}", crate::hash(base.as_bytes()))
-    } else {
-        base
-    };
+    let base = agents::task_id_base(&base);
 
     task.depends_on.iter().any(|dependency| {
-        dependency == &base
+        dependency == base.as_ref()
             || dependency
-                .strip_prefix(&base)
+                .strip_prefix(base.as_ref())
                 .and_then(|suffix| suffix.strip_prefix('-'))
                 .is_some_and(|suffix| suffix.parse::<usize>().is_ok_and(|number| number >= 2))
     })

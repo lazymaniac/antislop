@@ -50,12 +50,9 @@ fn review_card_text(view: &View, key: &str) -> Option<String> {
 
 fn task_card_text(view: &View, key: &str) -> Option<String> {
     let normalize = |text: &str| clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    let (role, task) = key.split_once(':').and_then(|(role, id)| {
-        view.tasks
-            .iter()
-            .find(|task| task.id == id)
-            .map(|task| (role, task))
-    })?;
+    let (role, task) = key
+        .split_once(':')
+        .and_then(|(role, id)| view.task_by_id(id).map(|task| (role, task)))?;
     let summary = if role == "worker" {
         &task.summary
     } else {
@@ -118,11 +115,10 @@ pub(in crate::lean::tui::graph) fn effect_lines(
     width: usize,
     max: usize,
 ) -> Vec<String> {
-    let Some(row) = key.split_once(':').and_then(|(role, id)| {
-        (role == "worker")
-            .then(|| view.tasks.iter().find(|task| task.id == id))
-            .flatten()
-    }) else {
+    let Some(row) = key
+        .split_once(':')
+        .and_then(|(role, id)| (role == "worker").then(|| view.task_by_id(id)).flatten())
+    else {
         return Vec::new();
     };
     let Some(effect) = taskinfo::effect_front(row) else {

@@ -54,11 +54,7 @@ impl Core {
     fn reserve_deletion<'a>(&'a self, conversation: &'a str) -> Result<FinishLease<'a>> {
         // Keep the established plan-to-running lock order used by idle checks.
         let plans = self.activity.plans.lock().expect("plans mutex");
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         require(
             self.is_idle_with_plans(conversation, &plans),
             "stop this session's work before deleting it",

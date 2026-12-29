@@ -21,7 +21,7 @@ impl Store {
         text: &str,
         audit: Option<u64>,
     ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let text = self.content.encode(text)?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -97,7 +97,7 @@ impl Store {
         text: &str,
         reply: Option<&AuditReply>,
     ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let text = self.content.encode(text)?;
         let mut db = self.db();
         let tx = db.transaction()?;

@@ -481,13 +481,12 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
 
     // Start a real TUI comment request, retain its authentic daemon response,
     // then deliver it only after opening a different real conversation.
-    app.editor = Some(antislop::lean::tui::Editor {
-        diff_anchor: None,
-        target: format!("plan:{revised_plan}"),
-        input: antislop::lean::tui::InputBuffer::with_text(
+    app.editor = Some(antislop::lean::tui::Editor::new(
+        format!("plan:{revised_plan}"),
+        antislop::lean::tui::InputBuffer::with_text(
             "Late response must stay with the originating conversation",
         ),
-    });
+    ));
     app.submit_comment();
     let late_response = receive_comment_result(
         &mut app,
@@ -499,13 +498,10 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.open(rejection_id.clone());
     assert_eq!(app.conversation, rejection_id);
     assert!(app.generation > generation_before_switch);
-    app.editor = Some(antislop::lean::tui::Editor {
-        diff_anchor: None,
-        target: "session".into(),
-        input: antislop::lean::tui::InputBuffer::with_text(
-            "Current conversation note remains pending",
-        ),
-    });
+    app.editor = Some(antislop::lean::tui::Editor::new(
+        "session",
+        antislop::lean::tui::InputBuffer::with_text("Current conversation note remains pending"),
+    ));
     app.submit_comment();
     assert!(app.sending_comment);
     assert_eq!(
@@ -1298,11 +1294,5 @@ fn draw(app: &mut App) -> String {
 fn draw_sized(app: &mut App, columns: u16, rows: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(columns, rows)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>()
+    crate::common::tui::terminal_text(&terminal)
 }

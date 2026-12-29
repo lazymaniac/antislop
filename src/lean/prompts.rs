@@ -489,7 +489,7 @@ pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warni
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
-pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
+pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them, and a test for every fixed bug";
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
@@ -677,7 +677,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 // tasks/prompts/worker.rs
 pub(crate) const READ_ONLY_CODE_REVIEW_WORKER_RULES: &str = "Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Use the project's terms, layout and error handling. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3, parameters at most 5 and branches at most 10, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Follow the project's written conventions, terms, layout and error handling. Name a number or text whose meaning its place does not show. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -819,6 +819,7 @@ pub(crate) const SIZE_REDUCE_NESTING: &str =
     "Return early or move the inner block into a function of its own.";
 pub(crate) const SIZE_GROUP_PARAMETERS: &str =
     "Group the parameters that belong together into a type.";
+pub(crate) const SIZE_REDUCE_BRANCHES: &str = "Move decisions that belong together into a function of their own, or replace them with one table or `match`.";
 pub(crate) const SIZE_REMOVE_SPACES: &str = "Remove the spaces or tabs at the end of the line.";
 
 // tasks/validation.rs
@@ -1095,6 +1096,7 @@ macro_rules! template {
     (CHECK_FILE_LINES) => { "A file has at most {limit} lines of code" };
     (CHECK_NESTING) => { "Code nests at most {limit} levels deep" };
     (CHECK_PARAMETERS) => { "A function takes at most {limit} parameters" };
+    (CHECK_BRANCHES) => { "A function branches at most {limit} times" };
     (CHECK_PARTS_NOT_REACHED) => { "{unreached} of {parts} parts not reached" };
     (PART_FILE) => { "- {path} lines {first}-{last}" };
     // code_review/fix.rs

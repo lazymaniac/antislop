@@ -522,10 +522,14 @@ contains the section.
 ### Size of written code (`[code_size]`)
 
 When a worker finishes a code task, antislop measures the change: lines of code
-per function (at most 29) and per file (299), nesting (3), parameters (5) and
-spaces at the end of lines. The worker gets the list of places to fix and
-continues in the same turn. A place may stay over a limit with a reason, which
-the reviewer judges.
+per function (at most 29) and per file (299), nesting (3), parameters (5),
+branches per function (10) and spaces at the end of lines. The worker gets the
+list of places to fix and continues in the same turn. A place may stay over a
+limit with a reason, which the reviewer judges.
+
+A branch is a condition, a loop, a `? :`, a `try` or a selection such as `switch`
+or `match`. A selection counts once however many cases it has; a condition inside
+a case counts too. `else`, `&&` and `||` do not count.
 
 It works for any programming language, because it reads comments, text, brackets
 and indentation. Files it cannot read are named to the reviewer and never stop a
@@ -543,7 +547,8 @@ exclude = ["vendor/**"]
 ```
 
 Edit this section as TOML; the configuration editor keeps it unchanged. Versions
-of antislop without this feature reject a file that contains it.
+of antislop without this feature reject a file that contains it, and versions
+that do not count branches yet reject `max_branches`.
 
 ### What every review of written code checks
 
@@ -560,7 +565,7 @@ code and cannot be turned off:
 | H007 | Each function does one thing. |
 | H008 | The code is hard to misuse. |
 | H009 | There is no clearly simpler solution. |
-| H010 | Names and layout follow the project. |
+| H010 | Names, layout and conventions follow the project; a number or text that does not explain itself has a name. |
 | H011 | Every text introduces its context: a reader who knows the field but not this work can follow it. |
 
 They cover what the change adds or makes worse. For H001, H004 and H006–H011 an
@@ -734,8 +739,8 @@ and where it comes from.
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **108 checks** across the work kinds
-(implementation 26, security/performance 14, code quality 13, planning 10,
+reviews — the "risks". The binary ships **109 checks** across the work kinds
+(implementation 26, security/performance 15, code quality 13, planning 10,
 architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A

@@ -173,7 +173,7 @@ fn record_finding(
         finding.check.as_deref().unwrap_or("finding"),
         &crate::hash(finding.location.trim().as_bytes())[..8]
     );
-    let id = unique_finding_id(&base, ids);
+    let id = crate::lean::names::unique_id(&base, |id| ids.insert(id.to_owned()));
     let mut entry = serde_json::json!({
         "id": id, "severity": finding.severity,
         "issue": finding.issue, "where": finding.location,
@@ -196,16 +196,6 @@ fn record_finding(
         entry["reproduction"] = serde_json::to_value(reproduction)?;
     }
     Ok(entry)
-}
-
-fn unique_finding_id(base: &str, ids: &mut std::collections::BTreeSet<String>) -> String {
-    let mut id = base.to_owned();
-    let mut suffix = 2;
-    while !ids.insert(id.clone()) {
-        id = format!("{base}-{suffix}");
-        suffix += 1;
-    }
-    id
 }
 
 fn review_approved(

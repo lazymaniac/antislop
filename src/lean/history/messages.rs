@@ -67,22 +67,19 @@ impl Store {
         after: u64,
         limit: usize,
     ) -> Result<Vec<MessageRow>> {
-        let db = self.db();
-        let mut statement = db.prepare(HISTORY_MESSAGES_SQL)?;
-        statement
-            .query_map(
-                params![
-                    conversation,
-                    task,
-                    round,
-                    turn,
-                    after as i64,
-                    limit as i64 + 1
-                ],
-                message_row,
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(Into::into)
+        query_rows(
+            &self.db(),
+            HISTORY_MESSAGES_SQL,
+            params![
+                conversation,
+                task,
+                round,
+                turn,
+                after as i64,
+                limit as i64 + 1
+            ],
+            message_row,
+        )
     }
 
     fn shape_history_messages(
@@ -161,9 +158,8 @@ impl Store {
             return Ok(Vec::new());
         }
         let db = self.db();
-        let mut statement = db.prepare("SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m WHERE m.conversation_id=?1
-                AND (m.delivered_turn=?2 OR m.id IN (SELECT mail_id FROM mail_sources WHERE turn_id=?2)) ORDER BY m.id")?;
-        statement.query_map(params![conversation,turn],|row|Ok(serde_json::json!({"id":row.get::<_,i64>(0)?,"sender":row.get::<_,String>(1)?,"recipient":row.get::<_,String>(2)?,"text":self.content.sql_text(row,3)?,"delivered_turn":row.get::<_,Option<String>>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+        query_rows(&db, "SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m WHERE m.conversation_id=?1
+                AND (m.delivered_turn=?2 OR m.id IN (SELECT mail_id FROM mail_sources WHERE turn_id=?2)) ORDER BY m.id", params![conversation,turn], |row|Ok(serde_json::json!({"id":row.get::<_,i64>(0)?,"sender":row.get::<_,String>(1)?,"recipient":row.get::<_,String>(2)?,"text":self.content.sql_text(row,3)?,"delivered_turn":row.get::<_,Option<String>>(4)?})))
     }
 }
 
@@ -184,14 +180,12 @@ fn load_session_event_rows(
     after: u64,
     limit: usize,
 ) -> Result<Vec<EventRow>> {
-    let mut statement = db.prepare("SELECT seq,kind,payload,created_ms FROM events WHERE conversation_id=?1 AND turn_id=?2 AND seq>?3 ORDER BY seq LIMIT ?4")?;
-    statement
-        .query_map(
-            params![conversation, turn, after as i64, limit as i64 + 1],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
+    query_rows(
+        db,
+        "SELECT seq,kind,payload,created_ms FROM events WHERE conversation_id=?1 AND turn_id=?2 AND seq>?3 ORDER BY seq LIMIT ?4",
+        params![conversation, turn, after as i64, limit as i64 + 1],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )
 }
 
 fn shape_session_events(rows: Vec<EventRow>, limit: usize) -> Result<(Vec<Value>, bool)> {

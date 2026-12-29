@@ -448,17 +448,12 @@ impl App {
         let available = usize::from(content.height);
         let mut lines = Vec::new();
         let mut hits = Vec::new();
-        let active_task = task_role(&selected)
-            .and_then(|(id, _)| self.view.tasks.iter().find(|task| task.id == id));
-        let task = active_task.or_else(|| {
-            unit.task
-                .as_deref()
-                .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
-        });
+        let active_task = task_role(&selected).and_then(|(id, _)| self.view.task_by_id(id));
+        let task =
+            active_task.or_else(|| unit.task.as_deref().and_then(|id| self.view.task_by_id(id)));
         for stage in &unit.stages {
             let health = graph::health(&self.view, &stage.id.0);
-            let stage_task = task_role(&stage.id.0)
-                .and_then(|(id, _)| self.view.tasks.iter().find(|t| t.id == id));
+            let stage_task = task_role(&stage.id.0).and_then(|(id, _)| self.view.task_by_id(id));
             let needs_decision = health == graph::Health::Problem
                 && (stage_task.is_some_and(|t| t.status == NEEDS_USER)
                     || unit
@@ -515,7 +510,7 @@ impl App {
         });
         for member in &unit.stages {
             if let Some((id, _)) = task_role(&member.id.0)
-                && let Some(member_task) = self.view.tasks.iter().find(|task| task.id == id)
+                && let Some(member_task) = self.view.task_by_id(id)
                 && task.is_none_or(|selected| selected.id != member_task.id)
                 && let Some(reason) = &member_task.reason
             {
@@ -933,9 +928,7 @@ fn render_card_title(
         return;
     }
     let details = details.filter(|details| details.key == key);
-    let task = key
-        .split_once(':')
-        .and_then(|(_, id)| view.tasks.iter().find(|task| task.id == id));
+    let task = key.split_once(':').and_then(|(_, id)| view.task_by_id(id));
     let snapshot = |field: &str| {
         details
             .and_then(|details| details.task.as_ref())

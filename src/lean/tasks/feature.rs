@@ -74,9 +74,12 @@ pub fn validate_feature_pipeline(
                 && FEATURE_SPECIALISTS
                     .iter()
                     .any(|a| a.kind == task.kind && a.kind != WorkKind::Delivery)
-                && !writers
-                    .iter()
-                    .any(|writer| depends_transitively(tasks, &task.id, &writer.id))
+                && {
+                    let dependencies = graph::dependencies_of(tasks, &task.id);
+                    !writers
+                        .iter()
+                        .any(|writer| dependencies.contains(writer.id.as_str()))
+                }
         })
         .collect();
     for kind in GATE_KINDS {
@@ -134,9 +137,10 @@ fn require_feature_inputs<'a>(
     consumer: &TaskContract,
     producers: impl Iterator<Item = &'a TaskContract>,
 ) -> crate::Result<()> {
+    let dependencies = graph::dependencies_of(tasks, &consumer.id);
     for producer in producers {
         crate::require(
-            depends_transitively(tasks, &consumer.id, &producer.id),
+            dependencies.contains(producer.id.as_str()),
             &format!(
                 "feature pipeline task {} must depend on {} ({})",
                 consumer.id,

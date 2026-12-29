@@ -33,23 +33,29 @@ impl Recheck<'_> {
         let candidate = core.store.candidate(&self.review.id, &finding.id, label)?;
         let conversation = &self.slot.conversation;
         let reviewer = self.reviewer(finding.part)?;
-        let setup = independent_turn(
-            core,
-            conversation,
-            role.clone(),
-            directory.clone(),
-            reviewer,
-        );
         let shown = AgentWork {
             findings: 1,
             ..AgentWork::new(Step::Recheck, &files, &checks)
         };
         self.slot
             .take_up(&role, Work::Finding(finding.number), &shown)?;
-        let answer = core.turn(setup, &self.slot.cancel, |_, inputs| {
-            let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), &[], inputs);
-            Ok(format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE))
-        })?;
+        let answer = self.slot.run_role_turn(
+            &role,
+            |_| {
+                independent_turn(
+                    core,
+                    conversation,
+                    role.clone(),
+                    directory.clone(),
+                    reviewer.clone(),
+                )
+            },
+            |_, inputs| {
+                let prompt = confirm_prompt(&brief, slice::from_ref(&candidate), &[], inputs);
+                Ok(format!("{prompt}\n\n{}", prompts::RECHECK_AGENT_NOTE))
+            },
+            || Ok(false),
+        )?;
         match answer {
             Some(answer) => held(&answer),
             None => Err(self.failure(&role)?),

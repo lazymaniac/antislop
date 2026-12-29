@@ -56,14 +56,16 @@ impl Store {
 
     /// The marked findings of a review, in the order of their numbers.
     pub fn fix_candidates(&self, review: &str) -> Result<Vec<ReviewFinding>> {
-        let db = self.db();
-        let mut statement = db.prepare(&format!(
-            "SELECT {} FROM code_review_findings
+        query_rows(
+            &self.db(),
+            &format!(
+                "SELECT {} FROM code_review_findings
              WHERE review=?1 AND marked=1 ORDER BY number",
-            columns()
-        ))?;
-        let rows = statement.query_map([review], decode_finding)?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+                columns()
+            ),
+            [review],
+            decode_finding,
+        )
     }
 
     pub fn code_review_finding(&self, review: &str, id: &str) -> Result<FindingDetail> {

@@ -29,7 +29,7 @@ impl Store {
         // The lease of the file keeps cleanup away until the rows commit.
         let published = texts.text().map(|text| self.publish_durable_text(text));
         let published = published.transpose()?;
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let written = Written(published.as_ref().map(|published| &published.reference));
         let saved = commit_if(&mut db, |tx| save(tx, written));

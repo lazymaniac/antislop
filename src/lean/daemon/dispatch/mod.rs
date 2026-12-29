@@ -328,12 +328,7 @@ impl Context<'_> {
     }
 
     /// Older clients omit the conversation on task and check requests.
-    fn check_task(
-        &self,
-        conversation: Option<&str>,
-        plan: &str,
-        id: &str,
-    ) -> Result<()> {
+    fn check_task(&self, conversation: Option<&str>, plan: &str, id: &str) -> Result<()> {
         if let Some(conversation) = conversation {
             self.check_conversation(conversation)?;
             validate_conversation_plan(self.core, conversation, plan)?;

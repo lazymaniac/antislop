@@ -353,11 +353,10 @@ mod tests {
             input: comment_input_a,
             diff_anchor: Some(anchor_a.clone()),
         });
-        app.editor = Some(Editor {
-            target: "plan:plan-a".into(),
-            input: InputBuffer::with_text("open editor A"),
-            diff_anchor: None,
-        });
+        app.editor = Some(Editor::new(
+            "plan:plan-a",
+            InputBuffer::with_text("open editor A"),
+        ));
         let img_a = path_a.join("img-a.png");
         app.image_drafts.insert(key_a.clone(), vec![img_a.clone()]);
         app.set_focus(Focus::Graph);
@@ -517,21 +516,19 @@ mod tests {
         );
 
         app.view.plan = Some("plan-b".into());
-        app.save_comment_editor(Editor {
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text("comment B"),
-            diff_anchor: None,
-        });
+        app.save_comment_editor(Editor::new(
+            "worker:t1",
+            InputBuffer::with_text("comment B"),
+        ));
         app.set_focus(Focus::Graph);
         app.open_details("worker:t1".into());
         app.details.as_mut().unwrap().query = "search B".into();
         app.details.as_mut().unwrap().scroll = 3;
         app.found = Some(8);
-        app.editor = Some(Editor {
-            target: "plan:plan-b".into(),
-            input: InputBuffer::with_text("open editor B"),
-            diff_anchor: None,
-        });
+        app.editor = Some(Editor::new(
+            "plan:plan-b",
+            InputBuffer::with_text("open editor B"),
+        ));
         app.view.interview_question = Some((
             20,
             serde_json::from_value(json!({

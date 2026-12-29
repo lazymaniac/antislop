@@ -265,11 +265,7 @@ impl Core {
     }
 
     pub(in crate::lean) fn restore_park(self: &Arc<Self>, turn: &str) -> Result<bool> {
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         let Some(parked) = self.store.parked_turn(turn)? else {
             return Ok(false);

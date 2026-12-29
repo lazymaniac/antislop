@@ -12,6 +12,7 @@ impl Store {
             .ok_or_else(|| Error::Invalid("plan has no revision head; it was replaced".into()))
     }
 
+    #[cfg(test)]
     pub(in crate::lean) fn apply_plan_revision(
         &self,
         conversation: &str,
@@ -21,74 +22,55 @@ impl Store {
         affected: &std::collections::BTreeSet<String>,
         lease: &RevisionLease<'_>,
     ) -> Result<()> {
-        self.apply_plan_revision_with_options(
+        let apply = RevisionApply {
             conversation,
             revision,
             baseline,
             specs,
             affected,
-            lease,
-            true,
-        )
+            is_accepted: true,
+        };
+        self.apply_revision(&apply, DirectRevision::Reviewed(lease))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn apply_plan_revision_with_options(
+    pub(in crate::lean) fn apply_revision(
         &self,
-        conversation: &str,
-        revision: &PlanRevision,
-        baseline: &[Task],
-        specs: &[TaskContract],
-        affected: &std::collections::BTreeSet<String>,
-        lease: &RevisionLease<'_>,
-        is_accepted: bool,
+        apply: &RevisionApply<'_>,
+        change: DirectRevision<'_>,
     ) -> Result<()> {
-        let apply = RevisionApply {
-            conversation,
-            revision,
-            baseline,
-            specs,
-            affected,
-            is_accepted,
-        };
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        apply.review_lease(&tx, Some(lease))?;
-        crate::lean::store::review_dispositions::persist_dispositions(
-            &tx,
-            conversation,
-            revision,
-            lease.request,
-        )?;
-        apply.save_graph(&tx)?;
-        apply.finish(&tx, lease)?;
-        self.resolve_revision_comments(&tx, conversation, lease.request)?;
-        tx.commit()?;
-        Ok(())
+        let conversation = apply.conversation;
+        self.transaction(|tx| match change {
+            DirectRevision::Reviewed(lease) => {
+                apply.review_lease(tx, Some(lease))?;
+                review_dispositions::persist_dispositions(
+                    tx,
+                    conversation,
+                    apply.revision,
+                    lease.request,
+                )?;
+                apply.save_graph(tx)?;
+                apply.finish(tx, lease)?;
+                self.resolve_revision_comments(tx, conversation, lease.request)
+            }
+            // The chosen rigor and the graph it generates share a single commit.
+            DirectRevision::Rigor(team, reason) => {
+                apply.check_rigor_target(tx)?;
+                apply.review_lease(tx, None)?;
+                apply.save_graph(tx)?;
+                Self::save_team_tx(tx, conversation, team, reason, TeamOrigin::User)
+            }
+        })
     }
-    /// A user-selected rigor updates the existing generated graph atomically,
-    /// with no planner request or independent revision review.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn apply_plan_rigor(
-        &self,
-        conversation: &str,
-        revision: &PlanRevision,
-        baseline: &[Task],
-        specs: &[TaskContract],
-        affected: &std::collections::BTreeSet<String>,
-        selection: (crate::lean::tasks::Team, &str),
-        is_accepted: bool,
-    ) -> Result<()> {
-        let apply = RevisionApply {
-            conversation,
+}
+
+impl RevisionApply<'_> {
+    fn check_rigor_target(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let Self {
             revision,
-            baseline,
-            specs,
-            affected,
+            conversation,
             is_accepted,
-        };
-        let mut db = self.db();
-        let tx = db.transaction()?;
+            ..
+        } = *self;
         let accepted: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM plan_activations WHERE plan_id=?1 AND conversation_id=?2)",
             params![revision.plan, conversation],
@@ -106,28 +88,8 @@ impl Store {
         crate::require(
             current,
             "plan changed during rigor update; retry the selection",
-        )?;
-        apply.review_lease(&tx, None)?;
-        apply.save_graph(&tx)?;
-        Self::save_team_tx(
-            &tx,
-            conversation,
-            selection.0,
-            selection.1,
-            crate::lean::store::TeamOrigin::User,
-        )?;
-        tx.commit()?;
-        Ok(())
+        )
     }
-}
-
-struct RevisionApply<'a> {
-    conversation: &'a str,
-    revision: &'a PlanRevision,
-    baseline: &'a [Task],
-    specs: &'a [TaskContract],
-    affected: &'a std::collections::BTreeSet<String>,
-    is_accepted: bool,
 }
 
 #[path = "apply/tasks.rs"]

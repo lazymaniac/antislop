@@ -2,7 +2,7 @@ schema_version = 6
 
 [policy]
 local_commits = true
-single_agent = true
+single_agent = false
 
 [providers.agy]
 command = ["agy", "--model", "gemini-4-neon-medium"]
@@ -20,7 +20,7 @@ binary = "gemini"
 binary = "opencode"
 
 [providers.pi]
-command = ["omlx", "launch", "pi", "--model", "NemoChonk-Flash-422B-A24B-Preview-oQ4e-mtp"]
+command = ["omlx", "launch", "pi", "--model", "DeepSeek-V4.1-Flash-1214-oQ2.5h-ngram-mtp"]
 
 [profiles.planner]
 provider = "pi"

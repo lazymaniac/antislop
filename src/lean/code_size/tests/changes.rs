@@ -115,6 +115,16 @@ fn a_moved_function_is_told_from_one_that_only_shares_its_name() {
 }
 
 #[test]
+fn a_flat_function_with_many_conditions_is_to_be_fixed() {
+    let repository = Repository::new();
+    let conditions = |count| format!("fn a() {{\n{}}}\n", "    if b { c(); }\n".repeat(count));
+    let base = repository.commit(&[("a.rs", conditions(10))]);
+    let result = repository.commit(&[("a.rs", conditions(11))]);
+    let expected = [(Rule::Branches, 11, Some(10), Effect::Fix)];
+    assert_eq!(brief(&repository.measure(&base, &result, &[])), expected);
+}
+
+#[test]
 fn a_file_counts_as_a_whole() {
     let repository = Repository::new();
     let short: String = (0..14).map(|n| function(&format!("f{n}"), 20)).collect();

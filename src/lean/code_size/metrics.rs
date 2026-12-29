@@ -2,7 +2,7 @@
 
 use super::mask::{Line, Source};
 use super::syntax::{Shape, Syntax};
-use super::{extent, header, listed, nesting};
+use super::{branches, extent, header, listed, nesting};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +14,7 @@ pub(super) struct Function {
     pub lines: usize,
     pub nesting: usize,
     pub parameters: usize,
+    pub branches: usize,
     pub test: bool,
     /// Each line below the header, to know the function again elsewhere.
     pub body: Vec<u64>,
@@ -55,13 +56,13 @@ fn find_functions(lines: &[Line], syntax: &Syntax, tests: &[(usize, usize)]) -> 
         functions.push(Function {
             parent: parent.map_or(String::new(), |index| header_text(&lines[index])),
             test: covered(tests, start) || annotated_test(lines, start),
-            ..function(lines, start, found)
+            ..function(lines, start, found, syntax)
         });
     }
     functions
 }
 
-fn function(lines: &[Line], start: usize, header: header::Header) -> Function {
+fn function(lines: &[Line], start: usize, header: header::Header, syntax: &Syntax) -> Function {
     let block = &lines[start..=header.end];
     let body = block.iter().skip(1).filter(|line| line.code);
     Function {
@@ -71,6 +72,7 @@ fn function(lines: &[Line], start: usize, header: header::Header) -> Function {
         lines: block.iter().filter(|line| line.code).count(),
         nesting: nesting::depth(block),
         parameters: header.parameters,
+        branches: branches::count(block, syntax),
         test: false,
         body: body.map(line_hash).collect(),
     }

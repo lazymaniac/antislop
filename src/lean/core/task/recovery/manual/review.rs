@@ -51,11 +51,11 @@ fn prepare(core: &Core, work: &mut RecoveryWork) -> Result<Prepared> {
         .base
         .clone()
         .unwrap_or_else(|| git::head(&work.project).unwrap_or_default());
-    let binding = crate::hash(&serde_json::to_vec(&(
+    let binding = crate::hash_json(&(
         git::tree_identity(&work.project, &snapshot)?,
         &base,
         &work.task.spec,
-    ))?);
+    ))?;
     let unchanged = work
         .interrupted
         .as_ref()

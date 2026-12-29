@@ -251,8 +251,8 @@ detect = "For each time value check its clock, unit, and zone, and what happens 
 
 [[review_risks.implementation]]
 id = "R411"
-problem = "The result depends on something the code takes for granted: machine, operating system, language, working directory, installed tools, default names, or the order of files or map entries."
-detect = "Look for such assumptions and check what happens on another machine or when one does not hold."
+problem = "The result depends on something the code takes for granted: machine, operating system, language, working directory, installed tools, default names, a fixed path, address or port, or the order of files or map entries."
+detect = "Look for such assumptions and check what happens on another machine or when one does not hold. A path, user name, host, URL or port that differs between installations belongs in a setting."
 
 [[review_risks.implementation]]
 id = "R412"
@@ -379,8 +379,13 @@ detect = "When performance is measured or optimized, check repeatable baseline/p
 
 [[review_risks.security_performance]]
 id = "R414"
-problem = "A build, test, release, install, or deployment script hides a failed step, publishes something unchecked, or has more rights than it needs."
-detect = "Follow each script and pipeline: what happens when a command fails, what was tested before publishing, and which permissions and secrets each step gets."
+problem = "A build, test, release, install, or deployment script hides a failed step, publishes something unchecked, has more rights than it needs, or leaves no way back."
+detect = "Follow each script and pipeline: what happens when a command fails, what was tested before publishing, which permissions and secrets each step gets, and, for a deployment, how to return to the version before."
+
+[[review_risks.security_performance]]
+id = "R416"
+problem = "Memory is used wrongly: read or written outside its bounds, before it is set, or after it is freed."
+detect = "In C, C++ and `unsafe` or foreign-function code, check the size of every copy and index, who frees what and when, and that input is never used as a format string. Other code is not applicable."
 
 # planning
 [[review_risks.planning]]
@@ -425,8 +430,8 @@ detect = "Trace each operation and entity to a requirement and look for unreques
 
 [[review_risks.planning]]
 id = "R299"
-problem = "A requirement has no delivering task, or a task lacks a recognizable completion criterion."
-detect = "Check that every requirement has an owning deliverable and observable completion criteria."
+problem = "A requirement has no delivering task, a task lacks a recognizable completion criterion, or a demanded quality such as speed has no measurable target."
+detect = "Check that every requirement has an owning deliverable and observable completion criteria. Where the goal asks for speed, capacity or reliability, look for a target that can be measured."
 
 [[review_risks.planning]]
 id = "R301"
@@ -541,8 +546,8 @@ detect = "Check that each research question has evidence or an explicit unknown.
 # testing
 [[review_risks.testing]]
 id = "R031"
-problem = "A requirement or a promised behavior has no test or other evidence."
-detect = "Look for criteria without a test or other evidence, tests that are skipped or that no command runs, and, where there is no task, behavior and failure paths that no test runs."
+problem = "A requirement, a promised behavior or a fixed bug has no test or other evidence."
+detect = "Look for criteria without a test or other evidence, tests that are skipped or that no command runs, and, where there is no task, behavior and failure paths that no test runs. For a bug fix, look for a test that fails without it."
 
 [[review_risks.testing]]
 id = "R034"

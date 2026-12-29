@@ -14,9 +14,7 @@ pub(super) fn overview(details: &mut Details, view: &View, records: &mut Vec<Rc<
 }
 
 pub(super) fn task_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
-    let task = details
-        .task_id()
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id));
+    let task = details.task_id().and_then(|id| view.task_by_id(id));
     let snapshot = details.task.as_ref().map(|task| &task["spec"]);
     let live_task = task.filter(|_| details.selected_round.is_none());
     let brief = live_task
@@ -177,9 +175,7 @@ fn append_agent_records(details: &Details, view: &View, records: &mut Vec<Rc<Det
         records.push(cli_record(agent));
     }
     records.extend(switched_turns_record(details, view));
-    let task = details
-        .task_id()
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id));
+    let task = details.task_id().and_then(|id| view.task_by_id(id));
     if let Some(task) = task {
         records.push(task_record(
             view,

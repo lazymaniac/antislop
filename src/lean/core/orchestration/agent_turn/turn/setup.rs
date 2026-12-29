@@ -19,11 +19,7 @@ pub(super) fn wait_until_resumed(
 }
 
 pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'a>> {
-    let lifecycle = core
-        .locks
-        .session_lifecycle
-        .lock()
-        .expect("session lifecycle mutex");
+    let lifecycle = core.locks.lifecycle();
     core.require_accepting()?;
     let start = TurnStart::new(core, setup)?;
     let (inbox, history_mail) = pending_inbox(

@@ -2,6 +2,7 @@
 
 use super::building::{WALL, strip};
 use super::*;
+use crate::lean::tui::tests::left_press;
 
 const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (240, 80)];
 
@@ -461,7 +462,6 @@ fn a_long_story_hides_neither_another_one_nor_who_needs_the_user() {
 
 /// A left click on the first screen cell of `node`, if it is on screen.
 fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
-    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let area = app.graph_area.unwrap();
     let x = node.x.max(app.offset.0);
     let y = node.y.max(app.offset.1);
@@ -470,12 +470,10 @@ fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
     {
         return false;
     }
-    app.mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x + x - app.offset.0,
-        row: area.y + y - app.offset.1,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(
+        area.x + x - app.offset.0,
+        area.y + y - app.offset.1,
+    ));
     true
 }
 

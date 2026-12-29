@@ -109,6 +109,10 @@ fn size_text(rule: Rule, limits: &Limits) -> String {
             prompts::template!(CHECK_PARAMETERS),
             limit = limits.max_parameters
         ),
+        Rule::Branches => format!(
+            prompts::template!(CHECK_BRANCHES),
+            limit = limits.max_branches
+        ),
         Rule::TrailingSpaces => prompts::CHECK_TRAILING_SPACES.to_owned(),
     }
 }

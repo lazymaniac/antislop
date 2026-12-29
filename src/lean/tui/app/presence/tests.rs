@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::AttentionItem;
 use crate::lean::tui::tests::drawn_app;
+use crate::lean::tui::tests::left_press;
 use serde_json::json;
 
 const MINUTE: i64 = 60_000;
@@ -100,12 +101,7 @@ fn a_report_is_closed_with_a_click_and_told_again_on_request() {
     }
     let area = app.presence.area;
     app.user_acts(now);
-    app.mouse(crossterm::event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x + 3,
-        row: area.y + 1,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(area.x + 3, area.y + 1));
     assert!(!shown(&mut app).contains("While you were away"));
     app.run_workflow(Command::WhileAway);
     assert!(shown(&mut app).contains("While you were away · 1 h 0 min"));

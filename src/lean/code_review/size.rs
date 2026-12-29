@@ -130,6 +130,7 @@ fn suggestion(rule: Rule) -> &'static str {
         Rule::FileLines => prompts::SIZE_SPLIT_FILE,
         Rule::Nesting => prompts::SIZE_REDUCE_NESTING,
         Rule::Parameters => prompts::SIZE_GROUP_PARAMETERS,
+        Rule::Branches => prompts::SIZE_REDUCE_BRANCHES,
         Rule::TrailingSpaces => prompts::SIZE_REMOVE_SPACES,
     }
 }

@@ -271,6 +271,7 @@ fn centered(area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
 
     fn consent() -> RecoveryConsent {
         RecoveryConsent {
@@ -323,19 +324,10 @@ mod tests {
         state.files = paths.iter().map(|path| ((*path).into(), true)).collect();
         state.confirming = true;
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        let text = |terminal: &Terminal<TestBackend>| {
-            terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
-        };
         terminal
             .draw(|frame| state.draw_within(frame, frame.area(), false))
             .unwrap();
-        let rendered = text(&terminal);
+        let rendered = terminal_text(&terminal);
         for path in paths {
             assert!(rendered.contains(&format!("{path:?}")), "{rendered}");
         }
@@ -345,7 +337,7 @@ mod tests {
         terminal
             .draw(|frame| state.draw_within(frame, frame.area(), false))
             .unwrap();
-        assert!(!text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
+        assert!(!terminal_text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
         for _ in 0..100 {
             state.key(KeyEvent::new(
                 KeyCode::Down,
@@ -355,8 +347,8 @@ mod tests {
         terminal
             .draw(|frame| state.draw_within(frame, frame.area(), false))
             .unwrap();
-        assert!(text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
-        assert!(text(&terminal).contains("Enter integrates"));
+        assert!(terminal_text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
+        assert!(terminal_text(&terminal).contains("Enter integrates"));
         assert_eq!(state.selected_files(), [path]);
     }
 
@@ -426,13 +418,7 @@ mod tests {
         terminal
             .draw(|frame| state.draw_within(frame, frame.area(), false))
             .unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let rendered = terminal_text(&terminal);
         assert!(rendered.contains("project working tree"));
         assert!(rendered.contains("0123456789abcdef"));
         assert!(rendered.contains("fedcba9876543210"));

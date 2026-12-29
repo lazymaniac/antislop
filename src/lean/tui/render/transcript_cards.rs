@@ -314,6 +314,7 @@ fn comment_body(text: &str, error: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
     use serde_json::json;
 
     #[test]
@@ -554,13 +555,7 @@ mod tests {
         terminal
             .draw(|frame| app.draw_transcript(frame, frame.area(), &Theme::new(false, false)))
             .unwrap();
-        let screen = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let screen = terminal_text(&terminal);
         assert!(
             screen.contains(&local_datetime(sent_at).unwrap()),
             "{screen}"

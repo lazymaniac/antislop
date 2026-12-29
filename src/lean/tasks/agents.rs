@@ -82,24 +82,17 @@ pub fn missing_gates(tasks: &[TaskContract], gates: &[WorkKind]) -> Vec<&'static
         .collect()
 }
 
-/// Reserve a task ID, keeping the base when free and otherwise trying -2, -3, ….
-fn reserve_task_id(base: &str, ids: &mut BTreeSet<String>) -> String {
-    // Leave room for collision suffixes when a writer already uses the limit.
-    // Normal IDs retain their familiar options/gate names unchanged.
-    let bounded;
-    let base = if base.len() > 240 {
-        bounded = format!("task-{}", crate::hash(base.as_bytes()));
-        bounded.as_str()
+/// Leave room for collision suffixes when a writer already uses the limit.
+pub(super) fn task_id_base(base: &str) -> std::borrow::Cow<'_, str> {
+    if base.len() > 240 {
+        format!("task-{}", crate::hash(base)).into()
     } else {
-        base
-    };
-    let mut id = base.to_owned();
-    let mut suffix = 2;
-    while !ids.insert(id.clone()) {
-        id = format!("{base}-{suffix}");
-        suffix += 1;
+        base.into()
     }
-    id
+}
+
+fn reserve_task_id(base: &str, ids: &mut BTreeSet<String>) -> String {
+    crate::lean::names::unique_id(&task_id_base(base), |id| ids.insert(id.to_owned()))
 }
 
 /// Canonical gate names also refer to explicitly declared checks of that kind.

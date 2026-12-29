@@ -37,7 +37,7 @@ impl Store {
             .prepare_text(text.as_bytes())?
             .ok_or_else(|| crate::Error::Invalid("content to retain is not text".into()))?;
         let published = {
-            let _guard = self.content_write.lock().expect("content write mutex");
+            let _guard = self.lock_content();
             self.content.publish(prepared)?
         };
         match self.content.sync_published_entries() {
@@ -61,7 +61,7 @@ impl Store {
         source_commit: &str,
         prepared: crate::lean::content::PreparedContent,
     ) -> Result<()> {
-        let guard = self.content_write.lock().expect("content write mutex");
+        let guard = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
         validate_document(&tx, conversation, producer, path)?;
@@ -82,7 +82,7 @@ impl Store {
 
         // Deletion may have won during fsync. Recheck both authority and
         // idempotency after reacquiring the lock before making a durable ref.
-        let guard = self.content_write.lock().expect("content write mutex");
+        let guard = self.lock_content();
         let mut db = self.db();
         let inserted = match commit_published_document(
             &mut db,
@@ -104,7 +104,7 @@ impl Store {
     }
 
     fn collect_orphan<T>(&self, published: PublishedContent, error: crate::Error) -> Result<T> {
-        let _guard = self.content_write.lock().expect("content write mutex");
+        let _guard = self.lock_content();
         let mut db = self.db();
         self.discard_after_error(published, &mut db, error)
     }
@@ -131,12 +131,11 @@ impl Store {
     }
 
     pub fn result_documents(&self, conversation: &str) -> Result<Vec<ResultDocument>> {
-        let db = self.db();
-        let mut query = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT id,producer_task,path,source_commit,created_ms FROM session_documents WHERE conversation_id=?1 ORDER BY rowid",
-        )?;
-        Ok(query
-            .query_map([conversation], |row| {
+            [conversation],
+            |row| {
                 Ok(ResultDocument {
                     id: row.get(0)?,
                     producer: row.get(1)?,
@@ -144,8 +143,8 @@ impl Store {
                     source_commit: row.get(3)?,
                     created_ms: row.get(4)?,
                 })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+            },
+        )
     }
 
     pub fn result_document_chunk(

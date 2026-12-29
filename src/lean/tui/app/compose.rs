@@ -421,7 +421,7 @@ impl App {
             let details = self.details.as_ref();
             let round = details
                 .and_then(|details| details.selected_round)
-                .or_else(|| self.task_row_round(self.graph_expanded.as_deref()?))
+                .or_else(|| self.view.task_row_round(self.graph_expanded.as_deref()?))
                 .or_else(|| {
                     details.and_then(|details| details.task.as_ref()?.get("round")?.as_u64())
                 })
@@ -491,10 +491,11 @@ mod tests {
     #[test]
     fn a_failed_comment_keeps_its_operation_id_for_the_same_attempt_only() {
         let mut app = App::test_app();
-        let editor = |attempt: &str| Editor {
-            target: format!("planning-analysis:{attempt}"),
-            input: InputBuffer::with_text("same text"),
-            diff_anchor: None,
+        let editor = |attempt: &str| {
+            Editor::new(
+                format!("planning-analysis:{attempt}"),
+                InputBuffer::with_text("same text"),
+            )
         };
         let first = app.comment_operation_id(&editor("a"));
         app.sending_comment = true;

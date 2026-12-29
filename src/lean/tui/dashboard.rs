@@ -155,8 +155,7 @@ fn join_chips(theme: &Theme, chips: Vec<Vec<Span<'static>>>) -> Line<'static> {
 impl Details {
     /// The task row this details screen is about.
     fn row<'a>(&self, view: &'a View) -> Option<&'a TaskRow> {
-        self.task_id()
-            .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+        self.task_id().and_then(|id| view.task_by_id(id))
     }
 
     /// The dashboard replaces the terminals while `m` is on and nothing

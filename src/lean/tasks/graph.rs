@@ -20,25 +20,38 @@ pub fn work_kind_name(kind: WorkKind) -> &'static str {
 
 /// Whether task `from` depends directly or transitively on `target`.
 pub fn depends_transitively(tasks: &[TaskContract], from: &str, target: &str) -> bool {
-    let mut stack: Vec<&str> = tasks
+    dependencies_of(tasks, from).contains(target)
+}
+
+pub(super) fn dependencies_of<'a>(tasks: &'a [TaskContract], from: &str) -> BTreeSet<&'a str> {
+    // Match the first contract even when validating a malformed plan with duplicate IDs.
+    let index: HashMap<_, _> = tasks
         .iter()
-        .find(|t| t.id == from)
-        .map(|t| t.depends_on.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    let mut visited = BTreeSet::new();
-    while let Some(curr) = stack.pop() {
-        if curr == target {
-            return true;
-        }
-        if visited.insert(curr)
-            && let Some(node) = tasks.iter().find(|t| t.id == curr)
-        {
-            for dep in &node.depends_on {
-                stack.push(dep.as_str());
-            }
+        .rev()
+        .map(|t| (t.id.as_str(), &t.depends_on))
+        .collect();
+    let parents = |id: &str| {
+        index
+            .get(id)
+            .into_iter()
+            .flat_map(|deps| deps.iter().map(String::as_str))
+    };
+    reachable(parents(from), parents)
+}
+
+/// Follow edges from all starting IDs, including the starts and any missing endpoints.
+pub(in crate::lean) fn reachable<'a, I: IntoIterator<Item = &'a str>>(
+    starts: impl IntoIterator<Item = &'a str>,
+    neighbors: impl Fn(&str) -> I,
+) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<_> = starts.into_iter().collect();
+    while let Some(id) = pending.pop() {
+        if seen.insert(id) {
+            pending.extend(neighbors(id));
         }
     }
-    false
+    seen
 }
 
 /// What the parallelism rule reads of a task, so the core's specs and a
@@ -78,14 +91,9 @@ impl<'a> Dependents<'a> {
 
     /// The start is included only when a dependency cycle leads back to it.
     pub fn all(&self, id: &str) -> BTreeSet<&'a str> {
-        let mut seen = BTreeSet::new();
-        let mut pending = self.children_of(id).to_vec();
-        while let Some(child) = pending.pop() {
-            if seen.insert(child) {
-                pending.extend_from_slice(self.children_of(child));
-            }
-        }
-        seen
+        reachable(self.children_of(id).iter().copied(), |id| {
+            self.children_of(id).iter().copied()
+        })
     }
 }
 

@@ -140,6 +140,7 @@ mod render;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -211,13 +212,7 @@ mod tests {
                 usize::from(width * height)
             );
             if width == 94 {
-                let text = terminal
-                    .backend()
-                    .buffer()
-                    .content
-                    .iter()
-                    .map(|cell| cell.symbol())
-                    .collect::<String>();
+                let text = terminal_text(&terminal);
                 for required in [
                     "This determines delivery time.",
                     "Which scope?",
@@ -302,15 +297,7 @@ mod tests {
             terminal
                 .draw(|frame| form.draw(frame, frame.area(), &Theme::new(false, true)))
                 .unwrap();
-            visited.push_str(
-                &terminal
-                    .backend()
-                    .buffer()
-                    .content
-                    .iter()
-                    .map(|cell| cell.symbol())
-                    .collect::<String>(),
-            );
+            visited.push_str(&terminal_text(&terminal));
             if form.scroll == previous_scroll {
                 break;
             }
@@ -329,13 +316,7 @@ mod tests {
             terminal
                 .draw(|frame| form.draw(frame, frame.area(), &Theme::new(false, true)))
                 .unwrap();
-            let text = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let text = terminal_text(&terminal);
             assert!(
                 text.contains(label) && text.contains(second_word),
                 "choice is not visible: {label} {second_word}; rendered={text:?}; scroll={}",

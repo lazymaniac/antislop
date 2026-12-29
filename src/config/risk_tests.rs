@@ -379,10 +379,10 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
             ));
         }
     }
-    assert_eq!(canonical.matches('\n').count(), 108);
+    assert_eq!(canonical.matches('\n').count(), 109);
     assert_eq!(
         crate::hash(canonical),
-        "8b570a83c80f07f8b5dd126a309746383c525cdd80e86401d39576a83f8d1341"
+        "871a5e653c5b1d8cdee6066361142eb95fb3fa8f99004642d0644d1145c37f0f"
     );
     assert_eq!(
         counts,
@@ -396,7 +396,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
             ("orchestration", 3),
             ("planning", 10),
             ("research", 6),
-            ("security_performance", 14),
+            ("security_performance", 15),
             ("testing", 7),
             ("ui_design", 0),
             ("writing", 3),

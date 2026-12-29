@@ -55,11 +55,7 @@ impl Core {
         // Without Git there is no commit, so no review to offer.
         let size = repository.then(|| self.review_offer_size(&project, &identity));
         let size = size.flatten();
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         self.store
             .record_project_identity(&project.to_string_lossy(), &identity)?;

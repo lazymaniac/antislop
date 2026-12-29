@@ -1,3 +1,4 @@
+use super::setup_and_conversations::insert_message_at;
 use super::*;
 mod comments;
 mod mail;
@@ -15,8 +16,8 @@ impl Store {
     /// Task events give completion order, including writers from older plans
     /// and conversations; creation order need not match execution order.
     pub fn approved_writer_results(&self, project: &str) -> Result<Vec<(String, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT t.base,t.result FROM events e
              JOIN tasks t ON t.id=json_extract(e.payload,'$.task')
              JOIN conversations c ON c.id=t.conversation_id
@@ -24,9 +25,9 @@ impl Store {
                AND e.kind='task' AND json_extract(e.payload,'$.status')='approved'
                AND t.status='approved' AND t.base IS NOT NULL AND t.result IS NOT NULL
              GROUP BY t.id ORDER BY max(e.seq) DESC",
-        )?;
-        let rows = statement.query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            [project],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
     }
 
     /// Records a message for `role` and announces it.
@@ -41,7 +42,7 @@ impl Store {
         mail: &Mail,
         source_turn: Option<&str>,
     ) -> Result<Mail> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let stored_text = self.content.encode(&mail.text)?;
         self.transaction(|tx| {
             let mail = insert_mail_row(tx, conversation, role, mail, source_turn, &stored_text)?;
@@ -108,9 +109,8 @@ impl Store {
             uuid::Uuid::parse_str(operation_id).is_ok(),
             "operation_id must be a UUID",
         )?;
-        let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
+        let _content_write = self.lock_content();
+        self.transaction(|tx| {
         let existing: Option<i64> = tx
             .query_row(
                 "SELECT comment_id FROM comment_operations WHERE conversation_id=?1 AND operation_id=?2",
@@ -119,23 +119,21 @@ impl Store {
             )
             .optional()?;
         if let Some(id) = existing {
-            let comment = comments::load_comment(self, &tx, id as u64)?;
-            tx.commit()?;
-            return Ok(comment);
+            return load_comment(self,tx,id as u64);
         }
-        let saved = persist_comment(self, &tx, conversation, comment, anchor, text)?;
+        let saved = persist_comment(self, tx, conversation, comment, anchor, text)?;
         tx.execute(
             "INSERT INTO comment_operations(conversation_id,operation_id,comment_id) VALUES(?1,?2,?3)",
             params![conversation, operation_id, saved.id as i64],
         )?;
-        tx.commit()?;
         Ok(saved)
+        })
     }
 
     /// Stores a comment on the plan as a draft: the user is still writing,
     /// and the orchestrator hears of it only when the user sends the review.
     pub fn add_draft_comment(&self, conversation: &str, comment: &Comment) -> Result<Comment> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let stored_text = self.content.encode(&comment.text)?;
         self.transaction(|tx| insert_draft_comment(self, tx, conversation, comment, &stored_text))
     }
@@ -143,26 +141,26 @@ impl Store {
     /// Hands every draft comment on `plan_id` to the orchestrator as one
     /// message, so that they are answered together in one turn.
     pub fn send_draft_comments(&self, conversation: &str, plan_id: &str) -> Result<Vec<Comment>> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         self.transaction(|tx| {
             let drafts = draft_comments(self, tx, conversation, plan_id)?;
             let text = self.content.encode(&draft_message(&drafts))?;
             let now = now_ms();
-            let message = insert_draft_message(tx, conversation, plan_id, &text, now)?;
+            let message = insert_message_at(tx, conversation, "user", &text, Some(plan_id), now)?;
             open_draft_comments(self, tx, conversation, drafts, message, now)
         })
     }
 
     pub fn set_comment_status(&self, conversation: &str, id: u64, status: &str) -> Result<Comment> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         self.transaction(|tx| {
             update_comment_status(tx, conversation, id, status)?;
             let mut comment = load_comment(self, tx, id)?;
             ensure_comment_was_sent(&comment, status)?;
             if status == "open" {
-                reopen_comment(self, tx, conversation, id, &mut comment)?;
+                reopen_comment(self, tx, conversation, &mut comment)?;
             }
-            append_comment_event(self, tx, conversation, &comment)?;
+            append_comment_event(self, tx, conversation, &comment, None)?;
             Ok(comment)
         })
     }

@@ -73,7 +73,5 @@ pub fn check_log<'a>(view: &'a View, role: &str) -> Option<&'a std::path::Path> 
 /// earlier round, which the present checks say nothing about.
 fn owned_task<'a>(view: &'a View, role: &str) -> Option<&'a TaskRow> {
     let (_, owner) = role.split_once(':')?;
-    view.tasks
-        .iter()
-        .find(|row| row.id == owner || row.uuid.as_deref() == Some(owner))
+    view.task_by_id_or_uuid(owner)
 }

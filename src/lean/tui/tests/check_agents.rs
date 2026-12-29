@@ -222,6 +222,28 @@ fn entries_of_other_agents_stay_after_their_turns() {
     assert!(roles.iter().all(|role| view.agents[*role].turns == 1));
 }
 
+#[test]
+fn unblock_on_a_review_agent_targets_that_agent_not_the_orchestrator() {
+    let mut app = App::test_app();
+    app.view = reviewing(&["code-reviewer:1"]);
+    app.select_node("code-reviewer:1".into());
+    app.open_unblock(None);
+    let modal = app.unblock.as_ref().expect("review agent unblock modal");
+    assert_eq!(modal.task, "code-reviewer:1");
+    assert_eq!(modal.title, "Code reviewer 1");
+    assert_eq!(modal.choices.len(), 1);
+    assert_eq!(
+        modal.choices[0].action,
+        crate::lean::RecoveryAction::RestartAgent
+    );
+
+    app.unblock = None;
+    app.open_unblock(Some("code-verifier:1".into()));
+    let modal = app.unblock.as_ref().expect("named verifier unblock modal");
+    assert_eq!(modal.task, "code-verifier:1");
+    assert_eq!(modal.title, "Fact checker 1");
+}
+
 fn screen(app: &mut App, width: u16, height: u16) -> String {
     let terminal = drawn_app(app, width, height);
     let cells = terminal.backend().buffer().content.chunks(width.into());

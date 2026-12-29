@@ -172,7 +172,7 @@ impl<'a> Brief<'a> {
     /// while somebody still compares the options for it.
     pub(super) fn subject(&self) -> Option<&'a TaskRow> {
         let own = self.unit.task.as_deref();
-        let own = own.and_then(|id| self.view.tasks.iter().find(|task| task.id == id));
+        let own = own.and_then(|id| self.view.task_by_id(id));
         own.or(self.task)
     }
 

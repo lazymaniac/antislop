@@ -199,12 +199,9 @@ pub(crate) fn finalize_no_quality_gates(mut specs: Vec<TaskContract>) -> Vec<Tas
         finalizer.deferred = deferred;
         return super::order_graph(specs.clone()).unwrap_or(specs);
     }
-    let mut id = "final-integration".to_owned();
-    let mut suffix = 2;
-    while specs.iter().any(|spec| spec.id == id) {
-        id = format!("final-integration-{suffix}");
-        suffix += 1;
-    }
+    let id = crate::lean::names::unique_id("final-integration", |id| {
+        specs.iter().all(|spec| spec.id != id)
+    });
     specs.push(TaskContract {
         quality_gate: false,
         integration_batch: true,

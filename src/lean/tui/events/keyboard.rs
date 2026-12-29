@@ -302,7 +302,7 @@ impl App {
                     .details
                     .as_ref()
                     .and_then(|details| details.task_id())
-                    .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
+                    .and_then(|id| self.view.task_by_id(id))
                     .is_some_and(|task| task.change_kind.has_delivery());
                 if let Some(tab) = super::super::workbench::tabs_for(key, delivery)
                     .get((digit as u8 - b'1') as usize)
@@ -590,7 +590,7 @@ impl App {
         };
         let delivery = details
             .task_id()
-            .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
+            .and_then(|id| self.view.task_by_id(id))
             .is_some_and(|task| task.change_kind.has_delivery());
         let current = self.navigation.presentation().tab;
         let next =

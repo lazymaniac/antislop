@@ -74,10 +74,9 @@ impl Store {
 
     /// The rows of a query for two texts.
     fn pairs(&self, sql: &str, values: impl Params) -> Result<Vec<(String, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(sql)?;
-        let rows = statement.query_map(values, |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_rows(&self.db(), sql, values, |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
     }
 }
 

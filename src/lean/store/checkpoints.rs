@@ -8,18 +8,13 @@ impl Store {
         plan: &str,
     ) -> Result<Vec<Value>> {
         let db = self.db();
-        let mut query = db.prepare(
-            "SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
+        let ids = query_column::<String>(&db, "SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
              AND status IN ('coordinating','failed','cancelled','needs_user','waiting','stale')
              AND base IS NOT NULL AND result IS NOT NULL AND base<>result
              AND coalesce(json_extract(spec,'$.change_kind'),'code')='code'
              AND NOT EXISTS(SELECT 1 FROM task_resume_results r JOIN tasks t ON t.id=r.task_id
                  WHERE r.source_task=tasks.id AND t.id<>tasks.id AND t.status IN ('queued','working','reviewing','approved'))
-             ORDER BY created_ms DESC,rowid DESC LIMIT 32",
-        )?;
-        let ids = query
-            .query_map(params![conversation, plan], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+             ORDER BY created_ms DESC,rowid DESC LIMIT 32", params![conversation, plan])?;
         ids.iter()
             .map(|id| checkpoint_source(&db, conversation, plan, id).map(|(_, value)| value))
             .collect()
