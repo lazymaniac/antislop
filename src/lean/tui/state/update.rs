@@ -35,178 +35,144 @@ fn by_card<T>(view: &View, roles: HashMap<String, T>) -> HashMap<String, T> {
     cards
 }
 
+struct TaskSnapshotReply {
+    conversation: ConversationKey,
+    plan: Option<String>,
+    generation: u64,
+    request_id: u64,
+    key: String,
+    round: u64,
+    task: Value,
+    documents: std::collections::HashMap<String, document::Document>,
+}
+
 impl App {
+    fn is_current_update(&self, conversation: &ConversationKey, generation: u64) -> bool {
+        generation == self.generation && *conversation == self.active_conversation_key()
+    }
+
     pub(in crate::lean::tui) fn apply_update_inner(&mut self, update: Update) {
-        match update {
-            Update::Conversations {
-                state_dir,
-                request_id,
-                result,
-            } => self.apply_conversations(state_dir, request_id, result),
-            Update::ConversationDeleted {
-                conversation,
-                project,
-                result,
-            } => self.apply_conversation_deleted(conversation, project, result),
-            update @ Update::SessionAction { .. } => self.apply_session_action_result(update),
-            Update::ResultDocument {
-                conversation,
-                generation,
-                key,
-                selection,
-                id,
-                result,
-            } => {
-                if conversation == self.active_conversation_key()
-                    && generation == self.generation
-                    && let Some(details) = self.details.as_mut().filter(|details| {
-                        details.key == key && details.result_metadata.contains_key(&id)
-                    })
-                {
-                    if details.result_loading.as_ref().is_some_and(
-                        |(loading_id, loading_selection, loading_generation)| {
-                            loading_id == &id
-                                && *loading_selection == selection
-                                && *loading_generation == generation
-                        },
-                    ) {
-                        details.result_loading = None;
+        // Each row forwards the named fields in order. The match stays exhaustive
+        // and handlers cannot receive a different kind of update by mistake.
+        macro_rules! dispatch {
+            ($($variant:ident { $($field:ident),+ } => $handler:ident,)+) => {
+                match update {
+                    $(Update::$variant { $($field,)+ .. } => self.$handler($($field),+),)+
+                    Update::Notice(text) => self.notice = Some(text),
+                    Update::Conversation(key) => self.apply_conversation(key),
+                    Update::ProjectReady { conn, conversation } => self.apply_project_ready(*conn, conversation),
+                    Update::NativeInputRejected { conversation, role, input, .. } => {
+                        self.recover_native_input(&conversation, &role, input);
                     }
-                    match result {
-                        Ok(document) => {
-                            details.documents.insert(id, document);
-                        }
-                        Err(error)
-                            if details.result_selection_generation == selection
-                                && details.selected_result_document.as_deref() == Some(&id) =>
-                        {
-                            details.result_error = Some((id, error));
-                        }
-                        Err(_) => {}
+                    Update::Task { conversation, plan, generation, request_id, key, round, task, documents } => {
+                        self.apply_task_snapshot(TaskSnapshotReply {
+                            conversation, plan, generation, request_id, key, round, task, documents,
+                        });
                     }
                 }
+            };
+        }
+        dispatch! {
+            Conversations { state_dir, request_id, result } => apply_conversations,
+            ConversationDeleted { conversation, project, result } => apply_conversation_deleted,
+            SessionAction { conversation, completion, operation_id, action, result, delivery_uncertain } =>
+                apply_session_action_result,
+            ResultDocument { conversation, generation, key, selection, id, result } =>
+                apply_result_document,
+            WorkbenchSessions { conversation, generation, request_id, result } =>
+                apply_workbench_sessions,
+            PlanHistory { conversation, generation, offset, reply } => apply_plan_history,
+            AgentMessage { conversation, recipient, operation, text, result } => apply_agent_message,
+            Config { project, save, reply } => apply_config,
+            ModelCandidates { project, editor_path, profile_path, target, generation, result } =>
+                apply_model_candidates,
+            Doing { conversation, generation, roles, quiet_since } => apply_doing,
+            Changes { conversation, generation, tasks } => apply_changes,
+            ExecutionQueue { conversation, generation, positions } => apply_execution_queue,
+            Events { conversation, generation, events, idle, observer } => apply_events,
+            Review { conversation, reply } => apply_review,
+            AgentFindings { conversation, role, result } => apply_agent_findings,
+            ConversationCreated { project, state_dir, request_id, generation, result } =>
+                apply_conversation_created,
+            ProjectStatus { daemon, path, conversations } => apply_project_status,
+            Attention { daemon, generation, serial, reply } => apply_attention,
+            RecoveryConsent { conversation, generation, plan, result } => apply_recovery_consent,
+            TaskFailed { conversation, generation, plan, request_id, key, error } => apply_task_failed,
+            Diff { conversation, plan, request_id, task, reply } => apply_diff,
+            InterviewResult { conversation, question, result } => apply_interview_result,
+            ApprovalResult { conversation, request, operation_id, result, delivery_uncertain } =>
+                apply_approval_result,
+            OfferAnswer { conversation, operation_id, accept, result } => apply_offer_answer,
+            SendResult { conversation, request_id, sent_text, result } => apply_send_result,
+            CommentResult { conversation, plan, operation_id, request_id, editor, result } =>
+                apply_comment_result,
+            PlanRevisionResult { conversation, reply } => apply_plan_revision_result,
+        }
+    }
+
+    fn apply_conversation(&mut self, key: ConversationKey) {
+        if key.daemon == self.daemon_key() {
+            self.open(key.conversation);
+        } else {
+            let _ = self.switch_to_conversation(&key, None);
+        }
+    }
+
+    fn apply_doing(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        roles: HashMap<String, crate::lean::native::Doing>,
+        quiet_since: HashMap<String, i64>,
+    ) {
+        if self.is_current_update(&conversation, generation) {
+            self.view.doing = by_card(&self.view, roles);
+            self.view.quiet_since = by_card(&self.view, quiet_since);
+        }
+    }
+
+    fn apply_changes(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        tasks: HashMap<String, crate::lean::git::ChangeStat>,
+    ) {
+        if self.is_current_update(&conversation, generation) {
+            self.view.changes = tasks;
+        }
+    }
+
+    fn apply_execution_queue(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        positions: HashMap<String, usize>,
+    ) {
+        if self.is_current_update(&conversation, generation) {
+            self.view.execution_queue = positions
+                .into_iter()
+                .map(|(role, position)| match planning_family(&role) {
+                    Some(_) => (role, position),
+                    None => (self.view.agent_key(&role), position),
+                })
+                .collect();
+        }
+    }
+
+    fn apply_recovery_consent(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        plan: String,
+        result: std::result::Result<crate::lean::tui::consent::RecoveryConsent, String>,
+    ) {
+        if self.is_current_update(&conversation, generation)
+            && self.view.plan.as_deref() == Some(&plan)
+        {
+            match result {
+                Ok(consent) => self.recovery_consent = Some(consent),
+                Err(error) => self.notice = Some(format!("✗ {error}")),
             }
-            update @ Update::NativeInputRejected { .. } => self.apply_native_input_rejected(update),
-            Update::WorkbenchSessions {
-                conversation,
-                generation,
-                request_id,
-                result,
-            } => {
-                if self.workbench_sessions_inflight.as_ref()
-                    == Some(&(conversation.clone(), generation, request_id))
-                {
-                    self.workbench_sessions_inflight = None;
-                }
-                if conversation == self.active_conversation_key()
-                    && generation == self.generation
-                    && request_id == self.workbench_sessions_request_id
-                    && !self.workbench_sessions_pending
-                {
-                    match result {
-                        Ok(sessions) => {
-                            self.workbench_sessions_after = self.workbench_sessions_fetch_after;
-                            self.workbench_sessions = sessions.clone();
-                            if let Some(details) = &mut self.details {
-                                details.sessions = sessions;
-                            }
-                        }
-                        Err(error) => {
-                            self.notice =
-                                Some(format!("Could not load CLI session owners: {error}"))
-                        }
-                    }
-                }
-                if self.workbench_sessions_inflight.is_none() && self.workbench_sessions_pending {
-                    self.fetch_workbench_sessions();
-                }
-            }
-            update @ Update::PlanHistory { .. } => self.apply_plan_history(update),
-            update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
-            update @ Update::Config { .. } => self.apply_config(update),
-            update @ Update::ModelCandidates { .. } => self.apply_model_candidates(update),
-            Update::Doing {
-                conversation,
-                generation,
-                roles,
-                quiet_since,
-            } => {
-                if conversation == self.active_conversation_key() && generation == self.generation {
-                    self.view.doing = by_card(&self.view, roles);
-                    self.view.quiet_since = by_card(&self.view, quiet_since);
-                }
-            }
-            Update::Changes {
-                conversation,
-                generation,
-                tasks,
-            } => {
-                if conversation == self.active_conversation_key() && generation == self.generation {
-                    self.view.changes = tasks;
-                }
-            }
-            Update::ExecutionQueue {
-                conversation,
-                generation,
-                positions,
-            } => {
-                if conversation == self.active_conversation_key() && generation == self.generation {
-                    self.view.execution_queue = positions
-                        .into_iter()
-                        .map(|(role, position)| match planning_family(&role) {
-                            Some(_) => (role, position),
-                            None => (self.view.agent_key(&role), position),
-                        })
-                        .collect();
-                }
-            }
-            update @ Update::Events { .. } => self.apply_events(update),
-            update @ Update::Conversation { .. } => self.apply_conversation(update),
-            Update::Review {
-                conversation,
-                reply,
-            } => self.apply_review(conversation, reply),
-            Update::AgentFindings {
-                conversation,
-                role,
-                result,
-            } => self.apply_agent_findings(conversation, role, result),
-            update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
-            update @ Update::ProjectReady { .. } => self.apply_project_ready(update),
-            update @ Update::ProjectStatus { .. } => self.apply_project_status(update),
-            update @ Update::Attention { .. } => self.apply_attention(update),
-            update @ Update::Notice { .. } => self.apply_notice(update),
-            Update::RecoveryConsent {
-                conversation,
-                generation,
-                plan,
-                task: _,
-                result,
-            } => {
-                if conversation == self.active_conversation_key()
-                    && generation == self.generation
-                    && self.view.plan.as_deref() == Some(&plan)
-                {
-                    match result {
-                        Ok(consent) => self.recovery_consent = Some(consent),
-                        Err(error) => self.notice = Some(format!("✗ {error}")),
-                    }
-                }
-            }
-            update @ Update::TaskFailed { .. } => self.apply_task_failed(update),
-            update @ Update::Task { .. } => self.apply_task(update),
-            update @ Update::Diff { .. } => self.apply_diff(update),
-            update @ Update::InterviewResult { .. } => self.apply_interview_result(update),
-            update @ Update::ApprovalResult { .. } => self.apply_approval_result(update),
-            Update::OfferAnswer {
-                conversation,
-                operation_id,
-                accept,
-                result,
-            } => self.apply_offer_answer(conversation, operation_id, accept, result),
-            update @ Update::SendResult { .. } => self.apply_send_result(update),
-            update @ Update::CommentResult { .. } => self.apply_comment_result(update),
-            update @ Update::PlanRevisionResult { .. } => self.apply_plan_revision_result(update),
         }
     }
 }

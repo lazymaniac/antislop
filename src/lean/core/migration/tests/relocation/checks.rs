@@ -38,7 +38,7 @@ fn failing_check(core: &Core, fixture: &Fixture, worker: &Path) -> Checked {
 
 /// Verifies `subject` in a Core opened for it.
 fn verify_after_start(fixture: &Fixture, command: &str, subject: Subject<'_>) -> Checked {
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     verify(&core, command, subject)
 }
 
@@ -89,7 +89,7 @@ fn a_first_baseline_keeps_a_checkout_that_waits_for_repair() {
     let stuck = fixture.worktree("stuck");
     refuse_repair(&stuck, true);
     let metadata = admin(&stuck);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let report = failing_check(&core, &fixture, &worker(&fixture, "worker"));
 
@@ -100,7 +100,7 @@ fn a_first_baseline_keeps_a_checkout_that_waits_for_repair() {
     drop(core);
 
     refuse_repair(&stuck, false);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     assert!(pending(&fixture).is_empty());
     assert_checkout(&stuck, &before);
@@ -127,7 +127,7 @@ fn renamed_with_baseline() -> Fixture {
     let info = fixture.project.join(".git/info");
     fs::create_dir_all(&info).unwrap();
     fs::write(info.join("exclude"), "output\n").unwrap();
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     assert_checks_base(&core, &fixture, "first");
     fs::write(baseline(&fixture).join("output"), "built").unwrap();
     drop(core);
@@ -156,7 +156,7 @@ fn reports_since(core: &Core, fixture: &Fixture, seen: usize) -> Vec<String> {
 #[test]
 fn a_renamed_baseline_is_repaired_and_keeps_its_build_output() {
     let fixture = renamed_with_baseline();
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     prune_worktrees(&core.store, &fixture.project).unwrap();
 
     let base = assert_checks_base(&core, &fixture, "moved");
@@ -175,7 +175,7 @@ fn a_refused_baseline_repair_is_retried_while_checks_go_on() {
     git::add_worktree(&fixture.project, &gone, "gone", &fixture.commit).unwrap();
     fs::remove_dir_all(&gone).unwrap();
     refuse_repair(&path, true);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let reports = reports_since(&core, &fixture, 0);
     let named = format!("{} still needs its Git link repaired: ", path.display());
@@ -190,7 +190,7 @@ fn a_refused_baseline_repair_is_retried_while_checks_go_on() {
     drop(core);
 
     refuse_repair(&path, false);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     assert_registered_in_place(&fixture);
     assert_kept_output(&fixture);
@@ -221,13 +221,13 @@ fn a_removed_baseline_is_no_longer_waited_for() {
         let path = baseline(&fixture);
         let metadata = admin(&path);
         refuse_repair(&path, true);
-        let core = Core::open(&fixture.state, config()).unwrap();
+        let core = Core::open_example(&fixture.state);
         assert_eq!(pending(&fixture), [path.to_str().unwrap()]);
         let seen = notices(&core, &fixture.conversation).len();
         drop(core);
         fs::remove_dir_all(fixture.state.join(removed)).unwrap();
 
-        let core = Core::open(&fixture.state, config()).unwrap();
+        let core = Core::open_example(&fixture.state);
 
         assert!(pending(&fixture).is_empty(), "{removed}");
         assert!(reports_since(&core, &fixture, seen).is_empty());
@@ -241,7 +241,7 @@ fn a_baseline_without_git_metadata_is_not_reported_and_is_created_again() {
     let fixture = renamed_with_baseline();
     fs::remove_dir_all(admin(&baseline(&fixture))).unwrap();
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     assert!(reports_since(&core, &fixture, 0).is_empty());
     assert!(pending(&fixture).is_empty());

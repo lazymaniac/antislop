@@ -133,7 +133,7 @@ fn deleting_a_session_removes_its_restart_hold() {
 }
 
 fn open_core(state: &Path, startup: Startup) -> Arc<Core> {
-    let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
     Core::open_with(state, config, startup).unwrap()
 }
 

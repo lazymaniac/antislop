@@ -187,21 +187,14 @@ enum MergeStep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
     use std::process::Command;
 
-    fn git(path: &std::path::Path, args: &[&str]) {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(path)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    use crate::test_resources::git_output as git;
+
+    fn init_project(project: &std::path::Path) {
+        git(project, &["init", "--initial-branch=main"]);
+        git(project, &["config", "user.name", "Test User"]);
+        git(project, &["config", "user.email", "test@example.test"]);
     }
 
     #[test]
@@ -210,9 +203,7 @@ mod tests {
         let project = directory.path().join("project");
         let state = directory.path().join("state");
         std::fs::create_dir_all(&project).unwrap();
-        git(&project, &["init", "--initial-branch=main"]);
-        git(&project, &["config", "user.name", "Test User"]);
-        git(&project, &["config", "user.email", "test@example.test"]);
+        init_project(&project);
         std::fs::write(project.join("base.txt"), "base\n").unwrap();
         git(&project, &["add", "base.txt"]);
         git(&project, &["commit", "-m", "base"]);
@@ -223,8 +214,7 @@ mod tests {
         git(&project, &["commit", "-m", "session result"]);
         git(&project, &["checkout", "main"]);
 
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -294,9 +284,7 @@ mod tests {
             let directory = tempfile::tempdir().unwrap();
             let project = directory.path().join("project");
             std::fs::create_dir_all(&project).unwrap();
-            git(&project, &["init", "--initial-branch=main"]);
-            git(&project, &["config", "user.name", "Test User"]);
-            git(&project, &["config", "user.email", "test@example.test"]);
+            init_project(&project);
             let commit = |file: &str, text: &str| {
                 std::fs::write(project.join(file), text).unwrap();
                 git(&project, &["add", file]);
@@ -311,9 +299,7 @@ mod tests {
                 if diverging { "file.txt" } else { "other.txt" },
                 "main edit\n",
             );
-            let config =
-                Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&directory.path().join("state"), config).unwrap();
+            let core = Core::open_example(&directory.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())
@@ -445,15 +431,12 @@ mod tests {
         let project = directory.path().join("project");
         let state = directory.path().join("state");
         std::fs::create_dir_all(&project).unwrap();
-        git(&project, &["init", "--initial-branch=main"]);
-        git(&project, &["config", "user.name", "Test User"]);
-        git(&project, &["config", "user.email", "test@example.test"]);
+        init_project(&project);
         std::fs::write(project.join("base.txt"), "base\n").unwrap();
         git(&project, &["add", "base.txt"]);
         git(&project, &["commit", "-m", "base"]);
 
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core.start(&project).unwrap();
         core.store
             .set_session_branch_name(&conversation.id, "feat/dedicated-branch")

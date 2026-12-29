@@ -210,11 +210,9 @@ fn pin_large_catalog(count: usize) -> (crate::lean::tasks::TaskContract, Vec<Rev
             )
         })
         .collect();
-    let config = crate::config::Config::from_toml(&format!(
-        "{}\n{entries}",
-        include_str!("../../../../examples/antislop.toml")
-    ))
-    .unwrap();
+    let config =
+        crate::config::Config::from_toml(&format!("{}\n{entries}", crate::config::EXAMPLE_TOML))
+            .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.db");
     let store = Store::open(&path).unwrap();

@@ -11,7 +11,7 @@ pub(super) fn page_size(limit: Option<usize>) -> usize {
     limit.unwrap_or(PAGE).clamp(1, PAGE)
 }
 
-pub(super) fn skipped(
+pub(in crate::lean::daemon::dispatch) fn skipped(
     context: &Context<'_>,
     conversation: &str,
     after: &str,
@@ -26,7 +26,7 @@ pub(super) fn skipped(
     Ok(json!({"skipped": view::skipped(&files), "more": more}))
 }
 
-pub(super) fn page(
+pub(in crate::lean::daemon::dispatch) fn page(
     context: &Context<'_>,
     conversation: &str,
     after: (u64, u32),

@@ -302,9 +302,7 @@ mod tests {
     #[test]
     fn generated_options_wait_for_each_producer_and_unlock_the_writer_after_approval() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -386,9 +384,7 @@ mod tests {
     #[test]
     fn deferred_tasks_cannot_schedule_or_launch_but_independent_work_is_runnable() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -444,18 +440,11 @@ mod tests {
                 .to_string()
                 .contains("deferred")
         );
-        let spec = agent::Spec {
-            provider: crate::config::ProviderKind::Codex,
-            binary: dir.path().join("must-not-launch"),
-            args: vec![],
-            model: None,
-            effort: None,
-            cwd: dir.path().to_path_buf(),
-            runtime: core.state.clone(),
-            add_dirs: vec![],
-
-            resume: None,
-        };
+        let spec = core.test_spec(
+            crate::config::ProviderKind::Codex,
+            dir.path().join("must-not-launch"),
+            dir.path().to_path_buf(),
+        );
         let role = format!("worker:{}", tasks[0].id);
         assert!(
             core.native

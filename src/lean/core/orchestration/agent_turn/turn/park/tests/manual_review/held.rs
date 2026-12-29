@@ -177,14 +177,11 @@ fn changed_goal(manual: &Manual) -> PlanRevision {
     let mut spec: TaskContract = serde_json::from_value(manual.row().spec).unwrap();
     spec.goal = "Fix it another way".into();
     PlanRevision {
-        plan: manual.task.plan_id.clone(),
-        base_revision: store.plan_revision(&manual.task.plan_id).unwrap(),
-        reason: "another way".into(),
-        scope: None,
         tasks: vec![spec],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: vec![],
+        ..PlanRevision::new(
+            manual.task.plan_id.clone(),
+            store.plan_revision(&manual.task.plan_id).unwrap(),
+            "another way".into(),
+        )
     }
 }

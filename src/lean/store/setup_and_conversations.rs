@@ -3,11 +3,8 @@ use super::*;
 use crate::lean::CODE_REVIEW;
 use rusqlite::Transaction;
 
-#[path = "setup_and_conversations/completion_actions.rs"]
 mod completion_actions;
-#[path = "setup_and_conversations/goal.rs"]
 mod goal;
-#[path = "setup_and_conversations/schema.rs"]
 mod schema;
 use schema::{
     add_repeated_findings, add_review_choices, initialize_base_tables, initialize_plan_tables,
@@ -91,6 +88,19 @@ impl Store {
         self.connection.lock().expect("store mutex")
     }
 
+    /// Commits the entire operation on success. An error drops the transaction
+    /// and rolls back its writes before the database lock is released.
+    pub(super) fn transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let result = operation(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub(in crate::lean) fn record_project_identity(
         &self,
         project: &str,
@@ -126,12 +136,11 @@ impl Store {
     }
 
     pub fn create_conversation(&self, project: &str) -> Result<Conversation> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let conversation = insert_conversation(&tx, project)?;
-        crate::lean::store::workflow::begin_interview(&tx, &conversation.id)?;
-        tx.commit()?;
-        Ok(conversation)
+        self.transaction(|tx| {
+            let conversation = insert_conversation(tx, project)?;
+            crate::lean::store::workflow::begin_interview(tx, &conversation.id)?;
+            Ok(conversation)
+        })
     }
 
     pub fn conversation(&self, id: &str) -> Result<Conversation> {
@@ -199,119 +208,9 @@ impl Store {
             .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
             .query_map([conversation], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        tx.execute(
-            "DELETE FROM interview_reframings WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM result_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM agent_answer_waits WHERE request IN (SELECT id FROM agent_questions WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM agent_questions WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM agent_results WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM agent_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM turn_assignments WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM interruption_claims WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM workflow_cancellations WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM turn_inputs WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM scope_revision_proposals WHERE request IN (SELECT id FROM plan_revision_jobs WHERE conversation_id=?1)",[conversation])?;
-        tx.execute("DELETE FROM plan_scopes WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)",[conversation])?;
-        tx.execute("DELETE FROM scope_documents WHERE scope_id IN (SELECT id FROM scopes WHERE conversation_id=?1)",[conversation])?;
-        tx.execute(
-            "DELETE FROM scopes WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM conversation_sources WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM turn_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_review_risks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_result_sources WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR producer_task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_source_revisions WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_artifact_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR source_task IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_resume_results WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR source_task IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_contracts WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM integration_attempts WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM plan_revision_jobs WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM plan_heads WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM plan_activations WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM comment_scopes WHERE comment_id IN (SELECT id FROM comments WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM comments WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM approvals WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM approval_modes WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM teams WHERE conversation_id=?1", [conversation])?;
-        tx.execute(
-            "DELETE FROM request_operations WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM artifact_deliveries WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM replan_blockers WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM agent_operations WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM mail_scopes WHERE mail_id IN (SELECT id FROM mail WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM mail_sources WHERE mail_id IN (SELECT id FROM mail WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM turn_scopes WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM run_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM moved_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
-        tx.execute("DELETE FROM task_rounds WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
-        tx.execute(
-            "DELETE FROM checks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM tasks WHERE conversation_id=?1", [conversation])?;
-        tx.execute("DELETE FROM turns WHERE conversation_id=?1", [conversation])?;
-        tx.execute("DELETE FROM plans WHERE conversation_id=?1", [conversation])?;
-        tx.execute(
-            "DELETE FROM session_workflow WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM messages WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute(
-            "DELETE FROM events WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM mail WHERE conversation_id=?1", [conversation])?;
-        tx.execute(
-            "DELETE FROM pauses WHERE conversation_id=?1",
-            [conversation],
-        )?;
-        tx.execute("DELETE FROM conversations WHERE id=?1", [conversation])?;
+        for statement in DELETE_SESSION {
+            tx.execute(statement, [conversation])?;
+        }
         // `runtime_names` has no foreign key and its rows are deliberately kept
         // when a session is deleted, because the checkout or branch may still
         // exist; the kept row reserves the name permanently and lets cleanup
@@ -326,8 +225,7 @@ impl Store {
 
     /// Stores a message and announces it in the event log in one transaction.
     pub fn add_message(&self, conversation: &str, author: &str, text: &str) -> Result<Message> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
-        self.add_message_with_content_lock(conversation, author, text)
+        self.add_message_with_images(conversation, author, text, &[])
     }
 
     pub(in crate::lean) fn add_message_with_images(
@@ -360,16 +258,28 @@ impl Store {
                 .unwrap_or("image");
             images.push(self.content.store_image(name, &bytes)?);
         }
+        self.add_message_with_content_lock(conversation, author, text, &images)
+    }
+
+    pub(super) fn add_message_with_content_lock(
+        &self,
+        conversation: &str,
+        author: &str,
+        text: &str,
+        images: &[crate::lean::content::ImageReference],
+    ) -> Result<Message> {
         let stored_text = self.content.encode(text)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let seq = insert_message(&tx, conversation, author, &stored_text)?;
-        for image in images {
-            tx.execute("INSERT INTO message_images(message_seq,image_id,mime_type,bytes,name) VALUES(?1,?2,?3,?4,?5)",
-                params![seq as i64, image.id, image.mime_type, image.bytes as i64, image.name])?;
-        }
-        self.record_message_effects(&tx, conversation, author, text, seq)?;
-        tx.commit()?;
+        let seq = self.transaction(|tx| {
+            let seq = insert_message(tx, conversation, author, &stored_text)?;
+            for image in images {
+                tx.execute(
+                    "INSERT INTO message_images(message_seq,image_id,mime_type,bytes,name) VALUES(?1,?2,?3,?4,?5)",
+                    params![seq as i64, image.id, image.mime_type, image.bytes as i64, image.name],
+                )?;
+            }
+            self.record_message_effects(tx, conversation, author, text, seq)?;
+            Ok(seq)
+        })?;
         Ok(Message {
             seq,
             author: author.into(),
@@ -414,38 +324,12 @@ impl Store {
     ) -> Result<()> {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let stored_message = message.map(|text| self.content.encode(text)).transpose()?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        append_run_event(
-            &tx,
-            conversation,
-            Some(plan),
-            "code_review",
-            payload.clone(),
-        )?;
-        if let Some(text) = stored_message {
-            insert_message(&tx, conversation, CODE_REVIEW, &text)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub(super) fn add_message_with_content_lock(
-        &self,
-        conversation: &str,
-        author: &str,
-        text: &str,
-    ) -> Result<Message> {
-        let stored_text = self.content.encode(text)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let seq = insert_message(&tx, conversation, author, &stored_text)?;
-        self.record_message_effects(&tx, conversation, author, text, seq)?;
-        tx.commit()?;
-        Ok(Message {
-            seq,
-            author: author.into(),
-            text: text.into(),
+        self.transaction(|tx| {
+            append_run_event(tx, conversation, Some(plan), "code_review", payload.clone())?;
+            if let Some(text) = stored_message {
+                insert_message(tx, conversation, CODE_REVIEW, &text)?;
+            }
+            Ok(())
         })
     }
 }
@@ -593,3 +477,61 @@ fn validate_database(connection: &Connection, path: &Path) -> Result<u32> {
     )?;
     Ok(found)
 }
+
+// Delete child rows before the rows used to look them up. All statements
+// share the same transaction and bind the conversation id to ?1.
+const DELETE_SESSION: &[&str] = &[
+    "DELETE FROM interview_reframings WHERE conversation_id=?1",
+    "DELETE FROM result_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM agent_answer_waits WHERE request IN (SELECT id FROM agent_questions WHERE conversation_id=?1)",
+    "DELETE FROM agent_questions WHERE conversation_id=?1",
+    "DELETE FROM agent_results WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM agent_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM turn_assignments WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM interruption_claims WHERE conversation_id=?1",
+    "DELETE FROM workflow_cancellations WHERE conversation_id=?1",
+    "DELETE FROM turn_inputs WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM scope_revision_proposals WHERE request IN (SELECT id FROM plan_revision_jobs WHERE conversation_id=?1)",
+    "DELETE FROM plan_scopes WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)",
+    "DELETE FROM scope_documents WHERE scope_id IN (SELECT id FROM scopes WHERE conversation_id=?1)",
+    "DELETE FROM scopes WHERE conversation_id=?1",
+    "DELETE FROM conversation_sources WHERE conversation_id=?1",
+    "DELETE FROM turn_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM task_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_review_risks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_result_sources WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR producer_task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_source_revisions WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_artifact_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR source_task IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_resume_results WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR source_task IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM task_contracts WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM integration_attempts WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM plan_revision_jobs WHERE conversation_id=?1",
+    "DELETE FROM plan_heads WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)",
+    "DELETE FROM plan_activations WHERE conversation_id=?1",
+    "DELETE FROM comment_scopes WHERE comment_id IN (SELECT id FROM comments WHERE conversation_id=?1)",
+    "DELETE FROM comments WHERE conversation_id=?1",
+    "DELETE FROM approvals WHERE conversation_id=?1",
+    "DELETE FROM approval_modes WHERE conversation_id=?1",
+    "DELETE FROM teams WHERE conversation_id=?1",
+    "DELETE FROM request_operations WHERE conversation_id=?1",
+    "DELETE FROM artifact_deliveries WHERE conversation_id=?1",
+    "DELETE FROM replan_blockers WHERE conversation_id=?1",
+    "DELETE FROM agent_operations WHERE conversation_id=?1",
+    "DELETE FROM mail_scopes WHERE mail_id IN (SELECT id FROM mail WHERE conversation_id=?1)",
+    "DELETE FROM mail_sources WHERE mail_id IN (SELECT id FROM mail WHERE conversation_id=?1)",
+    "DELETE FROM turn_scopes WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM run_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM moved_contexts WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)",
+    "DELETE FROM task_rounds WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM checks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)",
+    "DELETE FROM tasks WHERE conversation_id=?1",
+    "DELETE FROM turns WHERE conversation_id=?1",
+    "DELETE FROM plans WHERE conversation_id=?1",
+    "DELETE FROM session_workflow WHERE conversation_id=?1",
+    "DELETE FROM messages WHERE conversation_id=?1",
+    "DELETE FROM events WHERE conversation_id=?1",
+    "DELETE FROM mail WHERE conversation_id=?1",
+    "DELETE FROM pauses WHERE conversation_id=?1",
+    "DELETE FROM conversations WHERE id=?1",
+];

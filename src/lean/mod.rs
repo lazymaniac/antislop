@@ -410,10 +410,53 @@ struct TurnSetup<'a> {
     profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
-
     upto_message: u64,
     recovery_origin: Option<String>,
     assignment: Option<store::WorkflowAssignment>,
     /// Input generation of the selection pinned before reviewer launch.
     review_generation: Option<i64>,
+}
+
+impl<'a> TurnSetup<'a> {
+    fn new(
+        session_policy: SessionPolicy,
+        conversation: &'a str,
+        role: String,
+        profile: Result<ProfileChain>,
+        cwd: PathBuf,
+    ) -> Self {
+        Self {
+            session_policy,
+            conversation,
+            plan_id: None,
+            role,
+            profile,
+            cwd,
+            add_dirs: Vec::new(),
+            upto_message: 0,
+            recovery_origin: None,
+            assignment: None,
+            review_generation: None,
+        }
+    }
+
+    /// The caller chooses the round. A worker can start the next round before
+    /// the task snapshot reflects it.
+    fn for_round(
+        conversation: &'a str,
+        task: &Task,
+        round: u32,
+        role: String,
+        profile: Result<ProfileChain>,
+        cwd: PathBuf,
+    ) -> Self {
+        let policy = SessionPolicy::TaskRound {
+            task: task.id.clone(),
+            round,
+        };
+        Self {
+            plan_id: Some(task.plan_id.clone()),
+            ..Self::new(policy, conversation, role, profile, cwd)
+        }
+    }
 }

@@ -8,7 +8,6 @@ use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 use prompt::{PlannerPrompt, planner_prompt_text};
 
-#[path = "planner_turn/prompt.rs"]
 mod prompt;
 use super::handled::{Shown, append_history};
 use super::request_context::{Origin, RequestContext, SessionRequest};
@@ -404,20 +403,19 @@ fn authored_contracts<'a>(
 
 fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
     TurnSetup {
-        session_policy: SessionPolicy::Role,
-        conversation: context.conversation,
         plan_id: context.plan_id.clone(),
-        role: PLANNER.into(),
-        profile: context
-            .config
-            .resolve_chain(WorkKind::Planning, RoleKind::Planner),
-        cwd: context.project.clone(),
-        add_dirs: vec![],
-
         upto_message: context.upto,
         recovery_origin: context.recovery_origin.clone(),
         assignment: context.assignment.clone(),
-        review_generation: None,
+        ..TurnSetup::new(
+            SessionPolicy::Role,
+            context.conversation,
+            PLANNER.into(),
+            context
+                .config
+                .resolve_chain(WorkKind::Planning, RoleKind::Planner),
+            context.project.clone(),
+        )
     }
 }
 
@@ -614,7 +612,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
     use crate::lean::prompt_context::SessionStart;
 
     fn task() -> serde_json::Value {
@@ -624,8 +621,7 @@ mod tests {
     #[test]
     fn a_planner_reports_a_blocker_only_after_its_plan_was_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -670,8 +666,7 @@ mod tests {
     #[test]
     fn requested_replan_can_return_a_capability_blocker_without_faking_a_submission() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -737,8 +732,7 @@ mod tests {
     #[test]
     fn reviewer_findings_and_user_decisions_return_to_the_planner() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -864,8 +858,7 @@ mod tests {
         core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
             .unwrap();
         drop(core);
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let restored = Core::open(&dir.path().join("state"), config).unwrap();
+        let restored = Core::open_example(&dir.path().join("state"));
         let pending = restored
             .store
             .open_user_decision(&id)
@@ -878,8 +871,7 @@ mod tests {
     #[test]
     fn planner_blocks_on_mockup_decision_until_answered() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -973,8 +965,7 @@ mod tests {
     #[test]
     fn submit_plan_ignores_foreign_and_superseded_open_decisions() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -1244,8 +1235,7 @@ mod tests {
     #[test]
     fn a_replan_request_hands_the_next_turn_to_the_planner() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -1307,8 +1297,7 @@ mod replan_blocker_tests {
     #[test]
     fn identical_replans_leave_one_blocker_until_new_user_input() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core
             .store
             .create_conversation(directory.path().to_str().unwrap())

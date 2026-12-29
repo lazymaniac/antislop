@@ -241,7 +241,7 @@ impl Renamed {
     fn start_until_renamed(&self) {
         let mut seen = 0;
         for _ in 0..STARTS {
-            let core = Core::open(&self.fixture.state, config()).unwrap();
+            let core = Core::open_example(&self.fixture.state);
             let reported = notices(&core, &self.fixture.conversation).split_off(seen);
             seen += reported.len();
             if self.check_start(&reported) {
@@ -302,7 +302,7 @@ fn a_broken_worktree_does_not_block_startup() {
     symlink(&elsewhere, fixture.worktree("link")).unwrap();
     rename_state(&mut fixture);
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let valid = fixture.worktree("valid");
     assert_checkout(&valid, &before);
@@ -425,7 +425,7 @@ fn a_pending_repair_outlasts_startup_cleanup_and_other_sessions() {
     refuse_repair(&stuck, true);
     let metadata = admin(&stuck);
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let shown = notices(&core, &fixture.conversation);
     let notice = shown
@@ -453,7 +453,7 @@ fn a_pending_repair_outlasts_startup_cleanup_and_other_sessions() {
     drop(core);
 
     refuse_repair(&stuck, false);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     assert!(pending(&fixture).is_empty());
     assert_checkout(&stuck, &before);
@@ -525,7 +525,7 @@ fn an_unavailable_repository_blocks_pruning_until_it_returns_or_the_checkout_goe
 #[test]
 fn a_pending_merge_checkout_is_reported_and_left_alone() {
     let mut fixture = Fixture::new(1);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     let done = finished_session(&core, &fixture.project, result_file("done"));
     finish(&core, &done);
     drop(core);
@@ -535,7 +535,7 @@ fn a_pending_merge_checkout_is_reported_and_left_alone() {
     let scratch = fixture.state.join("session-merges").join(&session);
     refuse_repair(&scratch, true);
     let before = work(&scratch);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let result = merge(&core, &done);
 
@@ -557,7 +557,7 @@ fn session_branch(fixture: &Fixture, session: &Conversation) -> String {
 
 fn pending_session_checkout(audited: bool) -> (Fixture, Conversation, PathBuf) {
     let mut fixture = Fixture::new(1);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     let session = finished_session(&core, &fixture.project, |worktree| {
         if audited {
             Fixture::dirty(worktree);
@@ -582,7 +582,7 @@ fn a_pending_session_checkout_holds_back_its_session_until_repaired() {
     let branch = session_branch(&fixture, &session);
     let tip = || git::ok(&fixture.project, &["rev-parse", &branch]).unwrap();
     let (before, former_tip) = (work(&checkout), tip());
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     core.activity.finishing.lock().unwrap().remove(id);
     let untouched = || {
         assert_eq!(
@@ -638,7 +638,7 @@ fn a_pending_session_checkout_holds_back_its_session_until_repaired() {
     drop(core);
 
     refuse_repair(&checkout, false);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     finish(&core, &session);
 
     for (file, contents) in [
@@ -660,10 +660,10 @@ fn a_removed_session_checkout_completes_only_what_was_audited() {
         let branch = session_branch(&fixture, &session);
         let tip = || git::ok(&fixture.project, &["rev-parse", &branch]).unwrap();
         let former_tip = tip();
-        drop(Core::open(&fixture.state, config()).unwrap());
+        drop(Core::open_example(&fixture.state));
         fs::remove_dir_all(&checkout).unwrap();
 
-        let core = Core::open(&fixture.state, config()).unwrap();
+        let core = Core::open_example(&fixture.state);
 
         assert!(pending(&fixture).is_empty());
         if audited {
@@ -692,7 +692,7 @@ fn a_removed_session_checkout_completes_only_what_was_audited() {
 #[test]
 fn a_pending_task_checkout_is_kept_while_its_session_finishes() {
     let mut fixture = Fixture::new(1);
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     let session = finished_session(&core, &fixture.project, result_file("result"));
     let task = core.store.latest_plan(&session.id).unwrap().remove(0);
     let writer = worktree_path(&core.state, &task).unwrap();
@@ -733,7 +733,7 @@ fn a_pending_task_checkout_is_kept_while_its_session_finishes() {
         }
     };
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     kept();
     release_settled_views(&core.store, &core.state).unwrap();
     finish(&core, &session);

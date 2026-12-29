@@ -2,7 +2,6 @@
 //! result. Integration never overwrites the user's uncommitted edits and never
 //! leaves conflict markers in the project: it is checked in memory first.
 
-#[path = "git/recovery.rs"]
 mod recovery;
 pub(in crate::lean) use read::{
     Blobs, blob_texts, check_text, output_text, project_prefix, require_commit,

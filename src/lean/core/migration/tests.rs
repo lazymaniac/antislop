@@ -3,7 +3,6 @@ mod scratch_names;
 mod sessions;
 
 use super::*;
-use crate::config::Config;
 use crate::lean::core::task::runtime;
 use crate::lean::names;
 use crate::lean::store::runtime_moves::rewrite_stored_paths;
@@ -13,14 +12,6 @@ use serde_json::Value;
 use std::cmp::Reverse;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
-
-fn config() -> Config {
-    Config::from_toml(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    )))
-    .unwrap()
-}
 
 const AMPLE: Budget = Budget {
     limit: Duration::from_secs(600),
@@ -478,7 +469,7 @@ fn legacy_checkouts_move_to_compact_names_with_their_work() {
         ["1"]
     );
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     let sourced = |task: usize| {
         let task = core
             .store
@@ -722,7 +713,7 @@ fn a_report_reaches_the_owning_conversation() {
         ],
     );
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let events = core
         .store
@@ -970,7 +961,7 @@ fn a_symlinked_worktrees_root_is_reported_and_does_not_stop_startup() {
     fs::rename(&worktrees, &elsewhere).unwrap();
     symlink(&elsewhere, &worktrees).unwrap();
 
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
 
     let events = core
         .store

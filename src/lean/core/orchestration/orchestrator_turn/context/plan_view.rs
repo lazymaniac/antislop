@@ -28,12 +28,7 @@ mod tests {
     #[test]
     fn current_plan_snapshot_contains_recovery_states_without_polluting_contracts() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        )))
-        .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap().id;
         let specs = ["failed", "stalled", "done"]
             .map(|id| json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Check","change_kind": "none", "kind":"analysis"}));

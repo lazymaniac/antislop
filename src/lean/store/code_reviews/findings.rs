@@ -105,22 +105,18 @@ impl Store {
         ids: &[String],
         marked: bool,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let revision = bump(&tx, review)?;
-        require_all(&tx, review, ids, marked)?;
-        let mut changed = 0;
-        for id in ids {
-            changed += tx.execute(
-                "UPDATE code_review_findings SET marked=?3,revision=?4
-                 WHERE review=?1 AND id=?2 AND marked<>?3",
-                params![review, id, marked, revision],
-            )?;
-        }
-        if changed > 0 {
-            tx.commit()?;
-        }
-        Ok(())
+        self.update_review(review, |tx, revision| {
+            require_all(tx, review, ids, marked)?;
+            let mut changed = 0;
+            for id in ids {
+                changed += tx.execute(
+                    "UPDATE code_review_findings SET marked=?3,revision=?4
+                     WHERE review=?1 AND id=?2 AND marked<>?3",
+                    params![review, id, marked, revision],
+                )?;
+            }
+            Ok(changed > 0)
+        })
     }
 
     fn finding_text(&self, stored: &StoredFinding) -> Result<FindingText> {

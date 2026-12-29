@@ -254,5 +254,4 @@ pub fn next_step(view: &View, row: &TaskRow) -> String {
 
 #[cfg(test)]
 #[cfg(test)]
-#[path = "taskinfo/tests.rs"]
 mod tests;

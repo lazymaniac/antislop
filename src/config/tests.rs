@@ -10,9 +10,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, iter, thread};
 
+impl Config {
+    #[track_caller]
+    pub(crate) fn example() -> Self {
+        Self::from_toml(EXAMPLE_TOML).unwrap()
+    }
+}
+
 #[test]
 fn configuration_errors_explain_location_and_repair_without_values() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     for (source, expected, repair) in [
         (
             example.replace("effort = \"high\"", "effort = \"secret-value\""),
@@ -44,7 +51,7 @@ fn configuration_errors_explain_location_and_repair_without_values() {
 
 #[test]
 fn effort_levels_reach_the_cli() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     for (name, expected) in [
         ("low", "low"),
         ("medium", "medium"),
@@ -82,7 +89,7 @@ fn effort_levels_reach_the_cli() {
 
 #[test]
 fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
-    let text = include_str!("../../examples/antislop.toml");
+    let text = EXAMPLE_TOML;
     let config = Config::from_toml(text).unwrap();
     for kind in config
         .routing
@@ -128,7 +135,7 @@ fn profile_command_supports_platform_launchers_for_workers_and_reviewers() {
         "{}\n\
          [profiles.execution]\nprovider = \"codex\"\ncommand = \"omlx launch codex\"\neffort = \"high\"\n\
          [profiles.review]\nprovider = \"codex\"\ncommand = [\"ollama\", \"launch\", \"codex\"]\neffort = \"medium\"\n",
-        include_str!("../../examples/antislop.toml").replace(
+        EXAMPLE_TOML.replace(
             "[routing.implementation]\nexecutor = \"agent\"\nreviewer = \"agent\"",
             "[routing.implementation]\nexecutor = \"execution\"\nreviewer = \"review\"",
         )
@@ -214,7 +221,7 @@ fn command_resolution_preserves_precedence_and_argument_order() {
 
 #[test]
 fn a_route_to_a_missing_profile_is_rejected() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     config
         .routing
         .get_mut(&WorkKind::Research)
@@ -225,7 +232,7 @@ fn a_route_to_a_missing_profile_is_rejected() {
 
 #[test]
 fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     config
         .providers
         .get_mut(&ProviderKind::Codex)
@@ -269,7 +276,7 @@ fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
 
 #[test]
 fn validation_issues_locate_missing_sections_and_routes() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     config.providers.clear();
     config.profiles.clear();
     config.routing.remove(&WorkKind::Options);
@@ -292,7 +299,7 @@ fn validation_issues_locate_missing_sections_and_routes() {
 
 #[test]
 fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     // Several independent failures, in traversal order: provider binary,
     // profile model, then a routing reviewer.
     config
@@ -348,7 +355,7 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
 
 #[test]
 fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     config.schema_version = 5;
     config.providers.clear();
     let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
@@ -362,7 +369,7 @@ fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
 
 #[test]
 fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     let mut shared = config.profiles["agent"].clone();
     shared.provider = ProviderKind::Pi;
     config.providers.insert(
@@ -420,7 +427,7 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
 
 #[test]
 fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
-    let original = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let original = Config::example();
     let mut config = original.clone();
     config.orchestrator.profile = "missing".into();
     assert!(config.validate().is_err());
@@ -450,7 +457,7 @@ fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
 
 #[test]
 fn obsolete_configuration_is_rejected_without_echoing_values() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     for (header, field) in [
         ("[providers.codex]", "isolation = \"read_only\""),
         ("[providers.codex]", "isolation_levels = [\"read_only\"]"),
@@ -489,7 +496,7 @@ fn obsolete_configuration_is_rejected_without_echoing_values() {
 
 #[test]
 fn required_rigor_routes_are_always_validated() {
-    let source = include_str!("../../examples/antislop.toml");
+    let source = EXAMPLE_TOML;
     for kind in [
         WorkKind::Options,
         WorkKind::Analysis,
@@ -524,7 +531,7 @@ fn ui_design_round_trips_through_serde_and_work_kind_names() {
 fn advisory_ui_design_requires_no_routing_entry() {
     // Example-shaped configurations never carried [routing.ui_design]; the
     // advisory exemption keeps them valid across the upgrade.
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     config.routing.remove(&WorkKind::UiDesign);
     assert!(!config.routing.contains_key(&WorkKind::UiDesign));
     config.validate().unwrap();
@@ -539,7 +546,7 @@ fn advisory_ui_design_requires_no_routing_entry() {
 
 #[test]
 fn the_planner_resolves_the_planning_executor_and_nothing_else() {
-    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     let planner_profile = config.profiles["agent"].clone();
     config
         .profiles
@@ -578,7 +585,7 @@ fn the_planner_resolves_the_planning_executor_and_nothing_else() {
 
 #[test]
 fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructions() {
-    let source = include_str!("../../examples/antislop.toml");
+    let source = EXAMPLE_TOML;
     for field in ["required_gates", "local_options"] {
         let text = source.replace("[policy]", &format!("[policy]\n{field} = false"));
         let error = Config::from_toml(&text).unwrap_err().to_string();
@@ -615,7 +622,7 @@ fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructi
 fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     let fixture = crate::test_resources::tempdir();
     let path = fixture.path().join("antislop.toml");
-    fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
+    fs::write(&path, EXAMPLE_TOML).unwrap();
     let loaded = Config::load(&path).unwrap();
     let executor = loaded
         .resolve(WorkKind::Implementation, RoleKind::Executor)
@@ -642,8 +649,8 @@ fn load_and_resolve_preserve_file_error_context_and_role_selection() {
 #[test]
 fn previous_configuration_schemas_are_rejected_without_a_fallback() {
     for version in [2, 3, 4, 5] {
-        let source = include_str!("../../examples/antislop.toml")
-            .replace("schema_version = 6", &format!("schema_version = {version}"));
+        let source =
+            EXAMPLE_TOML.replace("schema_version = 6", &format!("schema_version = {version}"));
         let error = Config::from_toml(&source).unwrap_err().to_string();
         assert!(error.contains("schema_version = 6"), "{error}");
     }
@@ -651,7 +658,7 @@ fn previous_configuration_schemas_are_rejected_without_a_fallback() {
 
 #[test]
 fn removed_permission_and_execution_budget_settings_are_rejected() {
-    let source = include_str!("../../examples/antislop.toml");
+    let source = EXAMPLE_TOML;
     for setting in [
         r#"mode = "supervised""#,
         "unrestricted = true",
@@ -674,20 +681,19 @@ fn removed_permission_and_execution_budget_settings_are_rejected() {
 fn legacy_context_route_is_rejected_with_migration_guidance() {
     let text = format!(
         "{}\n[routing.context]\nexecutor = \"deleted-context-agent\"\nreviewer = \"deleted-reviewer\"\n",
-        include_str!("../../examples/antislop.toml")
+        EXAMPLE_TOML
     );
     let error = Config::from_toml(&text).unwrap_err().to_string();
     assert!(error.contains("retired routing work kind"), "{error}");
     // The same word elsewhere is only a wrong value.
-    let text = include_str!("../../examples/antislop.toml")
-        .replace("provider = \"agy\"", "provider = \"security\"");
+    let text = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"security\"");
     let error = Config::from_toml(&text).unwrap_err().to_string();
     assert!(error.contains("unsupported value; expected"), "{error}");
 }
 
 #[test]
 fn a_configuration_error_tells_a_wrong_value_from_wrong_toml() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     let message = |text: &str| Config::from_toml(text).unwrap_err().to_string();
     let command = message(&example.replace("binary = \"agy\"", "command = 5"));
     assert!(
@@ -705,7 +711,7 @@ fn a_configuration_error_tells_a_wrong_value_from_wrong_toml() {
 
 #[test]
 fn a_syntax_error_names_the_risk_list_it_is_in_and_no_other() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     let message = |before: &str| {
         let text = format!("{before}\n{example}");
         Config::from_toml(&text).unwrap_err().to_string()
@@ -730,7 +736,7 @@ fn an_unreadable_configuration_file_is_named() {
 
 #[test]
 fn settings_that_change_nothing_are_warned_about() {
-    let source = include_str!("../../examples/antislop.toml").replace(
+    let source = EXAMPLE_TOML.replace(
         "provider = \"agy\"",
         "provider = \"gemini\"\nbinary = \"one\"\ncommand = \"two\"",
     );
@@ -756,7 +762,7 @@ fn settings_that_change_nothing_are_warned_about() {
 
 #[test]
 fn work_that_nobody_is_configured_for_names_the_table_to_add() {
-    let example = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let example = Config::example();
     let mut config = example;
     config.routing.remove(&WorkKind::SecurityPerformance);
     let error = config
@@ -768,8 +774,7 @@ fn work_that_nobody_is_configured_for_names_the_table_to_add() {
 
 #[test]
 fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
-    let example = include_str!("../../examples/antislop.toml")
-        .replace("provider = \"agy\"", "provider = \"pi\"");
+    let example = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"pi\"");
     for (command, binary, prefix) in [
         (r#""pi""#, "pi", vec![]),
         (r#""unsloth start pi""#, "unsloth", vec!["start", "pi"]),
@@ -812,8 +817,7 @@ fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
 
 #[test]
 fn pi_invalid_settings_keep_existing_configuration_diagnostics() {
-    let example = include_str!("../../examples/antislop.toml")
-        .replace("provider = \"agy\"", "provider = \"pi\"");
+    let example = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"pi\"");
     for (before, after, expected) in [
         (
             "binary = \"pi\"",
@@ -841,7 +845,7 @@ fn pi_invalid_settings_keep_existing_configuration_diagnostics() {
 
 #[test]
 fn single_agent_is_optional_and_rejects_non_boolean_values() {
-    let example = include_str!("../../examples/antislop.toml");
+    let example = EXAMPLE_TOML;
     let legacy = example.replace("single_agent = false", "");
     assert!(!Config::from_toml(&legacy).unwrap().policy.single_agent);
     let serial = example.replace("single_agent = false", "single_agent = true");
@@ -1787,7 +1791,7 @@ else:
 }
 
 fn example_with_fallbacks(agent_list: &str, codex_profiles: &[(&str, &str)]) -> String {
-    let mut text = include_str!("../../examples/antislop.toml").replace(
+    let mut text = EXAMPLE_TOML.replace(
         "[profiles.agent]\n",
         &format!("[profiles.agent]\nfallback = {agent_list}\n"),
     );
@@ -1889,7 +1893,7 @@ fn a_fallback_chain_is_depth_first_without_repeats() {
 
 #[test]
 fn a_version_6_file_without_fallback_loads_and_serializes_as_before() {
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
     assert_eq!(config.schema_version, 6);
     let serialized = serde_json::to_string(&config).unwrap();
     assert!(!serialized.contains("fallback"), "{serialized}");
@@ -1923,7 +1927,7 @@ fn a_same_provider_fallback_warns_without_blocking_the_load() {
 
 #[test]
 fn code_size_limits_are_optional_and_checked() {
-    let source = include_str!("../../examples/antislop.toml");
+    let source = EXAMPLE_TOML;
     let read = |extra: &str| Config::from_toml(&format!("{source}\n{extra}"));
     let default = read("").unwrap();
     assert!(default.code_size.enabled);
@@ -1954,7 +1958,7 @@ fn code_size_limits_are_optional_and_checked() {
 
 #[test]
 fn verification_commands_are_optional_and_never_blank() {
-    let source = include_str!("../../examples/antislop.toml");
+    let source = EXAMPLE_TOML;
     assert!(
         Config::from_toml(source).unwrap().verification.is_empty(),
         "nothing runs unless the project asks for it"

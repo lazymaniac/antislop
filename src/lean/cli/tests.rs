@@ -15,7 +15,7 @@ fn removed_trust_flag_is_rejected_without_a_compatibility_mode() {
 fn parsing_the_options_creates_nothing() {
     let fixture = test_tempdir();
     let config = fixture.path().join("config.toml");
-    let source = include_str!("../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     std::fs::write(&config, source).unwrap();
     let before = std::fs::read_dir(fixture.path())
         .unwrap()

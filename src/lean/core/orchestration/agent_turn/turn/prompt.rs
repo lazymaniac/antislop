@@ -443,15 +443,12 @@ mod tests {
                             turn,
                         };
                         let spec = agent::Spec {
-                            provider: crate::config::ProviderKind::Codex,
-                            binary: "unused-preview".into(),
-                            args: vec![],
-                            model: None,
-                            effort: None,
-                            cwd: project.clone(),
-                            runtime: core.state.clone(),
-                            add_dirs: vec![],
                             resume: state.resume.clone(),
+                            ..core.test_spec(
+                                crate::config::ProviderKind::Codex,
+                                "unused-preview".into(),
+                                project.clone(),
+                            )
                         };
                         let preflight = super::super::check_retained_inputs(&core, &state);
                         if reviewer {
@@ -756,17 +753,11 @@ mod tests {
             )
             .unwrap();
         let task = &tasks[0];
-        let spec = agent::Spec {
-            provider: crate::config::ProviderKind::Codex,
-            binary: "unused-preview".into(),
-            args: vec![],
-            model: None,
-            effort: None,
-            cwd: PathBuf::from(core.store.conversation(&conversation).unwrap().project),
-            runtime: core.state.clone(),
-            add_dirs: vec![],
-            resume: None,
-        };
+        let spec = core.test_spec(
+            crate::config::ProviderKind::Codex,
+            "unused-preview".into(),
+            PathBuf::from(core.store.conversation(&conversation).unwrap().project),
+        );
         let expected = format!(
             "`antislop activate --binary FILE --conversation {conversation} --task {} --config CONFIG --state {}`",
             task.id,

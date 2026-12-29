@@ -96,7 +96,7 @@ fn deleting_a_session_cannot_remove_content_from_a_concurrent_message_write() {
     // This is the window that used to let deletion clean up the newly written
     // file before its message row could reference it.
     store
-        .add_message_with_content_lock(&retained.id, "user", &"concurrent ".repeat(20_000))
+        .add_message_with_content_lock(&retained.id, "user", &"concurrent ".repeat(20_000), &[])
         .unwrap();
     drop(content_write);
     delete.join().unwrap().unwrap();

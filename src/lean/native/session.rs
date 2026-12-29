@@ -3,7 +3,6 @@ use crate::config::ProviderKind;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use bindings::{bind_part_of_role, configure_tool_phase, update_review_selection};
 use std::cell::{Cell, LazyCell};
-#[path = "session/bindings.rs"]
 mod bindings;
 mod detection;
 mod identity;

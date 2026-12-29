@@ -3,43 +3,60 @@ use serde_json::json;
 use std::path::Path;
 
 impl App {
-    pub(super) fn apply_plan_history(&mut self, update: Update) {
-        match update {
-            Update::PlanHistory {
-                conversation,
-                generation,
-                offset,
-                reply,
-            } => {
-                if conversation == self.active_conversation_key()
-                    && generation == self.generation
-                    && let Some(browser) = self
-                        .plan_history
-                        .as_mut()
-                        .filter(|browser| browser.offset == offset)
-                {
-                    match reply {
-                        Ok(page) => browser.loaded(page),
-                        Err(error) => {
-                            browser.loading = false;
-                            browser.error = Some(error);
-                        }
-                    }
-                }
-            }
-            _ => unreachable!("update routed to wrong handler"),
+    pub(super) fn apply_project_ready(
+        &mut self,
+        conn: workspace::ProjectConn,
+        conversation: Option<String>,
+    ) {
+        let notice = conn.client.notice.clone();
+        let index = self.register_project(conn);
+        self.switch_project(index, conversation);
+        if notice.is_some() {
+            self.notice = notice;
         }
     }
 
-    pub(super) fn apply_config(&mut self, update: Update) {
-        let Update::Config {
-            project,
-            save,
-            reply,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_attention(
+        &mut self,
+        daemon: PathBuf,
+        generation: u64,
+        serial: u64,
+        reply: std::result::Result<Value, String>,
+    ) {
+        self.attention.apply(&daemon, generation, serial, reply);
+        self.sync_stop_reasons();
+        self.try_complete_attention_landing();
+    }
+
+    pub(super) fn apply_plan_history(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        offset: usize,
+        reply: std::result::Result<crate::lean::store::PlansPage, String>,
+    ) {
+        if self.is_current_update(&conversation, generation)
+            && let Some(browser) = self
+                .plan_history
+                .as_mut()
+                .filter(|browser| browser.offset == offset)
+        {
+            match reply {
+                Ok(page) => browser.loaded(page),
+                Err(error) => {
+                    browser.loading = false;
+                    browser.error = Some(error);
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_config(
+        &mut self,
+        project: String,
+        save: bool,
+        reply: std::result::Result<Value, String>,
+    ) {
         let active = project == self.client.state_dir().to_string_lossy();
         if save {
             self.apply_config_save(&project, active, reply);
@@ -53,18 +70,15 @@ impl App {
     /// fetch started before a project switch still lands in its own editor.
     /// Stale generations and provider/binary/command/args drift are dropped
     /// inside the editor itself.
-    pub(in crate::lean::tui) fn apply_model_candidates(&mut self, update: Update) {
-        let Update::ModelCandidates {
-            project,
-            editor_path,
-            profile_path,
-            target,
-            generation,
-            result,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_model_candidates(
+        &mut self,
+        project: String,
+        editor_path: String,
+        profile_path: Vec<String>,
+        target: config::DiscoveryTarget,
+        generation: u64,
+        result: crate::config::ModelListing,
+    ) {
         let active = project == self.client.state_dir().to_string_lossy();
         let editor = if active {
             self.config_editor.as_mut()
@@ -218,30 +232,14 @@ impl App {
         // the active project's notice is left untouched.
     }
 
-    pub(super) fn apply_conversation(&mut self, update: Update) {
-        match update {
-            Update::Conversation(key) => {
-                if key.daemon == self.daemon_key() {
-                    self.open(key.conversation);
-                } else {
-                    let _ = self.switch_to_conversation(&key, None);
-                }
-            }
-            _ => unreachable!("update routed to wrong handler"),
-        }
-    }
-
-    pub(super) fn apply_conversation_created(&mut self, update: Update) {
-        let Update::ConversationCreated {
-            project,
-            state_dir,
-            request_id,
-            generation,
-            result,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_conversation_created(
+        &mut self,
+        project: PathBuf,
+        state_dir: PathBuf,
+        request_id: u64,
+        generation: u64,
+        result: std::result::Result<String, String>,
+    ) {
         let id = match result {
             Ok(id) if !id.is_empty() => id,
             Ok(_) => {
@@ -309,76 +307,36 @@ impl App {
         }
     }
 
-    pub(super) fn apply_project_ready(&mut self, update: Update) {
-        match update {
-            Update::ProjectReady { conn, conversation } => {
-                let notice = conn.client.notice.clone();
-                let index = self.register_project(*conn);
-                self.switch_project(index, conversation);
-                if notice.is_some() {
-                    self.notice = notice;
-                }
-            }
-            _ => unreachable!("update routed to wrong handler"),
+    pub(super) fn apply_project_status(
+        &mut self,
+        daemon: PathBuf,
+        path: PathBuf,
+        mut conversations: Vec<Value>,
+    ) {
+        let daemon = attention::daemon_key(&daemon);
+        let present: std::collections::HashSet<String> = conversations
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(str::to_owned))
+            .collect();
+        self.deleted_conversations.retain(|key, owner| {
+            key.daemon != daemon || *owner != path || present.contains(&key.conversation)
+        });
+        conversations.retain(|item| {
+            item["id"].as_str().is_none_or(|id| {
+                !self.deleted_conversations.contains_key(&ConversationKey {
+                    daemon: daemon.clone(),
+                    conversation: id.to_owned(),
+                })
+            })
+        });
+        if let Some(project) = self.projects.iter_mut().find(|p| p.path == path) {
+            project.conversations = conversations;
         }
-    }
-
-    pub(super) fn apply_project_status(&mut self, update: Update) {
-        match update {
-            Update::ProjectStatus {
-                daemon,
-                path,
-                mut conversations,
-            } => {
-                let daemon = attention::daemon_key(&daemon);
-                let present: std::collections::HashSet<String> = conversations
-                    .iter()
-                    .filter_map(|item| item["id"].as_str().map(str::to_owned))
-                    .collect();
-                self.deleted_conversations.retain(|key, owner| {
-                    key.daemon != daemon || *owner != path || present.contains(&key.conversation)
-                });
-                conversations.retain(|item| {
-                    item["id"].as_str().is_none_or(|id| {
-                        !self.deleted_conversations.contains_key(&ConversationKey {
-                            daemon: daemon.clone(),
-                            conversation: id.to_owned(),
-                        })
-                    })
-                });
-                if let Some(project) = self.projects.iter_mut().find(|p| p.path == path) {
-                    project.conversations = conversations;
-                }
-            }
-            _ => unreachable!("update routed to wrong handler"),
-        }
-    }
-
-    pub(super) fn apply_attention(&mut self, update: Update) {
-        let Update::Attention {
-            daemon,
-            generation,
-            serial,
-            reply,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
-        self.attention.apply(&daemon, generation, serial, reply);
-        self.sync_stop_reasons();
-        self.try_complete_attention_landing();
     }
 
     /// The attention entries of every connected daemon.
     pub fn attention_queue(&self) -> &attention::AttentionQueue {
         &self.attention
-    }
-
-    pub(super) fn apply_notice(&mut self, update: Update) {
-        let Update::Notice(text) = update else {
-            unreachable!("update routed to wrong handler");
-        };
-        self.notice = Some(text);
     }
 }
 

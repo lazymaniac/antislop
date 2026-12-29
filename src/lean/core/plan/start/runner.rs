@@ -2,7 +2,6 @@ use super::*;
 use crate::lean::core::orchestration::unanswered::PendingOrchestration;
 use crate::lean::daemon::activation::draining;
 
-#[path = "runner/reporting.rs"]
 mod reporting;
 use reporting::has_blocked_tasks;
 
@@ -440,11 +439,7 @@ mod deferred_tests {
     use tempfile::tempdir;
 
     fn approved_plan(dir: &Path) -> (Arc<Core>, String, String) {
-        let core = Core::open(
-            &dir.join("state"),
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap(),
-        )
-        .unwrap();
+        let core = Core::open(&dir.join("state"), Config::example()).unwrap();
         let conversation = core
             .store
             .create_conversation(dir.to_str().unwrap())
@@ -525,7 +520,7 @@ mod deferred_tests {
         record(&core, &audit);
         drop(core);
 
-        let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
+        let config = Config::from_toml(crate::config::EXAMPLE_TOML);
         let state = dir.path().join("state");
         let core = Core::open_with(&state, config.unwrap(), Startup::Hold).unwrap();
 
@@ -729,11 +724,7 @@ mod deferred_tests {
     #[test]
     fn a_plan_read_error_is_reported_and_releases_the_running_plan() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(
-            &dir.path().join("state"),
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap(),
-        )
-        .unwrap();
+        let core = Core::open(&dir.path().join("state"), Config::example()).unwrap();
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -785,9 +776,7 @@ mod deferred_tests {
     #[test]
     fn held_work_returns_control_instead_of_spinning_the_plan_runner() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -829,11 +818,7 @@ mod cancellation_tests {
     #[test]
     fn cancelled_plan_does_not_publish_or_wake_orchestration() {
         let directory = tempfile::tempdir().unwrap();
-        let mut configuration = Config::from_toml(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        )))
-        .unwrap();
+        let mut configuration = Config::example();
         for provider in configuration.providers.values_mut() {
             provider.binary = directory.path().join("must-not-launch");
             provider.command = None;
@@ -885,9 +870,7 @@ mod send_deletion_tests {
     #[test]
     fn send_registration_is_serialized_with_deletion() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())

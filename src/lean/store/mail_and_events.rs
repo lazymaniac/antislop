@@ -3,9 +3,7 @@ use crate::lean::tasks::status;
 use rusqlite::{MappedRows, Row, Transaction};
 use serde_json::json;
 
-#[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
-#[path = "mail_and_events/plan_events.rs"]
 pub(super) mod plan_events;
 
 pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
@@ -24,6 +22,33 @@ pub(super) fn log_turn_event(
         params![conversation, turn, plan, kind, payload.to_string(), created_ms],
     )?;
     Ok(())
+}
+
+impl SessionInfo {
+    pub(super) const SELECT: &'static str =
+        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message,
+                started_ms, finished_ms, pid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile,
+                rowid AS sort_rowid
+         FROM turns";
+
+    pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(SessionInfo {
+            turn_id: row.get(0)?,
+            plan_id: row.get(1)?,
+            role: row.get(2)?,
+            provider: row.get(3)?,
+            session_id: row.get(4)?,
+            status: row.get(5)?,
+            error: row.get(6)?,
+            upto_message: row.get::<_, i64>(7)? as u64,
+            started_ms: row.get(8)?,
+            finished_ms: row.get(9)?,
+            pid: row.get(10)?,
+            profile: row.get(11)?,
+            switched_to: None,
+        })
+    }
 }
 
 impl Store {
@@ -89,28 +114,11 @@ impl Store {
     pub fn sessions(&self, conversation: &str) -> Result<Vec<SessionInfo>> {
         self.conversation(conversation)?;
         let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid,
-                (SELECT profile FROM run_contexts WHERE turn_id=turns.id)
-             FROM turns WHERE conversation_id=?1 ORDER BY started_ms ASC, rowid ASC",
-        )?;
-        let rows = statement.query_map([conversation], |row| {
-            Ok(SessionInfo {
-                turn_id: row.get(0)?,
-                plan_id: row.get(1)?,
-                role: row.get(2)?,
-                provider: row.get(3)?,
-                session_id: row.get(4)?,
-                status: row.get(5)?,
-                error: row.get(6)?,
-                upto_message: row.get::<_, i64>(7)? as u64,
-                started_ms: row.get(8)?,
-                finished_ms: row.get(9)?,
-                pid: row.get(10)?,
-                profile: row.get(11)?,
-                switched_to: None,
-            })
-        })?;
+        let mut statement = db.prepare(&format!(
+            "{} WHERE conversation_id=?1 ORDER BY started_ms ASC, sort_rowid ASC",
+            SessionInfo::SELECT
+        ))?;
+        let rows = statement.query_map([conversation], SessionInfo::from_row)?;
         let mut sessions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
         provider_blocks::name_switched_turns(&db, conversation, &mut sessions)?;
         Ok(sessions)

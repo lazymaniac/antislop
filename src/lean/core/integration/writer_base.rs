@@ -261,8 +261,7 @@ mod tests {
     #[test]
     fn a_legacy_plan_base_record_is_read_and_updated_in_place() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let records = core.state.join("plan-bases");
         create_dir_all(&records).unwrap();
         let legacy = hash("plan".as_bytes());
@@ -288,8 +287,7 @@ mod tests {
         write(root.join("initial"), "initial").unwrap();
         let base = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
         let state = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state.path().join("state"), config).unwrap();
+        let core = Core::open_example(&state.path().join("state"));
         let worktrees = core.state.join("worktrees");
         let task = "12345678-1111-4111-8111-111111111111";
         let combine = |spec: &str| format!("base-{}", hash(format!("4:plan{spec}").as_bytes()));
@@ -359,8 +357,7 @@ mod tests {
     #[test]
     fn a_failed_legacy_probe_registers_no_name() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
 
         // A file where the records directory belongs fails the probe with
         // something other than a missing entry; outside a repository git
@@ -382,8 +379,7 @@ mod tests {
     #[test]
     fn old_or_corrupt_plan_base_is_reported_without_reinterpreting_it_as_a_commit() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let path = core.plan_base_path("plan").unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         for raw in ["0123456789012345678901234567890123456789", "{truncated"] {

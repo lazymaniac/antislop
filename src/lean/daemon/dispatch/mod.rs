@@ -1,11 +1,5 @@
 use super::*;
 
-#[derive(Debug)]
-pub(super) enum Route {
-    Handled(Value),
-    Unmatched(Request),
-}
-
 pub(super) fn handle(
     core: &Arc<Core>,
     project: &Path,
@@ -52,9 +46,12 @@ fn handle_request(context: &Context<'_>, request: Request) -> Result<Value> {
 }
 
 fn route_request(context: &Context<'_>, request: Request) -> Result<Value> {
-    match route_all(context, request)? {
-        Route::Handled(value) => Ok(value),
-        Route::Unmatched(_) => Err(Error::Invalid("unhandled daemon request".into())),
+    match request {
+        Request::Control(request) => control::route(context, request),
+        Request::Conversation(request) => conversation::route(context, request),
+        Request::History(request) => history::route(context, request),
+        Request::Session(request) => history::session(context, request),
+        Request::Terminal(request) => terminal::route(context, request),
     }
 }
 
@@ -78,9 +75,7 @@ fn ensure_accepting(core: &Core, request: &Request) -> Result<()> {
         !core.state.join("stopped").exists()
             || matches!(
                 request,
-                Request::Control(crate::lean::daemon::ControlRequest::Identity)
-                    | Request::Control(crate::lean::daemon::ControlRequest::Shutdown)
-                    | Request::Control(crate::lean::daemon::ControlRequest::ForceShutdown)
+                Request::Control(C::Identity | C::Shutdown | C::ForceShutdown)
             ),
         "the daemon is stopping",
     )
@@ -103,35 +98,6 @@ fn is_supervision(request: &Request) -> bool {
     )
 }
 
-type Router = for<'a> fn(&Context<'a>, Request) -> Result<Route>;
-
-fn route_all(context: &Context<'_>, request: Request) -> Result<Route> {
-    route_pipeline(
-        context,
-        request,
-        &[
-            config::route,
-            control::route,
-            planning::route,
-            conversation::route,
-            code_review::route,
-            terminal::route,
-            history::route,
-        ],
-    )
-}
-
-fn route_pipeline(context: &Context<'_>, request: Request, routers: &[Router]) -> Result<Route> {
-    let mut request = request;
-    for router in routers {
-        match router(context, request)? {
-            Route::Handled(value) => return Ok(Route::Handled(value)),
-            Route::Unmatched(unmatched) => request = unmatched,
-        }
-    }
-    Ok(Route::Unmatched(request))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,8 +107,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Arc::new(Core::open(&directory.path().join("state"), config).unwrap());
+        let core = Arc::new(Core::open_example(&directory.path().join("state")));
         let conversation = core
             .store
             .create_conversation(&project.to_string_lossy())
@@ -224,8 +189,7 @@ mod tests {
             .current_dir(&project)
             .output()
             .unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Arc::new(Core::open(&directory.path().join("state"), config).unwrap());
+        let core = Arc::new(Core::open_example(&directory.path().join("state")));
         let conversation = core
             .store
             .create_conversation(&project.to_string_lossy())
@@ -308,8 +272,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Arc::new(Core::open(&directory.path().join("state"), config).unwrap());
+        let core = Arc::new(Core::open_example(&directory.path().join("state")));
         let response = handle(
             &core,
             &project,
@@ -348,18 +311,37 @@ mod history;
 mod planning;
 mod terminal;
 
-fn validate_project_conversation(core: &Core, project: &Path, conversation: &str) -> Result<()> {
-    let conv = core.store.conversation(conversation)?;
-    let owner = core.store.repository_id(&project.to_string_lossy())?;
-    let target = core.store.repository_id(&conv.project)?;
-    require(
-        conv.project == project.to_string_lossy() || (owner.is_some() && owner == target),
-        &format!(
-            "conversation {conversation} does not belong to project {}",
-            project.display()
-        ),
-    )?;
-    Ok(())
+impl Context<'_> {
+    fn check_conversation(&self, conversation: &str) -> Result<()> {
+        let core = self.core;
+        let project = self.project;
+        let conv = core.store.conversation(conversation)?;
+        let owner = core.store.repository_id(&project.to_string_lossy())?;
+        let target = core.store.repository_id(&conv.project)?;
+        require(
+            conv.project == project.to_string_lossy() || (owner.is_some() && owner == target),
+            &format!(
+                "conversation {conversation} does not belong to project {}",
+                project.display()
+            ),
+        )
+    }
+
+    /// Older clients omit the conversation on task and check requests.
+    fn check_task(
+        &self,
+        conversation: Option<&str>,
+        plan: &str,
+        id: &str,
+    ) -> Result<()> {
+        if let Some(conversation) = conversation {
+            self.check_conversation(conversation)?;
+            validate_conversation_plan(self.core, conversation, plan)?;
+        } else {
+            self.check_conversation(&self.core.store.plan_conversation(plan)?)?;
+        }
+        validate_plan_task(self.core, plan, id)
+    }
 }
 
 fn validate_conversation_plan(core: &Core, conversation: &str, plan: &str) -> Result<()> {
@@ -367,14 +349,12 @@ fn validate_conversation_plan(core: &Core, conversation: &str, plan: &str) -> Re
         core.store
             .plan_belongs_to_conversation(conversation, plan)?,
         &format!("plan {plan} does not belong to conversation {conversation}"),
-    )?;
-    Ok(())
+    )
 }
 
 fn validate_plan_task(core: &Core, plan: &str, task_id: &str) -> Result<()> {
     require(
         core.store.task_in_plan(plan, task_id)?,
         &format!("task {task_id} does not belong to plan {plan}"),
-    )?;
-    Ok(())
+    )
 }

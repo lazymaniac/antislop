@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::Config;
 use crate::id;
 use crate::lean::Core;
 use crate::lean::store::RevisionLease;
@@ -9,9 +8,7 @@ use std::collections::BTreeSet;
 use std::fs::create_dir_all;
 use tempfile::{TempDir, tempdir};
 
-#[path = "tests/backfill.rs"]
 mod backfill;
-#[path = "tests/lookup.rs"]
 mod lookup;
 
 fn registry() -> (TempDir, Store) {
@@ -144,15 +141,8 @@ fn proposed_and_revised_tasks_allocate_compact_names_and_survive_reopen() {
         serde_json::from_value(writer_spec("t2", "add-registry")).unwrap();
     let specs = vec![existing_spec, added_spec.clone()];
     let revision = PlanRevision {
-        scope: None,
-        plan: plan_id.clone(),
-        base_revision: 0,
-        reason: "Add second task".into(),
         tasks: vec![added_spec],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(plan_id.clone(), 0, "Add second task".into())
     };
     let (request, _) = store
         .reserve_revision_job(&conversation, "add-task", &revision)
@@ -440,8 +430,7 @@ fn task_serialization_and_freshness_ignore_the_checkout_name() {
     let project = dir.path().join("repo");
     create_dir_all(&project).unwrap();
     let state = dir.path().join("state");
-    let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&state, config).unwrap();
+    let core = Core::open_example(&state);
     let conversation = core
         .store
         .create_conversation(project.to_str().unwrap())

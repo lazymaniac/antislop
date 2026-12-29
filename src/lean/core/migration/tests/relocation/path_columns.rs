@@ -105,7 +105,7 @@ fn an_interview_handoff_keeps_its_session_across_the_rename() {
     let completed = fixture.state.join("pi/sessions/done.jsonl");
 
     for _start in 0..2 {
-        let core = Core::open(&fixture.state, config()).unwrap();
+        let core = Core::open_example(&fixture.state);
         for (handoff, expected) in claimed.iter().zip(&expected) {
             assert_resumes(&core, handoff, expected);
         }
@@ -136,7 +136,7 @@ fn only_check_logs_below_the_state_directory_are_rewritten() {
     let expected = renamed(&fixture, &former, logs);
 
     for _start in 0..2 {
-        drop(Core::open(&fixture.state, config()).unwrap());
+        drop(Core::open_example(&fixture.state));
         let stored = fixture.lines("SELECT log FROM verification_checks ORDER BY tree");
         assert_eq!(stored, expected);
     }

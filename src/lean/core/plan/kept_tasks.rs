@@ -114,8 +114,7 @@ mod tests {
     #[test]
     fn a_plan_keeps_named_approved_tasks_unchanged() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let id = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -179,7 +178,7 @@ mod tests {
     #[test]
     fn kept_tasks_and_their_options_finalize_to_the_approved_contracts() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let id = core
             .store

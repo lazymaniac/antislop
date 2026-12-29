@@ -73,15 +73,14 @@ impl Store {
             choices.reviewers > 0,
             "a review needs at least one reviewer",
         )?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        bump(&tx, review)?;
-        tx.execute(
-            "UPDATE code_reviews SET reviewers=?2,trifles=?3 WHERE id=?1",
-            params![review, choices.reviewers, choices.trifles],
-        )?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            bump(tx, review)?;
+            tx.execute(
+                "UPDATE code_reviews SET reviewers=?2,trifles=?3 WHERE id=?1",
+                params![review, choices.reviewers, choices.trifles],
+            )?;
+            Ok(())
+        })
     }
 }
 

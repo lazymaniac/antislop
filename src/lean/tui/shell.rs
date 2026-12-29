@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn rendering_failure_preserves_unsaved_config_draft() {
-        let source = include_str!("../../../examples/antislop.toml");
+        let source = crate::config::EXAMPLE_TOML;
         let path = "/project/antislop.toml".to_owned();
         let mut app = App::test_app();
         app.config_editor =
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn pending_save_is_verified_against_the_stored_toml_without_reemitting() {
-        let source = include_str!("../../../examples/antislop.toml");
+        let source = crate::config::EXAMPLE_TOML;
         let path = "/project/antislop.toml".to_owned();
         let mut app = App::test_app();
         app.config_editor =
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn distinct_render_failures_keep_a_bounded_history_and_the_latest_reason() {
-        let source = include_str!("../../../examples/antislop.toml");
+        let source = crate::config::EXAMPLE_TOML;
         let mut app = App::test_app();
         app.config_editor = Some(
             crate::lean::tui::config::ConfigEditor::new(source, "antislop.toml".into()).unwrap(),

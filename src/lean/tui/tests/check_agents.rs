@@ -11,7 +11,6 @@ use crate::lean::tui::{Theme, workbench};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-#[path = "check_agents/findings.rs"]
 mod findings;
 
 fn event(seq: u64, kind: &str, turn: &str, payload: Value) -> Value {

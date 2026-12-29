@@ -12,5 +12,4 @@ pub use json::decode;
 pub const MCP_BODY: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
-#[path = "transport/tests.rs"]
 mod tests;

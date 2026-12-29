@@ -116,8 +116,7 @@ mod tests {
         std::fs::write(project.join("a.txt"), "one\ntwo\n").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let state = directory.path().join("state");
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         let store = &core.store;
         let conversation = store.create_conversation(project.to_str().unwrap());
         let conversation = conversation.unwrap().id;

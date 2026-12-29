@@ -211,7 +211,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Continuati
 echo '{"type":"turn.completed"}'
 "#).unwrap();
     fixture_cli::interactive(&executor);
-    let config = include_str!("../../../../examples/antislop.toml")
+    let config = crate::config::EXAMPLE_TOML
         .replace("provider = \"agy\"", "provider = \"codex\"")
         .replace(
             "binary = \"codex\"",

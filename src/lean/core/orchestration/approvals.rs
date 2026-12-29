@@ -366,5 +366,4 @@ pub(in crate::lean) fn approver(
 }
 
 #[cfg(test)]
-#[path = "approvals/tests.rs"]
 mod tests;

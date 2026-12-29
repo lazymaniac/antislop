@@ -188,18 +188,15 @@ impl App {
 
     /// Apply a reply to the completion and attempt that dispatched it. The
     /// card may be absent from the view while its conversation is replaying.
-    pub(in crate::lean::tui) fn apply_session_action_result(&mut self, update: Update) {
-        let Update::SessionAction {
-            conversation,
-            completion,
-            operation_id,
-            action,
-            result,
-            delivery_uncertain,
-        } = update
-        else {
-            unreachable!()
-        };
+    pub(in crate::lean::tui) fn apply_session_action_result(
+        &mut self,
+        conversation: ConversationKey,
+        completion: u64,
+        operation_id: String,
+        action: SessionActionKind,
+        result: SessionActionResult,
+        delivery_uncertain: bool,
+    ) {
         let Some(submission) = self
             .session_action_submissions
             .get_mut(&conversation)

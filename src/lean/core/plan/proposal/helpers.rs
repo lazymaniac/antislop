@@ -1,10 +1,8 @@
 use super::*;
 
-#[path = "helpers/recording.rs"]
 mod recording;
 use recording::*;
 
-#[path = "helpers/review.rs"]
 pub(in crate::lean::core) mod review;
 
 impl Core {
@@ -202,8 +200,7 @@ mod tests {
     #[test]
     fn running_plan_rejects_replacement_tools_and_late_publication_without_changing_workers() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let conversation = core
             .store
@@ -385,8 +382,7 @@ mod tests {
     #[test]
     fn publication_uses_the_new_rigor_when_selection_changes_during_review() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let conversation = core
             .store
@@ -488,8 +484,7 @@ mod retention_tests {
     #[test]
     fn planner_keep_preserves_completed_work_in_preview_and_after_acceptance() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
         crate::lean::git::ok(&project, &["init", "-q"]).unwrap();

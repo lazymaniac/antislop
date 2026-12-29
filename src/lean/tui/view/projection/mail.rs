@@ -1,13 +1,7 @@
 use super::*;
 use serde_json::Value;
 
-pub(super) fn on_comment_replied(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_comment_replied(view: &mut View, payload: &Value) {
     for id in payload["comments"].as_array().into_iter().flatten() {
         if let Some(id) = id.as_u64()
             && let Some(progress) = view.comment_progress.get_mut(&id)
@@ -21,13 +15,7 @@ pub(super) fn on_comment_replied(
     }
 }
 
-pub(super) fn on_comment_forwarded(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_comment_forwarded(view: &mut View, payload: &Value) {
     for id in payload["comments"]
         .as_array()
         .into_iter()
@@ -43,17 +31,17 @@ pub(super) fn on_comment_forwarded(
 pub(super) fn on_mail(view: &mut View, event: &Value, payload: &Value) {
     let recipient = event_text(payload, "recipient");
     let mail_id = payload["id"].as_u64().unwrap_or_default();
-    view.mail.insert(mail_id, recipient.clone());
-    let sender = mail_sender(&event_text(payload, "sender"));
+    view.mail.insert(mail_id, recipient.to_owned());
+    let sender = mail_sender(event_text(payload, "sender"));
     let id_str = if mail_id > 0 {
         format!("{mail_id}")
     } else {
         format!("m{}", view.after)
     };
-    let mut message = mail_message_entry(&id_str, &sender, &recipient, payload);
+    let mut message = mail_message_entry(&id_str, &sender, recipient, payload);
     message.sent_at = event["created_ms"].as_i64();
     view.messages.push(message.clone());
-    let line = mail_line(&sender, &recipient, payload);
+    let line = mail_line(&sender, recipient, payload);
     if sender == "You" || recipient == "user" || recipient == "You" {
         view.cards.push(TranscriptCard::Message(message));
         view.push(
@@ -61,8 +49,8 @@ pub(super) fn on_mail(view: &mut View, event: &Value, payload: &Value) {
             format!("✉ {line} · waiting for recipient's next turn"),
         );
     }
-    let from = View::mail_key(&event_text(payload, "sender"));
-    let to = View::mail_key(&recipient);
+    let from = View::mail_key(event_text(payload, "sender"));
+    let to = View::mail_key(recipient);
     record_mail_link(view, from, to, &line);
 }
 
@@ -72,9 +60,9 @@ fn mail_message_entry(id: &str, sender: &str, recipient: &str, payload: &Value) 
         sent_at: None,
         sender: sender.to_owned(),
         target: recipient.to_owned(),
-        text: event_text(payload, "text"),
+        text: event_text(payload, "text").to_owned(),
         state: "waiting for turn".to_owned(),
-        kind: event_text(payload, "kind"),
+        kind: event_text(payload, "kind").to_owned(),
     }
 }
 
@@ -101,30 +89,11 @@ fn record_mail_link(view: &mut View, from: String, to: String, line: &str) {
     link.last = Instant::now();
 }
 
-pub(super) fn on_mail_delivered(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_mail_delivered(view: &mut View, payload: &Value) {
     for id in payload["ids"].as_array().into_iter().flatten() {
         if let Some(mail_id) = id.as_u64() {
             let id_str = format!("{mail_id}");
-            for msg in &mut view.messages {
-                if msg.id == id_str {
-                    msg.state = "delivered".to_owned();
-                }
-            }
-            for card in &mut view.cards {
-                if let TranscriptCard::Message(msg) = card
-                    && msg.id == id_str
-                {
-                    msg.state = "delivered".to_owned();
-                }
-            }
+            view.set_message_state("delivered", |message| message.id == id_str);
             if let Some(recipient) = view.mail.remove(&mail_id)
                 && view.messages.iter().any(|message| {
                     message.id == id_str
@@ -142,13 +111,13 @@ pub(super) fn on_mail_delivered(
 pub(super) fn on_mail_rejected(view: &mut View, payload: &Value) {
     let sender = event_text(payload, "sender");
     let recipient = event_text(payload, "recipient");
-    mark_rejected_messages(view, &sender, &recipient);
+    mark_rejected_messages(view, sender, recipient);
     view.system_card(
         "Message rejected",
         format!(
             "Message to {} could not be delivered: {}",
-            clean_line(&recipient),
-            clean(&event_text(payload, "reason"))
+            clean_line(recipient),
+            clean(event_text(payload, "reason"))
         ),
         crate::lean::tui::theme::Tone::Failed,
     );
@@ -258,10 +227,6 @@ fn comment_event_text(
         "resolved" => (format!("✎ #{} resolved", comment.id), "resolved".into()),
         _ => (format!("✎ #{} deleted", comment.id), "deleted".into()),
     }
-}
-
-fn event_text(payload: &Value, name: &str) -> String {
-    payload[name].as_str().unwrap_or_default().to_owned()
 }
 
 fn mail_sender(sender: &str) -> String {

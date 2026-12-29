@@ -275,7 +275,7 @@ const KNOWN: [(&str, ProviderKind); 6] = [
 /// A configuration that sends work to `worker` and reviews to `reviewer`,
 /// built from the documented example so routing and policy stay current.
 fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
-    let template = include_str!("../../examples/antislop.toml");
+    let template = crate::config::EXAMPLE_TOML;
     let providers_start = template
         .find("[providers.")
         .ok_or_else(|| crate::Error::Invalid("example configuration has no providers".into()))?;
@@ -415,7 +415,7 @@ mod tests {
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
         let text = format!(
             "{}\n[profiles.working]\nprovider = \"codex\"\neffort = \"high\"\n",
-            include_str!("../../examples/antislop.toml")
+            crate::config::EXAMPLE_TOML
                 .replace(
                     "binary = \"codex\"",
                     &format!("binary = {:?}", codex.display().to_string()),

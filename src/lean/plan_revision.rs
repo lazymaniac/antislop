@@ -43,6 +43,22 @@ pub struct FindingDestination {
 }
 
 impl PlanRevision {
+    /// Start a revision at the observed head, keeping the scope and all tasks
+    /// unchanged until the caller supplies edits.
+    pub(in crate::lean) fn new(plan: String, base_revision: i64, reason: String) -> Self {
+        Self {
+            plan,
+            base_revision,
+            reason,
+            scope: None,
+            tasks: Vec::new(),
+            retire: Vec::new(),
+            redo: Vec::new(),
+            replacements: Default::default(),
+            finding_actions: Vec::new(),
+        }
+    }
+
     pub fn merge(&self, baseline: &[Task]) -> Result<Vec<TaskContract>> {
         require_revision_reason(self)?;
         let mut specs = baseline_specs(baseline)?;

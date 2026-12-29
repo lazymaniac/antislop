@@ -640,7 +640,6 @@ fn is_solid_rule(line: &str) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        config::Config,
         lean::{
             Core,
             terminal::{self, Session},
@@ -1201,8 +1200,7 @@ mod tests {
 
     fn printed_until(text: &str, expected: &str) -> String {
         let dir = tempdir();
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let mut command = CommandBuilder::new("sh");
         command.args([
             "-c",

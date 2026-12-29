@@ -22,7 +22,6 @@ use serde_json::json;
 use std::path::PathBuf;
 
 #[cfg(test)]
-#[path = "parked_turns/tests.rs"]
 mod tests;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -310,11 +309,7 @@ impl Store {
     /// replaced only while it is proven unsubmitted.
     pub(in crate::lean) fn prepare_submission(&self, turn: &str, prompt: &str) -> Result<()> {
         let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        self.insert_submission(&tx, turn, 0, prompt)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| self.insert_submission(tx, turn, 0, prompt))
     }
 
     /// The provider refused the resumed session before it read the prompt, so

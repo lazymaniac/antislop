@@ -16,16 +16,14 @@ impl Store {
         upto: u64,
         only: Option<&[u64]>,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let comments = self.comment_rows(
-            &tx,
-            "conversation_id=?1 AND status='open' AND message<=?2 AND (target='plan' OR target LIKE 'plan:%')",
-            params![conversation, upto as i64],
-        )?;
-        resolve_comments(&tx, conversation, comments, only)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            let comments = self.comment_rows(
+                tx,
+                "conversation_id=?1 AND status='open' AND message<=?2 AND (target='plan' OR target LIKE 'plan:%')",
+                params![conversation, upto as i64],
+            )?;
+            resolve_comments(tx, conversation, comments, only)
+        })
     }
 
     /// A selective comment claim survives deferred options/requirements planning,

@@ -1,6 +1,5 @@
 use super::*;
 use crate::lean::prompts;
-#[path = "agents/gates.rs"]
 mod gates;
 use gates::GatePlan;
 

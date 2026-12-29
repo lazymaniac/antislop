@@ -88,12 +88,12 @@ fn new_session_names_are_compact_distinct_and_stable_after_reopening() {
     let project = directory.path().canonicalize().unwrap().join("project");
     repository(&project, "main");
     let state = directory.path().join("state");
-    let core = Core::open(&state, config()).unwrap();
+    let core = Core::open_example(&state);
     let mut sessions = longest_slug_sessions(&core, &project).to_vec();
     sessions.extend(repeated_title_sessions(&core, &project));
     drop(core);
 
-    let core = Core::open(&state, config()).unwrap();
+    let core = Core::open_example(&state);
     assert_stable(&core, &project, &sessions);
     let (conversation, _, branch) = &sessions[1];
     std::fs::remove_file(core.session_branch_path(conversation).unwrap()).unwrap();

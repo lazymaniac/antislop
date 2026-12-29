@@ -40,15 +40,3 @@ impl Store {
         }
     }
 }
-
-fn commit_if(
-    db: &mut Connection,
-    save: impl FnOnce(&Transaction<'_>) -> Result<bool>,
-) -> Result<bool> {
-    let tx = db.transaction()?;
-    let keep = save(&tx)?;
-    if keep {
-        tx.commit()?;
-    }
-    Ok(keep)
-}

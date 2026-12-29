@@ -285,7 +285,7 @@ impl Waiting {
         let former = rename_state(&mut fixture).join("worktrees").join(CHECKOUT);
         let checkout = fixture.worktree(CHECKOUT);
         refuse_repair(&checkout, true);
-        drop(Core::open(&fixture.state, config()).unwrap());
+        drop(Core::open_example(&fixture.state));
         refuse_repair(&checkout, false);
         assert_eq!(pending(&fixture), [checkout.to_str().unwrap()]);
         Self {
@@ -301,7 +301,7 @@ impl Waiting {
         let fixture = &self.fixture;
         let checkout = fixture.worktree(CHECKOUT);
 
-        let core = Core::open(&fixture.state, config()).unwrap();
+        let core = Core::open_example(&fixture.state);
 
         for marker in &planted.markers {
             assert!(!marker.exists(), "{}", marker.display());
@@ -334,7 +334,7 @@ fn a_pending_repair_redirected_between_starts_waits_for_its_own_link() {
     waiting.start_redirected(&planted, &entry);
 
     fs::write(checkout.join(".git"), link).unwrap();
-    let core = Core::open(&fixture.state, config()).unwrap();
+    let core = Core::open_example(&fixture.state);
     assert!(pending(fixture).is_empty());
     assert_checkout(&checkout, &waiting.before);
     drop(core);

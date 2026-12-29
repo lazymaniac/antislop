@@ -4,13 +4,9 @@ use crate::lean::prompt_context::SessionContext;
 use std::cell::{Cell, RefCell};
 use std::sync::MutexGuard;
 
-#[path = "turn/execute.rs"]
 mod execute;
-#[path = "turn/finish.rs"]
 mod finish;
-#[path = "turn/setup.rs"]
 mod setup;
-#[path = "turn/switch.rs"]
 mod switch;
 
 pub(super) struct TurnState<'a> {

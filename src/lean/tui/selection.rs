@@ -279,5 +279,4 @@ fn is_double_click(
 }
 
 #[cfg(test)]
-#[path = "selection/tests.rs"]
 mod tests;

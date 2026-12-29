@@ -42,7 +42,7 @@ echo '{{"type":"item.completed","item":{{"type":"agent_message","text":"noted"}}
 fn fixture_with_unscoped_plan(provider: &str) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let binary = plain_words_cli(directory.path(), provider);
-    let config = include_str!("../../../../../examples/antislop.toml")
+    let config = crate::config::EXAMPLE_TOML
         .replace(
             &format!("binary = \"{provider}\""),
             &format!("binary = {:?}", binary.to_str().unwrap()),

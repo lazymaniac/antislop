@@ -233,12 +233,7 @@ fn non_git_fallback() {
 fn unicode_branch_clip() {
     let mut fixture = Fixture::new(|_, _| {});
     let branch = "feature/👩‍💻-very-long-branch-name-exceeding-width";
-    let status = std::process::Command::new("git")
-        .args(["checkout", "-b", branch])
-        .current_dir(&fixture.project)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::common::git_output(&fixture.project, &["checkout", "-b", branch]);
 
     let mut tui = fixture.foreground(40, 12, Keyboard::Enhanced);
     leave_autofocused_composer(&mut tui);

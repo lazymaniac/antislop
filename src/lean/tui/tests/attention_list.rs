@@ -589,7 +589,7 @@ fn assert_normal(app: &mut App, count: usize) {
 
 #[test]
 fn attention_badge_leaves_the_smallest_settings_readable() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     for theme in [Theme::new(true, false), Theme::new(false, true)] {
         let mut app = App::test_app();
         let editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();

@@ -7,7 +7,7 @@ fn leftover_session_files_are_committed_to_the_session_branch_once() {
     let directory = tempdir().unwrap();
     let project = directory.path().join("project");
     repository(&project, "main");
-    let core = Core::open(&directory.path().join("state"), config()).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     let conversation = started_session(&core, &project).id;
     let tree = core.session_worktree(&conversation, &project).unwrap();
     let branch = git::worktree_branch(&tree).unwrap();
@@ -34,7 +34,7 @@ fn preserving_creates_no_branch_and_no_checkout() {
     let directory = tempdir().unwrap();
     let project = directory.path().join("project");
     repository(&project, "main");
-    let core = Core::open(&directory.path().join("state"), config()).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     let conversation = started_session(&core, &project).id;
 
     core.preserve_session_result(&conversation).unwrap();

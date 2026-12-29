@@ -6,9 +6,7 @@ use rusqlite::Transaction;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-#[path = "runtime_moves/listing.rs"]
 mod listing;
-#[path = "runtime_moves/rewrite.rs"]
 mod rewrite;
 use rewrite::rewrite_column;
 pub(in crate::lean) use rewrite::rewrite_stored_paths;

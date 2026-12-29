@@ -1,14 +1,7 @@
 use super::*;
 use serde_json::Value;
 
-pub(super) fn on_approval_requested(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
+pub(super) fn on_approval_requested(view: &mut View, event: &Value, payload: &Value) {
     let options = payload["options"]
         .as_array()
         .into_iter()
@@ -18,13 +11,12 @@ pub(super) fn on_approval_requested(
             (field("id"), field("label"), field("decision"))
         })
         .collect();
-    let request = text("request");
     let pending = PendingApproval {
         seq: arrival_seq(view, event),
-        request,
-        role: text("role"),
-        provider: text("provider"),
-        summary: text("summary"),
+        request: event_text(payload, "request").to_owned(),
+        role: event_text(payload, "role").to_owned(),
+        provider: event_text(payload, "provider").to_owned(),
+        summary: event_text(payload, "summary").to_owned(),
         orchestrator: payload["decider"] == "orchestrator",
         options,
     };
@@ -45,24 +37,12 @@ pub(super) fn on_approval_requested(
     }
 }
 
-pub(super) fn on_approval_resolved(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_approval_resolved(view: &mut View, payload: &Value) {
     let request = payload["request"].as_str().unwrap_or_default();
     view.approvals.retain(|pending| pending.request != request);
 }
 
-pub(super) fn on_approval_escalated(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_approval_escalated(view: &mut View, event: &Value, payload: &Value) {
     let request = payload["request"].as_str().unwrap_or_default();
     let seq = arrival_seq(view, event);
     for pending in &mut view.approvals {
@@ -75,12 +55,6 @@ pub(super) fn on_approval_escalated(
     }
 }
 
-pub(super) fn on_approval_mode_changed(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_approval_mode_changed(view: &mut View, payload: &Value) {
     view.autonomous = matches!(payload["mode"].as_str(), Some("autonomous" | "automatic"));
 }

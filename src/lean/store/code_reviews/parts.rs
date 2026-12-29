@@ -4,7 +4,6 @@ use crate::lean::code_review::{CheckResult, CheckStatus, NewFinding};
 use crate::lean::content::{Bundle, Slice};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT, bound};
 
-#[path = "parts/judged.rs"]
 mod judged;
 
 const INSERT_FINDING: &str = "INSERT INTO code_review_findings(id,review,number,part,check_id,origin,severity,state,path,line,end_line,function_name,problem,content_ref,revision)
@@ -65,45 +64,37 @@ impl Store {
             change.state != PartState::Done,
             "a code review part is done only by finishing it",
         )?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let revision = bump(&tx, review)?;
-        require_unfinished(&tx, review, position)?;
-        if change.state == PartState::Pending {
-            forget_not_reached(&tx, review, position)?;
-        }
-        let changed = tx.execute(
-            "UPDATE code_review_parts SET state=?3,turn_id=COALESCE(?4,turn_id),reason=?5,revision=?6
-             WHERE review=?1 AND position=?2
-             AND (state<>?3 OR turn_id IS NOT COALESCE(?4,turn_id) OR reason IS NOT ?5)",
-            params![review, position, word(change.state)?, change.turn, change.reason, revision],
-        )?;
-        if changed > 0 {
-            tx.commit()?;
-        }
-        Ok(())
+        self.update_review(review, |tx, revision| {
+            require_unfinished(tx, review, position)?;
+            if change.state == PartState::Pending {
+                forget_not_reached(tx, review, position)?;
+            }
+            let changed = tx.execute(
+                "UPDATE code_review_parts SET state=?3,turn_id=COALESCE(?4,turn_id),reason=?5,revision=?6
+                 WHERE review=?1 AND position=?2
+                 AND (state<>?3 OR turn_id IS NOT COALESCE(?4,turn_id) OR reason IS NOT ?5)",
+                params![review, position, word(change.state)?, change.turn, change.reason, revision],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     /// Makes a written summary pending again, to be written anew.
     pub fn mark_summary_outdated(&self, review: &str) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let revision = bump(&tx, review)?;
-        let changed = tx.execute(
-            "UPDATE code_review_parts SET state=?3,content_ref=NULL,revision=?4
-             WHERE review=?1 AND kind=?2 AND state=?5",
-            params![
-                review,
-                word(PartKind::Summary)?,
-                word(PartState::Pending)?,
-                revision,
-                word(PartState::Done)?
-            ],
-        )?;
-        if changed > 0 {
-            tx.commit()?;
-        }
-        Ok(())
+        self.update_review(review, |tx, revision| {
+            let changed = tx.execute(
+                "UPDATE code_review_parts SET state=?3,content_ref=NULL,revision=?4
+                 WHERE review=?1 AND kind=?2 AND state=?5",
+                params![
+                    review,
+                    word(PartKind::Summary)?,
+                    word(PartState::Pending)?,
+                    revision,
+                    word(PartState::Done)?
+                ],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     pub fn set_code_review_state(
@@ -112,18 +103,14 @@ impl Store {
         state: ReviewState,
         reason: Option<&str>,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        bump(&tx, review)?;
-        let changed = tx.execute(
-            "UPDATE code_reviews SET state=?2,reason=?3
-             WHERE id=?1 AND (state<>?2 OR reason IS NOT ?3)",
-            params![review, word(state)?, reason],
-        )?;
-        if changed > 0 {
-            tx.commit()?;
-        }
-        Ok(())
+        self.update_review(review, |tx, _| {
+            let changed = tx.execute(
+                "UPDATE code_reviews SET state=?2,reason=?3
+                 WHERE id=?1 AND (state<>?2 OR reason IS NOT ?3)",
+                params![review, word(state)?, reason],
+            )?;
+            Ok(changed > 0)
+        })
     }
 }
 

@@ -596,8 +596,7 @@ mod tests {
     fn rejected_dependency_tool_redacts_persisted_diagnostic_after_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let state = directory.path().join("state");
-        let config =
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core
             .store

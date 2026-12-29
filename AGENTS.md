@@ -43,6 +43,8 @@ src
    size_check
    turn_inputs ParkedInput,TurnInputs(C)
   agent_tools.rs
+  build_turn/copy +give_output
+  build_turn.rs +run
   cli
    activation +activate
    bootstrap/files Identity(C) +copy_synced,sync_file
@@ -56,7 +58,7 @@ src
    brief
     confirm Candidate(C) +confirm_prompt
     summary Summarised(C) +summary_prompt
-   brief.rs CommandResult(C) +{check,gate_check}_prompt
+   brief.rs CommandResult(C) +check_prompt
    choices Choices(C)
    filter +mentions
    fix FixScope(C) +confirmed_fix
@@ -310,16 +312,13 @@ src
     code_review
      pages +page,page_size
      view +detail,review
-    code_review.rs +route
-    config +route
+    code_review.rs +fix,review_id
+    config +{get,set}_config
     control +route
     conversation +route
-    history +route
-    mod +handle
-    planning
-     actions +route
-     mod +route
-     tasks +route
+    history +route,session
+    mod Context(C) +handle
+    planning/mod +check_{plan,task}
     terminal +route
    lease +scope
    lifecycle/completion_actions
@@ -393,7 +392,7 @@ src
     wait +poll_wait,take_finish
    gateway.rs Gateway(C) +is_terminal
    judged +contract,tool_list
-   schema +planned_task,selection
+   schema +revision,selection
    tools +scoped_{tool_list,tools}
    transport +forward,serve
   mod Core(C) +task_role
@@ -444,7 +443,7 @@ src
   plan_revision.rs PlanRevision,RevisionLease(C)
   plan_tests
   preferences Preferences(C)
-  process_tree +kill_leftovers,marker
+  process_tree +kill_descendants,marker
   progress Run(C) +blocks
   projects Projects(C)
   prompt_context +markdown,untrusted
@@ -552,7 +551,7 @@ src
    effect +effect,report_effect
    feature +feature_fixture,validate_feature_pipeline
    feedback +coverage,resets_card
-   graph +parallel_peers,work_kind_name
+   graph Dependents(C) +work_kind_name
    messages
    plan +{order,planned}_graph
    prompts
@@ -573,7 +572,7 @@ src
     handles +buffer,without_blank_rows
     lifecycle
     spawn
-    temporary Temporary(C) +remove_leftovers
+    temporary Temporary(C) +shared
   terminal.rs
   tui
    agent_menu Ink(C)
@@ -917,17 +916,17 @@ src
     news
     presentation +clean_line,truncate
     projection
-     agents +on_{agent_final,turn_queued}
-     approvals +on_approval_{escalated,requested}
+     agents +on_{agent_final,turn_parked}
+     approvals +on_approval_{escalated,resolved}
      check_tests
-     conversation +on_{session_action_result,transcript_message}
+     conversation +on_{team_selected,workflow}
      graph +on_graph_{task,updated}
      mail +on_{comment,mail}
      mod +apply,arrival_seq
-     plan +proposed_tasks,update_contract
+     plan +on_plan_review,update_contract
      review_work +ends_with_its_turn,on_review_work
      reviews +on_{audit,notice}
-     tasks +on_{integration,task}
+     tasks +on_{check,task}
     rounds Story(C)
     session_time
     switch AgentSwitch(C) +profile_label
@@ -952,6 +951,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 400,661 LOC · input 3,689,620 · output 5,984 tokens · state af0e109aacf3 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 398,191 LOC · input 3,672,055 · output 5,986 tokens · state 4730c4ae5cf0 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

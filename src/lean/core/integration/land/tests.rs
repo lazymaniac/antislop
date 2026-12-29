@@ -7,19 +7,11 @@ fn untracked_report_overrides_local_commits_and_conflicts_keep_the_worktree() {
             let directory = tempfile::tempdir().unwrap();
             let project = directory.path().join("project");
             std::fs::create_dir(&project).unwrap();
-            assert!(
-                std::process::Command::new("git")
-                    .args(["init", "-q"])
-                    .current_dir(&project)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            crate::test_resources::git_output(&project, &["init", "-q"]);
             std::fs::write(project.join("source.txt"), "user source").unwrap();
             std::fs::write(project.join(".gitignore"), ".antislop/\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-            let mut config =
-                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+            let mut config = Config::example();
 
             config.policy.local_commits = true;
             let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();

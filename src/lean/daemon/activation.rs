@@ -687,8 +687,7 @@ mod tests {
     #[test]
     fn a_settled_activation_resumes_interrupted_reviews() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -719,8 +718,7 @@ mod tests {
     #[test]
     fn a_settled_activation_continues_an_unfinished_final_audit() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -772,9 +770,7 @@ mod tests {
             (None, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&dir.path().join("state"), config).unwrap();
+            let core = Core::open_example(&dir.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(dir.path().to_str().unwrap())
@@ -890,7 +886,7 @@ mod operation_tests {
     fn fixture() -> (tempfile::TempDir, Arc<Core>, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("antislop.toml");
-        std::fs::write(&config, include_str!("../../../examples/antislop.toml")).unwrap();
+        std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
         let core = Core::open(&dir.path().join("state"), Config::load(&config).unwrap()).unwrap();
         let binary = dir.path().join("successor");
         std::fs::write(&binary,"#!/bin/sh\nif [ \"$1\" = --version ]; then cat version.json; exit; fi\nif [ \"$1\" = __runtime_preflight ]; then touch started; while [ -e hold ]; do sleep 0.02; done; cat preflight.json; exit; fi\necho UNEXPECTED >> unexpected\nexit 1\n").unwrap();

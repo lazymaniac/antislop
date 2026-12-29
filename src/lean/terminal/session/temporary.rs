@@ -88,10 +88,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn core(directory: &Path) -> Arc<Core> {
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
-                .unwrap();
-        Core::open(&directory.join("state"), config).unwrap()
+        Core::open_example(&directory.join("state"))
     }
 
     fn wait_until(what: &str, done: impl Fn() -> bool) {

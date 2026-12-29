@@ -326,5 +326,4 @@ pub(crate) fn recover(store: &store::Store, state: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "native/tests.rs"]
 mod tests;

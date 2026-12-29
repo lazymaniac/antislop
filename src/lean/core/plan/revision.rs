@@ -123,17 +123,11 @@ impl Core {
                     .select_team(conversation, team, reason)
                     .map(|_| false);
             }
-            let revision = PlanRevision {
-                plan: plan.plan_id.clone(),
-                base_revision: self.store.plan_revision(&plan.plan_id)?,
-                reason: format!("Rigor changed to `{}`: {reason}", team.name()),
-                scope: None,
-                tasks: Vec::new(),
-                retire: Vec::new(),
-                redo: Vec::new(),
-                replacements: Default::default(),
-                finding_actions: Vec::new(),
-            };
+            let revision = PlanRevision::new(
+                plan.plan_id.clone(),
+                self.store.plan_revision(&plan.plan_id)?,
+                format!("Rigor changed to `{}`: {reason}", team.name()),
+            );
             (baseline, revision, specs, accepted)
         };
         self.apply_direct_revision(
@@ -784,20 +778,9 @@ mod tests {
     #[test]
     fn delayed_revision_registration_cannot_start_after_deletion() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let session = core.store.create_conversation(".").unwrap();
-        let revision = PlanRevision {
-            scope: None,
-            plan: crate::id(),
-            base_revision: 0,
-            reason: "race with session deletion".into(),
-            tasks: vec![],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
-        };
+        let revision = PlanRevision::new(crate::id(), 0, "race with session deletion".into());
 
         // Hold deletion's lifecycle gate until submit_revision has acquired
         // the graph lock and is waiting to register its durable job.
@@ -964,7 +947,7 @@ mod tests {
     #[test]
     fn revision_prepares_current_options_before_review_and_keeps_cosmetic_selection() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
 
         let core = Core::open(&directory.path().join("state"), config).unwrap();
         let conversation = core
@@ -1032,15 +1015,8 @@ mod tests {
 
         owner.depends_on.push(new_producer.id.clone());
         let revision = PlanRevision {
-            plan: plan.clone(),
-            base_revision: 0,
-            reason: "include the UI recovery producer".into(),
-            scope: None,
             tasks: vec![owner.clone(), new_producer.clone()],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
+            ..PlanRevision::new(plan.clone(), 0, "include the UI recovery producer".into())
         };
         let prepared = core.revised_specs(&revision, &baseline).unwrap();
         let prepared_again = core.revised_specs(&revision, &baseline).unwrap();
@@ -1378,15 +1354,12 @@ mod tests {
             .clone();
         revised_writer.goal = "Implement the revised requested behavior".into();
         let revision = PlanRevision {
-            plan: baseline[0].plan_id.clone(),
-            base_revision: 0,
-            reason: "clarify the writer objective".into(),
-            scope: None,
             tasks: vec![revised_writer],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
+            ..PlanRevision::new(
+                baseline[0].plan_id.clone(),
+                0,
+                "clarify the writer objective".into(),
+            )
         };
 
         let merged = revision.merge(&baseline).unwrap();
@@ -1409,7 +1382,7 @@ mod tests {
     #[test]
     fn small_change_revisions_keep_the_selected_gates_for_existing_and_new_writers() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let conversation = core
             .store
@@ -1453,15 +1426,8 @@ mod tests {
         new_writer.id = "new-writer".into();
         new_writer.depends_on = vec!["writer".into()];
         let mut revision = PlanRevision {
-            plan: baseline[0].plan_id.clone(),
-            base_revision: 0,
-            reason: "Add a follow-up fix".into(),
-            scope: None,
             tasks: vec![new_writer],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
+            ..PlanRevision::new(baseline[0].plan_id.clone(), 0, "Add a follow-up fix".into())
         };
         for _ in 0..2 {
             let revised = core.revised_specs(&revision, &baseline).unwrap();
@@ -1595,7 +1561,7 @@ mod tests {
     #[test]
     fn revision_adds_multi_producer_writer_with_acyclic_options_dependency() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
 
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let conversation = core
@@ -1762,7 +1728,7 @@ mod tests {
     #[test]
     fn legacy_feature_graph_is_pinned_across_reopen_and_revision() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let state = dir.path().join("state");
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core
@@ -1817,17 +1783,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(version, 3);
-        let revision = PlanRevision {
-            plan: plan.clone(),
-            base_revision: 0,
-            reason: "Refresh legacy wording".into(),
-            scope: None,
-            tasks: vec![],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
-        };
+        let revision = PlanRevision::new(plan.clone(), 0, "Refresh legacy wording".into());
         let revised = core.revised_specs(&revision, &baseline).unwrap();
         assert_eq!(revised, specs);
         core.store
@@ -1846,7 +1802,7 @@ mod tests {
     #[test]
     fn rigor_change_preserves_completed_authored_work_in_an_accepted_plan() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
         let conversation = core
             .store
@@ -1939,8 +1895,7 @@ mod tests {
     #[test]
     fn preparation_failure_releases_the_durable_revision_slot() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -1961,17 +1916,8 @@ mod tests {
                 rusqlite::params![plan, conversation],
             )
             .unwrap();
-        let revision = PlanRevision {
-            scope: None,
-            plan: plan.clone(),
-            base_revision: 0,
-            reason: "Check missing requirement binding".into(),
-            tasks: vec![],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
-        };
+        let revision =
+            PlanRevision::new(plan.clone(), 0, "Check missing requirement binding".into());
         for key in ["first", "second"] {
             let error = core
                 .submit_revision(&conversation, key, revision.clone(), &[], false)
@@ -1987,8 +1933,7 @@ mod tests {
     #[test]
     fn user_fast_path_revision_applies_immediately_and_warns_on_uncovered_criteria() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -2016,15 +1961,8 @@ mod tests {
         }))
         .unwrap();
         let revision = PlanRevision {
-            scope: None,
-            plan: plan.clone(),
-            base_revision: 0,
-            reason: "Hold and refine t1 from UI".into(),
             tasks: vec![edited],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
+            ..PlanRevision::new(plan.clone(), 0, "Hold and refine t1 from UI".into())
         };
         let reply = core
             .apply_user_revision(&conversation, "ui-edit-1", revision, false)
@@ -2040,8 +1978,7 @@ mod tests {
     #[test]
     fn direct_execution_creates_bound_single_task_plan_without_orchestrator_ceremony() {
         let dir = tempfile::tempdir().unwrap();
-        let mut config =
-            Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let mut config = Config::example();
         for provider in config.providers.values_mut() {
             provider.binary = std::path::PathBuf::from("/bin/sh");
         }
@@ -2082,8 +2019,7 @@ mod tests {
     #[test]
     fn user_can_remove_any_task_including_generated_gates_and_options_during_plan_review() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -2142,15 +2078,8 @@ mod tests {
                 &conversation,
                 "remove-gate",
                 PlanRevision {
-                    scope: None,
-                    plan: plan.clone(),
-                    base_revision: 0,
-                    reason: "Remove static analysis gate".into(),
-                    tasks: Vec::new(),
                     retire: vec![gate_id.clone()],
-                    redo: Vec::new(),
-                    replacements: Default::default(),
-                    finding_actions: Vec::new(),
+                    ..PlanRevision::new(plan.clone(), 0, "Remove static analysis gate".into())
                 },
                 false,
             )
@@ -2186,15 +2115,8 @@ mod tests {
             &conversation,
             "remove-options",
             PlanRevision {
-                scope: None,
-                plan: plan.clone(),
-                base_revision: 1,
-                reason: "Remove options task".into(),
-                tasks: Vec::new(),
                 retire: vec![options_id.clone()],
-                redo: Vec::new(),
-                replacements: Default::default(),
-                finding_actions: Vec::new(),
+                ..PlanRevision::new(plan.clone(), 1, "Remove options task".into())
             },
             false,
         )
@@ -2212,15 +2134,8 @@ mod tests {
             &conversation,
             "remove-ordinary",
             PlanRevision {
-                scope: None,
-                plan: plan.clone(),
-                base_revision: 2,
-                reason: "Remove t1".into(),
-                tasks: Vec::new(),
                 retire: vec!["t1".into()],
-                redo: Vec::new(),
-                replacements: Default::default(),
-                finding_actions: Vec::new(),
+                ..PlanRevision::new(plan.clone(), 2, "Remove t1".into())
             },
             false,
         )

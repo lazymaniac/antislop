@@ -258,14 +258,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        let init = std::process::Command::new("git")
-            .args(["init", "--quiet", "--initial-branch=main"])
-            .current_dir(&project)
-            .status()
-            .unwrap();
-        assert!(init.success());
-        let commit = std::process::Command::new("git")
-            .args([
+        crate::test_resources::git_output(&project, &["init", "--quiet", "--initial-branch=main"]);
+        crate::test_resources::git_output(
+            &project,
+            &[
                 "-c",
                 "user.name=Test",
                 "-c",
@@ -275,11 +271,8 @@ mod tests {
                 "--allow-empty",
                 "-m",
                 "initialize",
-            ])
-            .current_dir(&project)
-            .status()
-            .unwrap();
-        assert!(commit.success());
+            ],
+        );
         let project = project.canonicalize().unwrap();
         let state = temp.path().join("state");
         std::fs::create_dir(&state).unwrap();

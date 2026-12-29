@@ -289,7 +289,7 @@ impl<'a> Repair<'a> {
         recovery_origin: Option<String>,
     ) -> Result<Option<String>> {
         let worker = format!("worker:{}", self.task.id);
-        let setup = self.worker_setup(worker, recovery_origin)?;
+        let setup = self.worker_setup(worker, recovery_origin);
         let Some(answer) = self.core.turn_as(
             TurnCaller::IntegrationRepair,
             setup,
@@ -305,31 +305,21 @@ impl<'a> Repair<'a> {
         Ok(Some(answer))
     }
 
-    fn worker_setup(
-        &self,
-        worker: String,
-        recovery_origin: Option<String>,
-    ) -> Result<TurnSetup<'_>> {
-        Ok(TurnSetup {
-            session_policy: SessionPolicy::TaskRound {
-                task: self.task.id.clone(),
-                round: self.task.round,
-            },
-            conversation: self.conversation,
-            plan_id: Some(self.task.plan_id.clone()),
-            role: worker,
-            profile: self
-                .core
-                .config_snapshot()
-                .resolve_chain(self.spec.kind, RoleKind::Executor),
-            cwd: self.worktree.to_path_buf(),
-            add_dirs: vec![],
-
-            upto_message: 0,
+    fn worker_setup(&self, worker: String, recovery_origin: Option<String>) -> TurnSetup<'_> {
+        TurnSetup {
             recovery_origin,
             assignment: Some(store::WorkflowAssignment::for_task("repair", &self.task.id)),
-            review_generation: None,
-        })
+            ..TurnSetup::for_round(
+                self.conversation,
+                self.task,
+                self.task.round,
+                worker,
+                self.core
+                    .config_snapshot()
+                    .resolve_chain(self.spec.kind, RoleKind::Executor),
+                self.worktree.to_path_buf(),
+            )
+        }
     }
 
     fn worker_prompt(&self, prompt: &str, spec: &TaskContract) -> String {
@@ -572,7 +562,6 @@ mod tests {
     use crate::lean::core::task::execution::task_execution::{
         ContinuationPhase, continuation_phase,
     };
-    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]
@@ -633,19 +622,10 @@ mod tests {
             let project = directory.path().join("project");
             let state = directory.path().join("state");
             std::fs::create_dir_all(&project).unwrap();
-            assert!(
-                Command::new("git")
-                    .args(["init", "-q", "-b", "main"])
-                    .current_dir(&project)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
             std::fs::write(project.join("hello.txt"), "base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&state, config).unwrap();
+            let core = Core::open_example(&state);
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())

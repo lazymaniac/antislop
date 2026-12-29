@@ -3,9 +3,7 @@
 use super::*;
 use crate::lean::code_review::{AgentWork, PART_ROLES};
 
-/// Notes what an agent works on; it stays shown until the agent takes up
-/// something else.
-pub(super) fn on_review_work(view: &mut View, _: &Value, payload: &Value, _: String, _: &str) {
+pub(super) fn on_review_work(view: &mut View, payload: &Value) {
     let role = payload["role"].as_str().unwrap_or_default();
     let Ok(work) = serde_json::from_value::<AgentWork>(payload.clone()) else {
         return;

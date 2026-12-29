@@ -10,7 +10,7 @@ use super::theme::Theme;
 use super::view::{TaskMeta, TaskRow, View, clean, truncate};
 use crate::config::WorkKind;
 use crate::lean::store::PlanRevision;
-use crate::lean::tasks::{ChangeKind, ReviewerSpec, TaskContract};
+use crate::lean::tasks::{ChangeKind, Dependents, ReviewerSpec, TaskContract};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
@@ -19,7 +19,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use unicode_width::UnicodeWidthStr;
 
 pub const WORK_KINDS: [WorkKind; 11] = [
@@ -39,20 +39,27 @@ pub const WORK_KINDS: [WorkKind; 11] = [
 pub use crate::lean::tasks::work_kind_name;
 
 pub fn parse_work_kind(name: &str) -> WorkKind {
-    let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
-    WORK_KINDS
-        .iter()
-        .copied()
-        .find(|kind| work_kind_name(*kind) == normalized)
-        .unwrap_or(WorkKind::Implementation)
+    WORK_KINDS[work_kind_index(name)]
 }
 
 fn work_kind_index(name: &str) -> usize {
-    let kind = parse_work_kind(name);
+    let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
     WORK_KINDS
         .iter()
-        .position(|candidate| *candidate == kind)
+        .position(|kind| work_kind_name(*kind) == normalized)
         .unwrap_or(0)
+}
+
+fn goal_or_title(goal: &str, title: &str) -> String {
+    if goal.trim().is_empty() { title } else { goal }.to_owned()
+}
+
+fn criteria_input(meta: &TaskMeta) -> InputBuffer {
+    let lines = meta
+        .acceptance_criteria
+        .iter()
+        .map(|c| format!("{}: {}", c.id, c.text));
+    InputBuffer::with_text(lines.collect::<Vec<_>>().join("\n"))
 }
 
 fn next_change_kind(kind: ChangeKind, forward: bool) -> ChangeKind {
@@ -163,121 +170,15 @@ pub struct FlowEditor {
 }
 
 impl FlowEditor {
-    pub fn edit_task(view: &View, task: &TaskRow) -> Self {
-        let meta = view.task_meta.get(&task.id).cloned().unwrap_or_default();
-        let goal = if task.goal.trim().is_empty() {
-            task.title.clone()
-        } else {
-            task.goal.clone()
-        };
+    fn blank(mode: FlowEditMode, id: String, change_kind: ChangeKind) -> Self {
         Self {
-            mode: FlowEditMode::Edit {
-                original_id: task.id.clone(),
-            },
+            mode,
             field: 0,
-            id_input: InputBuffer::with_text(task.id.clone()),
-            title_input: InputBuffer::with_text(task.title.clone()),
-            goal_input: InputBuffer::with_text(goal),
-            kind_index: work_kind_index(&task.kind),
-            change_kind: task.change_kind,
-            depends_input: InputBuffer::with_text(task.depends_on.join(", ")),
-            outputs_input: InputBuffer::with_text(meta.outputs.join(", ")),
-            criteria_input: InputBuffer::with_text(
-                meta.acceptance_criteria
-                    .iter()
-                    .map(|c| format!("{}: {}", c.id, c.text))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            deferred: meta.deferred,
-            request_ai_review: false,
-            split_title_a: InputBuffer::new(),
-            split_goal_a: InputBuffer::new(),
-            split_title_b: InputBuffer::new(),
-            split_goal_b: InputBuffer::new(),
-            sending: false,
-            error: None,
-            status_scroll: std::cell::Cell::new(0),
-            held: false,
-            takes_paste: false,
-        }
-    }
-
-    pub fn add_dependent(view: &View, after_id: &str) -> Self {
-        let next_id = suggest_next_task_id(view);
-        let depends = if after_id.is_empty() || after_id == super::ORCHESTRATOR {
-            String::new()
-        } else {
-            after_id.to_owned()
-        };
-        let inherited_criteria = view
-            .task_meta
-            .get(after_id)
-            .map(|meta| {
-                meta.acceptance_criteria
-                    .iter()
-                    .map(|c| format!("{}: {}", c.id, c.text))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
-        Self {
-            mode: FlowEditMode::AddDependent {
-                after_id: after_id.to_owned(),
-            },
-            field: 1, // Start directly on Title for fast entry
-            id_input: InputBuffer::with_text(next_id),
+            id_input: InputBuffer::with_text(id),
             title_input: InputBuffer::new(),
             goal_input: InputBuffer::new(),
-            kind_index: work_kind_index("implementation"),
-            change_kind: ChangeKind::Code,
-            depends_input: InputBuffer::with_text(depends),
-            outputs_input: InputBuffer::new(),
-            criteria_input: InputBuffer::with_text(inherited_criteria),
-            deferred: false,
-            request_ai_review: false,
-            split_title_a: InputBuffer::new(),
-            split_goal_a: InputBuffer::new(),
-            split_title_b: InputBuffer::new(),
-            split_goal_b: InputBuffer::new(),
-            sending: false,
-            error: None,
-            status_scroll: std::cell::Cell::new(0),
-            held: false,
-            takes_paste: false,
-        }
-    }
-
-    pub fn split_task(view: &View, task: &TaskRow) -> Self {
-        let mut editor = Self::edit_task(view, task);
-        editor.mode = FlowEditMode::Split {
-            original_id: task.id.clone(),
-        };
-        editor.field = 0;
-        let base_goal = if task.goal.trim().is_empty() {
-            task.title.clone()
-        } else {
-            task.goal.clone()
-        };
-        editor.split_title_a = InputBuffer::with_text(format!("{} (part 1)", task.title));
-        editor.split_goal_a = InputBuffer::with_text(base_goal.clone());
-        editor.split_title_b = InputBuffer::with_text(format!("{} (part 2)", task.title));
-        editor.split_goal_b = InputBuffer::with_text(base_goal);
-        editor
-    }
-
-    pub fn retire_task(task: &TaskRow) -> Self {
-        Self {
-            mode: FlowEditMode::Retire {
-                task_id: task.id.clone(),
-                task_title: task.title.clone(),
-            },
-            field: 0,
-            id_input: InputBuffer::with_text(task.id.clone()),
-            title_input: InputBuffer::with_text(task.title.clone()),
-            goal_input: InputBuffer::new(),
             kind_index: 0,
-            change_kind: task.change_kind,
+            change_kind,
             depends_input: InputBuffer::new(),
             outputs_input: InputBuffer::new(),
             criteria_input: InputBuffer::new(),
@@ -292,6 +193,69 @@ impl FlowEditor {
             status_scroll: std::cell::Cell::new(0),
             held: false,
             takes_paste: false,
+        }
+    }
+
+    pub fn edit_task(view: &View, task: &TaskRow) -> Self {
+        let meta = view.task_meta.get(&task.id).cloned().unwrap_or_default();
+        let mode = FlowEditMode::Edit {
+            original_id: task.id.clone(),
+        };
+        Self {
+            title_input: InputBuffer::with_text(task.title.clone()),
+            goal_input: InputBuffer::with_text(goal_or_title(&task.goal, &task.title)),
+            kind_index: work_kind_index(&task.kind),
+            depends_input: InputBuffer::with_text(task.depends_on.join(", ")),
+            outputs_input: InputBuffer::with_text(meta.outputs.join(", ")),
+            criteria_input: criteria_input(&meta),
+            deferred: meta.deferred,
+            ..Self::blank(mode, task.id.clone(), task.change_kind)
+        }
+    }
+
+    pub fn add_dependent(view: &View, after_id: &str) -> Self {
+        let next_id = suggest_next_task_id(view);
+        let depends = if after_id.is_empty() || after_id == super::ORCHESTRATOR {
+            String::new()
+        } else {
+            after_id.to_owned()
+        };
+        let mode = FlowEditMode::AddDependent {
+            after_id: after_id.to_owned(),
+        };
+        Self {
+            field: 1, // Start directly on Title for fast entry
+            kind_index: work_kind_index("implementation"),
+            depends_input: InputBuffer::with_text(depends),
+            criteria_input: view
+                .task_meta
+                .get(after_id)
+                .map(criteria_input)
+                .unwrap_or_default(),
+            ..Self::blank(mode, next_id, ChangeKind::Code)
+        }
+    }
+
+    pub fn split_task(view: &View, task: &TaskRow) -> Self {
+        let mut editor = Self::edit_task(view, task);
+        editor.mode = FlowEditMode::Split {
+            original_id: task.id.clone(),
+        };
+        editor.split_title_a = InputBuffer::with_text(format!("{} (part 1)", task.title));
+        editor.split_goal_a = editor.goal_input.clone();
+        editor.split_title_b = InputBuffer::with_text(format!("{} (part 2)", task.title));
+        editor.split_goal_b = editor.goal_input.clone();
+        editor
+    }
+
+    pub fn retire_task(task: &TaskRow) -> Self {
+        let mode = FlowEditMode::Retire {
+            task_id: task.id.clone(),
+            task_title: task.title.clone(),
+        };
+        Self {
+            title_input: InputBuffer::with_text(task.title.clone()),
+            ..Self::blank(mode, task.id.clone(), task.change_kind)
         }
     }
 
@@ -440,30 +404,13 @@ impl FlowEditor {
     }
 
     pub fn build_revision(&self, view: &View) -> std::result::Result<(PlanRevision, bool), String> {
-        let plan = view
-            .plan
-            .clone()
-            .ok_or_else(|| "No active plan do edycji.".to_owned())?;
-        let base_revision = view.plan_head_revision;
-
-        match &self.mode {
-            FlowEditMode::Edit { original_id } => {
-                let contract = self.build_single_contract(view, original_id)?;
-                Ok((
-                    PlanRevision {
-                        scope: None,
-                        plan,
-                        base_revision,
-                        reason: format!("Direct UI flow edit of task {original_id}"),
-                        tasks: vec![contract],
-                        retire: Vec::new(),
-                        redo: Vec::new(),
-                        replacements: BTreeMap::new(),
-                        finding_actions: Vec::new(),
-                    },
-                    self.request_ai_review,
-                ))
-            }
+        let plan = active_plan(view)?;
+        let revision = |reason| PlanRevision::new(plan, view.plan_head_revision, reason);
+        let change = match &self.mode {
+            FlowEditMode::Edit { original_id } => PlanRevision {
+                tasks: vec![self.build_single_contract(view, original_id)?],
+                ..revision(format!("Direct UI flow edit of task {original_id}"))
+            },
             FlowEditMode::AddDependent { after_id } => {
                 let new_id = self.id_input.text.trim();
                 if new_id.is_empty() {
@@ -472,89 +419,65 @@ impl FlowEditor {
                 if view.tasks.iter().any(|t| t.id == new_id) {
                     return Err(format!("Task ID '{new_id}' already exists in the graph."));
                 }
-                let contract = self.build_single_contract(view, new_id)?;
-                Ok((
-                    PlanRevision {
-                        scope: None,
-                        plan,
-                        base_revision,
-                        reason: format!("Added dependent task {new_id} after {after_id} via UI"),
-                        tasks: vec![contract],
-                        retire: Vec::new(),
-                        redo: Vec::new(),
-                        replacements: BTreeMap::new(),
-                        finding_actions: Vec::new(),
-                    },
-                    self.request_ai_review,
-                ))
+                PlanRevision {
+                    tasks: vec![self.build_single_contract(view, new_id)?],
+                    ..revision(format!(
+                        "Added dependent task {new_id} after {after_id} via UI"
+                    ))
+                }
             }
             FlowEditMode::Split { original_id } => {
-                let orig_row = view
-                    .tasks
-                    .iter()
-                    .find(|t| &t.id == original_id)
-                    .ok_or_else(|| format!("Task {original_id} was not found"))?;
-                if orig_row.status == "approved" {
-                    return Err("Approved tasks cannot be split; add a dependent task (a).".into());
+                let [first, second] = self.split_contracts(view, original_id)?;
+                PlanRevision {
+                    replacements: BTreeMap::from([(second.id.clone(), original_id.clone())]),
+                    tasks: vec![first, second],
+                    retire: vec![original_id.clone()],
+                    ..revision(format!("Split task {original_id} into two steps via UI"))
                 }
-                let title_a = self.split_title_a.text.trim();
-                let goal_a = self.split_goal_a.text.trim();
-                let title_b = self.split_title_b.text.trim();
-                let goal_b = self.split_goal_b.text.trim();
-                if title_a.is_empty() || title_b.is_empty() {
-                    return Err("Both split tasks need a title.".into());
-                }
-                let id_a = unique_split_id(view, original_id, "a");
-                let id_b = unique_split_id(view, original_id, "b");
-                let base = contract_from_view(view, orig_row);
-                let mut part_a = base.clone();
-                part_a.id = id_a.clone();
-                part_a.title = title_a.to_owned();
-                part_a.goal = if goal_a.is_empty() {
-                    title_a.to_owned()
-                } else {
-                    goal_a.to_owned()
-                };
-                part_a.summary = None;
-                part_a.reviewer = ReviewerSpec {
-                    summary: Some(format!("Verify {title_a}")),
-                };
-
-                let mut part_b = base;
-                part_b.id = id_b.clone();
-                part_b.title = title_b.to_owned();
-                part_b.goal = if goal_b.is_empty() {
-                    title_b.to_owned()
-                } else {
-                    goal_b.to_owned()
-                };
-                part_b.depends_on = vec![id_a];
-                part_b.summary = None;
-                part_b.reviewer = ReviewerSpec {
-                    summary: Some(format!("Verify {title_b}")),
-                };
-
-                let mut replacements = BTreeMap::new();
-                replacements.insert(id_b, original_id.clone());
-                Ok((
-                    PlanRevision {
-                        scope: None,
-                        plan,
-                        base_revision,
-                        reason: format!("Split task {original_id} into two steps via UI"),
-                        tasks: vec![part_a, part_b],
-                        retire: vec![original_id.clone()],
-                        redo: Vec::new(),
-                        replacements,
-                        finding_actions: Vec::new(),
-                    },
-                    self.request_ai_review,
-                ))
             }
-            FlowEditMode::Retire { task_id, .. } => {
-                build_retire_revision(view, &plan, base_revision, task_id, self.request_ai_review)
-            }
+            FlowEditMode::Retire { task_id, .. } => PlanRevision {
+                tasks: rewire_dependents(view, task_id)?,
+                retire: vec![task_id.clone()],
+                ..revision(format!("Retired task {task_id} via UI Flow Editor"))
+            },
+        };
+        Ok((change, self.request_ai_review))
+    }
+
+    fn split_contracts(&self, view: &View, id: &str) -> Result<[TaskContract; 2], String> {
+        let row = view
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("Task {id} was not found"))?;
+        if row.status == "approved" {
+            return Err("Approved tasks cannot be split; add a dependent task (a).".into());
         }
+        let base = contract_from_view(view, row);
+        let part = |suffix, title: &str, goal: &str, contract| {
+            let title = title.trim();
+            if title.is_empty() {
+                return Err("Both split tasks need a title.".to_owned());
+            }
+            Ok(TaskContract {
+                id: unique_split_id(view, id, suffix),
+                title: title.to_owned(),
+                goal: goal_or_title(goal.trim(), title),
+                reviewer: ReviewerSpec {
+                    summary: Some(format!("Verify {title}")),
+                },
+                ..contract
+            })
+        };
+        let first = part(
+            "a",
+            &self.split_title_a.text,
+            &self.split_goal_a.text,
+            base.clone(),
+        )?;
+        let mut second = part("b", &self.split_title_b.text, &self.split_goal_b.text, base)?;
+        second.depends_on = vec![first.id.clone()];
+        Ok([first, second])
     }
 
     fn build_single_contract(
@@ -566,12 +489,6 @@ impl FlowEditor {
         if title.is_empty() {
             return Err("Task title must not be empty.".into());
         }
-        let goal_trimmed = self.goal_input.text.trim();
-        let goal = if goal_trimmed.is_empty() {
-            title.to_owned()
-        } else {
-            goal_trimmed.to_owned()
-        };
         let depends_on = split_csv(&self.depends_input.text);
         if depends_on.iter().any(|dep| dep == id) {
             return Err("A task cannot depend on itself.".into());
@@ -602,44 +519,26 @@ impl FlowEditor {
         if acceptance_criteria.is_empty() {
             return Err("Podaj przynajmniej jedno kryterium akceptacji".into());
         }
-        let meta = view.task_meta.get(id).cloned().unwrap_or_default();
+        let mut meta = view.task_meta.get(id).cloned().unwrap_or_else(|| TaskMeta {
+            open_decisions: Some(Vec::new()),
+            ..TaskMeta::default()
+        });
+        meta.deferred = self.deferred;
+        meta.outputs = outputs;
+        meta.acceptance_criteria = acceptance_criteria;
         let kind = WORK_KINDS
             .get(self.kind_index)
             .copied()
             .unwrap_or(WorkKind::Implementation);
-
-        Ok(TaskContract {
-            quality_gate: meta.quality_gate,
-            integration_batch: meta.integration_batch,
-            options_for: meta.options_for,
-            open_decisions: if view.task_meta.contains_key(id) {
-                meta.open_decisions
-            } else {
-                Some(Vec::new())
-            },
-            planning_inputs: meta.planning_inputs,
-            id: id.to_owned(),
-            checkout_name: self
-                .change_kind
-                .has_delivery()
-                .then(|| crate::lean::tasks::checkout_slug(title)),
-
-            title: title.to_owned(),
-            goal,
-            summary: None,
-            section: None,
-            deferred: self.deferred,
-            change_kind: self.change_kind,
-            outputs,
-            delivery: None,
-            depends_on,
-            result_inputs: meta.result_inputs,
+        Ok(contract_from_meta(
+            meta,
+            id,
+            title,
+            self.goal_input.text.trim(),
             kind,
-            acceptance_criteria,
-            reviewer: ReviewerSpec {
-                summary: Some(format!("Verify {title}")),
-            },
-        })
+            self.change_kind,
+            depends_on,
+        ))
     }
 
     /// Draw the editor over the frame. `keep_head_row` leaves the frame's last
@@ -1004,51 +903,65 @@ impl FlowEditor {
 }
 
 pub fn contract_from_view(view: &View, row: &TaskRow) -> TaskContract {
-    let meta: TaskMeta = view.task_meta.get(&row.id).cloned().unwrap_or_default();
-    let goal = if row.goal.trim().is_empty() {
-        row.title.clone()
-    } else {
-        row.goal.clone()
-    };
+    contract_from_meta(
+        view.task_meta.get(&row.id).cloned().unwrap_or_default(),
+        &row.id,
+        &row.title,
+        &row.goal,
+        parse_work_kind(&row.kind),
+        row.change_kind,
+        row.depends_on.clone(),
+    )
+}
+
+fn contract_from_meta(
+    meta: TaskMeta,
+    id: &str,
+    title: &str,
+    goal: &str,
+    kind: WorkKind,
+    change_kind: ChangeKind,
+    depends_on: Vec<String>,
+) -> TaskContract {
     TaskContract {
         quality_gate: meta.quality_gate,
         integration_batch: meta.integration_batch,
         options_for: meta.options_for,
         open_decisions: meta.open_decisions,
         planning_inputs: meta.planning_inputs,
-        id: row.id.clone(),
-        checkout_name: row
-            .change_kind
+        id: id.to_owned(),
+        checkout_name: change_kind
             .has_delivery()
-            .then(|| crate::lean::tasks::checkout_slug(&row.title)),
-
+            .then(|| crate::lean::tasks::checkout_slug(title)),
         acceptance_criteria: meta.acceptance_criteria,
-        title: row.title.clone(),
-        goal,
+        title: title.to_owned(),
+        goal: goal_or_title(goal, title),
         summary: None,
         section: None,
         deferred: meta.deferred,
-        change_kind: row.change_kind,
+        change_kind,
         outputs: meta.outputs,
         delivery: None,
         result_inputs: meta.result_inputs,
-        depends_on: row.depends_on.clone(),
-        kind: parse_work_kind(&row.kind),
-
+        depends_on,
+        kind,
         reviewer: ReviewerSpec {
-            summary: Some(format!("Verify {}", row.title)),
+            summary: Some(format!("Verify {title}")),
         },
     }
+}
+
+fn active_plan(view: &View) -> Result<String, String> {
+    view.plan
+        .clone()
+        .ok_or_else(|| "No active plan do edycji.".to_owned())
 }
 
 pub fn toggle_hold_revision(
     view: &View,
     task: &TaskRow,
 ) -> std::result::Result<(PlanRevision, bool), String> {
-    let plan = view
-        .plan
-        .clone()
-        .ok_or_else(|| "No active plan do edycji.".to_owned())?;
+    let plan = active_plan(view)?;
     if task.status == "approved" {
         return Err("The task is already approved.".into());
     }
@@ -1059,29 +972,15 @@ pub fn toggle_hold_revision(
     } else {
         "Released"
     };
-    Ok((
-        PlanRevision {
-            scope: None,
-            plan,
-            base_revision: view.plan_head_revision,
-            reason: format!("{action} task {} via UI fast-path", task.id),
-            tasks: vec![contract],
-            retire: Vec::new(),
-            redo: Vec::new(),
-            replacements: BTreeMap::new(),
-            finding_actions: Vec::new(),
-        },
-        false,
-    ))
+    let reason = format!("{action} task {} via UI fast-path", task.id);
+    let revision = PlanRevision {
+        tasks: vec![contract],
+        ..PlanRevision::new(plan, view.plan_head_revision, reason)
+    };
+    Ok((revision, false))
 }
 
-fn build_retire_revision(
-    view: &View,
-    plan: &str,
-    base_revision: i64,
-    task_id: &str,
-    request_ai_review: bool,
-) -> std::result::Result<(PlanRevision, bool), String> {
+fn rewire_dependents(view: &View, task_id: &str) -> Result<Vec<TaskContract>, String> {
     let target = view
         .tasks
         .iter()
@@ -1093,7 +992,6 @@ fn build_retire_revision(
     if view.tasks.len() <= 1 {
         return Err("A plan must contain at least one task.".into());
     }
-    let parent_deps = target.depends_on.clone();
     let mut rewired_tasks = Vec::new();
     for row in &view.tasks {
         if row.id == task_id || !row.depends_on.iter().any(|d| d == task_id) {
@@ -1103,7 +1001,7 @@ fn build_retire_revision(
         let mut new_deps = Vec::new();
         for dep in &row.depends_on {
             if dep == task_id {
-                for p in &parent_deps {
+                for p in &target.depends_on {
                     if p != &row.id && !new_deps.contains(p) {
                         new_deps.push(p.clone());
                     }
@@ -1115,20 +1013,7 @@ fn build_retire_revision(
         contract.depends_on = new_deps;
         rewired_tasks.push(contract);
     }
-    Ok((
-        PlanRevision {
-            scope: None,
-            plan: plan.to_owned(),
-            base_revision,
-            reason: format!("Retired task {task_id} via UI Flow Editor"),
-            tasks: rewired_tasks,
-            retire: vec![task_id.to_owned()],
-            redo: Vec::new(),
-            replacements: BTreeMap::new(),
-            finding_actions: Vec::new(),
-        },
-        request_ai_review,
-    ))
+    Ok(rewired_tasks)
 }
 
 /// Toggles a dependency edge between `from_id` and `to_id` directly on the graph (`l` key).
@@ -1159,93 +1044,39 @@ pub fn toggle_dependency_edge_revision(
         .find(|t| t.id == to_id)
         .ok_or_else(|| format!("Task not found: docelowego {to_id}"))?;
 
-    if to_row.depends_on.iter().any(|d| d == from_id) {
-        if to_row.status == "approved" {
-            return Err("Dependencies of approved tasks cannot be changed.".into());
-        }
-        let mut contract = contract_from_view(view, to_row);
-        contract.depends_on.retain(|d| d != from_id);
-        return Ok((
-            PlanRevision {
-                scope: None,
-                plan,
-                base_revision,
-                reason: format!("Unlinked dependency {from_id} ↛ {to_id} via UI"),
-                tasks: vec![contract],
-                retire: Vec::new(),
-                redo: Vec::new(),
-                replacements: BTreeMap::new(),
-                finding_actions: Vec::new(),
-            },
-            format!("Unlinked dependency {from_id} ↛ {to_id}"),
-        ));
-    }
-
-    if from_row.depends_on.iter().any(|d| d == to_id) {
-        if from_row.status == "approved" {
-            return Err("Dependencies of approved tasks cannot be changed.".into());
-        }
-        let mut contract = contract_from_view(view, from_row);
-        contract.depends_on.retain(|d| d != to_id);
-        return Ok((
-            PlanRevision {
-                scope: None,
-                plan,
-                base_revision,
-                reason: format!("Unlinked dependency {to_id} ↛ {from_id} via UI"),
-                tasks: vec![contract],
-                retire: Vec::new(),
-                redo: Vec::new(),
-                replacements: BTreeMap::new(),
-                finding_actions: Vec::new(),
-            },
-            format!("Unlinked dependency {to_id} ↛ {from_id}"),
-        ));
-    }
-
-    if to_row.status == "approved" {
+    // When either direction is already present, edit the dependent task.
+    let (parent, child, unlink) = if to_row.depends_on.iter().any(|d| d == from_id) {
+        (from_id, to_row, true)
+    } else if from_row.depends_on.iter().any(|d| d == to_id) {
+        (to_id, from_row, true)
+    } else {
+        (from_id, to_row, false)
+    };
+    if child.status == "approved" {
         return Err("Dependencies of approved tasks cannot be changed.".into());
     }
-    if depends_transitively(view, from_id, to_id) {
-        return Err(format!(
-            "Cannot link {from_id} → {to_id}: this would create a dependency cycle."
-        ));
-    }
-    let mut contract = contract_from_view(view, to_row);
-    contract.depends_on.push(from_id.to_owned());
-    Ok((
-        PlanRevision {
-            scope: None,
-            plan,
-            base_revision,
-            reason: format!("Linked dependency {from_id} → {to_id} via UI"),
-            tasks: vec![contract],
-            retire: Vec::new(),
-            redo: Vec::new(),
-            replacements: BTreeMap::new(),
-            finding_actions: Vec::new(),
-        },
-        format!("Linked dependency {from_id} → {to_id}"),
-    ))
+    let mut contract = contract_from_view(view, child);
+    let message = if unlink {
+        contract.depends_on.retain(|d| d != parent);
+        format!("Unlinked dependency {parent} ↛ {}", child.id)
+    } else {
+        if downstream(view, to_id).contains(from_id) {
+            return Err(format!(
+                "Cannot link {from_id} → {to_id}: this would create a dependency cycle."
+            ));
+        }
+        contract.depends_on.push(parent.to_owned());
+        format!("Linked dependency {parent} → {}", child.id)
+    };
+    let revision = PlanRevision {
+        tasks: vec![contract],
+        ..PlanRevision::new(plan, base_revision, format!("{message} via UI"))
+    };
+    Ok((revision, message))
 }
 
-pub(super) fn depends_transitively(view: &View, start_id: &str, target_id: &str) -> bool {
-    let mut visited = std::collections::HashSet::new();
-    let mut stack = vec![start_id];
-    while let Some(current) = stack.pop() {
-        if current == target_id {
-            return true;
-        }
-        if !visited.insert(current) {
-            continue;
-        }
-        if let Some(row) = view.tasks.iter().find(|t| t.id == current) {
-            for dep in &row.depends_on {
-                stack.push(dep.as_str());
-            }
-        }
-    }
-    false
+pub(super) fn downstream<'a>(view: &'a View, id: &str) -> BTreeSet<&'a str> {
+    Dependents::new(view.tasks.iter().map(TaskRow::peer_node)).all(id)
 }
 
 pub fn is_unfinished_task(status: &str) -> bool {
@@ -1259,133 +1090,76 @@ pub fn downstream_unfinished_dependents(view: &View, task_id: &str) -> Vec<Strin
     if !is_unfinished_task(&task.status) {
         return Vec::new();
     }
+    // A completed task can still connect two unfinished tasks.
+    let later = downstream(view, task_id);
     view.tasks
         .iter()
         .filter(|other| {
             other.id != task_id
                 && is_unfinished_task(&other.status)
-                && depends_transitively(view, &other.id, task_id)
+                && later.contains(other.id.as_str())
         })
         .map(|other| other.id.clone())
         .collect()
 }
 
 pub fn critical_path_tasks(view: &View) -> Vec<String> {
-    let unfinished: Vec<&TaskRow> = view
-        .tasks
-        .iter()
-        .filter(|t| is_unfinished_task(&t.status))
-        .collect();
-    if unfinished.len() < 2 {
-        return Vec::new();
-    }
-
-    let mut children: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::with_capacity(unfinished.len());
-    for task in &unfinished {
-        children.entry(task.id.clone()).or_default();
-    }
-    for child in &unfinished {
-        for parent in &child.depends_on {
-            if child.id != *parent
-                && let Some(parent_children) = children.get_mut(parent)
-                && !parent_children.iter().any(|id| id == &child.id)
-            {
-                parent_children.push(child.id.clone());
-            }
+    let tasks = view.tasks.iter().filter(|t| is_unfinished_task(&t.status));
+    let children = Dependents::new(tasks.clone().map(TaskRow::peer_node));
+    let mut scores = HashMap::new();
+    let mut best = (1, 0);
+    let mut start = None;
+    for task in tasks {
+        let score = longest_from(&task.id, &children, &mut scores).0;
+        if score > best {
+            best = score;
+            start = Some(task.id.as_str());
         }
-    }
-
-    // Compute each task's downstream count once. Calling the general-purpose
-    // reachability helper for every candidate repeatedly rescans the graph,
-    // which makes rendering a large plan prohibitively expensive.
-    let mut downstream_counts = std::collections::HashMap::with_capacity(unfinished.len());
-    for task in &unfinished {
-        let mut seen = std::collections::HashSet::new();
-        let mut pending = children.get(&task.id).cloned().unwrap_or_default();
-        while let Some(child) = pending.pop() {
-            if child == task.id {
-                continue;
-            }
-            if seen.insert(child.clone())
-                && let Some(grandchildren) = children.get(&child)
-            {
-                pending.extend(grandchildren.iter().cloned());
-            }
-        }
-        downstream_counts.insert(task.id.clone(), seen.len());
-    }
-
-    let mut memo: std::collections::HashMap<String, (usize, Option<String>)> =
-        std::collections::HashMap::new();
-    let mut visiting: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    fn longest_from(
-        id: &str,
-        children: &std::collections::HashMap<String, Vec<String>>,
-        downstream_counts: &std::collections::HashMap<String, usize>,
-        memo: &mut std::collections::HashMap<String, (usize, Option<String>)>,
-        visiting: &mut std::collections::HashSet<String>,
-    ) -> (usize, Option<String>) {
-        if let Some(res) = memo.get(id) {
-            return res.clone();
-        }
-        if !visiting.insert(id.to_owned()) {
-            return (1, None);
-        }
-        let mut best_len = 1usize;
-        let mut best_next: Option<String> = None;
-        let mut best_downstream = 0usize;
-        if let Some(children_for_id) = children.get(id) {
-            for child in children_for_id {
-                let (child_len, _) =
-                    longest_from(child, children, downstream_counts, memo, visiting);
-                let cand_len = 1 + child_len;
-                let cand_down = downstream_counts.get(child).copied().unwrap_or_default();
-                if (cand_len, cand_down) > (best_len, best_downstream) {
-                    best_len = cand_len;
-                    best_downstream = cand_down;
-                    best_next = Some(child.clone());
-                }
-            }
-        }
-        visiting.remove(id);
-        let res = (best_len, best_next);
-        memo.insert(id.to_owned(), res.clone());
-        res
-    }
-
-    let mut best_start: Option<String> = None;
-    let mut best_score = (0usize, 0usize);
-    for task in &unfinished {
-        let (len, _) = longest_from(
-            &task.id,
-            &children,
-            &downstream_counts,
-            &mut memo,
-            &mut visiting,
-        );
-        let down = downstream_counts.get(&task.id).copied().unwrap_or_default();
-        if (len, down) > best_score {
-            best_score = (len, down);
-            best_start = Some(task.id.clone());
-        }
-    }
-    if best_score.0 < 2 {
-        return Vec::new();
     }
     let mut chain = Vec::new();
-    let mut current = best_start;
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = current {
-        if !seen.insert(id.clone()) {
+    while let Some(id) = start {
+        let Some((_, next)) = scores.remove(id) else {
             break;
-        }
-        let next = memo.get(&id).and_then(|(_, next)| next.clone());
-        chain.push(id);
-        current = next;
+        };
+        chain.push(id.to_owned());
+        start = next;
     }
     chain
+}
+
+// Prefer the longest chain, then the most downstream tasks, then plan order.
+type PathScore<'a> = ((usize, usize), Option<&'a str>);
+
+fn longest_from<'a>(
+    id: &'a str,
+    children: &Dependents<'a>,
+    scores: &mut HashMap<&'a str, PathScore<'a>>,
+) -> PathScore<'a> {
+    if let Some(&known) = scores.get(id) {
+        return known;
+    }
+    let downstream = children
+        .all(id)
+        .into_iter()
+        .filter(|&next| next != id)
+        .count();
+    // A back edge in a partially replayed graph stops here. The completed
+    // entry replaces this one when the walk returns.
+    scores.insert(id, ((1, downstream), None));
+    let mut best = (0, 0);
+    let mut next = None;
+    for &child in children.children_of(id) {
+        if child != id {
+            let score = longest_from(child, children, scores).0;
+            if score > best {
+                best = score;
+                next = Some(child);
+            }
+        }
+    }
+    let result = ((best.0 + 1, downstream), next);
+    scores.insert(id, result);
+    result
 }
 
 pub fn format_clock_mm_ss(ms: u64) -> String {

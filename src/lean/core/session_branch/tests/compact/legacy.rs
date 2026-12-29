@@ -53,7 +53,7 @@ impl Completed {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().canonicalize().unwrap().join("project");
         repository(&project, "main");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let (conversation, tree) = legacy_session(&core, &project, "antislop/session/done-{id}");
         let id = conversation.id;
         let former = format!("antislop/session/done-{id}");
@@ -139,7 +139,7 @@ impl Completed {
 #[test]
 fn completed_legacy_session_resolves_its_renamed_branch() {
     let session = Completed::new();
-    let core = Core::open(&session.state(), config()).unwrap();
+    let core = Core::open_example(&session.state());
     let record = core.load_session_branch(&session.id).unwrap();
     assert_eq!(record.branch, session.branch);
     assert!(!git::branch_exists(&session.project, &session.former).unwrap());
@@ -168,7 +168,7 @@ impl Refused {
         let root = directory.path().canonicalize().unwrap();
         let project = root.join("project");
         repository(&project, "main");
-        let core = Core::open(&root.join("state"), config()).unwrap();
+        let core = Core::open_example(&root.join("state"));
         let (conversation, tree) = legacy_session(&core, &project, "antislop/session/work-{id}");
         let id = conversation.id;
         for user in [
@@ -263,7 +263,7 @@ fn refused_legacy_resources_are_left_intact_and_reported() {
         session.obstruct(obstacle);
         let branches = git::branches(&session.project, "").unwrap();
 
-        let core = Core::open(&session.root.join("state"), config()).unwrap();
+        let core = Core::open_example(&session.root.join("state"));
 
         session.assert_reported(&core, reported);
         let now = git::branches(&session.project, "").unwrap();

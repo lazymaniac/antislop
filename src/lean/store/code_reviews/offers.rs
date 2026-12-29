@@ -33,16 +33,15 @@ impl Store {
         identity: &str,
         size: Option<ProjectSize>,
     ) -> Result<Conversation> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let offer = offer_for(&tx, identity, size)?;
-        let conversation = insert_conversation(&tx, project)?;
-        begin_interview(&tx, &conversation.id)?;
-        if let Some(offer) = offer {
-            record_offer(&tx, identity, &conversation.id, offer)?;
-        }
-        tx.commit()?;
-        Ok(conversation)
+        self.transaction(|tx| {
+            let offer = offer_for(tx, identity, size)?;
+            let conversation = insert_conversation(tx, project)?;
+            begin_interview(tx, &conversation.id)?;
+            if let Some(offer) = offer {
+                record_offer(tx, identity, &conversation.id, offer)?;
+            }
+            Ok(conversation)
+        })
     }
 
     /// The same answer again changes nothing; another one is refused.

@@ -628,25 +628,16 @@ fn apply_batch_delta(worktree: &Path, base: &str, result: &str) -> Result<BatchD
 mod integration_batch_tests {
     use super::*;
     use serde_json::Map;
-    use std::process::Command;
 
     #[test]
     fn generated_batch_task_lands_the_accepted_producer_after_its_dependency() {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("base.txt"), "base\n").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         let conversation = core
             .store
@@ -862,9 +853,7 @@ mod integration_batch_tests {
     fn reader_task(directory: &Path) -> (Arc<Core>, String, Task) {
         let project = directory.join("project");
         std::fs::create_dir(&project).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.join("state"), config).unwrap();
+        let core = Core::open_example(&directory.join("state"));
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -929,19 +918,10 @@ mod integration_batch_tests {
             let directory = tempfile::tempdir().unwrap();
             let project = directory.path().join("project");
             std::fs::create_dir(&project).unwrap();
-            assert!(
-                Command::new("git")
-                    .args(["init", "-q", "-b", "main"])
-                    .current_dir(&project)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
             std::fs::write(project.join("hello.txt"), "base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&directory.path().join("state"), config).unwrap();
+            let core = Core::open_example(&directory.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())
@@ -1108,14 +1088,7 @@ mod integration_batch_tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("shared.txt"), "base\n").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let first_tree = directory.path().join("first");

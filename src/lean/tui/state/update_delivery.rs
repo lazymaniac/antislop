@@ -3,31 +3,14 @@ use super::super::review::ReviewScreen;
 use super::super::*;
 
 impl App {
-    pub(super) fn apply_native_input_rejected(&mut self, update: Update) {
-        match update {
-            Update::NativeInputRejected {
-                conversation,
-                role,
-                input,
-                ..
-            } => {
-                self.recover_native_input(&conversation, &role, input);
-            }
-            _ => unreachable!("update routed to wrong handler"),
-        }
-    }
-
-    pub(super) fn apply_agent_message(&mut self, update: Update) {
-        let Update::AgentMessage {
-            conversation,
-            recipient,
-            operation,
-            text,
-            result,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_agent_message(
+        &mut self,
+        conversation: ConversationKey,
+        recipient: String,
+        operation: String,
+        text: String,
+        result: std::result::Result<Value, String>,
+    ) {
         let receipt_view = (conversation == self.active_conversation_key()).then_some(&self.view);
         let mut drafts = self.agent_drafts.borrow_mut();
         let composer = drafts.entry((conversation, recipient)).or_default();
@@ -41,70 +24,57 @@ impl App {
         }
     }
 
-    pub(super) fn apply_interview_result(&mut self, update: Update) {
-        match update {
-            Update::InterviewResult {
-                conversation,
-                question,
-                result,
-            } => {
-                let active_key = self.active_conversation_key();
-                if let Some(form) = self
-                    .interview_forms
-                    .get_mut(&conversation)
-                    .filter(|form| form.event == question)
-                {
-                    form.sending = false;
-                    match result {
-                        Ok(()) => {
-                            form.sent = true;
-                            form.error = None;
-                            if conversation == active_key && self.newest_prompt_arrival().is_none()
-                            {
-                                self.prompt_focus = decision_queue::PromptFocus::Idle;
-                            }
-                            self.retire_decision(
-                                &conversation,
-                                decision_queue::QueueId::Question(question),
-                            );
-                        }
-                        Err(error) => {
-                            form.error = Some(error);
-                            form.visible = true;
-                        }
+    pub(super) fn apply_interview_result(
+        &mut self,
+        conversation: ConversationKey,
+        question: u64,
+        result: std::result::Result<(), String>,
+    ) {
+        let active_key = self.active_conversation_key();
+        if let Some(form) = self
+            .interview_forms
+            .get_mut(&conversation)
+            .filter(|form| form.event == question)
+        {
+            form.sending = false;
+            match result {
+                Ok(()) => {
+                    form.sent = true;
+                    form.error = None;
+                    if conversation == active_key && self.newest_prompt_arrival().is_none() {
+                        self.prompt_focus = decision_queue::PromptFocus::Idle;
                     }
+                    self.retire_decision(
+                        &conversation,
+                        decision_queue::QueueId::Question(question),
+                    );
+                }
+                Err(error) => {
+                    form.error = Some(error);
+                    form.visible = true;
                 }
             }
-            _ => unreachable!("update routed to wrong handler"),
         }
     }
 
-    pub(super) fn apply_send_result(&mut self, update: Update) {
-        let Update::SendResult {
-            conversation,
-            request_id,
-            sent_text,
-            result,
-            ..
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_send_result(
+        &mut self,
+        conversation: ConversationKey,
+        request_id: u64,
+        sent_text: String,
+        result: std::result::Result<(), String>,
+    ) {
         let active_key = self.active_conversation_key();
-        let sent_navigation = self
-            .send_navigation
-            .remove(&(conversation.clone(), request_id));
+        let request = (conversation.clone(), request_id);
+        let sent_navigation = self.send_navigation.remove(&request);
         let navigate = result.is_ok()
             && conversation == active_key
             && sent_navigation == Some((self.generation, self.navigation_revision));
         let operation_key = self
             .send_operation_keys
-            .remove(&(conversation.clone(), request_id))
+            .remove(&request)
             .unwrap_or_else(|| sent_text.clone());
-        let sent_images = self
-            .send_images
-            .remove(&(conversation.clone(), request_id))
-            .unwrap_or_default();
+        let sent_images = self.send_images.remove(&request).unwrap_or_default();
         if result.is_ok() {
             self.send_operations
                 .remove(&(conversation.clone(), operation_key));
@@ -196,19 +166,15 @@ impl App {
         }
     }
 
-    pub(super) fn apply_comment_result(&mut self, update: Update) {
-        let Update::CommentResult {
-            conversation,
-            plan,
-            operation_id,
-            request_id,
-            editor,
-            result,
-            ..
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_comment_result(
+        &mut self,
+        conversation: ConversationKey,
+        plan: Option<String>,
+        operation_id: String,
+        request_id: u64,
+        editor: Editor,
+        result: std::result::Result<(), String>,
+    ) {
         let succeeded = result.is_ok();
         if conversation == self.active_conversation_key() && request_id == self.comment_request_id {
             self.finish_active_comment(editor, result);
@@ -280,15 +246,11 @@ impl App {
         }
     }
 
-    pub(super) fn apply_plan_revision_result(&mut self, update: Update) {
-        let Update::PlanRevisionResult {
-            conversation,
-            reply,
-            ..
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_plan_revision_result(
+        &mut self,
+        conversation: ConversationKey,
+        reply: std::result::Result<Value, String>,
+    ) {
         if conversation != self.active_conversation_key() {
             return;
         }

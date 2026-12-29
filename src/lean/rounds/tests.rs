@@ -6,13 +6,11 @@ use crate::lean::store::provider_blocks::{Learned, SwitchOutcome, SwitchRequest}
 use crate::lean::store::runtime_moves::rewrite_stored_paths;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-#[path = "tests/session_loss.rs"]
 mod session_loss;
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
-    let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&dir.path().join(".antislop"), config).unwrap();
+    let core = Core::open_example(&dir.path().join(".antislop"));
     let conversation = core
         .store
         .create_conversation(dir.path().to_str().unwrap())
@@ -293,23 +291,14 @@ echo '{"type":"turn.completed"}'
                 profile.provider = ProviderKind::Codex;
                 profile.binary = script.clone();
                 profile.args = vec!["--fake-cli".into()];
-                let setup = TurnSetup {
-                    session_policy: SessionPolicy::TaskRound {
-                        task: task.id.clone(),
-                        round,
-                    },
-                    conversation: &conversation,
-                    plan_id: Some(task.plan_id.clone()),
-                    role: role.clone(),
-                    profile: Ok(profile.into()),
-                    cwd: dir.path().into(),
-                    add_dirs: vec![],
-
-                    upto_message: 0,
-                    recovery_origin: None,
-                    assignment: None,
-                    review_generation: None,
-                };
+                let setup = TurnSetup::for_round(
+                    &conversation,
+                    &task,
+                    round,
+                    role.clone(),
+                    Ok(profile.into()),
+                    dir.path().into(),
+                );
                 assert_eq!(
                     core.turn(setup, &AtomicBool::new(false), |_, _| Ok(
                         "Do the task".into()
@@ -620,27 +609,18 @@ fn run_turn(
     reviewer: bool,
 ) -> Result<Option<String>> {
     core.turn(
-        TurnSetup {
-            session_policy: SessionPolicy::TaskRound {
-                task: task.id.clone(),
-                round: task.round,
-            },
+        TurnSetup::for_round(
             conversation,
-            plan_id: Some(task.plan_id.clone()),
-            role: format!(
+            task,
+            task.round,
+            format!(
                 "{}:{}",
                 if reviewer { "reviewer" } else { "worker" },
                 task.id
             ),
-            cwd: PathBuf::from(core.store.conversation(conversation).unwrap().project),
-            add_dirs: vec![],
-
-            profile: Ok(profile.into()),
-            upto_message: 0,
-            recovery_origin: None,
-            assignment: None,
-            review_generation: None,
-        },
+            Ok(profile.into()),
+            PathBuf::from(core.store.conversation(conversation).unwrap().project),
+        ),
         &AtomicBool::new(false),
         // Production identity markers live in the Assignment opening; the
         // fixture prompt must carry them too now that prompts name no role.
@@ -886,19 +866,13 @@ fn an_orchestration_cli_is_never_kept_for_another_profile() {
     let mut same_command = profile.clone();
     same_command.profile = "another-name".into();
     let live_after = |profile: &ResolvedProfile| {
-        let setup = TurnSetup {
-            session_policy: SessionPolicy::Role,
-            conversation: &conversation,
-            plan_id: None,
-            role: ORCHESTRATOR.into(),
-            cwd: PathBuf::from(core.store.conversation(&conversation).unwrap().project),
-            add_dirs: vec![],
-            profile: Ok(profile.clone().into()),
-            upto_message: 0,
-            recovery_origin: None,
-            assignment: None,
-            review_generation: None,
-        };
+        let setup = TurnSetup::new(
+            SessionPolicy::Role,
+            &conversation,
+            ORCHESTRATOR.into(),
+            Ok(profile.clone().into()),
+            PathBuf::from(core.store.conversation(&conversation).unwrap().project),
+        );
         let cancel = AtomicBool::new(false);
         core.turn(setup, &cancel, |_, _| Ok("Answer.".into()))
             .unwrap();
@@ -922,17 +896,14 @@ fn a_prompt_error_fails_the_turn_once_with_its_raw_text() {
     let answer = core
         .turn(
             TurnSetup {
-                session_policy: SessionPolicy::Independent,
-                conversation: &conversation,
                 plan_id: Some(task.plan_id.clone()),
-                role: role.clone(),
-                profile: Ok(fake_profile(&core, &binary).into()),
-                cwd: dir.path().into(),
-                add_dirs: vec![],
-                upto_message: 0,
-                recovery_origin: None,
-                assignment: None,
-                review_generation: None,
+                ..TurnSetup::new(
+                    SessionPolicy::Independent,
+                    &conversation,
+                    role.clone(),
+                    Ok(fake_profile(&core, &binary).into()),
+                    dir.path().into(),
+                )
             },
             &AtomicBool::new(false),
             |_, _| {
@@ -1635,20 +1606,16 @@ fn interrupted_session_fallback_preserves_context() {
             .unwrap();
         core.turn(
             TurnSetup {
-                session_policy: SessionPolicy::TaskRound {
-                    task: task.id.clone(),
-                    round: 2,
-                },
-                conversation: &conversation,
-                plan_id: Some(task.plan_id.clone()),
-                role: role.clone(),
-                profile: Ok(profile.into()),
-                cwd: cwd.clone(),
-                add_dirs: vec![],
-                upto_message: 0,
                 recovery_origin: Some(origin),
-                review_generation: None,
                 assignment: Some(assignment.clone()),
+                ..TurnSetup::for_round(
+                    &conversation,
+                    &task,
+                    2,
+                    role.clone(),
+                    Ok(profile.into()),
+                    cwd.clone(),
+                )
             },
             &AtomicBool::new(false),
             |_, _| Ok("You are a worker on a team.".into()),
@@ -1731,24 +1698,20 @@ fn an_interrupted_fallback_continues_on_its_profile_unless_that_is_blocked() {
             },
         );
         let setup = TurnSetup {
-            session_policy: SessionPolicy::TaskRound {
-                task: task.id.clone(),
-                round: task.round,
-            },
-            conversation: &conversation,
-            plan_id: Some(task.plan_id.clone()),
-            role: role.clone(),
-            profile: Ok(ProfileChain {
-                primary: primary.clone(),
-                fallbacks: vec![fallback.clone()],
-                has_fallback: true,
-            }),
-            cwd: cwd.clone(),
-            add_dirs: vec![],
-            upto_message: 0,
             recovery_origin: Some(origin),
-            review_generation: None,
             assignment: Some(assignment.clone()),
+            ..TurnSetup::for_round(
+                &conversation,
+                &task,
+                task.round,
+                role.clone(),
+                Ok(ProfileChain {
+                    primary: primary.clone(),
+                    fallbacks: vec![fallback.clone()],
+                    has_fallback: true,
+                }),
+                cwd.clone(),
+            )
         };
         core.turn(setup, &AtomicBool::new(false), |_, _| Ok("Work.".into()))
             .unwrap()

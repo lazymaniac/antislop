@@ -358,6 +358,12 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    fn init_project(project: &Path) {
+        run_git(project, &["init", "-q"]);
+        run_git(project, &["config", "user.name", "Test"]);
+        run_git(project, &["config", "user.email", "test@example.invalid"]);
+    }
+
     fn run_git(project: &Path, args: &[&str]) {
         let output = Command::new("git")
             .arg("-C")
@@ -376,12 +382,7 @@ mod tests {
     #[test]
     fn grouped_snapshot_restore_handles_many_conflicts_deletions_and_literal_names() {
         let dir = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
 
         let mut files = vec![
             "with\ttab.txt".to_owned(),
@@ -494,12 +495,7 @@ mod tests {
     #[test]
     fn oversized_snapshot_lookup_walks_exact_tree_entries_with_bounded_output() {
         let dir = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
 
         for index in 0..1500 {
             std::fs::write(
@@ -569,12 +565,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
 
         let dir = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         std::fs::write(dir.path().join("restore.txt"), "snapshot value\n").unwrap();
         run_git(dir.path(), &["add", "--all"]);
         run_git(dir.path(), &["commit", "-qm", "snapshot"]);
@@ -613,12 +604,7 @@ mod tests {
         #[cfg(unix)]
         {
             let outside = tempfile::tempdir().unwrap();
-            run_git(dir.path(), &["init", "-q"]);
-            run_git(dir.path(), &["config", "user.name", "Test"]);
-            run_git(
-                dir.path(),
-                &["config", "user.email", "test@example.invalid"],
-            );
+            init_project(dir.path());
             std::fs::write(dir.path().join("tracked.txt"), "snapshot\n").unwrap();
             run_git(dir.path(), &["add", "--all"]);
             run_git(dir.path(), &["commit", "-qm", "snapshot"]);
@@ -636,12 +622,7 @@ mod tests {
     fn snapshot_restore_and_delete_stay_on_open_parent_after_symlink_swap() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/restore.txt"), "snapshot value\n").unwrap();
         run_git(dir.path(), &["add", "--all"]);
@@ -690,12 +671,7 @@ mod tests {
     fn recovery_rejects_parent_symlink_installed_before_open() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/restore.txt"), "snapshot\n").unwrap();
         run_git(dir.path(), &["add", "--all"]);
@@ -732,12 +708,7 @@ mod tests {
     fn recovery_fd_tracks_moved_parent_inode_without_claiming_root_containment() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/restore.txt"), "snapshot value\n").unwrap();
         run_git(dir.path(), &["add", "--all"]);
@@ -772,12 +743,7 @@ mod tests {
     fn snapshot_checkout_preserves_filters_symlinks_and_executable_modes() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         run_git(dir.path(), &["config", "filter.upper.clean", "tr A-Z a-z"]);
         run_git(dir.path(), &["config", "filter.upper.smudge", "tr a-z A-Z"]);
         std::fs::write(
@@ -836,12 +802,7 @@ mod tests {
     fn recovery_fixture_git_commits_ignore_inherited_hooks_per_invocation() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        run_git(dir.path(), &["init", "-q"]);
-        run_git(dir.path(), &["config", "user.name", "Test"]);
-        run_git(
-            dir.path(),
-            &["config", "user.email", "test@example.invalid"],
-        );
+        init_project(dir.path());
         let hooks = dir.path().join(".git/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
         let hook = hooks.join("pre-commit");

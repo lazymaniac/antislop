@@ -28,7 +28,7 @@ impl Moved {
 }
 
 fn config(binary: &Path) -> Config {
-    let toml = include_str!("../../../../examples/antislop.toml");
+    let toml = crate::config::EXAMPLE_TOML;
     let mut config = Config::from_toml(toml).unwrap();
     let provider = config.providers.get_mut(&ProviderKind::Opencode).unwrap();
     provider.binary = binary.into();

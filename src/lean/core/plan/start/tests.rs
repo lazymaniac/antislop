@@ -10,8 +10,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
     git::ok(&project, &["init", "-q"]).unwrap();
     std::fs::write(project.join("input"), "before").unwrap();
     git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-    let mut config =
-        Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+    let mut config = Config::example();
     for provider in config.providers.values_mut() {
         provider.binary = std::env::current_exe().unwrap();
         provider.command = None;

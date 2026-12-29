@@ -62,14 +62,11 @@ fn insert_graph_task(view: &mut View, row: TaskRow, preserve_progress: bool) {
     }
 }
 
-fn refresh_parallel_tasks(view: &mut View) {
+pub(super) fn refresh_parallel_tasks(view: &mut View) {
     let nodes = view
         .tasks
         .iter()
-        .map(|row| crate::lean::tasks::PeerNode {
-            id: &row.id,
-            depends_on: &row.depends_on,
-        })
+        .map(TaskRow::peer_node)
         .collect::<Vec<_>>();
     let peers = crate::lean::tasks::peers_of(&nodes);
     for row in &mut view.tasks {
@@ -120,12 +117,10 @@ fn apply_graph_order(view: &mut View, order: &Value) {
 fn report_graph_amendment(view: &mut View, description: &str) {
     view.plan_doc
         .push_str(&format!("\n\n## Graph amendment\n{description}\n"));
-    view.cards.push(TranscriptCard::System {
-        sent_at: view.event_created_ms,
-        title: "Graph updated".into(),
-        meta: String::new(),
-        text: description.to_owned(),
-        tone: crate::lean::tui::theme::Tone::Active,
-    });
+    view.system_card(
+        "Graph updated",
+        description.to_owned(),
+        crate::lean::tui::theme::Tone::Active,
+    );
     view.push(dim(), format!("Graph updated: {description}"));
 }

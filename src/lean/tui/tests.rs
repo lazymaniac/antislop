@@ -1656,11 +1656,7 @@ fn global_navigation_shortcuts_route_before_screens_and_keep_editor_ctrl_k() {
 fn configuration_types_the_palette_and_help_keys_into_its_fields() {
     let mut app = test_app();
     app.config_editor = Some(
-        config::ConfigEditor::new(
-            include_str!("../../../examples/antislop.toml"),
-            "project.toml".into(),
-        )
-        .unwrap(),
+        config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap(),
     );
     for ch in [':', '?'] {
         assert!(app.key_inner(key_press(KeyCode::Char(ch))));
@@ -5484,11 +5480,8 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
         let mut app = test_app();
         if configuration {
             app.config_editor = Some(
-                config::ConfigEditor::new(
-                    include_str!("../../../examples/antislop.toml"),
-                    "project.toml".into(),
-                )
-                .unwrap(),
+                config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into())
+                    .unwrap(),
             );
         } else {
             app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
@@ -5608,11 +5601,7 @@ fn the_queue_is_indicated_while_the_configuration_editor_owns_the_frame() {
         let theme = Theme::new(color, ascii);
         let mut app = test_app();
         app.config_editor = Some(
-            config::ConfigEditor::new(
-                include_str!("../../../examples/antislop.toml"),
-                "project.toml".into(),
-            )
-            .unwrap(),
+            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap(),
         );
         app.view.approvals.push(view::PendingApproval {
             request: "permission".into(),
@@ -6506,13 +6495,9 @@ pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
     app
 }
 
-#[path = "tests/check_agents.rs"]
 mod check_agents;
-#[path = "tests/pixels.rs"]
 mod pixels;
-#[path = "tests/planning_addresses.rs"]
 mod planning_addresses;
-#[path = "tests/workbench_regressions.rs"]
 mod workbench_regressions;
 
 #[test]

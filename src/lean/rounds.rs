@@ -2,14 +2,11 @@
 use super::*;
 use rusqlite::{OptionalExtension, params};
 
-#[path = "rounds/handoff.rs"]
 mod handoff;
 
-#[path = "rounds/session.rs"]
 mod session;
 
 #[cfg(test)]
-#[path = "rounds/tests.rs"]
 mod tests;
 
 /// How a launch treats an earlier provider session.

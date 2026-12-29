@@ -7,7 +7,6 @@ use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Nam
 use rusqlite::params;
 use std::collections::BTreeSet;
 use std::fs;
-use std::process::Command;
 use uuid::Uuid;
 
 #[test]
@@ -150,14 +149,7 @@ fn task_branches_validate_ids_and_distinguish_shared_prefixes() {
 fn worktrees_bind_stable_task_identity_and_reject_foreign_branches() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join("initial"), "initial").unwrap();
     let base = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
     let mut task: Task = serde_json::from_value(json!({
@@ -199,13 +191,9 @@ fn worktrees_bind_stable_task_identity_and_reject_foreign_branches() {
     git::add_worktree(root, &other, &unique, &changed).unwrap();
     assert_eq!(git::head(&other).unwrap(), changed);
     // A switched worktree must neither resume nor delete an unrelated branch.
-    assert!(
-        std::process::Command::new("git")
-            .args(["checkout", "--quiet", "-b", "foreign-user-branch"])
-            .current_dir(&other)
-            .status()
-            .unwrap()
-            .success()
+    crate::test_resources::git_output(
+        &other,
+        &["checkout", "--quiet", "-b", "foreign-user-branch"],
     );
     assert!(
         worktree_branch(&state, &task)
@@ -225,14 +213,7 @@ fn worktrees_bind_stable_task_identity_and_reject_foreign_branches() {
         .unwrap();
     assert!(preserved.status.success());
     assert_eq!(String::from_utf8(preserved.stdout).unwrap().trim(), changed);
-    assert!(
-        std::process::Command::new("git")
-            .args(["checkout", "--quiet", "--detach"])
-            .current_dir(&other)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&other, &["checkout", "--quiet", "--detach"]);
     assert!(worktree_branch(&state, &task).is_err());
     std::fs::create_dir(&path).unwrap();
     assert!(git::worktree_branch(&path).is_err());
@@ -243,14 +224,7 @@ fn add_worktree_rejects_existing_checkout_from_another_project() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
     for root in [first.path(), second.path()] {
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "--quiet", "-b", "main"])
-                .current_dir(root)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
         std::fs::write(root.join("file"), "content").unwrap();
         git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
     }
@@ -318,17 +292,10 @@ fn runtime_names_are_compact_distinct_and_stable_after_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let state = root.join("state");
-    assert!(
-        Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
     fs::write(root.join("initial"), "initial").unwrap();
     git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
     let core = Core::open(&state, config.clone()).unwrap();
     let conversation = core.start(root).unwrap().id;
     let spec = json!({
@@ -398,14 +365,7 @@ fn runtime_names_are_compact_distinct_and_stable_after_reopening() {
 fn a_task_keeps_only_its_current_view_and_settling_removes_the_rest() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join("initial"), "initial").unwrap();
     let base = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
     let state = root.join(".antislop");
@@ -476,14 +436,7 @@ fn a_task_keeps_only_its_current_view_and_settling_removes_the_rest() {
 fn a_restart_releases_the_views_and_branches_of_settled_tasks_only() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join("initial"), "initial").unwrap();
     let base = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
     let state = root.join(".antislop");
@@ -550,14 +503,7 @@ fn a_restart_releases_the_views_and_branches_of_settled_tasks_only() {
 fn legacy_generation_writer_checkouts_are_adopted_and_released_by_generation() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
-    assert!(
-        Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&root, &["init", "--quiet", "-b", "main"]);
     fs::write(root.join("initial"), "initial").unwrap();
     let base = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
     let state = root.join(".antislop");

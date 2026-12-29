@@ -2,16 +2,12 @@ use super::*;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::json;
 
-#[path = "sessions_and_plans/carry.rs"]
 pub(in crate::lean::store) mod carry;
-#[path = "sessions_and_plans/obsolete.rs"]
 mod obsolete;
-#[path = "sessions_and_plans/recovery.rs"]
 pub(in crate::lean::store) mod recovery;
 pub use recovery::InterruptionClaim;
 pub(super) use recovery::turn_interrupted;
 pub(in crate::lean) use recovery::{CommittedReply, RepairRecovery, TaskTurnResult};
-#[path = "sessions_and_plans/retained.rs"]
 mod retained;
 
 impl Store {
@@ -143,11 +139,7 @@ impl Store {
     /// Drops the identity of a process that never took the running turn, so
     /// its replacement can be bound.
     pub(in crate::lean) fn unbind_session(&self, turn: &str) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        clear_session_identity(&tx, turn)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| clear_session_identity(tx, turn))
     }
 
     pub(in crate::lean) fn session_rejected(
@@ -171,27 +163,25 @@ impl Store {
     /// Returns the conversations whose orchestrator was cut off, so its
     /// unanswered messages can be taken up again.
     pub fn interrupt_running_turns(&self) -> Result<Vec<String>> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        // A claimed park goes back to its owner before anything reads "running".
-        parked_turns::release_claims(&tx)?;
-        let conversations = recovery::running_orchestrators(&tx)?;
-        recovery::record_turn_interruptions(&tx)?;
-        recovery::close_open_approvals(&tx, None, "restart")?;
-        tx.commit()?;
-        Ok(conversations)
+        self.transaction(|tx| {
+            // A claimed park goes back to its owner before anything reads "running".
+            parked_turns::release_claims(tx)?;
+            let conversations = recovery::running_orchestrators(tx)?;
+            recovery::record_turn_interruptions(tx)?;
+            recovery::close_open_approvals(tx, None, "restart")?;
+            Ok(conversations)
+        })
     }
 
     /// Running tasks become queued with an interruption reason; queued
     /// checkpoints remain unchanged. Returns candidate (conversation, plan)
     /// pairs; callers must check dependencies and deferral before resuming.
     pub fn interrupt_unfinished_tasks(&self) -> Result<Vec<(String, String)>> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let plans = recovery::unfinished_plans(&tx)?;
-        self.mark_tasks_interrupted(&tx)?;
-        tx.commit()?;
-        Ok(plans)
+        self.transaction(|tx| {
+            let plans = recovery::unfinished_plans(tx)?;
+            self.mark_tasks_interrupted(tx)?;
+            Ok(plans)
+        })
     }
 
     /// Queues again every task of a plan that ended without approval, keeping

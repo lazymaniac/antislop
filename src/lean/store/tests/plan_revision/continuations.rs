@@ -67,15 +67,12 @@ fn inserting_a_task_before_completed_work_reassesses_the_retained_result() {
     let mut downstream: TaskContract = serde_json::from_value(baseline[1].spec.clone()).unwrap();
     downstream.depends_on = vec!["middle".into()];
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Insert a new prerequisite".into(),
         tasks: vec![middle, downstream],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Insert a new prerequisite".into(),
+        )
     };
     let specs = revision.merge(&baseline).unwrap();
     apply(
@@ -126,15 +123,14 @@ fn replacement_inherits_unfinished_work_but_cannot_replace_completed_work() {
     let mut next: TaskContract = serde_json::from_value(baseline[1].spec.clone()).unwrap();
     next.id = "successor".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Continue partial work under a new contract".into(),
         tasks: vec![next],
         retire: vec!["b".into()],
-        redo: vec![],
         replacements: std::collections::BTreeMap::from([("successor".into(), "b".into())]),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Continue partial work under a new contract".into(),
+        )
     };
     let specs = revision.merge(&baseline).unwrap();
     apply(
@@ -263,15 +259,13 @@ fn a_reviewed_successor_recovers_historical_code_without_approval_or_retirement(
     successor.goal =
         "Recover and assess the existing technical repair; source audit is separate".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: next[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Recover code omitted by the earlier replan".into(),
         tasks: vec![successor.clone()],
-        retire: vec![],
-        redo: vec![],
         replacements: std::collections::BTreeMap::from([(successor.id.clone(), source.id.clone())]),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            next[0].plan_id.clone(),
+            0,
+            "Recover code omitted by the earlier replan".into(),
+        )
     };
     let candidates = store
         .unfinished_checkpoints(&conversation, &revision.plan)
@@ -369,15 +363,13 @@ fn a_checkpoint_that_changed_during_review_cannot_partially_apply_a_revision() {
     let mut successor: TaskContract = serde_json::from_value(old[1].spec.clone()).unwrap();
     successor.id = "recover".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Recover existing code".into(),
         tasks: vec![successor],
-        retire: vec![],
-        redo: vec![],
         replacements: std::collections::BTreeMap::from([("recover".into(), old[1].id.clone())]),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Recover existing code".into(),
+        )
     };
     let specs = revision.merge(&baseline).unwrap();
     store

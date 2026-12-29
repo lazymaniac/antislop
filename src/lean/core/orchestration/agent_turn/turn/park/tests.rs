@@ -58,8 +58,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
         std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
         fixture::interactive(&binary);
         let binary = binary.canonicalize().unwrap();
-        let mut config =
-            Config::from_toml(include_str!("../../../../../../../examples/antislop.toml")).unwrap();
+        let mut config = Config::example();
         config.policy.single_agent = single_agent;
         config.providers.insert(
             provider,
@@ -146,19 +145,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
         let cwd = self.directory.path().to_path_buf();
         let flag = cancel.clone();
         let thread = std::thread::spawn(move || {
-            let setup = TurnSetup {
-                session_policy,
-                conversation: &conversation,
-                plan_id: None,
-                role,
-                profile,
-                cwd,
-                add_dirs: vec![],
-                upto_message: 0,
-                recovery_origin: None,
-                assignment: None,
-                review_generation: None,
-            };
+            let setup = TurnSetup::new(session_policy, &conversation, role, profile, cwd);
             core.turn(setup, &flag, |_, _| Ok("Synthetic assignment".into()))
                 .unwrap()
         });
@@ -491,17 +478,11 @@ fn parked_startup_quota_sends_the_original_prompt_once_and_binds_later() {
         .get(&harness.conversation, ORCHESTRATOR)
         .unwrap()
         .unwrap();
-    let spec = agent::Spec {
-        provider: ProviderKind::Claude,
-        binary: other.binary.clone(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: harness.directory.path().into(),
-        runtime: harness.core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = harness.core.test_spec(
+        ProviderKind::Claude,
+        other.binary.clone(),
+        harness.directory.path().into(),
+    );
     harness
         .core
         .native

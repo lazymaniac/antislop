@@ -435,20 +435,9 @@ mod tests {
 
     fn repository(path: &Path, branch: &str) {
         std::fs::create_dir_all(path).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", branch])
-                .current_dir(path)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(path, &["init", "-q", "-b", branch]);
         std::fs::write(path.join("source.txt"), "base\n").unwrap();
         git::commit_all(path, git::CommitPurpose::TestFixture).unwrap();
-    }
-
-    fn config() -> Config {
-        Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap()
     }
 
     fn started_session(core: &Core, project: &Path) -> Conversation {
@@ -469,7 +458,7 @@ mod tests {
         let project = directory.path().join("project");
         repository(&project, "main");
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core.start(&project).unwrap();
 
         // Keep the wake path from spawning an external agent; submit must not
@@ -484,7 +473,7 @@ mod tests {
         drop(core);
 
         // Reopening the daemon also does not create a branch for an interview-only chat.
-        let reopened = Core::open(&state, config()).unwrap();
+        let reopened = Core::open_example(&state);
         assert!(
             !reopened
                 .session_branch_path(&conversation.id)
@@ -499,7 +488,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
 
         let first = core.start(&project).unwrap();
         core.store
@@ -573,7 +562,7 @@ mod tests {
     fn startup_git_work_is_bounded_by_repositories_instead_of_conversations() {
         const CHILD: &str = "ANTISLOP_TEST_STARTUP_GIT_STATE";
         if let Some(state) = std::env::var_os(CHILD) {
-            let _core = Core::open(Path::new(&state), config()).unwrap();
+            let _core = Core::open_example(Path::new(&state));
             return;
         }
         use std::os::unix::fs::PermissionsExt;
@@ -589,7 +578,7 @@ mod tests {
         let mut counts = Vec::new();
         for count in [1, 50] {
             let state = directory.path().join(format!("state-{count}"));
-            let core = Core::open(&state, config()).unwrap();
+            let core = Core::open_example(&state);
             for _ in 0..count {
                 let conversation = core
                     .store
@@ -643,7 +632,7 @@ mod tests {
         git::ok(&project, &["checkout", "-qb", "user-work"]).unwrap();
         std::fs::write(project.join("source.txt"), "user draft\n").unwrap();
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -672,7 +661,7 @@ mod tests {
         assert!(!core.session_branch_path(&conversation.id).unwrap().exists());
         drop(core);
 
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let tree = core.session_worktree(&conversation.id, &project).unwrap();
         assert_eq!(git::head(&tree).unwrap(), main);
         assert_eq!(
@@ -712,7 +701,7 @@ mod tests {
             branches[1].payload["branch"].as_str()
         );
         drop(core);
-        let reopened = Core::open(&state, config()).unwrap();
+        let reopened = Core::open_example(&state);
         assert_eq!(
             reopened
                 .store
@@ -732,7 +721,7 @@ mod tests {
         repository(&project, "main");
         let main = git::head(&project).unwrap();
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -755,7 +744,7 @@ mod tests {
             }
         });
         drop(core);
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         assert_eq!(
             core.session_worktree(&conversation.id, &project).unwrap(),
             tree
@@ -791,7 +780,7 @@ mod tests {
                 },
             );
             let state = directory.path().join("state");
-            let core = Core::open(&state, config()).unwrap();
+            let core = Core::open_example(&state);
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())
@@ -835,7 +824,7 @@ mod tests {
             }
             if obstacle == "missing-main" {
                 drop(core);
-                let core = Core::open(&state, config()).unwrap();
+                let core = Core::open_example(&state);
                 assert!(!record.exists());
                 let error = core
                     .session_worktree(&conversation.id, &project)
@@ -863,7 +852,7 @@ mod tests {
         let main = git::head(&project).unwrap();
         git::ok(&project, &["checkout", "-qb", "user-work"]).unwrap();
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let conversation = started_session(&core, &project);
         let tree = core.session_worktree(&conversation.id, &project).unwrap();
         let branch = core.load_session_branch(&conversation.id).unwrap().branch;
@@ -873,7 +862,7 @@ mod tests {
         git::remove_worktree_keep_branch(&project, &tree).unwrap();
         drop(core);
 
-        let reopened = Core::open(&state, config()).unwrap();
+        let reopened = Core::open_example(&state);
         let restored = reopened
             .session_worktree(&conversation.id, &project)
             .unwrap();
@@ -911,7 +900,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("without-main");
         repository(&project, "trunk");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let error = core.start(&project).unwrap_err().to_string();
         assert!(
             error.contains("local branch `main` does not exist"),
@@ -932,7 +921,7 @@ mod tests {
         repository(&project, "main");
         let main = git::head(&project).unwrap();
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         // Reproduce `start`'s durable conversation write followed by a branch
         // creation failure: local main disappears before create_session_branch.
         let conversation = core
@@ -962,7 +951,7 @@ mod tests {
         drop(core);
 
         git::ok(&project, &["branch", "main", &main]).unwrap();
-        let reopened = Core::open(&state, config()).unwrap();
+        let reopened = Core::open_example(&state);
         let record = reopened.load_session_branch(&conversation.id).unwrap();
         let worktree = reopened.session_worktree_path(&conversation.id).unwrap();
         assert!(
@@ -993,7 +982,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = started_session(&core, &project);
         let branch = format!("antislop/session/project-{}", conversation.id);
         let main = git::head(&project).unwrap();
@@ -1035,7 +1024,7 @@ mod tests {
         let project = directory.path().join("project");
         repository(&project, "main");
         let state = directory.path().join("state");
-        let core = Core::open(&state, config()).unwrap();
+        let core = Core::open_example(&state);
         let conversation = started_session(&core, &project);
         let branch = format!("antislop/session/project-{}", conversation.id);
         git::ok(&project, &["branch", &branch, "main"]).unwrap();
@@ -1045,7 +1034,7 @@ mod tests {
             .unwrap();
         drop(core);
 
-        let reopened = Core::open(&state, config()).unwrap();
+        let reopened = Core::open_example(&state);
         let session = reopened
             .session_worktree(&conversation.id, &project)
             .unwrap();
@@ -1066,7 +1055,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -1112,7 +1101,7 @@ mod tests {
         repository(&project, "main");
         repository(&foreign, "main");
         let foreign_head = git::head(&foreign).unwrap();
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = started_session(&core, &project);
         let worktree = core.session_worktree_path(&conversation.id).unwrap();
         std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
@@ -1150,7 +1139,7 @@ mod tests {
         repository(&project, "main");
         let nested = project.join("subproject");
         std::fs::create_dir(&nested).unwrap();
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let error = core.start(&nested).unwrap_err().to_string();
         assert!(
             error.contains("project must be the Git worktree root"),
@@ -1179,7 +1168,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = started_session(&core, &project);
         let session = core.session_worktree(&conversation.id, &project).unwrap();
         assert_eq!(git::head(&session).unwrap(), main);
@@ -1195,7 +1184,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = started_session(&core, &project);
         let session = core.session_worktree(&conversation.id, &project).unwrap();
         let base = git::head(&session).unwrap();
@@ -1255,7 +1244,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
-        let config = config();
+        let config = Config::example();
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         let conversation = started_session(&core, &project);
         let request = "Create a result file";

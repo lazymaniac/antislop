@@ -719,7 +719,7 @@ mod tests {
             std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
             std::fs::write(state.join("core.db"), []).unwrap();
             let config = state.join("antislop.toml");
-            std::fs::write(&config, include_str!("../../../examples/antislop.toml")).unwrap();
+            std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
             let executable = state.join("successor");
             if expected == libc::EACCES {
                 std::fs::write(&executable, "invalid executable").unwrap();

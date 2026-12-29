@@ -275,19 +275,13 @@ pub(super) fn independent_turn<'a>(
     cwd: PathBuf,
     reviewer: ResolvedProfile,
 ) -> TurnSetup<'a> {
-    TurnSetup {
-        session_policy: SessionPolicy::Independent,
+    TurnSetup::new(
+        SessionPolicy::Independent,
         conversation,
-        plan_id: None,
         role,
-        profile: Ok(with_fallbacks(core, reviewer)),
+        Ok(with_fallbacks(core, reviewer)),
         cwd,
-        add_dirs: Vec::new(),
-        upto_message: 0,
-        recovery_origin: None,
-        assignment: None,
-        review_generation: None,
-    }
+    )
 }
 
 /// The reviewer was fixed at the start of the review. It has the fallbacks of

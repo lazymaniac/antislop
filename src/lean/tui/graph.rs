@@ -321,5 +321,4 @@ pub(super) use office::{
     resident, sign_style, tale,
 };
 #[cfg(test)]
-#[path = "graph/tests.rs"]
 mod tests;

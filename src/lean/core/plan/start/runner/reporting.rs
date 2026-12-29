@@ -32,20 +32,7 @@ impl Core {
         }
         self.drop_blocked_audit(conversation, tasks);
         let report = blocked_report(tasks);
-        let told = self
-            .activity
-            .blocked_seen
-            .lock()
-            .expect("blocked mutex")
-            .insert(conversation.to_owned(), report.clone());
-        if told.as_deref() != Some(report.as_str())
-            && self
-                .store
-                .add_message(conversation, RUNTIME, &report)
-                .is_ok()
-        {
-            self.wake(conversation);
-        }
+        self.publish_task_report(conversation, report);
         plans.remove(conversation);
     }
 
@@ -80,6 +67,10 @@ impl Core {
         let Some(report) = stopped_report(&tasks) else {
             return;
         };
+        self.publish_task_report(conversation, report);
+    }
+
+    fn publish_task_report(self: &Arc<Self>, conversation: &str, report: String) {
         let told = self
             .activity
             .blocked_seen

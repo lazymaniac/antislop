@@ -36,17 +36,7 @@ fn exclusive() -> MutexGuard<'static, ()> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+    String::from_utf8(common::git_output(dir, args)).unwrap()
 }
 
 fn init_project(path: &Path) -> PathBuf {

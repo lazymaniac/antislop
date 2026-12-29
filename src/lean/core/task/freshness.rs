@@ -308,7 +308,7 @@ mod tests {
         // The unreviewed preview uses the active project catalog.
         let config = crate::config::Config::from_toml(&format!(
             "{}\n[[review_risks.analysis]]\nid = \"R999\"\nproblem = \"Config B risk\"\ndetect = \"Config B check\"\n",
-            include_str!("../../../../examples/antislop.toml")
+            crate::config::EXAMPLE_TOML
         ))
         .unwrap();
         let core = Core::open(&dir.path().join("state"), config).unwrap();
@@ -398,10 +398,7 @@ mod tests {
     #[test]
     fn marked_generation_with_missing_pin_rejects_turn_registration_and_results() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
-                .unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -501,17 +498,15 @@ mod tests {
             )
             .unwrap();
         let setup = TurnSetup {
-            session_policy: SessionPolicy::Independent,
-            conversation: &conversation,
             plan_id: Some(fresh.plan_id.clone()),
-            role: format!("reviewer:{}", fresh.id),
-            profile: Err(Error::Invalid("fixture must not launch".into())),
-            cwd: dir.path().to_path_buf(),
-            add_dirs: vec![],
-            upto_message: 0,
-            recovery_origin: None,
-            assignment: None,
             review_generation: Some(fresh.input_generation),
+            ..TurnSetup::new(
+                SessionPolicy::Independent,
+                &conversation,
+                format!("reviewer:{}", fresh.id),
+                Err(Error::Invalid("fixture must not launch".into())),
+                dir.path().to_path_buf(),
+            )
         };
         let error = core
             .turn_inner(setup, &AtomicBool::new(false), |_, _| unreachable!())

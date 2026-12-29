@@ -91,11 +91,7 @@ impl Store {
         conversation: &str,
         question: &crate::lean::interview::Question,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        Self::write_user_decision(&tx, conversation, question)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| Self::write_user_decision(tx, conversation, question))
     }
 
     pub(super) fn write_user_decision(
@@ -215,17 +211,15 @@ impl Store {
         conversation: &str,
         question: &crate::lean::interview::Question,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let changed = tx.execute(
-            "UPDATE session_workflow SET summary='' WHERE conversation_id=?1 AND phase='interview'",
-            [conversation],
-        )?;
-        require(changed == 1, "session is not in interview")?;
-        tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'interview_question',?2,?3)", params![conversation,serde_json::to_string(question)?,now_ms()])?;
-        retire_claimed_reframing(&tx, conversation)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            let changed = tx.execute(
+                "UPDATE session_workflow SET summary='' WHERE conversation_id=?1 AND phase='interview'",
+                [conversation],
+            )?;
+            require(changed == 1, "session is not in interview")?;
+            tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'interview_question',?2,?3)", params![conversation,serde_json::to_string(question)?,now_ms()])?;
+            retire_claimed_reframing(tx, conversation)
+        })
     }
 
     pub fn interview_summary(&self, conversation: &str, summary: &str, upto: u64) -> Result<()> {

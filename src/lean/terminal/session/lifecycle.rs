@@ -321,10 +321,7 @@ mod tests {
     /// A CLI that stays alive and silent, so a snapshot's revision stays put.
     fn idle_session() -> (tempfile::TempDir, Arc<Core>, Session) {
         let directory = tempfile::tempdir().unwrap();
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
-                .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let mut command = CommandBuilder::new("python3");
         command.args(["-c", "import time; time.sleep(60)"]);
         let session = Session::spawn(command, core.weak.get().unwrap(), "python3", 80, 24).unwrap();
@@ -542,10 +539,7 @@ mod tests {
             ready = ready.to_string_lossy(),
             received = received.to_string_lossy(),
         );
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
-                .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let mut command = CommandBuilder::new("python3");
         command.args(["-c", &script]);
         let mut session =

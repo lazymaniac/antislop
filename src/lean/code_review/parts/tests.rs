@@ -3,13 +3,9 @@ use crate::config::CodeReviewUse;
 use crate::lean::code_review::{Reviewed, Scope, inventory};
 use std::collections::{BTreeSet, HashMap};
 
-fn config() -> Config {
-    Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap()
-}
-
 /// Every work kind reviewed by a profile of its own, named after the kind.
 fn profile_per_kind() -> Config {
-    let mut config = config();
+    let mut config = Config::example();
     let shared = config.profiles["agent"].clone();
     for (kind, route) in &mut config.routing {
         route.reviewer = format!("{kind:?}");
@@ -195,7 +191,7 @@ impl Random {
 
 #[test]
 fn generated_reviews_put_every_line_and_check_in_exactly_one_part() {
-    let configs = [config(), profile_per_kind()];
+    let configs = [Config::example(), profile_per_kind()];
     for seed in 1..=150 {
         let mut random = Random(seed * 2_654_435_761);
         let (files, checks) = (random.files(), random.checks());
@@ -211,7 +207,7 @@ fn generated_reviews_put_every_line_and_check_in_exactly_one_part() {
 
 #[test]
 fn one_profile_gets_whole_work_kinds_in_as_few_lanes_as_possible() {
-    let config = config();
+    let config = Config::example();
     let files = [file("a.rs", &[10])];
     let checks = checks_of(&config, &files);
     let lanes = lanes(&config, &checks, &files).unwrap();
@@ -279,7 +275,7 @@ fn a_profile_per_work_kind_gives_a_lane_per_kind_with_hygiene_on_code_quality() 
 
 #[test]
 fn documents_and_other_files_get_the_checks_that_fit_them() {
-    let config = config();
+    let config = Config::example();
     let files = [
         file("docs/guide.md", &[10]),
         file("docs/make.py", &[10]),
@@ -309,7 +305,7 @@ fn a_work_kind_over_the_limit_is_split_and_switched_off_checks_are_left_out() {
     let checks: Vec<Check> = (0..70)
         .map(|index| check(&format!("R{index}"), source, index % 7 != 0))
         .collect();
-    let lanes = lanes(&config(), &checks, &[file("a.rs", &[10])]).unwrap();
+    let lanes = lanes(&Config::example(), &checks, &[file("a.rs", &[10])]).unwrap();
 
     let sizes: Vec<usize> = lists(&lanes).iter().map(Vec::len).collect();
     assert_eq!(sizes, [30, 30]);
@@ -321,7 +317,7 @@ fn a_file_over_the_limit_is_split_at_line_borders_and_a_long_line_stands_alone()
     let checks = [check("H001", Source::Hygiene, true)];
     let large = file("big.rs", &[1024; 150]);
     let long = file("long.js", &[10, 3 * PART_BYTES, 10]);
-    let lanes = lanes(&config(), &checks, &[large, long]).unwrap();
+    let lanes = lanes(&Config::example(), &checks, &[large, long]).unwrap();
 
     let parts: Vec<_> = lanes[0].parts.iter().map(ranges).collect();
     assert_eq!(
@@ -342,10 +338,13 @@ fn files_of_one_directory_stay_together_in_any_input_order() {
     let size = [PART_BYTES * 2 / 5];
     let mut files =
         ["a/x.rs", "b.rs", "b/one.rs", "b/two.rs", "b/sub/deep.rs"].map(|path| file(path, &size));
-    let expected = lanes(&config(), &checks, &files).unwrap();
+    let expected = lanes(&Config::example(), &checks, &files).unwrap();
     files.reverse();
 
-    assert_eq!(lanes(&config(), &checks, &files).unwrap(), expected);
+    assert_eq!(
+        lanes(&Config::example(), &checks, &files).unwrap(),
+        expected
+    );
     let paths: Vec<Vec<&str>> = expected[0]
         .parts
         .iter()
@@ -366,7 +365,7 @@ fn unicode_lines_count_in_bytes_and_repeated_calls_agree() {
     let line = format!("{}\n", "ß€🦀".repeat(1000));
     let text = line.repeat(10);
     let files = [ScopeFile::new("übung ç/é.md", text.len() as u64, &text)];
-    let config = config();
+    let config = Config::example();
     let checks = checks_of(&config, &files);
     let first = lanes(&config, &checks, &files).unwrap();
 
@@ -382,7 +381,7 @@ fn unicode_lines_count_in_bytes_and_repeated_calls_agree() {
 
 #[test]
 fn without_a_judged_check_or_a_line_there_is_no_lane() {
-    let config = config();
+    let config = Config::example();
     let checks = checks_of(&config, &[]);
     let unjudged = [
         check("R001", Source::Risk(WorkKind::Testing), false),

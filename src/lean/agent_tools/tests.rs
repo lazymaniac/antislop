@@ -4,8 +4,7 @@ use serde_json::json;
 
 pub(in crate::lean) fn core() -> (tempfile::TempDir, Arc<Core>, String) {
     let directory = tempfile::tempdir().unwrap();
-    let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&directory.path().join("state"), config).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     let conversation = core
         .store
         .create_conversation(directory.path().to_str().unwrap())
@@ -37,7 +36,7 @@ echo '{"type":"turn.completed"}'
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     crate::lean::native::fixture::interactive(&script);
     let config = Config::from_toml(
-        &include_str!("../../../examples/antislop.toml")
+        &crate::config::EXAMPLE_TOML
             .replace(
                 "single_agent = false",
                 &format!("single_agent = {single_agent}"),
@@ -650,17 +649,7 @@ fn foreign_conversations_cannot_submit_bind_resume_or_revise_a_plan() {
             .is_err()
     );
     assert!(core.resume_plan(&foreign, &task.plan_id).is_err());
-    let revision = store::PlanRevision {
-        scope: None,
-        plan: task.plan_id.clone(),
-        base_revision: 0,
-        reason: "Foreign revision".into(),
-        tasks: vec![],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
-    };
+    let revision = store::PlanRevision::new(task.plan_id.clone(), 0, "Foreign revision".into());
     assert!(
         core.submit_revision(&foreign, "foreign-key", revision, &[], false)
             .is_err()
@@ -818,7 +807,6 @@ fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller
     drop(integration);
 }
 
-#[path = "tests/context.rs"]
 mod context;
 
 #[test]

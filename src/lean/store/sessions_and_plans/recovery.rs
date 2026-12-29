@@ -6,7 +6,6 @@ use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, Row, ToSql, Transaction};
 use serde_json::json;
 
-#[path = "recovery/completed_assignments.rs"]
 pub(in crate::lean::store) mod completed_assignments;
 use completed_assignments::record_completed_workflow_assignments;
 
@@ -1114,11 +1113,7 @@ impl Store {
     }
 
     pub fn settle_workflow_interruption(&self, owner_kind: &str, owner_id: &str) -> Result<bool> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let settled = self.settle_workflow_interruption_tx(&tx, owner_kind, owner_id)?;
-        tx.commit()?;
-        Ok(settled)
+        self.transaction(|tx| self.settle_workflow_interruption_tx(tx, owner_kind, owner_id))
     }
 
     pub(in crate::lean::store) fn settle_workflow_interruption_tx(
@@ -1185,11 +1180,7 @@ impl Store {
     }
 
     pub(in crate::lean) fn supersede_audit_cancellation(&self, plan: &str) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        Self::clear_workflow_cancellation_tx(&tx, "audit", plan)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| Self::clear_workflow_cancellation_tx(tx, "audit", plan))
     }
 
     pub(in crate::lean) fn settle_final_audit_interruptions(

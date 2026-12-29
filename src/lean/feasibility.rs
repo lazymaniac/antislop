@@ -2,10 +2,9 @@
 //! dependency graph. Every agent has full tool access; a task without a file
 //! delivery may still run commands to gather evidence.
 use crate::lean::prompts;
-use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::WorkKind;
-use crate::lean::tasks::TaskContract;
+use crate::lean::tasks::{Dependents, PeerNode, TaskContract};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -66,7 +65,7 @@ const WAITING: [&str; 6] = [
 ];
 
 pub fn check(specs: &[TaskContract]) -> Vec<Finding> {
-    let descendants = descendants(specs);
+    let descendants = Dependents::new(specs.iter().map(PeerNode::from));
     let mut findings = Vec::new();
     for spec in specs {
         missing_delivery(spec, &mut findings);
@@ -125,17 +124,10 @@ pub(in crate::lean) fn forbids_reading(spec: &TaskContract) -> Option<String> {
     ))
 }
 
-/// Whether `phrase` appears in `text` and is not preceded by a negation.
-fn waits_for_descendant(
-    spec: &TaskContract,
-    descendants: &BTreeMap<&str, BTreeSet<&str>>,
-    out: &mut Vec<Finding>,
-) {
+/// Report waits in task id order, including indirect dependents.
+fn waits_for_descendant(spec: &TaskContract, descendants: &Dependents<'_>, out: &mut Vec<Finding>) {
     let goal = spec.goal.to_lowercase();
-    let Some(later) = descendants.get(spec.id.as_str()) else {
-        return;
-    };
-    for id in later {
+    for id in descendants.all(&spec.id) {
         let waits = WAITING
             .iter()
             .any(|word| goal.contains(&format!("{word}{}", id.to_lowercase())));
@@ -146,32 +138,6 @@ fn waits_for_descendant(
                 Severity::Advise,
                 format!("its goal waits for {id}, which depends on it"),
             ));
-        }
-    }
-}
-
-/// For each task, the tasks that depend on it directly or through others.
-fn descendants(specs: &[TaskContract]) -> BTreeMap<&str, BTreeSet<&str>> {
-    let mut map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for spec in specs {
-        for dependency in &spec.depends_on {
-            map.entry(dependency).or_default().insert(&spec.id);
-        }
-    }
-    loop {
-        let mut grew = false;
-        for id in map.keys().copied().collect::<Vec<_>>() {
-            let reached: Vec<&str> = map[id].iter().copied().collect();
-            for next in reached {
-                let more = map.get(next).cloned().unwrap_or_default();
-                let set = map.get_mut(id).expect("key came from the map");
-                let before = set.len();
-                set.extend(more);
-                grew |= set.len() != before;
-            }
-        }
-        if !grew {
-            return map;
         }
     }
 }

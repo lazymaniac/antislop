@@ -489,7 +489,7 @@ fn a_failed_answer_reaches_the_status_line_as_the_daemon_wrote_it() {
         other => panic!("a confirm posted nothing: {other:?}"),
     };
     app.notice = Some("2 images attached".into());
-    app.apply_approval_result(crate::lean::tui::Update::ApprovalResult {
+    app.apply_update(crate::lean::tui::Update::ApprovalResult {
         conversation: app.active_conversation_key(),
         request: "run".into(),
         operation_id: operation,

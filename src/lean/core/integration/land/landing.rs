@@ -133,9 +133,7 @@ mod tests {
     fn core() -> (crate::test_resources::TestDir, Arc<Core>) {
         let project = crate::test_resources::tempdir();
         let state = project.path().join(".antislop");
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         (project, core)
     }
 

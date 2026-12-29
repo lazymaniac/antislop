@@ -384,17 +384,24 @@ impl View {
 
     /// Moves the user's messages from one delivery state to the next.
     pub(super) fn advance_messages(&mut self, from: &str, to: &str) {
-        for message in &mut self.messages {
-            if message.kind == "user" && message.state == from {
-                message.state = to.to_owned();
-            }
-        }
-        for card in &mut self.cards {
-            if let TranscriptCard::Message(message) = card
-                && message.kind == "user"
-                && message.state == from
-            {
-                message.state = to.to_owned();
+        self.set_message_state(to, |message| {
+            message.kind == "user" && message.state == from
+        });
+    }
+
+    /// The inspector and the transcript each keep a copy of visible messages.
+    pub(super) fn set_message_state(
+        &mut self,
+        state: &str,
+        matches: impl Fn(&MessageEntry) -> bool,
+    ) {
+        let cards = self.cards.iter_mut().filter_map(|card| match card {
+            TranscriptCard::Message(message) => Some(message),
+            _ => None,
+        });
+        for message in self.messages.iter_mut().chain(cards) {
+            if matches(message) {
+                state.clone_into(&mut message.state);
             }
         }
     }

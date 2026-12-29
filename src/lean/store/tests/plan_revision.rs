@@ -40,15 +40,12 @@ fn a_reworded_approved_task_takes_its_new_contract_and_keeps_its_result() {
         .collect();
     specs[0].goal = "Inspect A; the /tmp socket fallback is allowed".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Record an approved exception".into(),
         tasks: vec![specs[0].clone()],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Record an approved exception".into(),
+        )
     };
     let (request, _) = store
         .reserve_revision_job(&conversation, "reword", &revision)
@@ -84,15 +81,12 @@ fn revision_commits_contracts_generations_events_and_receipt_together() {
         .collect();
     specs[0].goal = "Inspect revised A".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Clarify local contract".into(),
         tasks: vec![specs[0].clone()],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Clarify local contract".into(),
+        )
     };
     let (request, fresh) = store
         .reserve_revision_job(&conversation, "rev1", &revision)
@@ -169,17 +163,7 @@ fn changed_inputs_rollback_revision_and_restart_preserves_proposal() {
         .iter()
         .map(|t| serde_json::from_value(t.spec.clone()).unwrap())
         .collect();
-    let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Review".into(),
-        tasks: vec![],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
-    };
+    let revision = PlanRevision::new(baseline[0].plan_id.clone(), 0, "Review".into());
     let (request, _) = store
         .reserve_revision_job(&conversation, "rev1", &revision)
         .unwrap();
@@ -234,15 +218,8 @@ fn changed_inputs_rollback_revision_and_restart_preserves_proposal() {
 fn reviewed_revision_can_retire_tasks_but_cannot_introduce_a_cycle() {
     let (_dir, store, conversation, _, baseline) = fixture();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Retire".into(),
-        tasks: vec![],
         retire: vec!["a".into()],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(baseline[0].plan_id.clone(), 0, "Retire".into())
     };
     let specs = revision.merge(&baseline).unwrap();
     let (request, _) = store
@@ -284,15 +261,8 @@ fn a_revision_cannot_keep_a_task_from_reading_the_project() {
     let mut task: TaskContract = serde_json::from_value(baseline[0].spec.clone()).unwrap();
     task.goal = "Inventory the sources. Read-only inspection only: no commands.".into();
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Narrow access".into(),
         tasks: vec![task.clone()],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(baseline[0].plan_id.clone(), 0, "Narrow access".into())
     };
     let error = revision.merge(&baseline).unwrap_err().to_string();
     assert!(error.contains("nothing is pasted"), "{error}");
@@ -341,15 +311,12 @@ fn retired_tasks_cannot_reenter_the_queue_through_dependency_corrections_or_mail
     tasks[1].status = "approved".into();
     store.update_task(&tasks[1]).unwrap();
     let revision = PlanRevision {
-        scope: None,
-        plan: tasks[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Retire supporting work without removing acceptance coverage".into(),
-        tasks: vec![],
         retire: vec!["b".into()],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            tasks[0].plan_id.clone(),
+            0,
+            "Retire supporting work without removing acceptance coverage".into(),
+        )
     };
     let specs = revision.merge(&tasks).unwrap();
     let (request, _) = store
@@ -397,15 +364,12 @@ fn retired_tasks_cannot_reenter_the_queue_through_dependency_corrections_or_mail
     let baseline = store.plan(&revision.plan).unwrap();
     let replacement: TaskContract = serde_json::from_value(tasks[1].spec.clone()).unwrap();
     let next = PlanRevision {
-        scope: None,
-        plan: revision.plan.clone(),
-        base_revision: 1,
-        reason: "Explicitly restore supporting work under a fresh execution identity".into(),
         tasks: vec![replacement],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            revision.plan.clone(),
+            1,
+            "Explicitly restore supporting work under a fresh execution identity".into(),
+        )
     };
     let specs = next.merge(&baseline).unwrap();
     let (request, _) = store
@@ -481,14 +445,7 @@ fn an_accepted_plan_keeps_approved_tasks_whose_contracts_did_not_change() {
             params![conversation, project.to_str().unwrap()],
         )
         .unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&project)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&project, &["init", "-q"]);
     std::fs::write(project.join("input.txt"), "source").unwrap();
     let revision =
         crate::lean::git::commit_all(&project, crate::lean::git::CommitPurpose::TestFixture)
@@ -628,14 +585,7 @@ fn a_changed_project_input_outside_legacy_scope_invalidates_a_report() {
     let (directory, store, conversation, run, mut first) = fixture();
     let project = directory.path().join("project");
     std::fs::create_dir(&project).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&project)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&project, &["init", "-q"]);
     std::fs::write(project.join("input.txt"), "initial source").unwrap();
     let revision =
         crate::lean::git::commit_all(&project, crate::lean::git::CommitPurpose::TestFixture)
@@ -682,7 +632,6 @@ fn a_changed_project_input_outside_legacy_scope_invalidates_a_report() {
     assert_eq!(crate::lean::git::head(&project).unwrap(), revision);
 }
 
-#[path = "plan_revision/continuations.rs"]
 mod continuations;
 
 #[test]
@@ -704,15 +653,12 @@ fn adding_independent_analysis_preserves_a_coordinating_hold_and_its_generation(
     analysis.depends_on = vec![specs[1].id.clone()];
     specs.push(analysis.clone());
     let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "Provide concrete reviewed guidance without releasing the held writer".into(),
         tasks: vec![analysis],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: Vec::new(),
+        ..PlanRevision::new(
+            baseline[0].plan_id.clone(),
+            0,
+            "Provide concrete reviewed guidance without releasing the held writer".into(),
+        )
     };
     let (request, _) = store
         .reserve_revision_job(&conversation, "construction", &revision)
@@ -760,10 +706,8 @@ fn adding_independent_analysis_preserves_a_coordinating_hold_and_its_generation(
     );
 }
 
-#[path = "plan_revision/source_reuse.rs"]
 mod source_reuse;
 
-#[path = "plan_revision/carry_cost.rs"]
 mod carry_cost;
 #[test]
 fn options_carry_preserves_unchanged_and_reassesses_changed_owner_contracts() {
@@ -850,17 +794,7 @@ fn options_carry_preserves_unchanged_and_reassesses_changed_owner_contracts() {
 #[test]
 fn interruption_preserves_revision_job_disposition() {
     let (_dir, store, conversation, _scope, baseline) = fixture();
-    let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "keep".into(),
-        tasks: vec![],
-        retire: vec![],
-        replacements: Default::default(),
-        redo: vec![],
-        finding_actions: Vec::new(),
-    };
+    let revision = PlanRevision::new(baseline[0].plan_id.clone(), 0, "keep".into());
     let (request, fresh) = store
         .reserve_revision_job(&conversation, "durable", &revision)
         .unwrap();
@@ -945,17 +879,7 @@ fn interruption_preserves_revision_job_disposition() {
 #[test]
 fn explicit_revision_cancellation_survives_shutdown_capture() {
     let (_dir, store, conversation, _scope, baseline) = fixture();
-    let revision = PlanRevision {
-        scope: None,
-        plan: baseline[0].plan_id.clone(),
-        base_revision: 0,
-        reason: "keep".into(),
-        tasks: vec![],
-        retire: vec![],
-        replacements: Default::default(),
-        redo: vec![],
-        finding_actions: Vec::new(),
-    };
+    let revision = PlanRevision::new(baseline[0].plan_id.clone(), 0, "keep".into());
     let (request, _) = store
         .reserve_revision_job(&conversation, "explicit", &revision)
         .unwrap();

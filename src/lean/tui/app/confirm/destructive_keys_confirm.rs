@@ -354,11 +354,7 @@ fn with_question(app: &mut App) {
 }
 
 fn config_editor() -> ConfigEditor {
-    ConfigEditor::new(
-        include_str!("../../../../../examples/antislop.toml"),
-        "project.toml".into(),
-    )
-    .unwrap()
+    ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap()
 }
 
 fn typed_answer(app: &mut App) {

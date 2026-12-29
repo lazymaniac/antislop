@@ -23,43 +23,26 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-#[path = "store/agent_exchange.rs"]
 mod agent_exchange;
-#[path = "store/artifacts.rs"]
 mod artifacts;
-#[path = "store/attention.rs"]
 mod attention;
-#[path = "store/result_documents.rs"]
 mod result_documents;
 pub use result_documents::ResultDocument;
-#[path = "store/checkpoints.rs"]
 mod checkpoints;
-#[path = "store/code_reviews.rs"]
 mod code_reviews;
 pub use code_reviews::*;
-#[path = "store/continuations.rs"]
 mod continuations;
-#[path = "store/dependency_results.rs"]
 pub(in crate::lean) mod dependency_results;
-#[path = "store/evidence.rs"]
 mod evidence;
 pub(in crate::lean) use artifacts::ArtifactReceipt;
 pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
-#[path = "store/answer_waits.rs"]
 mod answer_waits;
-#[path = "store/plan_reviews.rs"]
 mod plan_reviews;
-#[path = "store/provider_blocks.rs"]
 pub(in crate::lean) mod provider_blocks;
-#[path = "store/review_dispositions.rs"]
 pub(super) mod review_dispositions;
-#[path = "store/revision_jobs.rs"]
 mod revision_jobs;
-#[path = "store/runtime_moves.rs"]
 pub(in crate::lean) mod runtime_moves;
-#[path = "store/runtime_names.rs"]
 pub(in crate::lean) mod runtime_names;
-#[path = "store/task_progress.rs"]
 mod task_progress;
 
 pub struct Store {
@@ -344,59 +327,40 @@ pub fn now_ms() -> i64 {
 /// Incompatible databases are never modified or migrated.
 const SCHEMA: u32 = 17;
 
-#[path = "store/approvals.rs"]
 mod approvals;
-#[path = "store/operations.rs"]
 mod operations;
-#[path = "store/parked_turns.rs"]
 pub(in crate::lean) mod parked_turns;
-#[path = "store/pauses.rs"]
 mod pauses;
 pub(in crate::lean) use approvals::{
     AUTOMATIC, AUTONOMOUS, ApprovalRequest, TeamGuidance, TeamOrigin,
 };
-#[path = "store/comment_mail_state.rs"]
 mod comment_mail_state;
-#[path = "store/comments_and_mail.rs"]
 mod comments_and_mail;
 pub(in crate::lean) use comments_and_mail::CommentAnchor;
-#[path = "store/history_queries.rs"]
 mod history_queries;
-#[path = "store/mail_and_events.rs"]
 mod mail_and_events;
-#[path = "store/plan_report_handoff.rs"]
 mod plan_report_handoff;
 pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReferences};
-#[path = "store/messages_and_turns.rs"]
 mod messages_and_turns;
-#[path = "store/review_risks.rs"]
 mod review_risks;
 pub use review_risks::{
     ReviewRiskBinding, ReviewRiskSelection, ReviewTurnOrigin, ReviewTurnRequest,
 };
-#[path = "store/plan_history.rs"]
 mod plan_history;
-#[path = "store/retained_history.rs"]
 mod retained_history;
 #[cfg(test)]
 pub(in crate::lean) use retained_history::RETAINED_HISTORY_BYTES;
 pub(in crate::lean) use retained_history::RetainedHistory;
-#[path = "store/plan_tasks.rs"]
 mod plan_tasks;
 pub(in crate::lean) use plan_tasks::ChangeBasis;
-#[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
 pub use sessions_and_plans::InterruptionClaim;
 use sessions_and_plans::turn_interrupted;
 pub(in crate::lean) use sessions_and_plans::{CommittedReply, RepairRecovery, TaskTurnResult};
-#[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
-#[path = "store/turn_results.rs"]
 mod turn_results;
-#[path = "store/turn_status.rs"]
 mod turn_status;
 pub use turn_status::TurnStatus;
 
 #[cfg(test)]
-#[path = "store/tests.rs"]
 mod tests;

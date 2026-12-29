@@ -1,20 +1,6 @@
 use super::*;
 use crate::lean::status;
 
-type EncodedPlanTaskRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
-
 /// What a writer's change is measured between, as long as it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean) struct ChangeBasis {
@@ -31,20 +17,19 @@ impl ChangeBasis {
     }
 }
 
-fn task_generation(db: &rusqlite::Connection, task: &str) -> Result<i64> {
-    Ok(db
-        .query_row(
-            "SELECT generation FROM task_inputs WHERE task_id=?1",
-            [task],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(0))
+fn task_query(filter: &'static str) -> String {
+    format!(
+        "SELECT t.id,t.plan_id,COALESCE(rn.name,''),t.spec,t.status,t.round,
+                t.report,t.verdict,t.base,t.result,t.feedback,COALESCE(i.generation,0)
+         FROM tasks t
+         LEFT JOIN runtime_names rn ON rn.namespace='checkout' AND rn.identity={}
+         LEFT JOIN task_inputs i ON i.task_id=t.id
+         WHERE {filter}",
+        runtime_names::TASK_IDENTITY_SQL
+    )
 }
 
-#[path = "plan_tasks/checks.rs"]
 mod checks;
-#[path = "plan_tasks/dependencies.rs"]
 mod dependencies;
 
 impl Task {
@@ -233,89 +218,57 @@ impl Store {
 
     pub(in crate::lean::store) fn plan_on_connection(
         &self,
-        db: &rusqlite::Connection,
+        db: &Connection,
         plan_id: &str,
     ) -> Result<Vec<Task>> {
-        self.plan_task_rows(db, plan_id)?
-            .into_iter()
-            .map(|row| self.decode_plan_task(db, row))
-            .collect()
+        let sql = task_query("t.plan_id=?1 AND t.status<>'superseded' ORDER BY t.position");
+        let mut statement = db.prepare(&sql)?;
+        let mut rows = statement.query([plan_id])?;
+        let mut tasks = Vec::new();
+        while let Some(row) = rows.next()? {
+            tasks.push(self.decode_task_row(row)?);
+        }
+        Ok(tasks)
     }
 
-    fn plan_task_rows(
-        &self,
-        db: &rusqlite::Connection,
-        plan_id: &str,
-    ) -> Result<Vec<EncodedPlanTaskRow>> {
-        let query = format!(
-            "SELECT t.id,t.plan_id,COALESCE(rn.name,''),t.spec,t.status,t.round,t.report,t.verdict,t.base,t.result,t.feedback
-             FROM tasks t
-             LEFT JOIN runtime_names rn
-               ON rn.namespace='checkout' AND rn.identity={}
-             WHERE t.plan_id=?1 AND t.status<>'superseded'
-             ORDER BY t.position",
-            runtime_names::TASK_IDENTITY_SQL
-        );
-        let mut statement = db.prepare(&query)?;
-        Ok(statement
-            .query_map([plan_id], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                    row.get(9)?,
-                    row.get(10)?,
-                ))
-            })?
-            .collect::<std::result::Result<_, _>>()?)
+    pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
+        let db = self.db();
+        let mut statement = db.prepare(&task_query("t.id=?1 LIMIT 1"))?;
+        let mut rows = statement.query([task_id])?;
+        rows.next()?
+            .map(|row| self.decode_task_row(row))
+            .transpose()
     }
 
-    fn decode_plan_task(&self, db: &rusqlite::Connection, row: EncodedPlanTaskRow) -> Result<Task> {
-        let (id, plan_id, checkout, spec, status, round, report, verdict, base, result, feedback) =
-            row;
+    fn decode_task_row(&self, row: &rusqlite::Row<'_>) -> Result<Task> {
+        let content = |column: usize| -> Result<Option<String>> {
+            row.get::<_, Option<String>>(column)?
+                .map(|encoded| self.content.decode(&encoded))
+                .transpose()
+        };
+        let feedback: Option<String> = row.get(10)?;
         Ok(Task {
-            input_generation: task_generation(db, &id)?,
-            id,
-            plan_id,
-            checkout,
-            spec: serde_json::from_str(&spec)?,
-            status,
-            round: round as u32,
-            report: self.decode_optional_text(report)?,
-            verdict: self.decode_optional_json(verdict)?,
-            base,
-            result,
-            feedback: feedback
-                .map(|value| serde_json::from_str(&value))
+            id: row.get(0)?,
+            plan_id: row.get(1)?,
+            checkout: row.get(2)?,
+            spec: serde_json::from_str(&row.get::<_, String>(3)?)?,
+            status: row.get(4)?,
+            round: row.get::<_, i64>(5)? as u32,
+            report: content(6)?,
+            verdict: content(7)?
+                .as_deref()
+                .map(serde_json::from_str)
                 .transpose()?,
+            base: row.get(8)?,
+            result: row.get(9)?,
+            feedback: feedback.as_deref().map(serde_json::from_str).transpose()?,
+            input_generation: row.get(11)?,
             freshness_token: None,
             checks: None,
             obligations: None,
         })
     }
 
-    fn decode_optional_text(&self, text: Option<String>) -> Result<Option<String>> {
-        text.map(|value| self.content.decode(&value)).transpose()
-    }
-
-    fn decode_optional_json(&self, value: Option<String>) -> Result<Option<Value>> {
-        value
-            .map(|encoded| self.content.decode(&encoded))
-            .transpose()?
-            .map(|decoded| serde_json::from_str(&decoded).map_err(Into::into))
-            .transpose()
-    }
-
-    /// Records how far a reviewer is with one check of a round: `checking`
-    /// while it works on it, `settled` with its status and evidence. A check
-    /// already settled does not go back to `checking`; a note stays unless a
-    /// new one replaces it. Returns whether the row changed.
     /// The checks of one round of a task, as JSON entries.
     pub fn checks(&self, task: &str, round: u32) -> Result<Vec<Value>> {
         let db = self.db();

@@ -807,17 +807,14 @@ impl super::App {
     /// conversation and operation that sent it settle anything: a reply for an
     /// older attempt, or for another conversation's decision, arrives on the
     /// same shared channel and belongs to that submit.
-    pub(super) fn apply_approval_result(&mut self, update: crate::lean::tui::Update) {
-        let crate::lean::tui::Update::ApprovalResult {
-            conversation,
-            request,
-            operation_id,
-            result,
-            delivery_uncertain,
-        } = update
-        else {
-            unreachable!()
-        };
+    pub(super) fn apply_approval_result(
+        &mut self,
+        conversation: ConversationKey,
+        request: String,
+        operation_id: String,
+        result: std::result::Result<(), String>,
+        delivery_uncertain: bool,
+    ) {
         let key = (conversation, QueueId::Approval(request));
         self.settle_submission(key, &operation_id, result, delivery_uncertain);
     }

@@ -6,28 +6,15 @@ use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use rusqlite::params;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::process::Command;
 
 pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join(".gitignore"), ".antislop/\ncache/\n").unwrap();
     std::fs::write(root.join("initial"), "initial").unwrap();
     let commit = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    )))
-    .unwrap();
-    let core = Core::open(&root.join(".antislop"), config).unwrap();
+    let core = Core::open_example(&root.join(".antislop"));
     let conversation = core
         .store
         .create_conversation(root.to_str().unwrap())
@@ -144,14 +131,7 @@ fn approved_tasks_release_clean_views_and_keep_dirty_and_other_task_views() {
     assert_eq!(git::head(&root).unwrap(), head);
     assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
     // The exact committed view survives cleanup and aggressive Git GC.
-    assert!(
-        std::process::Command::new("git")
-            .args(["gc", "--prune=now", "--quiet"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&root, &["gc", "--prune=now", "--quiet"]);
     git::restore_clean_view(&root, &clean).unwrap();
     assert_eq!(git::head(&clean).unwrap(), commit);
 }
@@ -207,14 +187,7 @@ fn cleanup_preserves_a_checkout_reassigned_to_a_user_branch() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut task = tasks[0].clone();
     let (_, path) = allocate_view(&core, &task, "observation", 0, 0, &commit);
-    assert!(
-        std::process::Command::new("git")
-            .args(["switch", "--quiet", "-c", "user-work"])
-            .current_dir(&path)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&path, &["switch", "--quiet", "-c", "user-work"]);
     core.set_status(&conversation, &mut task, status::APPROVED)
         .unwrap();
     core.drain_worktree_cleanup();
@@ -227,14 +200,7 @@ fn cleanup_does_not_follow_a_worktree_directory_symlink_into_another_repository(
     let (_directory, core, conversation, tasks, _commit) = fixture();
     let external = tempfile::tempdir().unwrap();
     let root = external.path().canonicalize().unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join("precious"), "foreign data").unwrap();
     let base = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
     let name = format!("{}-observation-g0", tasks[0].id);
@@ -620,14 +586,7 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
     // Foreign-repo worktree placed under a registered view name.
     let foreign_repo = tempfile::tempdir().unwrap();
     let foreign_root = foreign_repo.path().canonicalize().unwrap();
-    assert!(
-        Command::new("git")
-            .args(["init", "--quiet", "-b", "main"])
-            .current_dir(&foreign_root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&foreign_root, &["init", "--quiet", "-b", "main"]);
     fs::write(foreign_root.join("precious"), "foreign").unwrap();
     let foreign_base = git::commit_all(&foreign_root, git::CommitPurpose::TestFixture).unwrap();
     let foreign_view_name = {

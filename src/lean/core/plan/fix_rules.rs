@@ -42,5 +42,4 @@ impl Core {
 }
 
 #[cfg(test)]
-#[path = "fix_rules/tests.rs"]
 mod tests;

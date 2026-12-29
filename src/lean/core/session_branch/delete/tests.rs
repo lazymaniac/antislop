@@ -6,10 +6,6 @@ mod renamed;
 
 const TREE: &str = "HEAD^{tree}";
 
-fn config() -> Config {
-    Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap()
-}
-
 struct Fixture {
     core: Arc<Core>,
     project: PathBuf,
@@ -27,7 +23,7 @@ impl Fixture {
         git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(project.join("source.txt"), "base\n").unwrap();
         git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let core = Core::open(&directory.path().join("state"), config()).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.start(&project).unwrap().id;
         core.store
             .interview_summary(&conversation, "Session that is deleted", 0)

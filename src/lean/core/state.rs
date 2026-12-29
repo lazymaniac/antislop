@@ -414,8 +414,7 @@ mod scope_tests {
     #[test]
     fn a_reserved_operation_fences_deletion_and_accepts_manual_cancellation() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())
@@ -455,8 +454,7 @@ mod scope_tests {
     #[test]
     fn waiting_for_a_conversation_source_scope_holds_no_global_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())

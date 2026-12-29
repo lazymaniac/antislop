@@ -1,12 +1,8 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn example() -> &'static str {
-    include_str!("../../examples/antislop.toml")
-}
-
 fn with_extra(extra: &str) -> String {
-    format!("{}\n{extra}", example())
+    format!("{}\n{extra}", EXAMPLE_TOML)
 }
 
 fn risk_entry(kind: &str, id: &str, problem: &str, detect: &str) -> String {
@@ -17,7 +13,7 @@ fn risk_entry(kind: &str, id: &str, problem: &str, detect: &str) -> String {
 
 #[test]
 fn risk_catalog_defaults_overrides_and_roundtrip() {
-    let omitted = Config::from_toml(example()).unwrap();
+    let omitted = Config::example();
     assert!(omitted.review_risks.is_empty());
     assert!(
         !serde_json::to_value(&omitted)
@@ -147,27 +143,27 @@ fn risk_catalog_diagnostics_follow_legal_toml_source_forms() {
             "review_risks.analysis[0]",
         ),
         (
-            format!("review_risks = \"secret-value\"\n{}", example()),
+            format!("review_risks = \"secret-value\"\n{}", EXAMPLE_TOML),
             "review risk catalog review_risks:",
         ),
         (
             format!(
                 "review_risks.analysis = [{{ id = \"R900\", problem = \"problem\", detect = 42 }}]\n{}",
-                example()
+                EXAMPLE_TOML
             ),
             "review_risks.analysis[0]",
         ),
         (
             format!(
                 "[review_risks] # keep this comment\nanalysis = \"secret-value\"\n{}",
-                example()
+                EXAMPLE_TOML
             ),
             "review_risks.analysis",
         ),
         (
             format!(
                 "[review_risks.\"analysis\"] # quoted dotted key\nid = 42\n{}",
-                example()
+                EXAMPLE_TOML
             ),
             "review_risks.analysis",
         ),

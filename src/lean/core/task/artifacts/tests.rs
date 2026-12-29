@@ -53,20 +53,12 @@ fn fixture(output: &str, without_receipt: bool) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");
     std::fs::create_dir(&project).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&project)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
     std::fs::write(project.join("source"), "user source").unwrap();
     std::fs::write(project.join("user.md"), "user document").unwrap();
     std::fs::write(project.join(".gitignore"), ".antislop/\n").unwrap();
     let head = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&directory.path().join("state"), config).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     let conversation = core.start(&project).unwrap().id;
     let values = [
         json!({"id":"report","title":"Report","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write report","kind":"analysis","change_kind":"artifact","delivery":"untracked","outputs":[output]}),
@@ -188,18 +180,11 @@ fn checkpoint_project(root: &Path) -> (PathBuf, Arc<Core>, String, String, Confi
     std::fs::create_dir_all(root).unwrap();
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&project)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
     std::fs::write(project.join(".gitignore"), ".antislop/\n").unwrap();
     std::fs::write(project.join("source.txt"), "base source").unwrap();
     let initial = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
     let core = Core::open(&root.join("state"), config.clone()).unwrap();
     let conversation = core.start(&project).unwrap().id;
     (project, core, conversation, initial, config)
@@ -1498,7 +1483,7 @@ fn replay_recorded_artifact_checkpoint_through_core() {
     let result = input["result"].as_str().unwrap();
     git::ok(&project, &["reset", "--hard", base]).unwrap();
     git::ok(&project, &["branch", "-M", "main"]).unwrap();
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
     let state = root.join("state");
     let core = Core::open(&state, config.clone()).unwrap();
     let conversation = core.start(&project).unwrap().id;

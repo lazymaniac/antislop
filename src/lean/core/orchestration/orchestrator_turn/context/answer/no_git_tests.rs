@@ -8,10 +8,7 @@ fn requirements_name_no_branch_without_git() {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");
     fs::create_dir(&project).unwrap();
-    let config = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ));
+    let config = crate::config::EXAMPLE_TOML;
     let config = Config::from_toml(config).unwrap();
     let core = Core::open(&directory.path().join("state"), config).unwrap();
     let conversation = core.start(&project).unwrap().id;

@@ -98,40 +98,21 @@ fn plan_history_turn_rows(
             .map(|task| task.id.as_str())
             .collect::<Vec<_>>(),
     )?;
-    let mut turn_stmt = db.prepare(
-        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
-                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
-         FROM turns WHERE conversation_id=?1 AND plan_id=?2
+    let select = SessionInfo::SELECT;
+    let mut turn_stmt = db.prepare(&format!(
+        "{select} WHERE conversation_id=?1 AND plan_id=?2
          UNION ALL
-         SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
-                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
-         FROM turns WHERE conversation_id=?1 AND (plan_id IS NULL OR plan_id<>?2)
+         {select} WHERE conversation_id=?1 AND (plan_id IS NULL OR plan_id<>?2)
            AND role IN (
              SELECT 'worker:' || value FROM json_each(?3)
              UNION ALL
              SELECT 'reviewer:' || value FROM json_each(?3)
            )
-         ORDER BY started_ms ASC, sort_rowid ASC",
-    )?;
+         ORDER BY started_ms ASC, sort_rowid ASC"
+    ))?;
     Ok(turn_stmt
-        .query_map([conversation, plan_id, &task_ids], |row| {
-            Ok(SessionInfo {
-                turn_id: row.get(0)?,
-                plan_id: row.get(1)?,
-                role: row.get(2)?,
-                provider: row.get(3)?,
-                session_id: row.get(4)?,
-                status: row.get(5)?,
-                error: row.get(6)?,
-                upto_message: row.get::<_, i64>(7)? as u64,
-                started_ms: row.get(8)?,
-                finished_ms: row.get(9)?,
-                pid: row.get(10)?,
-                profile: row.get(12)?,
-                switched_to: None,
-            })
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?)
+        .query_map([conversation, plan_id, &task_ids], SessionInfo::from_row)?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn plan_history_scope(db: &rusqlite::Connection, plan_id: &str) -> Result<Option<String>> {

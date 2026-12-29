@@ -76,9 +76,7 @@ print(json.dumps({"type": "text", "part": {"text": "opencode answer"}}))
 }
 
 pub(super) fn core(dir: &Path) -> Arc<Core> {
-    let config =
-        crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
-    Core::open(&dir.join("state"), config).unwrap()
+    Core::open_example(&dir.join("state"))
 }
 
 #[test]
@@ -87,18 +85,7 @@ fn opencode_learns_the_session_it_created_without_locking_itself() {
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let core = core(dir.path());
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, opencode(dir.path()), project);
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -136,18 +123,7 @@ fn continuous_terminal_redraw_does_not_block_connected_first_or_followup_turns()
     );
     assert!(shim.contains("def animate():"));
     std::fs::write(shim_path, shim).unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary,
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, binary, dir.path().into());
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -178,17 +154,7 @@ fn ready_cli_receives_one_reminder_and_finishes_through_its_mcp_tool() {
     let core = core(dir.path());
     let binary = opencode(dir.path());
     std::fs::write(binary.with_extension("wait_for_reminder"), "hold").unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.clone(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, binary.clone(), dir.path().into());
     let session = core
         .native
         .prepare_scoped(&core, "ready", "orchestrator", &spec, "")
@@ -225,17 +191,7 @@ fn ready_cli_gets_another_reminder_only_after_work_resumes() {
     let core = core(dir.path());
     let binary = opencode(dir.path());
     std::fs::write(binary.with_extension("readiness_cycles"), "2").unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.clone(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, binary.clone(), dir.path().into());
     let session = core
         .native
         .prepare_scoped(&core, "ready-cycles", "orchestrator", &spec, "")
@@ -270,17 +226,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
     let core = core(dir.path());
     let binary = opencode(dir.path());
     std::fs::write(binary.with_extension("hold_after_work"), "hold").unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.clone(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, binary.clone(), dir.path().into());
     let session = core
         .native
         .prepare_scoped(&core, "cancel-ready", "orchestrator", &spec, "")
@@ -332,18 +278,7 @@ fn gemini_connects_and_finishes_a_turn_through_the_session_gateway() {
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let core = core(dir.path());
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Gemini,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Gemini, opencode(dir.path()), project);
     let session = core
         .native
         .prepare_scoped(&core, "g", "reviewer", &spec, "")
@@ -365,18 +300,7 @@ fn a_session_is_replaced_when_the_wanted_one_differs_from_the_live_one() {
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let core = core(dir.path());
-    let mut spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let mut spec = core.test_spec(ProviderKind::Opencode, opencode(dir.path()), project);
     let first = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -413,18 +337,11 @@ fn cancelled_gateway_startup_keeps_the_session_retryable() {
         let binary = dir.path().join("never-connect");
         std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut spec = agent::Spec {
-            provider: crate::config::ProviderKind::Opencode,
-            binary: binary.canonicalize().unwrap(),
-            args: vec![],
-            model: None,
-            effort: None,
-            cwd: dir.path().into(),
-            runtime: core.state.clone(),
-            add_dirs: vec![],
-
-            resume: None,
-        };
+        let mut spec = core.test_spec(
+            ProviderKind::Opencode,
+            binary.canonicalize().unwrap(),
+            dir.path().into(),
+        );
         if variant > 0 {
             let pi = pi_lifecycle_spec(&core, dir.path(), variant == 2);
             spec.provider = pi.provider;
@@ -470,18 +387,11 @@ fn cancelling_a_running_turn_interrupts_without_discarding_its_session() {
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     fixture::interactive(&binary);
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "cancel", "orchestrator", &spec, "")
@@ -535,17 +445,11 @@ fn a_message_is_typed_into_the_running_turn_and_only_while_one_runs() {
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     fixture::interactive(&binary);
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "steer", "orchestrator", &spec, "")
@@ -608,18 +512,11 @@ fn failed_fixture_reports_raw_terminal_tail_and_discards_the_session() {
         .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     fixture::interactive(&binary);
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        project,
+    );
     let session = core
         .native
         .prepare_scoped(&core, "failure", "orchestrator", &spec, "")
@@ -659,18 +556,11 @@ fn live_cli_that_never_connects_is_cancellable_and_cleaned_up() {
     )
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        project,
+    );
     let session = core
         .native
         .prepare_scoped(&core, "never-connect", "orchestrator", &spec, "")
@@ -744,18 +634,11 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
     )
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -830,18 +713,11 @@ fn a_silent_live_cli_is_not_failed_by_an_idle_budget() {
     let binary = dir.path().join("hung-agent");
     std::fs::write(&binary, "#!/bin/sh\nprintf 'last words 41\\n'\nsleep 30\n").unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -887,17 +763,7 @@ fn claude_double(
 }
 
 pub(super) fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
-    agent::Spec {
-        provider: crate::config::ProviderKind::Claude,
-        binary,
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    }
+    core.test_spec(ProviderKind::Claude, binary, dir.into())
 }
 
 const OLD_LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 1:10pm (Europe/Warsaw)";
@@ -1005,17 +871,7 @@ fn real_cli_permission_policy_smoke() {
     std::fs::create_dir(&project).unwrap();
     std::fs::write(project.join("input.txt"), "synthetic input\n").unwrap();
     for role_kind in ["worker", "reviewer", "orchestrator"] {
-        let mut spec = agent::Spec {
-            provider,
-            binary: agent::name(provider).into(),
-            args: vec![],
-            model: None,
-            effort: None,
-            cwd: project.clone(),
-            runtime: core.state.clone(),
-            add_dirs: vec![],
-            resume: None,
-        };
+        let mut spec = core.test_spec(provider, agent::name(provider).into(), project.clone());
         for resumed in [false, true] {
             let role = format!("smoke-{role_kind}-{resumed}");
             let session = core
@@ -1073,8 +929,7 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
     );
     let mut prompts = binary.as_os_str().to_owned();
     prompts.push(".prompts");
-    let mut config =
-        crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+    let mut config = crate::config::Config::example();
     config.providers.insert(
         ProviderKind::Claude,
         ProviderConfig {
@@ -1097,22 +952,15 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
         .unwrap()
         .id;
     let probe = |core: &Arc<Core>, role: &str| {
-        let setup = crate::lean::TurnSetup {
-            session_policy: crate::lean::SessionPolicy::Independent,
-            conversation: &conversation,
-            plan_id: None,
-            role: role.into(),
-            profile: config
+        let setup = crate::lean::TurnSetup::new(
+            crate::lean::SessionPolicy::Independent,
+            &conversation,
+            role.into(),
+            config
                 .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
                 .map(Into::into),
-            cwd: directory.path().into(),
-            add_dirs: vec![],
-
-            upto_message: 0,
-            recovery_origin: None,
-            assignment: None,
-            review_generation: None,
-        };
+            directory.path().into(),
+        );
         let cancel = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let running = scope.spawn(|| {
@@ -1343,17 +1191,11 @@ fn native_startup_quota_leaves_a_login_screen_an_error() {
 fn native_submission_state_durable_hook_precedes_pty_write() {
     let dir = test_tempdir();
     let core = core(dir.path());
-    let spec = agent::Spec {
-        provider: ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        opencode(dir.path()),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "durable-submit", "orchestrator", &spec, "")
@@ -1435,18 +1277,11 @@ fn worktree_cleanup_defers_while_a_native_session_is_in_use() {
     let registry = core.native.sessions.lock().unwrap();
     assert!(!core.native.retire_directory(dir.path()).unwrap());
     drop(registry);
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        opencode(dir.path()),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "fixture", "orchestrator", &spec, "")
@@ -1475,17 +1310,11 @@ fn worktree_cleanup_defers_while_a_native_session_is_in_use() {
 fn polled_idle_session_survives_reap_but_detached_idle_session_is_collected() {
     let dir = test_tempdir();
     let core = core(dir.path());
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        opencode(dir.path()),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "polled", "orchestrator", &spec, "")
@@ -1587,17 +1416,7 @@ fn session_with_dialog(
     std::fs::rename(binary.with_extension(format!("dialog.{when}")), shown).unwrap();
     let mut keys = binary.as_os_str().to_owned();
     keys.push(".keys");
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Claude,
-        binary,
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Claude, binary, project);
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -1861,18 +1680,16 @@ fn real_cli_approval_dialogs_are_recognized_and_answered() {
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     let spec = agent::Spec {
-        provider,
-        binary: std::env::var("ANTISLOP_REAL_CLI_BINARY")
-            .map_or_else(|_| agent::name(provider).into(), Into::into),
         args: std::env::var("ANTISLOP_REAL_CLI_ARGS")
             .map(|args| args.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default(),
         model: std::env::var("ANTISLOP_REAL_CLI_MODEL").ok(),
-        effort: None,
-        cwd: project.clone(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
+        ..core.test_spec(
+            provider,
+            std::env::var("ANTISLOP_REAL_CLI_BINARY")
+                .map_or_else(|_| agent::name(provider).into(), Into::into),
+            project.clone(),
+        )
     };
     let session = core
         .native
@@ -1972,17 +1789,10 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         .unwrap()
         .id;
     let spec = agent::Spec {
-        provider: ProviderKind::Claude,
-        binary: "claude".into(),
         args: env::var("ANTISLOP_REAL_CLI_ARGS")
             .map(|args| args.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default(),
-        model: None,
-        effort: None,
-        cwd: project.clone(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
+        ..core.test_spec(ProviderKind::Claude, "claude".into(), project.clone())
     };
     let session = core
         .native
@@ -2060,17 +1870,11 @@ fn claude_2_1_353_production_approver_pty_smoke() {
 fn session_completion_releases_its_clis_and_preserves_other_conversations() {
     let dir = test_tempdir();
     let core = core(dir.path());
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        opencode(dir.path()),
+        dir.path().into(),
+    );
     let first = core
         .native
         .prepare_scoped(&core, "finished", "orchestrator", &spec, "")
@@ -2120,8 +1924,6 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let release = dir.path().join("release");
         let spec = agent::Spec {
-            provider: crate::config::ProviderKind::Pi,
-            binary: script,
             args: [
                 if wrapped {
                     vec!["launch".into(), "pi".into(), "--tools-first".into()]
@@ -2137,10 +1939,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             .concat(),
             model: Some("fixture/model".into()),
             effort: Some("high".into()),
-            cwd: dir.path().into(),
-            runtime: core.state.clone(),
-            add_dirs: vec![],
-            resume: None,
+            ..core.test_spec(ProviderKind::Pi, script, dir.path().into())
         };
         let session = core
             .native
@@ -2255,15 +2054,8 @@ fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spe
         .map(str::to_owned),
     );
     agent::Spec {
-        provider: crate::config::ProviderKind::Pi,
-        binary: script,
         args,
-        model: None,
-        effort: None,
-        cwd: directory.into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
+        ..core.test_spec(ProviderKind::Pi, script, directory.into())
     }
 }
 
@@ -2486,7 +2278,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
 #[test]
 fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
     use crate::config::{RoleKind, WorkKind};
-    use crate::lean::{SessionPolicy, TurnSetup};
+    use crate::lean::TurnSetup;
     for wrapped in [false, true] {
         let dir = test_tempdir();
         let core = core(dir.path());
@@ -2526,22 +2318,14 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
             core.store.update_task(&task).unwrap();
             let mut previous = None;
             for _ in 0..2 {
-                let setup = TurnSetup {
-                    session_policy: SessionPolicy::TaskRound {
-                        task: task.id.clone(),
-                        round,
-                    },
-                    conversation: &conversation,
-                    plan_id: Some(task.plan_id.clone()),
-                    role: role.clone(),
-                    profile: Ok(profile.clone().into()),
-                    cwd: dir.path().into(),
-                    add_dirs: vec![],
-                    upto_message: 0,
-                    recovery_origin: None,
-                    assignment: None,
-                    review_generation: None,
-                };
+                let setup = TurnSetup::for_round(
+                    &conversation,
+                    &task,
+                    round,
+                    role.clone(),
+                    Ok(profile.clone().into()),
+                    dir.path().into(),
+                );
                 let answer = core
                     .turn(setup, &AtomicBool::new(false), |_, inputs| {
                         let body = "a👩‍💻é".repeat(3000);
@@ -2656,15 +2440,9 @@ fn installed_unsloth_exact_profile_lifecycle_probe() {
     .map(str::to_owned)
     .into();
     let mut spec = agent::Spec {
-        provider: crate::config::ProviderKind::Pi,
-        binary: "unsloth".into(),
         args,
-        model: None,
         effort: Some("low".into()),
-        cwd: directory.into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
+        ..core.test_spec(ProviderKind::Pi, "unsloth".into(), directory.into())
     };
     let session = core
         .native
@@ -2838,17 +2616,7 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         .store
         .create_conversation(project.to_str().unwrap())
         .unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: opencode(dir.path()),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, opencode(dir.path()), project);
 
     // Planner revision of a running plan: tools/list must include revise_plan
     // and preview_plan_revision (and withhold submit_plan) at launch time,
@@ -2988,17 +2756,11 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
     )
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
-        binary: binary.canonicalize().unwrap(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(
+        ProviderKind::Opencode,
+        binary.canonicalize().unwrap(),
+        dir.path().into(),
+    );
     let session = core
         .native
         .prepare_scoped(&core, "reader", "orchestrator", &spec, "")
@@ -4385,14 +4147,10 @@ fn a_pi_error_is_a_block_once_pi_has_given_up() {
     }
 }
 
-#[path = "tests/network.rs"]
 mod network;
-#[path = "tests/raw_error.rs"]
 mod raw_error;
 use raw_error::assert_raw_errors;
-#[path = "tests/before_prompt.rs"]
 mod before_prompt;
-#[path = "tests/running_turn.rs"]
 mod running_turn;
 #[test]
 fn a_session_id_is_bound_during_the_turn_kept_on_interrupt_and_launched_again() {
@@ -4425,17 +4183,7 @@ time.sleep(60)
         .store
         .start_turn(&conversation, "worker:task", "codex", 0, None)
         .unwrap();
-    let mut spec = agent::Spec {
-        provider: ProviderKind::Codex,
-        binary,
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: dir.path().into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let mut spec = core.test_spec(ProviderKind::Codex, binary, dir.path().into());
     let session = core
         .native
         .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
@@ -4515,17 +4263,7 @@ fn ambiguous_provider_discovery_binds_no_session() {
         ),
     )
     .unwrap();
-    let spec = agent::Spec {
-        provider: ProviderKind::Opencode,
-        binary,
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: project,
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, binary, project);
     let session = core
         .native
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
@@ -4599,17 +4337,7 @@ fn start_lookup_turn(dir: TestDir, core: Arc<Core>, script: PathBuf) -> LookupTu
 }
 
 fn lookup_session(core: &Arc<Core>, conversation: &str, cwd: &Path, script: &Path) -> Arc<Session> {
-    let spec = agent::Spec {
-        provider: ProviderKind::Opencode,
-        binary: script.into(),
-        args: vec![],
-        model: None,
-        effort: None,
-        cwd: cwd.into(),
-        runtime: core.state.clone(),
-        add_dirs: vec![],
-        resume: None,
-    };
+    let spec = core.test_spec(ProviderKind::Opencode, script.into(), cwd.into());
     let session = core
         .native
         .prepare_scoped(core, conversation, "worker:task", &spec, "")

@@ -3502,7 +3502,7 @@ fn a_failed_answer_retries_the_pinned_choice() {
     };
     assert_eq!(answer, "deny");
     let operation_id = operation_id.clone();
-    app.apply_approval_result(Update::ApprovalResult {
+    app.apply_update(Update::ApprovalResult {
         conversation: conversation.clone(),
         request: "cli".into(),
         operation_id: "older-operation".into(),
@@ -3516,7 +3516,7 @@ fn a_failed_answer_retries_the_pinned_choice() {
     // Every conversation shares one update channel, so a failure of another
     // conversation's dialog arrives here too. It names the same request id,
     // which is only unique within a conversation.
-    app.apply_approval_result(Update::ApprovalResult {
+    app.apply_update(Update::ApprovalResult {
         conversation: another.clone(),
         request: "cli".into(),
         operation_id: operation_id.clone(),
@@ -3532,7 +3532,7 @@ fn a_failed_answer_retries_the_pinned_choice() {
             .contains_key(&(another, QueueId::Approval("cli".into()))),
         "an answer nobody sent here created submit state"
     );
-    app.apply_approval_result(Update::ApprovalResult {
+    app.apply_update(Update::ApprovalResult {
         conversation,
         request: "cli".into(),
         operation_id,

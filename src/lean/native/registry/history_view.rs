@@ -82,14 +82,7 @@ mod tests {
     }
 
     fn repository(root: &Path) -> (String, Arc<Core>) {
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "--quiet", "-b", "main"])
-                .current_dir(root)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
         fs::write(root.join(".gitignore"), ".antislop/\n").unwrap();
         fs::write(root.join("data"), "original").unwrap();
         let commit = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
@@ -97,12 +90,7 @@ mod tests {
     }
 
     fn open(root: &Path) -> Arc<Core> {
-        let config = crate::config::Config::from_toml(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        )))
-        .unwrap();
-        Core::open(&root.join(".antislop"), config).unwrap()
+        Core::open_example(&root.join(".antislop"))
     }
 
     fn record_review(

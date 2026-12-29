@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
+const EXAMPLE: &str = crate::config::EXAMPLE_TOML;
 
 /// No agent can start under this name, so no test reaches a model.
 pub(super) const NO_AGENT: &str = "/nonexistent/antislop-test-agent";

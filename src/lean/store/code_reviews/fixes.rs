@@ -27,17 +27,16 @@ impl Store {
     pub(in crate::lean) fn begin_fix_session(&self, fix: &NewFix<'_>) -> Result<String> {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let request = self.content.encode(&fix.scope.request)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let conversation = insert_conversation(&tx, fix.project)?.id;
-        begin_planning(&tx, &conversation, &fix.scope.summary, &request)?;
-        let team = fix.team.name();
-        let reason = format!(prompts::template!(FIX_RIGOR_REASON), team = team);
-        Self::save_team_tx(&tx, &conversation, fix.team, &reason, TeamOrigin::User)?;
-        take_findings(&tx, fix, &conversation)?;
-        record_base(&tx, fix, &conversation)?;
-        tx.commit()?;
-        Ok(conversation)
+        self.transaction(|tx| {
+            let conversation = insert_conversation(tx, fix.project)?.id;
+            begin_planning(tx, &conversation, &fix.scope.summary, &request)?;
+            let team = fix.team.name();
+            let reason = format!(prompts::template!(FIX_RIGOR_REASON), team = team);
+            Self::save_team_tx(tx, &conversation, fix.team, &reason, TeamOrigin::User)?;
+            take_findings(tx, fix, &conversation)?;
+            record_base(tx, fix, &conversation)?;
+            Ok(conversation)
+        })
     }
 
     /// The numbers of the findings this session fixes; none for any other.

@@ -7,23 +7,15 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[path = "tasks/agents.rs"]
 mod agents;
-#[path = "tasks/bounds.rs"]
 mod bounds;
-#[path = "tasks/effect.rs"]
 mod effect;
-#[path = "tasks/feature.rs"]
 mod feature;
-#[path = "tasks/feedback.rs"]
 mod feedback;
-#[path = "tasks/graph.rs"]
 mod graph;
 #[path = "tasks/prompts/instructions.rs"]
 mod instructions;
-#[path = "tasks/messages.rs"]
 mod messages;
-#[path = "tasks/plan.rs"]
 mod plan;
 #[path = "tasks/prompts/plan_review.rs"]
 mod plan_review;
@@ -31,9 +23,7 @@ mod plan_review;
 mod requirements;
 #[path = "tasks/prompts/review.rs"]
 mod review;
-#[path = "tasks/templates.rs"]
 mod templates;
-#[path = "tasks/validation.rs"]
 mod validation;
 #[path = "tasks/prompts/worker.rs"]
 mod worker;
@@ -287,5 +277,4 @@ const OPTIONS_REVIEW: &str = crate::lean::prompts::OPTIONS_REVIEW;
 const GATE_REVIEW: &str = crate::lean::prompts::GATE_REVIEW;
 
 #[cfg(test)]
-#[path = "tasks/tests.rs"]
 mod tests;

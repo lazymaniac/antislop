@@ -16,20 +16,12 @@ use crate::lean::{
 use rusqlite::params;
 use serde_json::Map;
 use std::fs;
-use std::process::Command;
 use std::thread;
 
 const HOUR: i64 = 3_600_000;
 
 pub(super) fn init_git_project(dir: &Path) -> String {
-    assert!(
-        Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(dir)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::test_resources::git_output(dir, &["init", "-q", "-b", "main"]);
     std::fs::write(dir.join("base.txt"), "base\n").unwrap();
     git::commit_all(dir, git::CommitPurpose::TestFixture).unwrap()
 }
@@ -2367,22 +2359,7 @@ fn parked_role_recovery_keeps_the_callers_continuation() {
                 .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator);
             let cwd = harness.directory.path().to_path_buf();
             std::thread::spawn(move || {
-                let setup = TurnSetup {
-                    session_policy: SessionPolicy::TaskRound {
-                        task: task.id.clone(),
-                        round: 1,
-                    },
-                    conversation: &conversation,
-                    plan_id: Some(task.plan_id.clone()),
-                    role,
-                    profile,
-                    cwd,
-                    add_dirs: vec![],
-                    upto_message: 0,
-                    recovery_origin: None,
-                    assignment: None,
-                    review_generation: None,
-                };
+                let setup = TurnSetup::for_round(&conversation, &task, 1, role, profile, cwd);
                 core.turn_as(caller, setup, &cancel, |_, _| {
                     Ok("Synthetic assignment".into())
                 })

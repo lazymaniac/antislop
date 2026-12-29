@@ -7,10 +7,8 @@ mod model;
 mod resolution;
 pub(crate) mod review_risks;
 #[cfg(test)]
-#[path = "config/risk_tests.rs"]
 mod risk_tests;
 #[cfg(test)]
-#[path = "config/tests.rs"]
 mod tests;
 pub mod validation;
 pub use model::*;
@@ -29,6 +27,9 @@ pub(crate) use resolution::resolve_command;
 pub(crate) use review_risks::{
     effective as effective_review_risks, shipped as shipped_review_risks,
 };
+
+/// The shipped template used by `init` and by the test fixtures.
+pub(crate) const EXAMPLE_TOML: &str = include_str!("../examples/antislop.toml");
 
 /// Only configuration format accepted by this build.
 pub const SCHEMA_VERSION: u32 = 6;

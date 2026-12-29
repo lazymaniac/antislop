@@ -179,8 +179,7 @@ mod start_tests {
     #[test]
     fn another_plan_start_does_not_wait_for_an_active_writers_integration_lock() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core
             .store
             .create_conversation(directory.path().to_str().unwrap())
@@ -213,8 +212,7 @@ mod start_tests {
     #[test]
     fn continuing_a_plan_that_another_start_just_took_is_no_error() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let id = core
             .store
             .create_conversation(directory.path().to_str().unwrap())

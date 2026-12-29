@@ -169,5 +169,4 @@ impl App {
 }
 
 #[cfg(test)]
-#[path = "check_output/tests.rs"]
 mod tests;

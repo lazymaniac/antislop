@@ -325,5 +325,4 @@ impl Details {
 // works, else how the latest verdict accounted for it.
 
 #[cfg(test)]
-#[path = "details/tests.rs"]
 mod tests;

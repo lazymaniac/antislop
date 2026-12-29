@@ -75,18 +75,16 @@ impl Store {
     }
 
     pub fn invalidate_task_dependents(&self, conversation: &str, task: &Task) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        invalidate_dependents(
-            &tx,
-            &task.id,
-            &task.plan_id,
-            conversation,
-            "worker-correction",
-            now_ms(),
-        )?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            invalidate_dependents(
+                tx,
+                &task.id,
+                &task.plan_id,
+                conversation,
+                "worker-correction",
+                now_ms(),
+            )
+        })
     }
 
     /// Records that queued mail `id` was typed into running turn `turn`:

@@ -492,7 +492,7 @@ mod tests {
         git::ok(&project, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(project.join("source.txt"), "original").unwrap();
         let original = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml"));
+        let config = Config::from_toml(crate::config::EXAMPLE_TOML);
         let config = config.unwrap();
         let core = Core::open(&directory.path().join("state"), config).unwrap();
         let conversation = core.start(&project).unwrap();

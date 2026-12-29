@@ -115,7 +115,7 @@ fn confirm_new_scope(core: &Core, session: &str) {
 }
 
 fn core(directory: &TempDir) -> Arc<Core> {
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml"));
+    let config = Config::from_toml(crate::config::EXAMPLE_TOML);
     Core::open(&directory.path().join("state"), config.unwrap()).unwrap()
 }
 

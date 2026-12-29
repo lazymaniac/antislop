@@ -1,22 +1,7 @@
 use super::*;
 use crate::lean::turn_result::REFRAMING_FIELDS;
 
-#[path = "history_queries/plan_pages.rs"]
 mod plan_pages;
-
-type EncodedTaskRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
 
 impl Store {
     pub fn turn_final_answer(&self, conversation: &str, turn: &str) -> Result<Option<String>> {
@@ -192,157 +177,46 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
-        let db = self.db();
-        let query = format!(
-            "SELECT t.id,t.plan_id,COALESCE(rn.name,''),t.spec,t.status,t.round,t.report,t.verdict,t.base,t.result,t.feedback
-             FROM tasks t
-             LEFT JOIN runtime_names rn
-               ON rn.namespace='checkout' AND rn.identity={}
-             WHERE t.id=?1 LIMIT 1",
-            runtime_names::TASK_IDENTITY_SQL
-        );
-        let mut statement = db.prepare(&query)?;
-        let task = statement
-            .query_row([task_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                    row.get::<_, Option<String>>(9)?,
-                    row.get::<_, Option<String>>(10)?,
-                ))
-            })
-            .optional()?;
-        task.map(|row| self.decode_task_row(&db, row)).transpose()
-    }
-
-    fn decode_task_row(
-        &self,
-        db: &rusqlite::Connection,
-        (id, plan_id, checkout, spec, status, round, report, verdict, base, result, feedback): EncodedTaskRow,
-    ) -> Result<Task> {
-        let input_generation = Self::task_input_generation(db, &id)?;
-        Ok(Task {
-            input_generation,
-            id,
-            plan_id,
-            checkout,
-            spec: serde_json::from_str(&spec)?,
-            status,
-            round: round as u32,
-            report: report
-                .as_deref()
-                .map(|text| self.content.decode(text))
-                .transpose()?,
-            verdict: verdict
-                .map(|encoded| self.decode_content_json(&encoded))
-                .transpose()?,
-            base,
-            result,
-            feedback: feedback
-                .map(|encoded| serde_json::from_str(&encoded))
-                .transpose()?,
-            freshness_token: None,
-            checks: None,
-            obligations: None,
-        })
-    }
-
-    fn task_input_generation(db: &rusqlite::Connection, task_id: &str) -> Result<i64> {
-        Ok(db
-            .query_row(
-                "SELECT generation FROM task_inputs WHERE task_id=?1",
-                [task_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(0))
-    }
-
-    fn decode_content_json(&self, encoded: &str) -> Result<Value> {
-        Ok(serde_json::from_str(&self.content.decode(encoded)?)?)
-    }
-
-    /// Checks if a plan belongs to the conversation.
+    /// Older plans can have task rows without a separate plan record.
     pub fn plan_belongs_to_conversation(&self, conversation: &str, plan_id: &str) -> Result<bool> {
-        let db = self.db();
-        let in_tasks: bool = db
-            .query_row(
-                "SELECT 1 FROM tasks WHERE plan_id=?1 AND conversation_id=?2 LIMIT 1",
-                params![plan_id, conversation],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if in_tasks {
-            return Ok(true);
-        }
-        let in_plans: bool = db
-            .query_row(
-                "SELECT 1 FROM plans WHERE id=?1 AND conversation_id=?2 LIMIT 1",
-                params![plan_id, conversation],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        Ok(in_plans)
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND conversation_id=?2)
+                 OR EXISTS(SELECT 1 FROM plans WHERE id=?1 AND conversation_id=?2)",
+            params![plan_id, conversation],
+            |row| row.get(0),
+        )?)
     }
 
-    /// Finds the conversation_id for a plan.
     pub fn plan_conversation(&self, plan_id: &str) -> Result<String> {
-        let db = self.db();
-        let conv: Option<String> = db
+        self.db()
             .query_row(
-                "SELECT conversation_id FROM tasks WHERE plan_id=?1 LIMIT 1",
+                "SELECT COALESCE(
+                (SELECT conversation_id FROM tasks WHERE plan_id=?1 LIMIT 1),
+                (SELECT conversation_id FROM plans WHERE id=?1 LIMIT 1)
+            )",
                 [plan_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(c) = conv {
-            return Ok(c);
-        }
-        let conv2: Option<String> = db
-            .query_row(
-                "SELECT conversation_id FROM plans WHERE id=?1 LIMIT 1",
-                [plan_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        conv2.ok_or_else(|| Error::Invalid(format!("no plan {plan_id} found")))
+                |row| row.get::<_, Option<String>>(0),
+            )?
+            .ok_or_else(|| Error::Invalid(format!("no plan {plan_id} found")))
     }
 
     /// Checks if a task belongs to a plan (by UUID or spec id).
     pub fn task_in_plan(&self, plan_id: &str, task_id: &str) -> Result<bool> {
-        let db = self.db();
-        let found: bool = db
-            .query_row(
-                "SELECT 1 FROM tasks WHERE plan_id=?1 AND (id=?2 OR json_extract(spec, '$.id')=?2) LIMIT 1",
-                params![plan_id, task_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        Ok(found)
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1
+                AND (id=?2 OR json_extract(spec, '$.id')=?2))",
+            params![plan_id, task_id],
+            |row| row.get(0),
+        )?)
     }
 
     /// All comments in the conversation, optionally filtered by status.
     pub fn comments_all(&self, conversation: &str, status: Option<&str>) -> Result<Vec<Comment>> {
-        if let Some(st) = status {
-            self.comment_rows(
-                &self.db(),
-                "conversation_id=?1 AND status=?2",
-                params![conversation, st],
-            )
-        } else {
-            self.comment_rows(&self.db(), "conversation_id=?1", params![conversation])
-        }
+        self.comment_rows(
+            &self.db(),
+            "conversation_id=?1 AND (?2 IS NULL OR status=?2)",
+            params![conversation, status],
+        )
     }
 
     /// Comments for a specific plan in the conversation, optionally filtered by status.
@@ -352,19 +226,11 @@ impl Store {
         plan_id: &str,
         status: Option<&str>,
     ) -> Result<Vec<Comment>> {
-        if let Some(st) = status {
-            self.comment_rows(
-                &self.db(),
-                "conversation_id=?1 AND plan_id=?2 AND status=?3",
-                params![conversation, plan_id, st],
-            )
-        } else {
-            self.comment_rows(
-                &self.db(),
-                "conversation_id=?1 AND plan_id=?2",
-                params![conversation, plan_id],
-            )
-        }
+        self.comment_rows(
+            &self.db(),
+            "conversation_id=?1 AND plan_id=?2 AND (?3 IS NULL OR status=?3)",
+            params![conversation, plan_id, status],
+        )
     }
 
     /// Paginated list of all stored plans for a conversation.

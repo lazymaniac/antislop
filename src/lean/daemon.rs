@@ -228,7 +228,7 @@ mod live_config_tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let original = include_str!("../../examples/antislop.toml");
+        let original = crate::config::EXAMPLE_TOML;
         for phase in ["prepared", "published"] {
             std::fs::write(&path, original).unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -253,19 +253,12 @@ mod live_config_tests {
     #[test]
     fn configuration_requests_validate_before_writing_and_record_the_update() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(dir.path())
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(dir.path(), &["init", "-q", "-b", "main"]);
         std::fs::write(dir.path().join("fixture.txt"), "fixture\n").unwrap();
         crate::lean::git::commit_all(dir.path(), crate::lean::git::CommitPurpose::TestFixture)
             .unwrap();
         let path = dir.path().join("config.toml");
-        let original = include_str!("../../examples/antislop.toml");
+        let original = crate::config::EXAMPLE_TOML;
         std::fs::write(&path, original).unwrap();
         let core = Core::open(
             &dir.path().join(".antislop"),

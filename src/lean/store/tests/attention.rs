@@ -5,8 +5,7 @@ use crate::lean::interview::Choice;
 use crate::lean::store::{ApprovalRequest, Task, TurnStatus};
 use crate::lean::tasks::needs_user_action;
 use crate::lean::{
-    AUDITOR, Config, Core, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, RecoveryAction,
-    TaskRecoveryRequest, git,
+    AUDITOR, Core, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, RecoveryAction, TaskRecoveryRequest, git,
 };
 use serde_json::json;
 use std::fs;
@@ -18,8 +17,7 @@ use tempfile::TempDir;
 
 fn core() -> (TempDir, Arc<Core>, String) {
     let dir = tempfile::tempdir().unwrap();
-    let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&dir.path().join("state"), config).unwrap();
+    let core = Core::open_example(&dir.path().join("state"));
     let conversation = core.store.create_conversation("/worktree-a").unwrap().id;
     (dir, core, conversation)
 }

@@ -296,8 +296,7 @@ mod tests {
     #[test]
     fn delayed_agent_review_registration_cannot_start_after_deletion() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let session = core.store.create_conversation(".").unwrap();
 
         // Hold the same lifecycle gate as deletion, queue a review resume,

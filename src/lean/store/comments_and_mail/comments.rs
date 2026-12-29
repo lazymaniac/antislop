@@ -1,8 +1,6 @@
 use super::*;
 
-#[path = "comments/insert.rs"]
 mod insert;
-#[path = "comments/updates.rs"]
 mod updates;
 pub(in crate::lean::store::comments_and_mail) use insert::{
     append_comment_event, insert_draft_comment, persist_comment,

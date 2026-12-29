@@ -33,18 +33,17 @@ impl Store {
     /// Pauses a running conversation on behalf of a daemon restart and returns
     /// whether it did. An existing pause keeps its origin.
     pub(in crate::lean) fn hold_for_restart(&self, conversation: &str) -> Result<bool> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let held = insert_pause(&tx, conversation)? > 0;
-        if held {
-            tx.execute(
-                "INSERT INTO restart_holds(conversation_id) VALUES(?1)",
-                [conversation],
-            )?;
-            append_paused_event(&tx, conversation, true)?;
-        }
-        tx.commit()?;
-        Ok(held)
+        self.transaction(|tx| {
+            let held = insert_pause(tx, conversation)? > 0;
+            if held {
+                tx.execute(
+                    "INSERT INTO restart_holds(conversation_id) VALUES(?1)",
+                    [conversation],
+                )?;
+                append_paused_event(tx, conversation, true)?;
+            }
+            Ok(held)
+        })
     }
 
     /// Whether the conversation is paused for any reason.

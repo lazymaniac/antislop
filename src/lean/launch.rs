@@ -16,5 +16,4 @@ pub(crate) struct Launch {
 }
 
 #[cfg(test)]
-#[path = "launch/tests.rs"]
 mod tests;

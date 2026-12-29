@@ -209,11 +209,7 @@ impl Store {
         reason: &str,
         origin: TeamOrigin,
     ) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        Self::save_team_tx(&tx, conversation, team, reason, origin)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| Self::save_team_tx(tx, conversation, team, reason, origin))
     }
 
     pub(super) fn save_team_tx(

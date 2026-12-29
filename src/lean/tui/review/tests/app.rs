@@ -165,7 +165,7 @@ fn opening_takes_the_keys_from_settings_and_plan_history() {
 }
 
 fn settings_reply(app: &mut App) {
-    let toml = include_str!("../../../../../examples/antislop.toml");
+    let toml = crate::config::EXAMPLE_TOML;
     app.apply_update(Update::Config {
         project: app.client.state_dir().to_string_lossy().into_owned(),
         save: false,

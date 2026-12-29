@@ -11,11 +11,8 @@ use crate::lean::store::turn_results::keep_first_result;
 use crate::lean::turn_result::TurnResult;
 use rulings::{Ruling, ruling, save_rulings};
 
-#[path = "judged/reads.rs"]
 mod reads;
-#[path = "judged/repeats.rs"]
 mod repeats;
-#[path = "judged/rulings.rs"]
 mod rulings;
 
 /// The part that the agent of a turn works on.

@@ -4,7 +4,7 @@ use crate::lean::code_review::{Scope, ScopeFile};
 use std::collections::BTreeSet;
 
 fn config_with(extra: &str) -> Config {
-    let example = include_str!("../../../../examples/antislop.toml");
+    let example = crate::config::EXAMPLE_TOML;
     Config::from_toml(&format!("{example}\n{extra}")).unwrap()
 }
 

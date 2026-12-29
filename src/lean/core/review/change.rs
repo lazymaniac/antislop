@@ -411,7 +411,7 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
     if let ReviewContinuation::Decided { outcome, .. } = &work.publication.continuation {
         return Ok(outcome.verdict.clone());
     }
-    let setup = review_turn_setup(core, work).map_err(|error| error.to_string())?;
+    let setup = review_turn_setup(core, work);
     let answer = core
         .turn(setup, &work.cancel, |_, inputs| {
             Ok(review_prompt(work, inputs))
@@ -432,21 +432,9 @@ fn review_outcome(
     }
 }
 
-fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> Result<TurnSetup<'a>> {
-    Ok(TurnSetup {
-        // Q1 (p8): every user-requested review starts a fresh independent
-        // session instead of resuming the role session.
-        session_policy: SessionPolicy::Independent,
-        conversation: &work.publication.conversation,
+fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
+    TurnSetup {
         plan_id: Some(work.publication.plan.clone()),
-        role: format!("{CODE_REVIEW}:{}", work.publication.task_id),
-        profile: core
-            .config_snapshot()
-            .resolve_chain(work.publication.spec.kind, RoleKind::Reviewer),
-        cwd: work.dir.clone(),
-        add_dirs: vec![],
-
-        upto_message: 0,
         recovery_origin: match &work.publication.continuation {
             ReviewContinuation::Run(Some(recovery)) => Some(recovery.origin.clone()),
             _ => None,
@@ -455,8 +443,17 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> Result<TurnSetup<
             binding: Some(work.binding.clone()),
             ..store::WorkflowAssignment::for_task("code_review", &work.publication.task_id)
         }),
-        review_generation: None,
-    })
+        // Q1 (p8): every user-requested review starts a fresh independent
+        // session instead of resuming the role session.
+        ..TurnSetup::new(
+            SessionPolicy::Independent,
+            &work.publication.conversation,
+            format!("{CODE_REVIEW}:{}", work.publication.task_id),
+            core.config_snapshot()
+                .resolve_chain(work.publication.spec.kind, RoleKind::Reviewer),
+            work.dir.clone(),
+        )
+    }
 }
 
 fn review_prompt(work: &CodeReview, inputs: &mut TurnInputs) -> String {
@@ -701,7 +698,7 @@ mod tests {
         assert!(!prompt.contains("- R"), "{prompt:.200}");
     }
 
-    const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
+    const EXAMPLE: &str = crate::config::EXAMPLE_TOML;
 
     fn open_core(state: &std::path::Path, toml: &str) -> Arc<Core> {
         Core::open(state, Config::from_toml(toml).unwrap()).unwrap()
@@ -894,8 +891,7 @@ mod tests {
     #[test]
     fn deletion_waits_for_review_registration_and_then_rejects_it() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let session = core.store.create_conversation(".").unwrap();
 
         // Model review preparation holding the lifecycle gate while it

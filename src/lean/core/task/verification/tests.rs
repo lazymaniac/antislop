@@ -1,7 +1,6 @@
 use super::*;
 use std::fs;
 
-#[path = "tests/baseline.rs"]
 mod baseline;
 
 struct Fixture {
@@ -22,8 +21,7 @@ fn fixture() -> Fixture {
     let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
     let worktree = directory.path().join("worker");
     git::add_worktree(&project, &worktree, "antislop/checked", &base).unwrap();
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&directory.path().join("state"), config).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     Fixture {
         directory,
         core,

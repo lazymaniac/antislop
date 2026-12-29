@@ -519,9 +519,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let project = dir.path().join("project");
             std::fs::create_dir(&project).unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&dir.path().join("state"), config).unwrap();
+            let core = Core::open_example(&dir.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())
@@ -599,8 +597,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())
@@ -654,9 +651,7 @@ mod tests {
                 git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             }
             std::fs::write(project.join("report.md"), "accepted artifact").unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&dir.path().join("state"), config).unwrap();
+            let core = Core::open_example(&dir.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(project.to_str().unwrap())

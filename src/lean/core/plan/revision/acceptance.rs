@@ -43,9 +43,7 @@ mod tests {
     #[test]
     fn plan_activation_is_required_and_bound_to_its_conversation() {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())

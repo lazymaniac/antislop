@@ -14,45 +14,30 @@ use std::time::{Duration, Instant};
 
 fn init_project(project: &std::path::Path) {
     std::fs::create_dir_all(project).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(project)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::common::git_output(project, &["init", "-q", "-b", "main"]);
     std::fs::write(project.join(".session-test"), "fixture\n").unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.name=test",
-                "-c",
-                "user.email=test@localhost",
-                "add",
-                "."
-            ])
-            .current_dir(project)
-            .status()
-            .unwrap()
-            .success()
+    crate::common::git_output(
+        project,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "add",
+            ".",
+        ],
     );
-    assert!(
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.name=test",
-                "-c",
-                "user.email=test@localhost",
-                "commit",
-                "-qm",
-                "fixture"
-            ])
-            .current_dir(project)
-            .status()
-            .unwrap()
-            .success()
+    crate::common::git_output(
+        project,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
     );
 }
 

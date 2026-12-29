@@ -1,6 +1,7 @@
 mod common;
 mod support;
 
+use crate::common::git_output as git;
 use antislop::{
     config::Config,
     lean::{
@@ -1284,20 +1285,6 @@ fn wait_until(message: &str, mut ready: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "{message}");
         thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn git(project: &Path, args: &[&str]) {
-    let output = ProcessCommand::new("git")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {} failed: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 fn key(code: KeyCode) -> KeyEvent {

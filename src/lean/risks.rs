@@ -184,11 +184,7 @@ mod tests {
     }
 
     fn config_with(extra: &str) -> Config {
-        Config::from_toml(&format!(
-            "{}\n{extra}",
-            include_str!("../../examples/antislop.toml")
-        ))
-        .unwrap()
+        Config::from_toml(&format!("{}\n{extra}", crate::config::EXAMPLE_TOML)).unwrap()
     }
 
     fn entry(kind: &str, id: &str, problem: &str, detect: &str) -> String {

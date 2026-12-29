@@ -681,7 +681,6 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
-    use std::process::Command;
     use std::sync::mpsc;
     use std::thread;
 
@@ -693,40 +692,25 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
     fs::create_dir_all(&repo_b).unwrap();
 
     for repo in [&repo_a, &repo_b] {
-        assert!(
-            Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(repo)
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.com",
-                    "commit",
-                    "--allow-empty",
-                    "-q",
-                    "-m",
-                    "init",
-                ])
-                .current_dir(repo)
-                .status()
-                .unwrap()
-                .success()
+        crate::test_resources::git_output(repo, &["init", "-q"]);
+        crate::test_resources::git_output(
+            repo,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-q",
+                "-m",
+                "init",
+            ],
         );
     }
-    assert!(
-        Command::new("git")
-            .args(["worktree", "add", "-q", "-b", "wt2", wt2.to_str().unwrap(),])
-            .current_dir(&repo_a)
-            .status()
-            .unwrap()
-            .success()
+    crate::test_resources::git_output(
+        &repo_a,
+        &["worktree", "add", "-q", "-b", "wt2", wt2.to_str().unwrap()],
     );
 
     let wt1_canon = repo_a.canonicalize().unwrap();

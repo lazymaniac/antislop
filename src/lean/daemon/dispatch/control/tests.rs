@@ -76,7 +76,7 @@ echo '{{"type":"turn.completed"}}'
 
 fn config(root: &Path) -> Config {
     Config::from_toml(
-        &include_str!("../../../../../examples/antislop.toml")
+        &crate::config::EXAMPLE_TOML
             .replace(
                 "binary = \"codex\"",
                 &format!("binary = {:?}", root.join("fake-codex").to_str().unwrap()),

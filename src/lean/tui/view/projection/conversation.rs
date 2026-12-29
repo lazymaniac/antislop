@@ -2,15 +2,7 @@ use super::*;
 use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use serde_json::Value;
 
-pub(super) fn on_user_decision_requested(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_user_decision_requested(view: &mut View, payload: &Value) {
     if let Ok(question) =
         serde_json::from_value::<crate::lean::interview::Question>(payload.clone())
     {
@@ -25,27 +17,13 @@ pub(super) fn on_user_decision_requested(
     }
 }
 
-pub(super) fn on_scope_confirmation_requested(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_scope_confirmation_requested(view: &mut View, payload: &Value) {
     if let Some(summary) = payload["summary"].as_str() {
         view.scope_confirmation_summary = Some(summary.to_owned());
     }
 }
 
-pub(super) fn on_interview_question(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_interview_question(view: &mut View, payload: &Value) {
     if let Ok(question) =
         serde_json::from_value::<crate::lean::interview::Question>(payload.clone())
         && (2..=6).contains(&question.options.len())
@@ -56,13 +34,7 @@ pub(super) fn on_interview_question(
     }
 }
 
-pub(super) fn on_interview_reframing(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_interview_reframing(view: &mut View, payload: &Value) {
     if let Some(text) = reframing_text(payload) {
         view.system_card(
             REFRAMING_HEADING,
@@ -72,25 +44,11 @@ pub(super) fn on_interview_reframing(
     }
 }
 
-pub(super) fn on_session_started(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_session_started(view: &mut View, payload: &Value) {
     view.session_branch = payload["branch"].as_str().map(clean_line);
 }
 
-pub(super) fn on_team_selected(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_team_selected(view: &mut View, payload: &Value) {
     if let Some(name) = payload["team"].as_str()
         && let Ok(team) = crate::lean::tasks::Team::parse(name)
     {
@@ -104,41 +62,24 @@ pub(super) fn on_team_selected(
     }
 }
 
-pub(super) fn on_planning_progress(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    view.requirements_progress = Some((false, text("text")));
-    view.cards.push(TranscriptCard::System {
-        sent_at: view.event_created_ms,
-        title: "Planning".into(),
-        meta: String::new(),
-        tone: crate::lean::tui::theme::Tone::Active,
-        text: text("text"),
-    });
-    view.push(dim(), text("text"));
+pub(super) fn on_planning_progress(view: &mut View, payload: &Value) {
+    let text = event_text(payload, "text").to_owned();
+    view.requirements_progress = Some((false, text.clone()));
+    view.system_card(
+        "Planning",
+        text.clone(),
+        crate::lean::tui::theme::Tone::Active,
+    );
+    view.push(dim(), text);
 }
 
-pub(super) fn on_workflow(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    view.workflow_phase = Some(text("phase"));
+pub(super) fn on_workflow(view: &mut View, event: &Value, payload: &Value) {
+    view.workflow_phase = Some(event_text(payload, "phase").to_owned());
     view.workflow_sent_at = event["created_ms"].as_i64();
     if view.workflow_phase.as_deref() != Some("interview") && !view.user_decision {
         view.interview_question = None;
     }
-    view.learn_goal(&text("summary"));
+    view.learn_goal(event_text(payload, "summary"));
     if payload["summary"].is_string() {
         view.requirements_summary = if payload["upto_message"]
             .as_u64()
@@ -146,21 +87,9 @@ pub(super) fn on_workflow(
         {
             String::new()
         } else {
-            text("summary")
+            event_text(payload, "summary").to_owned()
         };
     }
-}
-
-pub(super) fn on_message(
-    _view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    {};
 }
 
 pub(super) fn on_transcript_message(
@@ -184,17 +113,13 @@ pub(super) fn on_transcript_message(
     None
 }
 
-fn message_text(payload: &Value) -> String {
-    payload["text"].as_str().unwrap_or_default().to_owned()
-}
-
 fn record_user_message(
     view: &mut View,
     event: &Value,
     payload: &Value,
     hint: ActionMessageOrigin,
 ) -> Option<SessionActionSettlement> {
-    let text = message_text(payload);
+    let text = event_text(payload, "text").to_owned();
     let request = session_action_message(payload);
     // The comment event supplies the transcript card. Retain the message
     // identity to link subsequent turn and comment status events.
@@ -244,11 +169,11 @@ fn record_user_message(
         sent_at: event["created_ms"].as_i64(),
         sender: "You".into(),
         target: "orchestrator".into(),
-        text: text.clone(),
+        text,
         state: "sent".into(),
         kind: "user".into(),
     };
-    append_user_message(view, message, text);
+    append_message(view, message, crate::lean::tui::theme::ayu::BLUE);
     accepted
 }
 
@@ -402,27 +327,23 @@ fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
     }
 }
 
-fn append_user_message(view: &mut View, message: MessageEntry, text: String) {
+fn append_message(view: &mut View, message: MessageEntry, color: ratatui::style::Color) {
+    view.push(
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+        message.sender.clone(),
+    );
+    view.push(Style::default(), message.text.clone());
+    view.push(Style::default(), "");
     view.messages.push(message.clone());
     view.cards.push(TranscriptCard::Message(message));
-    view.push(
-        Style::default()
-            .fg(crate::lean::tui::theme::ayu::BLUE)
-            .add_modifier(Modifier::BOLD),
-        "You",
-    );
-    view.push(Style::default(), text);
-    view.push(Style::default(), "");
 }
 
 fn record_runtime_message(view: &mut View) {
-    view.cards.push(TranscriptCard::System {
-        sent_at: view.event_created_ms,
-        title: "Runtime".into(),
-        meta: String::new(),
-        text: "· task results handed to orchestrator".into(),
-        tone: crate::lean::tui::Tone::Queued,
-    });
+    view.system_card(
+        "Runtime",
+        "· task results handed to orchestrator".into(),
+        crate::lean::tui::Tone::Queued,
+    );
     view.push(dim(), "· task results handed to orchestrator");
     view.push(Style::default(), "");
 }
@@ -438,29 +359,14 @@ fn record_agent_message(view: &mut View, event: &Value, author: &str, payload: &
         sent_at: event["created_ms"].as_i64(),
         sender: display.to_owned(),
         target: "You".into(),
-        text: message_text(payload),
+        text: event_text(payload, "text").to_owned(),
         state: "delivered".into(),
         kind: "agent".into(),
     };
-    view.messages.push(message.clone());
-    view.cards.push(TranscriptCard::Message(message));
-    view.push(
-        Style::default()
-            .fg(crate::lean::tui::theme::ayu::GREEN)
-            .add_modifier(Modifier::BOLD),
-        display,
-    );
-    view.push(Style::default(), message_text(payload));
-    view.push(Style::default(), "");
+    append_message(view, message, crate::lean::tui::theme::ayu::GREEN);
 }
 
-pub(super) fn on_scope_revision_resolved(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_scope_revision_resolved(view: &mut View, payload: &Value) {
     view.pending_scope_revision = false;
     view.plan_revision_token = None;
     view.plan_doc = payload["document"].as_str().unwrap_or_default().into();
@@ -501,13 +407,7 @@ pub(super) fn on_scope_revision_resolved(
     ));
 }
 
-pub(super) fn on_session_completed(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_session_completed(view: &mut View, event: &Value, payload: &Value) {
     let branch = payload["branch"].as_str().map(clean_line);
     if let Some(branch) = &branch {
         view.session_branch = Some(branch.clone());
@@ -717,13 +617,7 @@ fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
     Ok(agreed.map(|(turn, _, _)| turn))
 }
 
-pub(super) fn on_session_finalizing(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_session_finalizing(view: &mut View, payload: &Value) {
     let branch = payload["branch"]
         .as_str()
         .map(|branch| format!("\nFinal branch: {}", clean_line(branch)))

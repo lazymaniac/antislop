@@ -25,7 +25,7 @@ pub fn depends_transitively(tasks: &[TaskContract], from: &str, target: &str) ->
         .find(|t| t.id == from)
         .map(|t| t.depends_on.iter().map(String::as_str).collect())
         .unwrap_or_default();
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = BTreeSet::new();
     while let Some(curr) = stack.pop() {
         if curr == target {
             return true;
@@ -48,22 +48,57 @@ pub struct PeerNode<'a> {
     pub depends_on: &'a [String],
 }
 
-/// For each task id, lists the peer task ids with which it can execute in parallel
-/// (neither depends on the other; writers use isolated worktrees).
-pub fn parallel_peers(tasks: &[TaskContract]) -> std::collections::HashMap<String, Vec<String>> {
-    let nodes: Vec<PeerNode> = tasks
-        .iter()
-        .map(|task| PeerNode {
+impl<'a> From<&'a TaskContract> for PeerNode<'a> {
+    fn from(task: &'a TaskContract) -> Self {
+        Self {
             id: &task.id,
             depends_on: &task.depends_on,
-        })
-        .collect();
+        }
+    }
+}
+
+/// Reverse edges in plan order. A search follows even a finished task unless
+/// the caller excluded it when building the index.
+pub(in crate::lean) struct Dependents<'a>(HashMap<&'a str, Vec<&'a str>>);
+
+impl<'a> Dependents<'a> {
+    pub fn new(nodes: impl Iterator<Item = PeerNode<'a>>) -> Self {
+        let mut children = HashMap::<_, Vec<_>>::new();
+        for node in nodes {
+            for parent in node.depends_on {
+                children.entry(parent.as_str()).or_default().push(node.id);
+            }
+        }
+        Self(children)
+    }
+
+    pub fn children_of(&self, id: &str) -> &[&'a str] {
+        self.0.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The start is included only when a dependency cycle leads back to it.
+    pub fn all(&self, id: &str) -> BTreeSet<&'a str> {
+        let mut seen = BTreeSet::new();
+        let mut pending = self.children_of(id).to_vec();
+        while let Some(child) = pending.pop() {
+            if seen.insert(child) {
+                pending.extend_from_slice(self.children_of(child));
+            }
+        }
+        seen
+    }
+}
+
+/// For each task id, lists the peer task ids with which it can execute in parallel
+/// (neither depends on the other; writers use isolated worktrees).
+pub fn parallel_peers(tasks: &[TaskContract]) -> HashMap<String, Vec<String>> {
+    let nodes: Vec<_> = tasks.iter().map(PeerNode::from).collect();
     peers_of(&nodes)
 }
 
 /// [`parallel_peers`] over plain nodes. Each task's dependency chain is walked
 /// once, so the cost is the plan's own size (tasks x edges), not a walk per pair.
-pub fn peers_of(nodes: &[PeerNode]) -> std::collections::HashMap<String, Vec<String>> {
+pub fn peers_of(nodes: &[PeerNode]) -> HashMap<String, Vec<String>> {
     let index = peer_index(nodes);
     let reaches = dependency_reachability(nodes, &index);
     nodes
@@ -73,7 +108,7 @@ pub fn peers_of(nodes: &[PeerNode]) -> std::collections::HashMap<String, Vec<Str
         .collect()
 }
 
-fn peer_index<'a>(nodes: &[PeerNode<'a>]) -> std::collections::HashMap<&'a str, usize> {
+fn peer_index<'a>(nodes: &[PeerNode<'a>]) -> HashMap<&'a str, usize> {
     nodes
         .iter()
         .enumerate()
@@ -81,20 +116,13 @@ fn peer_index<'a>(nodes: &[PeerNode<'a>]) -> std::collections::HashMap<&'a str, 
         .collect()
 }
 
-fn dependency_reachability(
-    nodes: &[PeerNode],
-    index: &std::collections::HashMap<&str, usize>,
-) -> Vec<Vec<bool>> {
+fn dependency_reachability(nodes: &[PeerNode], index: &HashMap<&str, usize>) -> Vec<Vec<bool>> {
     (0..nodes.len())
         .map(|from| reachable_nodes(from, nodes, index))
         .collect()
 }
 
-fn reachable_nodes(
-    from: usize,
-    nodes: &[PeerNode],
-    index: &std::collections::HashMap<&str, usize>,
-) -> Vec<bool> {
+fn reachable_nodes(from: usize, nodes: &[PeerNode], index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut seen = vec![false; nodes.len()];
     let mut stack = vec![from];
     while let Some(at) = stack.pop() {
@@ -172,7 +200,7 @@ fn append_plan_task(
     markdown: &str,
     index: usize,
     task: &TaskContract,
-    peers: &std::collections::HashMap<String, Vec<String>>,
+    peers: &HashMap<String, Vec<String>>,
 ) {
     if markdown.contains(&format!("[{}]", task.id)) {
         return;
@@ -205,7 +233,7 @@ fn append_task_details(document: &mut String, task: &TaskContract) {
 fn append_task_relationships(
     document: &mut String,
     task: &TaskContract,
-    peers: &std::collections::HashMap<String, Vec<String>>,
+    peers: &HashMap<String, Vec<String>>,
 ) {
     let dependencies = dependency_text(task);
     let parallel = peer_text(task, peers);
@@ -221,10 +249,7 @@ fn dependency_text(task: &TaskContract) -> String {
     }
 }
 
-fn peer_text(
-    task: &TaskContract,
-    peers: &std::collections::HashMap<String, Vec<String>>,
-) -> String {
+fn peer_text(task: &TaskContract, peers: &HashMap<String, Vec<String>>) -> String {
     peers
         .get(&task.id)
         .filter(|peers| !peers.is_empty())

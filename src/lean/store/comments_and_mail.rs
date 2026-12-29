@@ -1,7 +1,5 @@
 use super::*;
-#[path = "comments_and_mail/comments.rs"]
 mod comments;
-#[path = "comments_and_mail/mail.rs"]
 mod mail;
 use comments::*;
 pub(super) use mail::{append_mail_event, insert_mail_row};
@@ -45,12 +43,11 @@ impl Store {
     ) -> Result<Mail> {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let stored_text = self.content.encode(&mail.text)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let mail = insert_mail_row(&tx, conversation, role, mail, source_turn, &stored_text)?;
-        append_mail_event(&tx, conversation, &mail, &stored_text)?;
-        tx.commit()?;
-        Ok(mail)
+        self.transaction(|tx| {
+            let mail = insert_mail_row(tx, conversation, role, mail, source_turn, &stored_text)?;
+            append_mail_event(tx, conversation, &mail, &stored_text)?;
+            Ok(mail)
+        })
     }
 
     /// Stores a comment with the message that tells the orchestrator about
@@ -140,40 +137,33 @@ impl Store {
     pub fn add_draft_comment(&self, conversation: &str, comment: &Comment) -> Result<Comment> {
         let _content_write = self.content_write.lock().expect("content write mutex");
         let stored_text = self.content.encode(&comment.text)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let comment = insert_draft_comment(self, &tx, conversation, comment, &stored_text)?;
-        tx.commit()?;
-        Ok(comment)
+        self.transaction(|tx| insert_draft_comment(self, tx, conversation, comment, &stored_text))
     }
 
     /// Hands every draft comment on `plan_id` to the orchestrator as one
     /// message, so that they are answered together in one turn.
     pub fn send_draft_comments(&self, conversation: &str, plan_id: &str) -> Result<Vec<Comment>> {
         let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let drafts = draft_comments(self, &tx, conversation, plan_id)?;
-        let text = self.content.encode(&draft_message(&drafts))?;
-        let now = now_ms();
-        let message = insert_draft_message(&tx, conversation, plan_id, &text, now)?;
-        let sent = open_draft_comments(self, &tx, conversation, drafts, message, now)?;
-        tx.commit()?;
-        Ok(sent)
+        self.transaction(|tx| {
+            let drafts = draft_comments(self, tx, conversation, plan_id)?;
+            let text = self.content.encode(&draft_message(&drafts))?;
+            let now = now_ms();
+            let message = insert_draft_message(tx, conversation, plan_id, &text, now)?;
+            open_draft_comments(self, tx, conversation, drafts, message, now)
+        })
     }
 
     pub fn set_comment_status(&self, conversation: &str, id: u64, status: &str) -> Result<Comment> {
         let _content_write = self.content_write.lock().expect("content write mutex");
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        update_comment_status(&tx, conversation, id, status)?;
-        let mut comment = load_comment(self, &tx, id)?;
-        ensure_comment_was_sent(&comment, status)?;
-        if status == "open" {
-            reopen_comment(self, &tx, conversation, id, &mut comment)?;
-        }
-        append_comment_event(self, &tx, conversation, &comment)?;
-        tx.commit()?;
-        Ok(comment)
+        self.transaction(|tx| {
+            update_comment_status(tx, conversation, id, status)?;
+            let mut comment = load_comment(self, tx, id)?;
+            ensure_comment_was_sent(&comment, status)?;
+            if status == "open" {
+                reopen_comment(self, tx, conversation, id, &mut comment)?;
+            }
+            append_comment_event(self, tx, conversation, &comment)?;
+            Ok(comment)
+        })
     }
 }

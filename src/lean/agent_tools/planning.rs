@@ -534,17 +534,14 @@ impl Core {
         )?
         .unwrap_or_default();
         let setup = TurnSetup {
-            session_policy: SessionPolicy::Independent,
-            conversation,
-            plan_id: None,
-            role: role.into(),
-            profile: config.resolve_chain(kind, RoleKind::Executor),
-            cwd: project,
-            add_dirs: vec![],
             upto_message,
-            recovery_origin: None,
-            assignment: None,
-            review_generation: None,
+            ..TurnSetup::new(
+                SessionPolicy::Independent,
+                conversation,
+                role.into(),
+                config.resolve_chain(kind, RoleKind::Executor),
+                project,
+            )
         };
         let team = self.store.team(conversation)?;
         let answer = self.turn(setup, cancel, |_, turn_inputs| {
@@ -916,9 +913,7 @@ mod tests {
     #[test]
     fn serial_planning_indexes_five_large_reports_and_reuses_them_for_corrections() {
         let directory = tempfile::tempdir().unwrap();
-        let mut config =
-            crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
-                .unwrap();
+        let mut config = crate::config::Config::example();
         config.policy.single_agent = true;
         let core = std::sync::Arc::new(
             crate::lean::Core::open(&directory.path().join("state"), config).unwrap(),
@@ -1009,8 +1004,7 @@ mod tests {
     fn single_agent_refuses_on_demand_consults_with_an_actionable_error() {
         let directory = tempfile::tempdir().unwrap();
         let config = crate::config::Config::from_toml(
-            &include_str!("../../../examples/antislop.toml")
-                .replace("single_agent = false", "single_agent = true"),
+            &crate::config::EXAMPLE_TOML.replace("single_agent = false", "single_agent = true"),
         )
         .unwrap();
         let core = crate::lean::Core::open(&directory.path().join("state"), config).unwrap();
@@ -1468,7 +1462,7 @@ mod tests {
         // A provider binary that cannot exist: the specialist turn must fail
         // at launch instead of spawning a real agent, while the consultation
         // event written by the request path stays assertable.
-        let toml = include_str!("../../../examples/antislop.toml")
+        let toml = crate::config::EXAMPLE_TOML
             .replace(
                 "binary = \"agy\"",
                 "binary = \"/nonexistent/antislop-test-agy\"",

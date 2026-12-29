@@ -215,18 +215,16 @@ fn report_task_reason(view: &mut View, id: &str, progress: &TaskProgress) {
     }
 }
 
-pub(super) fn on_check(view: &mut View, event: &Value, payload: &Value, key: String, turn: &str) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_check(view: &mut View, payload: &Value) {
     view.check_events += 1;
     if let Some(row) = view
         .task_rows
-        .get(&text("task"))
+        .get(event_text(payload, "task"))
         .and_then(|&index| view.tasks.get(index))
     {
         view.task_check_events
             .insert(row.id.clone(), view.check_events);
-        let check = clean_line(&text("check"));
+        let check = clean_line(event_text(payload, "check"));
         if !check.is_empty() {
             let status = payload["status"].as_str().map(str::to_ascii_lowercase);
             let round = payload["round"].as_u64().unwrap_or(row.round);
@@ -276,7 +274,7 @@ pub(super) fn on_integration(view: &mut View, payload: &Value) {
     // the full text lives in the task's report and in the mail,
     // so a cut here never loses evidence. Events written before
     // the daemon bounded details fold through the same cut.
-    let detail = bound(&clean_line(&event_text(payload, "detail")), DETAIL_LIMIT);
+    let detail = bound(&clean_line(event_text(payload, "detail")), DETAIL_LIMIT);
     // Committed completions are announced by the authoritative task-state event.
     if !approved
         || !payload["commit_message"]
@@ -318,7 +316,7 @@ fn update_integration_row(view: &mut View, payload: &Value, detail: &str) {
     // The same landing reaches the row: a stopped integration
     // keeps its raw reason, and the detail rides along with any
     // outcome the task event reported.
-    let id = clean_line(&event_text(payload, "id"));
+    let id = clean_line(event_text(payload, "id"));
     if let Some(row) = view.tasks.iter_mut().find(|row| row.id == id) {
         if payload["status"] == "needs_user" {
             row.reason = Some(detail.to_owned());
@@ -346,12 +344,12 @@ pub(super) fn on_task_recovery(view: &mut View, payload: &Value) {
     // round showed, so nothing stale survives the new round.
     // Events written before the daemon bounded recovery details
     // fold through the same cut; the whole text stays in mail.
-    let action = clean_line(&event_text(payload, "action"));
-    let detail = bound(&clean_line(&event_text(payload, "detail")), DETAIL_LIMIT);
+    let action = clean_line(event_text(payload, "action"));
+    let detail = bound(&clean_line(event_text(payload, "detail")), DETAIL_LIMIT);
     let line = format!("· recovery · {action} · {detail}");
     view.push(dim(), line);
     let task = event_text(payload, "task");
-    if let Some(&index) = view.task_rows.get(&task)
+    if let Some(&index) = view.task_rows.get(task)
         && let Some(row) = view.tasks.get_mut(index)
     {
         update_recovery_row(row, &action, &detail, payload);
@@ -359,7 +357,7 @@ pub(super) fn on_task_recovery(view: &mut View, payload: &Value) {
 }
 
 fn update_recovery_row(row: &mut TaskRow, action: &str, detail: &str, payload: &Value) {
-    let status = clean_line(&event_text(payload, "status"));
+    let status = clean_line(event_text(payload, "status"));
     if !status.is_empty() {
         row.status = status;
     }
@@ -393,8 +391,4 @@ fn apply_recovery_outcome(row: &mut TaskRow, action: &str, payload: &Value) {
         integration["branch"] = serde_json::json!(bound(&clean_line(branch), DETAIL_LIMIT));
     }
     row.integration = Some(integration);
-}
-
-fn event_text(payload: &Value, field: &str) -> String {
-    payload[field].as_str().unwrap_or_default().to_owned()
 }

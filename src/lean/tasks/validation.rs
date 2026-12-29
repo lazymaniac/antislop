@@ -1,4 +1,3 @@
-#[path = "validation/hygiene.rs"]
 mod hygiene;
 
 use super::*;

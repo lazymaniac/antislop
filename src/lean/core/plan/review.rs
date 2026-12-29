@@ -113,21 +113,18 @@ fn review_setup<'a>(
     upto: u64,
 ) -> TurnSetup<'a> {
     TurnSetup {
-        session_policy: if role == AUDITOR {
-            SessionPolicy::Independent
-        } else {
-            SessionPolicy::Role
-        },
-        conversation,
         plan_id: plan_id.map(str::to_string),
-        role: role.into(),
-        profile: config.resolve_chain(WorkKind::Orchestration, RoleKind::Reviewer),
-        cwd: project.to_path_buf(),
-        add_dirs: vec![],
-
         upto_message: upto,
-        recovery_origin: None,
-        assignment: None,
-        review_generation: None,
+        ..TurnSetup::new(
+            if role == AUDITOR {
+                SessionPolicy::Independent
+            } else {
+                SessionPolicy::Role
+            },
+            conversation,
+            role.into(),
+            config.resolve_chain(WorkKind::Orchestration, RoleKind::Reviewer),
+            project.to_path_buf(),
+        )
     }
 }

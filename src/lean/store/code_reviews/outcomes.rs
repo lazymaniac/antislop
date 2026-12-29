@@ -72,11 +72,7 @@ impl Store {
         session: &str,
         step: FixStep,
     ) -> Result<Option<String>> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let changed = advance_fix_in(&tx, session, step)?;
-        tx.commit()?;
-        Ok(changed)
+        self.transaction(|tx| advance_fix_in(tx, session, step))
     }
 
     /// Each fix session with a finding that may still get another outcome,

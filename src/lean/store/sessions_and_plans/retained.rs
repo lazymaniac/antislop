@@ -38,12 +38,7 @@ impl Store {
         conversation: &str,
         plan: &str,
     ) -> Result<Value> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let captured = carry::capture(&tx, conversation, plan)?;
-        let preview = captured.retained_preview();
-        tx.commit()?;
-        Ok(preview)
+        self.transaction(|tx| Ok(carry::capture(tx, conversation, plan)?.retained_preview()))
     }
 }
 

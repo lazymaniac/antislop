@@ -7101,45 +7101,30 @@ mod config_editor_acceptance {
         let dir = test_tempdir();
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::common::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("fixture.txt"), "fixture\n").unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=test",
-                    "-c",
-                    "user.email=test@localhost",
-                    "add",
-                    "."
-                ])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
+        crate::common::git_output(
+            &project,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@localhost",
+                "add",
+                ".",
+            ],
         );
-        assert!(
-            std::process::Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=test",
-                    "-c",
-                    "user.email=test@localhost",
-                    "commit",
-                    "-qm",
-                    "fixture"
-                ])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
+        crate::common::git_output(
+            &project,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@localhost",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
         );
         let binary = dir.path().join("fake-codex");
         let log = dir.path().join("calls.log");
@@ -9040,15 +9025,7 @@ fn inspector_receipt_uses_delivery_state_from_its_own_conversation() {
 #[test]
 fn drawn_header_prefers_projected_session_branch_to_active_project_branch() {
     let dir = test_tempdir();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-b", "feature/repo-branch"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    crate::common::git_output(dir.path(), &["init", "-b", "feature/repo-branch"]);
     let mut app = App::test_app();
     let project = antislop::lean::tui::workspace::ProjectConn::new(
         dir.path().to_path_buf(),

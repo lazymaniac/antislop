@@ -254,7 +254,6 @@ fn conflict_with_files(outcome: &git::Integration) -> Option<(Outcome, &[String]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]
@@ -263,18 +262,10 @@ mod tests {
         let project = directory.path().join("project");
         let state = directory.path().join("state");
         std::fs::create_dir_all(&project).unwrap();
-        assert!(
-            Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q"]);
         std::fs::write(project.join("source.txt"), "base").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core
             .store
@@ -364,8 +355,7 @@ mod tests {
         let project = directory.path().join("project");
         let state = directory.path().join("state");
         std::fs::create_dir_all(&project).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core
             .store
@@ -431,18 +421,10 @@ mod tests {
             let project = directory.path().join("project");
             let state = directory.path().join("state");
             std::fs::create_dir_all(&project).unwrap();
-            assert!(
-                Command::new("git")
-                    .args(["init", "-q"])
-                    .current_dir(&project)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            crate::test_resources::git_output(&project, &["init", "-q"]);
             std::fs::write(project.join("hello.txt"), "base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-            let mut config =
-                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+            let mut config = Config::example();
             config.policy.local_commits = true;
             let core = Core::open(&state, config.clone()).unwrap();
             let conversation = core

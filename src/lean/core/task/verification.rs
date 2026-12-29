@@ -330,5 +330,4 @@ fn tail(path: &Path) -> Result<String> {
 }
 
 #[cfg(test)]
-#[path = "verification/tests.rs"]
 mod tests;

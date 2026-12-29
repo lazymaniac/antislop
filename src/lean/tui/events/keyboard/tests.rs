@@ -758,11 +758,9 @@ fn text_owners_insert_every_printable() {
         (
             "configuration field",
             |app| {
-                let mut editor = config::ConfigEditor::new(
-                    include_str!("../../../../../examples/antislop.toml"),
-                    "antislop.toml".into(),
-                )
-                .unwrap();
+                let mut editor =
+                    config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into())
+                        .unwrap();
                 editor.selected = editor
                     .fields
                     .iter()

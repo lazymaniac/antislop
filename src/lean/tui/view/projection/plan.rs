@@ -1,13 +1,7 @@
 use super::*;
 use serde_json::Value;
 
-pub(super) fn on_plan_proposed(
-    view: &mut View,
-    _event: &Value,
-    payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+pub(super) fn on_plan_proposed(view: &mut View, payload: &Value) {
     view.plan_preview = None;
     view.requirements_progress = Some(if payload["automatic"] == true {
         (false, "Reviewed plan starts automatically.".into())
@@ -171,19 +165,7 @@ fn fill_parallel_fallback(view: &mut View, payload: &Value) {
     if !payload["parallel"].is_null() || view.tasks.len() < 2 {
         return;
     }
-    let peers = crate::lean::tasks::peers_of(
-        &view
-            .tasks
-            .iter()
-            .map(|row| crate::lean::tasks::PeerNode {
-                id: &row.id,
-                depends_on: &row.depends_on,
-            })
-            .collect::<Vec<_>>(),
-    );
-    for row in &mut view.tasks {
-        row.parallel_with = peers.get(&row.id).cloned().unwrap_or_default();
-    }
+    graph::refresh_parallel_tasks(view);
 }
 
 fn reset_plan_agents(view: &mut View) {
@@ -235,15 +217,7 @@ fn publish_plan_summary(view: &mut View, payload: &Value) {
     view.push(Style::default(), "");
 }
 
-pub(super) fn on_plan_rejected(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_plan_rejected(view: &mut View, payload: &Value) {
     for task in &mut view.tasks {
         if task.status == "proposed" {
             task.status = "cancelled".into();
@@ -252,66 +226,36 @@ pub(super) fn on_plan_rejected(
     for meta in view.task_meta.values_mut() {
         meta.retained = false;
     }
-    let reason = text("reason");
-    view.cards.push(TranscriptCard::System {
-        sent_at: view.event_created_ms,
-        title: "Plan rejected".into(),
-        meta: String::new(),
-        text: format!("✗ {reason}"),
-        tone: crate::lean::tui::theme::Tone::Failed,
-    });
+    report_rejection(view, payload["reason"].as_str().unwrap_or_default());
+}
+
+fn report_rejection(view: &mut View, reason: &str) {
+    view.system_card(
+        "Plan rejected",
+        format!("✗ {reason}"),
+        crate::lean::tui::theme::Tone::Failed,
+    );
     view.push(
         Style::default().fg(crate::lean::tui::theme::ayu::RED),
         format!("✗ plan rejected: {reason}"),
     );
 }
 
-pub(super) fn on_plan_review(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
+pub(super) fn on_plan_review(view: &mut View, payload: &Value) {
     view.review(PLAN_REVIEWER, payload);
 }
 
-pub(super) fn on_plan_invalid(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    let err = text("error");
+pub(super) fn on_plan_invalid(view: &mut View, payload: &Value) {
     if payload["retrying"] == true {
         view.requirements_progress =
             Some((false, "Correcting the plan format automatically.".into()));
         return;
     }
-    report_plan_invalid(view, payload, err);
-}
-
-fn report_plan_invalid(view: &mut View, payload: &Value, err: String) {
-    let err = if payload["retry"].as_str().is_some() {
-        format!("{err}\n{}", payload["retry"].as_str().unwrap_or_default())
-    } else {
-        err
-    };
-    view.requirements_progress = Some((true, err.clone()));
-    view.cards.push(TranscriptCard::System {
-        sent_at: view.event_created_ms,
-        title: "Plan rejected".into(),
-        meta: String::new(),
-        text: format!("✗ {err}"),
-        tone: crate::lean::tui::theme::Tone::Failed,
-    });
-    view.push(
-        Style::default().fg(crate::lean::tui::theme::ayu::RED),
-        format!("✗ plan rejected: {err}"),
-    );
+    let mut error = event_text(payload, "error").to_owned();
+    if let Some(retry) = payload["retry"].as_str() {
+        error.push('\n');
+        error.push_str(retry);
+    }
+    report_rejection(view, &error);
+    view.requirements_progress = Some((true, error));
 }

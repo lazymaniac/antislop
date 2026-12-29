@@ -541,13 +541,8 @@ fn apply_model_candidates_drops_stale_generation() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.config_editor = Some(
-        ConfigEditor::new(
-            include_str!("../../../../../examples/antislop.toml"),
-            "antislop.toml".into(),
-        )
-        .unwrap(),
-    );
+    app.config_editor =
+        Some(ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap());
     let model = app
         .config_editor
         .as_ref()
@@ -631,11 +626,8 @@ fn apply_model_candidates_routes_to_background_project_draft() {
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     // The editor that started the fetch was for a project since switched
     // away from; it now lives in `config_drafts` under its project key.
-    let mut background = ConfigEditor::new(
-        include_str!("../../../../../examples/antislop.toml"),
-        "antislop.toml".into(),
-    )
-    .unwrap();
+    let mut background =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
     let model = background
         .fields
         .iter()
@@ -654,13 +646,8 @@ fn apply_model_candidates_routes_to_background_project_draft() {
     let background_key = "background-project".to_owned();
     app.config_drafts.insert(background_key.clone(), background);
     // A different editor is active for the current project.
-    app.config_editor = Some(
-        ConfigEditor::new(
-            include_str!("../../../../../examples/antislop.toml"),
-            "antislop.toml".into(),
-        )
-        .unwrap(),
-    );
+    app.config_editor =
+        Some(ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap());
     let reply = |generation: u64, args: Vec<String>, models: Vec<&str>| Update::ModelCandidates {
         project: background_key.clone(),
         editor_path: "antislop.toml".into(),
@@ -701,11 +688,8 @@ fn apply_model_candidates_routes_to_background_project_draft() {
 }
 
 fn config_editor_for_test() -> crate::lean::tui::config::ConfigEditor {
-    crate::lean::tui::config::ConfigEditor::new(
-        include_str!("../../../../../examples/antislop.toml"),
-        "antislop.toml".into(),
-    )
-    .unwrap()
+    crate::lean::tui::config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into())
+        .unwrap()
 }
 
 #[test]
@@ -820,8 +804,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     let b = project_b.path().canonicalize().unwrap();
     // One shared global config for both projects: its directory must not
     // decide where the relative `wrapper` runs.
-    let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
     app.projects = vec![
         workspace::ProjectConn::new(a.clone(), Client::at(state_a.path())),
@@ -933,8 +916,7 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
     app.projects = vec![workspace::ProjectConn::new(
         project.path().canonicalize().unwrap(),
@@ -1105,8 +1087,7 @@ fn assert_typed_model(app: &App) {
 }
 
 fn discovery_app_for(project: &Path, state: &Path) -> (App, UpdateReceiver) {
-    let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state));
     app.projects = vec![workspace::ProjectConn::new(
         project.canonicalize().unwrap(),
@@ -1312,8 +1293,7 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
     let state_b = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project_a.path(), "a-model");
     write_release_gated_wrapper(project_b.path(), "b-model");
-    let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
     app.projects = vec![
         workspace::ProjectConn::new(
@@ -1447,7 +1427,7 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
     let fast = project.path().join("fast-wrapper");
     fs::write(&fast, "#!/bin/sh\nprintf 'b-model\\n'\n").unwrap();
     fs::set_permissions(&fast, fs::Permissions::from_mode(0o755)).unwrap();
-    let source = include_str!("../../../../../examples/antislop.toml").replace(
+    let source = crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", project.path().join("wrapper").display()),
     );
@@ -1512,8 +1492,7 @@ fn discovery_reload_retires_slow_run_and_clears_cache() {
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
-    let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
     app.projects = vec![workspace::ProjectConn::new(
         project.path().canonicalize().unwrap(),

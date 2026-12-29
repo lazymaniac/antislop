@@ -8,14 +8,7 @@ fn reuse_requires_a_revision_of_the_current_generation() {
                 let (dir, store, conversation, scope, mut tasks) = fixture();
                 let project = dir.path().join("project");
                 std::fs::create_dir(&project).unwrap();
-                assert!(
-                    std::process::Command::new("git")
-                        .args(["init", "-q"])
-                        .current_dir(&project)
-                        .status()
-                        .unwrap()
-                        .success()
-                );
+                crate::test_resources::git_output(&project, &["init", "-q"]);
                 std::fs::write(project.join("input.txt"), "original").unwrap();
                 std::fs::write(project.join(".gitignore"), "output.txt\n").unwrap();
                 std::fs::write(project.join("output.txt"), "artifact").unwrap();

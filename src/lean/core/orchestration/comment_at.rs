@@ -505,8 +505,7 @@ mod tests {
             "base",
         ]);
         let state = project.join("state");
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())

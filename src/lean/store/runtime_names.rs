@@ -8,15 +8,12 @@ use rusqlite::{Row, Transaction};
 #[path = "session_names.rs"]
 mod session_names;
 pub(in crate::lean) use session_names::session_branch_identity;
-#[path = "runtime_names/identity.rs"]
 mod identity;
 pub(in crate::lean) use identity::CheckoutIdentity;
-#[path = "runtime_names/task_names.rs"]
 mod task_names;
 pub(in crate::lean) use task_names::allocate_task;
 pub(in crate::lean::store) use task_names::{TASK_IDENTITY_SQL, backfill_tasks};
 #[cfg(test)]
-#[path = "runtime_names/tests.rs"]
 mod tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

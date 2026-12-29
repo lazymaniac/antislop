@@ -257,8 +257,7 @@ mod tests {
     {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core
             .store
@@ -283,15 +282,9 @@ mod tests {
         let mut changed: TaskContract = serde_json::from_value(baseline[0].spec.clone()).unwrap();
         changed.acceptance_criteria[0].text = "CSV and JSON exports contain all fields".into();
         let revision = PlanRevision {
-            plan: plan.clone(),
-            base_revision: 0,
-            reason: "Add JSON export".into(),
             scope: Some("Export CSV and JSON locally".into()),
             tasks: vec![changed],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
+            ..PlanRevision::new(plan.clone(), 0, "Add JSON export".into())
         };
         let specs = revision.merge(&baseline).unwrap();
         let affected = BTreeSet::from([baseline[0].id.clone()]);
@@ -464,9 +457,7 @@ mod tests {
     fn scope_amendment_accepts_after_unaffected_finding_source_advances_or_is_approved() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&state, config).unwrap();
+        let core = Core::open_example(&state);
         let conversation = core
             .store
             .create_conversation(dir.path().to_str().unwrap())

@@ -142,11 +142,7 @@ fn actual_draw_mode_child() {
         }
         let mut config = app();
         config.config_editor = Some(
-            config::ConfigEditor::new(
-                include_str!("../../../examples/antislop.toml"),
-                "antislop.toml".into(),
-            )
-            .unwrap(),
+            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap(),
         );
         let buffer = draw(&mut config, size);
         application_cells(&buffer, &theme, "config");
@@ -159,11 +155,8 @@ fn actual_draw_mode_child() {
         // Compact config: a Unicode model value stays intact while the
         // pager chrome is ASCII-converted and colours follow NO_COLOR.
         let mut compact = app();
-        let mut editor = config::ConfigEditor::new(
-            include_str!("../../../examples/antislop.toml"),
-            "antislop.toml".into(),
-        )
-        .unwrap();
+        let mut editor =
+            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
         let model = editor
             .fields
             .iter()
@@ -474,11 +467,7 @@ fn assert_mode_badges(theme: &Theme) {
 
         let mut config = app();
         config.config_editor = Some(
-            config::ConfigEditor::new(
-                include_str!("../../../examples/antislop.toml"),
-                "antislop.toml".into(),
-            )
-            .unwrap(),
+            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap(),
         );
         badge(&mut config, size, "TXT", "configuration field");
 

@@ -498,7 +498,7 @@ pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
 }
 
 fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
-    let setup = worker_setup(&input)?;
+    let setup = worker_setup(&input);
     run_worker_turn(
         input.core,
         input.cancel,
@@ -543,26 +543,23 @@ fn announced_checks(core: &Core, spec: &TaskContract) -> String {
     verification::announced_checks(&core.config_snapshot().verification.commands)
 }
 
-fn worker_setup<'a>(input: &WorkerRound<'a>) -> Result<TurnSetup<'a>> {
-    Ok(TurnSetup {
-        session_policy: SessionPolicy::TaskRound {
-            task: input.task.id.clone(),
-            round: input.round,
-        },
-        conversation: input.conversation,
-        plan_id: Some(input.task.plan_id.clone()),
-        role: input.worker.to_owned(),
-        profile: input
-            .core
-            .config_snapshot()
-            .resolve_chain(input.spec.kind, RoleKind::Executor),
-        cwd: input.workdir.to_path_buf(),
+fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
+    TurnSetup {
         add_dirs: worker_dirs(input.spec, input.add_dirs),
-        upto_message: 0,
         recovery_origin: input.recovery_origin.clone(),
         assignment: Some(store::WorkflowAssignment::for_task("task", &input.task.id)),
-        review_generation: None,
-    })
+        ..TurnSetup::for_round(
+            input.conversation,
+            input.task,
+            input.round,
+            input.worker.to_owned(),
+            input
+                .core
+                .config_snapshot()
+                .resolve_chain(input.spec.kind, RoleKind::Executor),
+            input.workdir.to_path_buf(),
+        )
+    }
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {
@@ -595,14 +592,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("report.txt"), "original\n").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let producer_tree = directory.path().join("producer");
@@ -623,8 +613,7 @@ mod tests {
             git::commit_all(&checkpoint_tree, git::CommitPurpose::TestFixture).unwrap();
 
         let state = directory.path().join("state");
-        let config =
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap();
+        let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core.start(&project).unwrap();
         let producer_spec: TaskContract = serde_json::from_value(json!({
@@ -745,14 +734,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("instrument.txt"), "old instrument").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let checkpoint = directory.path().join("checkpoint");
@@ -760,9 +742,7 @@ mod tests {
         std::fs::write(checkpoint.join("instrument.txt"), "repaired instrument").unwrap();
         let result = git::commit_all(&checkpoint, git::CommitPurpose::TestFixture).unwrap();
         std::fs::write(project.join("user.txt"), "new local input").unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.start(&project).unwrap();
         let spec: TaskContract = serde_json::from_value(json!({
             "id":"accept-repair", "title":"Accept repair", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect the existing repair",
@@ -837,11 +817,7 @@ mod tests {
         let plan_id = tasks[0].plan_id.clone();
         let state = directory.path().join("state");
         drop(core);
-        let core = Core::open(
-            &state,
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap(),
-        )
-        .unwrap();
+        let core = Core::open(&state, Config::example()).unwrap();
         let mut tasks = core.store.plan(&plan_id).unwrap();
         let (restarted_options_view, _) =
             task_directories(&core, &tasks[1], &options_spec, &project, &None).unwrap();
@@ -904,19 +880,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("input.txt"), "current input").unwrap();
         git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.start(&project).unwrap();
         let owner_spec: TaskContract = serde_json::from_value(json!({
             "id":"owner", "title":"Owner", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement the selected change",
@@ -1063,19 +1030,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q", "-b", "main"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
         std::fs::write(project.join("base.txt"), "base").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.start(&project).unwrap();
         let specs: Vec<TaskContract> = [
             json!({"id":"writer-alpha","title":"Alpha writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write alpha","change_kind":"code","kind":"implementation","checkout_name":"alpha-change"}),
@@ -1161,10 +1119,7 @@ mod tests {
             },
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../../../examples/antislop.toml"))
-                    .unwrap();
-            let core = Core::open(&dir.path().join("state"), config).unwrap();
+            let core = Core::open_example(&dir.path().join("state"));
             let conversation = core
                 .store
                 .create_conversation(dir.path().to_str().unwrap())

@@ -160,9 +160,7 @@ mod tests {
              open({received:?},'wb').write(buf);break\n",
             received = received.to_string_lossy()
         );
-        let config =
-            crate::config::Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let mut command = CommandBuilder::new("python3");
         command.args(["-c", &script]);
         let mut terminal =
@@ -198,9 +196,7 @@ mod tests {
             pid = pid_file.to_string_lossy(),
             cli_waits = if cli_waits { "True" } else { "False" },
         );
-        let config =
-            crate::config::Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let mut command = CommandBuilder::new("python3");
         command.args(["-c", &script]);
         let terminal =

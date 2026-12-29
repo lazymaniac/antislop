@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{Config, ProviderKind};
+use crate::config::ProviderKind;
 
 const COMMAND: &str = include_str!("../../../../../tests/fixtures/approvals/claude/command.txt");
 const TRUST: &str = include_str!("../../../../../tests/fixtures/approvals/claude/trust.txt");
@@ -25,8 +25,7 @@ fn dialog(fixture: &str) -> Approval {
 
 fn setup() -> (tempfile::TempDir, Arc<Core>, String) {
     let directory = tempfile::tempdir().unwrap();
-    let config = Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&directory.path().join("state"), config).unwrap();
+    let core = Core::open_example(&directory.path().join("state"));
     let conversation = core
         .store
         .create_conversation(directory.path().to_str().unwrap())

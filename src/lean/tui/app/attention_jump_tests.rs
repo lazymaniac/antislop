@@ -8,7 +8,7 @@ use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
 use crate::lean::tui::planview::BottomButton;
 use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::workspace::ProjectConn;
-use crate::lean::{COMMENT_ORCHESTRATOR, Config, Core, PLANNER};
+use crate::lean::{COMMENT_ORCHESTRATOR, Core, PLANNER};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
@@ -978,8 +978,7 @@ struct RealTask {
 impl RealTask {
     fn working() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
         let conversation = core.store.create_conversation("/project/a").unwrap().id;
         let spec = json!({"id": "a", "title": "Task a", "goal": "long goal\n".repeat(60),
             "kind": "implementation", "change_kind": "code",
@@ -1755,7 +1754,7 @@ fn attention_jump_waiting_is_cancelled_by_a_click_that_opens_an_overlay() {
 
 /// Settings open with an edited, unsaved field.
 fn edited_settings() -> config::ConfigEditor {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     editor.selected = 1;
     editor.key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
@@ -1778,7 +1777,7 @@ fn deliver_config(app: &mut App) {
         project: app.client.state_dir().to_string_lossy().into_owned(),
         save: false,
         reply: Ok(json!({
-            "toml": include_str!("../../../../examples/antislop.toml"),
+            "toml": crate::config::EXAMPLE_TOML,
             "path": "antislop.toml",
         })),
     });

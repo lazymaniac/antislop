@@ -304,6 +304,13 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
+    pub(super) fn peer_node(&self) -> crate::lean::tasks::PeerNode<'_> {
+        crate::lean::tasks::PeerNode {
+            id: &self.id,
+            depends_on: &self.depends_on,
+        }
+    }
+
     /// What people call it: its title, for nobody has to know its id.
     pub fn name(&self) -> &str {
         let title = self.title.trim();

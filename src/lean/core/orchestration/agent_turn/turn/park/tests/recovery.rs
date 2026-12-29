@@ -635,21 +635,15 @@ fn parked_recovery_cancel_is_available_while_the_daemon_accepts_no_work() {
     let error = harness
         .core
         .turn(
-            TurnSetup {
-                session_policy: SessionPolicy::Role,
-                conversation: &harness.conversation,
-                plan_id: None,
-                role: ORCHESTRATOR.into(),
-                profile: harness
+            TurnSetup::new(
+                SessionPolicy::Role,
+                &harness.conversation,
+                ORCHESTRATOR.into(),
+                harness
                     .config
                     .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
-                cwd: harness.directory.path().into(),
-                add_dirs: vec![],
-                upto_message: 0,
-                recovery_origin: None,
-                assignment: None,
-                review_generation: None,
-            },
+                harness.directory.path().into(),
+            ),
             &AtomicBool::new(false),
             |_, _| Ok("Synthetic assignment".into()),
         )

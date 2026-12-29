@@ -243,5 +243,4 @@ pub fn chat(args: &[String]) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "cli/tests.rs"]
 mod tests;

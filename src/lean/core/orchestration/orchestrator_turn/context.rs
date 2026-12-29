@@ -5,9 +5,7 @@ use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 use std::cell::RefCell;
 
-#[path = "context/audit.rs"]
 mod audit;
-#[path = "context/plan_view.rs"]
 mod plan_view;
 pub(super) use audit::PlanReportContext;
 
@@ -216,20 +214,19 @@ fn execution_decision(
 
 fn turn_setup<'a>(context: &OrchestrationContext<'a>) -> TurnSetup<'a> {
     TurnSetup {
-        session_policy: SessionPolicy::Role,
-        conversation: context.conversation,
         plan_id: context.graph.first().map(|task| task.plan_id.clone()),
-        role: context.role.clone(),
-        profile: context
-            .config
-            .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
-        cwd: context.project.clone(),
-        add_dirs: vec![],
-
         upto_message: context.upto,
         recovery_origin: context.recovery_origin.clone(),
         assignment: context.assignment.clone(),
-        review_generation: None,
+        ..TurnSetup::new(
+            SessionPolicy::Role,
+            context.conversation,
+            context.role.clone(),
+            context
+                .config
+                .resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator),
+            context.project.clone(),
+        )
     }
 }
 
@@ -289,7 +286,6 @@ pub(super) fn ask(
     })
 }
 
-#[path = "context/answer.rs"]
 mod answer;
 pub(super) fn finish(
     core: &Arc<Core>,

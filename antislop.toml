@@ -2,7 +2,7 @@ schema_version = 6
 
 [policy]
 local_commits = true
-single_agent = false
+single_agent = true
 
 [providers.agy]
 command = ["agy", "--model", "gemini-4-neon-medium"]
@@ -20,20 +20,15 @@ binary = "gemini"
 binary = "opencode"
 
 [providers.pi]
-command = ["omlx", "launch", "pi", "--model", "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"]
+command = ["omlx", "launch", "pi", "--model", "NemoChonk-Flash-422B-A24B-Preview-oQ4e-mtp"]
 
 [profiles.planner]
-provider = "claude"
+provider = "pi"
 effort = "high"
-model = "claude-sonnet-5-6"
-# model = "gpt-6.2-sol"
-# model = "claude-sonnet-5-6"
 
 [profiles.agent]
-provider = "claude"
+provider = "pi"
 effort = "high"
-model = "claude-sonnet-5-6"
-# model = "claude-sonnet-5-6"
 
 [orchestrator]
 profile = "planner"

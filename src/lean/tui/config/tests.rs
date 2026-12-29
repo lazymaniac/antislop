@@ -31,7 +31,7 @@ fn kind_names_reports_other_deserialization_errors() {
 fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
     use std::path::Path;
 
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let panel = editor.panel_with_locations(
         Some(Path::new("/global/antislop.toml")),
@@ -122,11 +122,11 @@ fn relative_paths_are_unknown_even_when_they_canonicalize_to_the_project_file() 
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let config = project.join("antislop.toml");
-    std::fs::write(&config, include_str!("../../../../examples/antislop.toml")).unwrap();
+    std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
     let relative = config.strip_prefix(&cwd).unwrap();
     assert!(!relative.is_absolute());
     let absolute = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
+        crate::config::EXAMPLE_TOML,
         config.to_string_lossy().into_owned(),
     )
     .unwrap();
@@ -135,7 +135,7 @@ fn relative_paths_are_unknown_even_when_they_canonicalize_to_the_project_file() 
         Origin::Project
     );
     let relative_editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
+        crate::config::EXAMPLE_TOML,
         relative.to_string_lossy().into_owned(),
     )
     .unwrap();
@@ -154,9 +154,9 @@ fn absolute_noncanonical_paths_do_not_inherit_a_known_origin() {
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let config = project.join("antislop.toml");
-    std::fs::write(&config, include_str!("../../../../examples/antislop.toml")).unwrap();
+    std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
     let canonical = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
+        crate::config::EXAMPLE_TOML,
         config.to_string_lossy().into_owned(),
     )
     .unwrap();
@@ -169,7 +169,7 @@ fn absolute_noncanonical_paths_do_not_inherit_a_known_origin() {
     for noncanonical in noncanonical_paths {
         assert!(noncanonical.is_absolute());
         let editor = ConfigEditor::new(
-            include_str!("../../../../examples/antislop.toml"),
+            crate::config::EXAMPLE_TOML,
             noncanonical.to_string_lossy().into_owned(),
         )
         .unwrap();
@@ -202,7 +202,7 @@ fn absolute_noncanonical_paths_do_not_inherit_a_known_origin() {
 
 #[test]
 fn all_fields_round_trip_and_invalid_values_stay_in_draft() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     let saved = editor.source().unwrap();
     // The example documents the catalog only in comments; a round trip
@@ -232,11 +232,8 @@ fn all_fields_round_trip_and_invalid_values_stay_in_draft() {
 }
 #[test]
 fn optional_overrides_commands_and_field_errors_round_trip() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
     let binary = editor
         .fields
         .iter()
@@ -280,11 +277,9 @@ fn malformed_args_and_command_state_the_expected_json_array() {
         .unwrap_err()
         .to_string();
     for leaf in ["args", "command"] {
-        let mut editor = ConfigEditor::new(
-            include_str!("../../../../examples/antislop.toml"),
-            "/project/antislop.toml".into(),
-        )
-        .unwrap();
+        let mut editor =
+            ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into())
+                .unwrap();
         let index = field_index(&editor, ["providers", "codex", leaf]);
         editor.fields[index].input = InputBuffer::with_text(TYPED);
         assert!(editor.source().is_none(), "{leaf} save must be refused");
@@ -323,11 +318,8 @@ fn malformed_args_and_command_state_the_expected_json_array() {
 
 #[test]
 fn same_field_semantic_issues_keep_every_raw_diagnostic() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -359,7 +351,7 @@ fn same_field_semantic_issues_keep_every_raw_diagnostic() {
 
 #[test]
 fn conflict_guidance_is_restored_after_an_edit() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     let index = editor
         .fields
@@ -400,7 +392,7 @@ fn conflict_guidance_is_restored_after_an_edit() {
 
 #[test]
 fn raw_rendering_status_precedes_a_selected_field_diagnostic() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let index = editor
         .fields
@@ -421,7 +413,7 @@ fn raw_rendering_status_precedes_a_selected_field_diagnostic() {
 
 #[test]
 fn deleting_an_entry_keeps_focus_in_its_structural_card() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     let selected = editor
         .fields
@@ -455,7 +447,7 @@ fn deleting_an_entry_keeps_focus_in_its_structural_card() {
 #[test]
 fn sections_navigate_without_changing_the_configuration_draft() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "project.toml".into()).unwrap();
     let initial = editor.selected;
     let section = editor.fields[initial].path[0].clone();
@@ -471,11 +463,8 @@ fn sections_navigate_without_changing_the_configuration_draft() {
 fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
     use ratatui::{Terminal, backend::TestBackend};
     use std::path::Path;
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     editor.fields[editor.selected].error = Some("invalid value".into());
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal
@@ -534,7 +523,7 @@ fn render_config(
 
 #[test]
 fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let (_, text) = render_config(&editor, 160, 40);
     assert!(text.contains("Configuration (project): /project/antislop.toml"));
@@ -604,7 +593,7 @@ fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
 
 #[test]
 fn friendly_panel_walks_every_leaf_through_the_viewport() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let mut labels = std::collections::BTreeSet::new();
     for index in 0..editor.fields.len() {
@@ -653,11 +642,7 @@ fn friendly_panel_walks_every_leaf_through_the_viewport() {
 #[test]
 fn config_key_lines_stay_whole_at_narrow_widths() {
     use ratatui::{Terminal, backend::TestBackend};
-    let editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "project.toml".into(),
-    )
-    .unwrap();
+    let editor = ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap();
     for (width, height) in [(12, 5), (30, 8), (40, 9), (60, 20), (100, 30)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -684,11 +669,7 @@ fn config_key_lines_stay_whole_at_narrow_widths() {
 #[test]
 fn selected_long_field_keeps_its_cursor_segment_visible() {
     use ratatui::{Terminal, backend::TestBackend};
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "project.toml".into(),
-    )
-    .unwrap();
+    let mut editor = ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap();
     let value = "x".repeat(200);
     editor.fields[editor.selected].input = InputBuffer::with_text(&value);
     let mut terminal = Terminal::new(TestBackend::new(100, 16)).unwrap();
@@ -705,7 +686,7 @@ fn selected_long_field_keeps_its_cursor_segment_visible() {
 #[test]
 fn decorated_controls_project_the_cursor_in_display_coordinates() {
     use ratatui::{Terminal, backend::TestBackend};
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let cases: &[(&[&str], &str, &str, usize)] = &[
         (&["policy", "local_commits"], "false", "[ Off ]", 5),
         (&["profiles", "agent", "effort"], "high", "[ High ]", 6),
@@ -758,7 +739,7 @@ fn decorated_controls_project_the_cursor_in_display_coordinates() {
 
 #[test]
 fn document_patching_preserves_comments_and_reports_invalid_boolean_at_the_field() {
-    let source = include_str!("../../../../examples/antislop.toml").replace(
+    let source = crate::config::EXAMPLE_TOML.replace(
         "local_commits = true",
         "local_commits = true # keep this comment",
     );
@@ -784,7 +765,7 @@ fn document_patching_preserves_comments_and_reports_invalid_boolean_at_the_field
 fn legacy_context_route_is_rejected_by_config_editor() {
     let source = format!(
         "{}\n# Legacy route\n[routing.context]\nexecutor = \"deleted-agent\"\nreviewer = \"deleted-reviewer\"\n",
-        include_str!("../../../../examples/antislop.toml")
+        crate::config::EXAMPLE_TOML
     );
     let error = ConfigEditor::new(&source, "antislop.toml".into())
         .expect_err("legacy [routing.context] should be rejected");
@@ -798,8 +779,7 @@ fn legacy_context_route_is_rejected_by_config_editor() {
 fn pi_selection_and_wrapper_command_survive_editor_save_and_reload() {
     use crate::config::{ProviderKind, RoleKind, WorkKind};
     assert!(kind_names::<ProviderKind>().unwrap().contains(&"pi".into()));
-    let source = include_str!("../../../../examples/antislop.toml")
-        .replace("[providers.pi]\nbinary = \"pi\"\n", "");
+    let source = crate::config::EXAMPLE_TOML.replace("[providers.pi]\nbinary = \"pi\"\n", "");
     let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
     editor.selected = editor
         .fields
@@ -855,7 +835,7 @@ fn executable_script(directory: &std::path::Path, name: &str, body: &str) -> std
 fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
     let list_a = executable_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
     let list_b = executable_script(directory, "list-b", "printf 'lab/omega\\nlab/sigma\\n'");
-    let source = include_str!("../../../../examples/antislop.toml")
+    let source = crate::config::EXAMPLE_TOML
         .replace(
             "binary = \"agy\"",
             &format!("binary = \"{}\"", list_a.display()),
@@ -959,11 +939,8 @@ fn set_field(editor: &mut ConfigEditor, path: [&str; 3], text: &str) {
 
 #[test]
 fn stacked_add_and_model_picker_escape_preserves_the_draft() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
     let model = model_index(&editor);
     editor.fields[model].input = InputBuffer::with_text("typed-model");
     editor.selected = model;
@@ -1117,7 +1094,7 @@ fn failed_provider_source(directory: &std::path::Path) -> String {
         "broken-list",
         "echo listing exploded >&2; exit 1",
     );
-    include_str!("../../../../examples/antislop.toml").replace(
+    crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", broken.display()),
     )
@@ -1353,7 +1330,7 @@ fn ctrl_o_opens_picker_with_catalog_models(
 
 #[test]
 fn effort_field_cycles_all_four_levels_in_order() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "effort.toml".into()).unwrap();
     let effort = field_index(&editor, ["profiles", "agent", "effort"]);
     editor.fields[effort].input = InputBuffer::with_text("low");
@@ -1371,7 +1348,7 @@ fn effort_field_cycles_all_four_levels_in_order() {
 #[test]
 fn gemini_provider_shows_effort_hint_and_save_succeeds() {
     use ratatui::{Terminal, backend::TestBackend};
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "gemini.toml".into()).unwrap();
     let provider = field_index(&editor, ["profiles", "agent", "provider"]);
     editor.fields[provider].input = InputBuffer::with_text("gemini");
@@ -1595,11 +1572,7 @@ fn stale_args_reply_is_dropped_and_args_do_not_share_the_cache() {
 
 #[test]
 fn long_candidate_list_scrolls_keeping_selection_visible() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "picker.toml".into(),
-    )
-    .unwrap();
+    let mut editor = ConfigEditor::new(crate::config::EXAMPLE_TOML, "picker.toml".into()).unwrap();
     editor.capture_discovery(
         true,
         crate::config::ListingSource::Live,
@@ -1631,7 +1604,7 @@ fn long_candidate_list_scrolls_keeping_selection_visible() {
 #[test]
 fn draft_discovery_target_matches_command_resolution_precedence() {
     use crate::config::{CommandLine, Effort, Profile, ProviderConfig, resolve_command};
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "precedence.toml".into()).unwrap();
     let set = |editor: &mut ConfigEditor, path: [&str; 3], text: &str| {
         let index = field_index(editor, path);
@@ -1732,7 +1705,7 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
 
 #[test]
 fn compact_pager_reaches_every_field_at_39x12_and_12x5_without_panic() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     for index in 0..editor.fields.len() {
         editor.selected = index;
@@ -1772,11 +1745,8 @@ fn compact_pager_reaches_every_field_at_39x12_and_12x5_without_panic() {
 
 #[test]
 fn compact_long_error_wraps_below_selected_field_and_keeps_unicode_intact() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -1803,11 +1773,8 @@ fn compact_long_error_visible_for_deep_and_last_fields_at_39x12() {
     // Regression: late fields used to panic on wrapped-error insertion
     // (insertion index > len) and deep fields hid the error continuation
     // because the window placed the selected row last.
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     for index in [40usize, 45, 50, 51, 52] {
         editor.selected = index;
         editor.fields[index].error = Some(
@@ -1843,11 +1810,7 @@ fn compact_long_error_visible_for_deep_and_last_fields_at_39x12() {
 
 #[test]
 fn compact_model_picker_is_a_bounded_full_area_viewport() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "picker.toml".into(),
-    )
-    .unwrap();
+    let mut editor = ConfigEditor::new(crate::config::EXAMPLE_TOML, "picker.toml".into()).unwrap();
     editor.capture_discovery(
         true,
         crate::config::ListingSource::Live,
@@ -1897,7 +1860,7 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
 
 #[test]
 fn compact_policy_on_off_states_differ_at_12x5_and_39x12() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     for (width, height) in [(12, 5), (39, 12)] {
         let mut texts = Vec::new();
         for value in ["true", "false"] {
@@ -1932,11 +1895,8 @@ fn compact_policy_on_off_states_differ_at_12x5_and_39x12() {
 
 #[test]
 fn compact_model_text_and_cursor_remain_usable_at_12x5() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     let index = model_index(&editor);
     editor.selected = index;
     editor.fields[index].input = InputBuffer::with_text("beta-model");
@@ -1958,11 +1918,8 @@ fn compact_model_text_and_cursor_remain_usable_at_12x5() {
 
 #[test]
 fn compact_add_choices_are_distinct_and_selection_moves() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     // Delete one provider first so the Add overlay has a distinct choice.
     editor.selected = editor
         .fields
@@ -2006,11 +1963,8 @@ fn compact_add_choices_are_distinct_and_selection_moves() {
 
 #[test]
 fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -2062,11 +2016,8 @@ fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
 
 #[test]
 fn compact_empty_card_and_unicode_value_stay_intact() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     editor
         .fields
         .retain(|f| f.path.first().map(String::as_str) != Some("providers"));
@@ -2089,7 +2040,7 @@ fn compact_empty_card_and_unicode_value_stay_intact() {
 
 #[test]
 fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
-    let base = include_str!("../../../../examples/antislop.toml");
+    let base = crate::config::EXAMPLE_TOML;
     let count_visits = |editor: &mut ConfigEditor| {
         view::FIELD_VISITS.set(0);
         let stops = editor.presentation_stops();
@@ -2169,8 +2120,7 @@ fn log_count(path: &std::path::Path) -> usize {
 }
 
 fn relative_wrapper_source() -> String {
-    include_str!("../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"./wrapper\"")
+    crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"")
 }
 
 #[test]
@@ -2222,7 +2172,7 @@ fn invalid_discovery_targets_queue_no_fetch_and_invoke_no_wrapper() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("invocations.log");
     let wrapper = logging_wrapper(dir.path(), "wrapper", &log, "logged-model");
-    let base = include_str!("../../../../examples/antislop.toml").replace(
+    let base = crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", wrapper.display()),
     );
@@ -2296,7 +2246,7 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
     let log_b = dir.path().join("b.log");
     let wrapper_a = logging_wrapper(dir.path(), "wrapper-a", &log_a, "a-model");
     let wrapper_b = logging_wrapper(dir.path(), "wrapper-b", &log_b, "b-model");
-    let source = include_str!("../../../../examples/antislop.toml").replace(
+    let source = crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", wrapper_a.display()),
     );
@@ -2359,7 +2309,7 @@ fn navigation_does_not_launch_an_unsaved_discovery_target() {
     let wrapper_b = logging_wrapper(dir.path(), "wrapper-b", &log_b, "b-model");
     let wrapper_a = wrapper_a.display().to_string();
     let wrapper_b = wrapper_b.display().to_string();
-    let source = include_str!("../../../../examples/antislop.toml")
+    let source = crate::config::EXAMPLE_TOML
         .replace("binary = \"agy\"", &format!("binary = \"{wrapper_a}\""))
         .replace(
             "binary = \"opencode\"",
@@ -2519,7 +2469,7 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("invocations.log");
     let wrapper = logging_wrapper(dir.path(), "wrapper", &log, "variant-model");
-    let source = include_str!("../../../../examples/antislop.toml").replace(
+    let source = crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", wrapper.display()),
     );
@@ -2651,11 +2601,8 @@ fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
 
 #[test]
 fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -2722,11 +2669,8 @@ fn normal_view_footer_shows_every_action_whole() {
         "F2 detail",
         "Shift+Left/Right section",
     ];
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     editor.selected = editor
         .fields
         .iter()
@@ -2807,11 +2751,8 @@ fn cursor_row(editor: &ConfigEditor, width: u16, height: u16) -> (String, String
 }
 
 fn example_editor(path: &[&str]) -> (ConfigEditor, usize) {
-    let mut editor = ConfigEditor::new(
-        include_str!("../../../../examples/antislop.toml"),
-        "/project/antislop.toml".into(),
-    )
-    .unwrap();
+    let mut editor =
+        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -2914,7 +2855,7 @@ fn end_cursor_follows_a_typed_value_of_every_length() {
 
 #[test]
 fn long_entry_names_keep_the_setting_name_in_a_stacked_label() {
-    let source = include_str!("../../../../examples/antislop.toml")
+    let source = crate::config::EXAMPLE_TOML
         .replace("profiles.agent", "profiles.quality-reviewer")
         .replace("\"agent\"", "\"quality-reviewer\"");
     let mut editor = ConfigEditor::new(&source, "/project/antislop.toml".into()).unwrap();
@@ -3273,7 +3214,7 @@ fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
 fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() {
     let source = format!(
         "{}\n# The first backup.\n[profiles.backup]\nprovider = \"agy\"\neffort = \"high\"\nfallback = [\"last\"] # then this one\n\n[profiles.last]\nprovider = \"codex\"\neffort = \"high\"\n",
-        include_str!("../../../../examples/antislop.toml")
+        crate::config::EXAMPLE_TOML
     );
     let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
     assert!(editor.draft_warnings().is_empty());
@@ -3333,7 +3274,7 @@ fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() 
 fn fallback_source() -> String {
     format!(
         "{}\n# The spare login.\n[profiles.spare]\nprovider = \"codex\"\neffort = \"high\"\n\n[profiles.last]\nprovider = \"claude\"\neffort = \"high\"\n\n[profiles.kept]\nprovider = \"codex\"\neffort = \"high\"\nfallback = [ # keep this layout\n  \"last\",   # and this note\n]\n",
-        include_str!("../../../../examples/antislop.toml")
+        crate::config::EXAMPLE_TOML
     )
 }
 
@@ -3727,7 +3668,7 @@ fn fallback_overlay_renders_at_every_boundary_size() {
 
 #[test]
 fn a_binary_beside_a_command_is_said_to_be_unused_while_it_is_typed() {
-    let source = include_str!("../../../../examples/antislop.toml");
+    let source = crate::config::EXAMPLE_TOML;
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     assert!(editor.draft_warnings().is_empty());
     set_field(&mut editor, ["providers", "agy", "command"], "[\"agy\"]");

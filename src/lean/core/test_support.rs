@@ -26,6 +26,30 @@ pub(super) fn files_below(directory: &Path) -> Vec<PathBuf> {
 }
 
 impl Core {
+    #[track_caller]
+    pub(in crate::lean) fn open_example(state: &Path) -> Arc<Self> {
+        Self::open(state, Config::example()).unwrap()
+    }
+
+    pub(in crate::lean) fn test_spec(
+        &self,
+        provider: crate::config::ProviderKind,
+        binary: PathBuf,
+        cwd: PathBuf,
+    ) -> agent::Spec {
+        agent::Spec {
+            provider,
+            binary,
+            cwd,
+            runtime: self.state.clone(),
+            args: Vec::new(),
+            model: None,
+            effort: None,
+            add_dirs: Vec::new(),
+            resume: None,
+        }
+    }
+
     /// Completes `task` with `report`, records an approved final audit of the
     /// result as it is now, and delivers that audit.
     pub(super) fn test_approval(&self, task: &mut Task, report: &str) {

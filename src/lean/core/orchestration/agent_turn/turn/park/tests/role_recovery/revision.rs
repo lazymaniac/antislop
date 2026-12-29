@@ -16,15 +16,12 @@ fn revision_under_review(harness: &Harness, task: &Task) -> String {
         "acceptance_criteria": [{"id": "C1", "text": "Done"}]
     });
     let revision = PlanRevision {
-        plan: task.plan_id.clone(),
-        base_revision: store.plan_revision(&task.plan_id).unwrap(),
-        reason: "one more input".into(),
-        scope: None,
         tasks: vec![serde_json::from_value(added).unwrap()],
-        retire: vec![],
-        redo: vec![],
-        replacements: Default::default(),
-        finding_actions: vec![],
+        ..PlanRevision::new(
+            task.plan_id.clone(),
+            store.plan_revision(&task.plan_id).unwrap(),
+            "one more input".into(),
+        )
     };
     store
         .reserve_revision_job(&harness.conversation, "revision-key", &revision)

@@ -110,7 +110,7 @@ mod tests {
                     "config" => {
                         app.config_editor = Some(
                             config::ConfigEditor::new(
-                                include_str!("../../../examples/antislop.toml"),
+                                crate::config::EXAMPLE_TOML,
                                 "/unused/antislop.toml".into(),
                             )
                             .unwrap(),

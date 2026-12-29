@@ -630,5 +630,4 @@ fn beside(groups: &[Group], cursor: usize, right: bool) -> usize {
 }
 
 #[cfg(test)]
-#[path = "agent_menu/tests.rs"]
 mod tests;

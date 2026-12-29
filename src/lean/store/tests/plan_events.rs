@@ -7,7 +7,6 @@ use crate::test_resources::{TestDir, tempdir};
 use rusqlite::{params_from_iter, types::Null};
 use serde_json::json;
 
-#[path = "plan_events/open_assignments.rs"]
 mod open_assignments;
 
 fn fixture() -> (TestDir, Store, String, Task) {

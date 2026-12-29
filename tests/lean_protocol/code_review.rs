@@ -12,10 +12,10 @@ mod paging;
 mod preview;
 
 use super::{DaemonGuard, common, fake_agy, fake_codex, write_config};
+use crate::common::git_output as git;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// One line with trailing spaces is one finding, all of one revision.
 const SPACED_LINES: usize = 600;
@@ -159,15 +159,6 @@ fn commit(project: &Path) {
         project,
         &[&identity[..], &["commit", "-qm", "sources"]].concat(),
     );
-}
-
-fn git(project: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(args)
-        .current_dir(project)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
 }
 
 fn resolve(screen: &Screen, client: Option<&str>, conversation: &str, scope: Value) -> Value {

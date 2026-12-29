@@ -465,7 +465,7 @@ fn unsloth_artifact_maps_only_to_its_expected_pi_provider_and_repo() {
 #[test]
 fn exact_unsloth_start_profile_round_trips_and_resolves_into_launch() {
     use crate::config::{Config, RoleKind, WorkKind};
-    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/antislop.toml"))
+    let source = crate::config::EXAMPLE_TOML
         .replace("provider = \"agy\"", "provider = \"pi\"")
         .replace(
             "binary = \"pi\"",

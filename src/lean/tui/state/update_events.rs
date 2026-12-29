@@ -2,19 +2,16 @@ use super::super::*;
 use serde_json::Value;
 
 impl App {
-    pub(super) fn apply_events(&mut self, update: Update) {
-        let Update::Events {
-            conversation,
-            generation,
-            events,
-            idle,
-            observer,
-        } = update
-        else {
-            unreachable!("update routed to wrong handler");
-        };
+    pub(super) fn apply_events(
+        &mut self,
+        conversation: ConversationKey,
+        generation: u64,
+        events: Vec<Value>,
+        idle: bool,
+        observer: bool,
+    ) {
         self.apply_delivery_events(&conversation, &events);
-        if conversation == self.active_conversation_key() && generation == self.generation {
+        if self.is_current_update(&conversation, generation) {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
             self.record_replay_catch_up();

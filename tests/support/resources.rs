@@ -7,6 +7,23 @@ include!(concat!(
     "/tests/support/external.rs"
 ));
 
+/// Run Git in a fixture and keep non-UTF-8 paths intact for callers that inspect stdout.
+#[track_caller]
+pub fn git_output(project: &Path, args: &[&str]) -> Vec<u8> {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(project)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} in {}: {}",
+        project.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
 pub struct TestDir {
     directory: Option<tempfile::TempDir>,
     diagnostic: PathBuf,

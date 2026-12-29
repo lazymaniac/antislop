@@ -9,7 +9,7 @@ mod resources;
 #[allow(unused_imports)]
 pub use resources::{
     ChildGuard, TestDir, cleanup_failure, daemon_lock_released, daemon_lock_released_file,
-    retain_resources, tempdir,
+    git_output, retain_resources, tempdir,
 };
 
 pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
@@ -134,18 +134,10 @@ pub fn stop_daemon_within(client: &antislop::lean::daemon::Client, release: std:
 
 /// Creates the local `main` ref required before a session branch can start.
 pub fn initialize_git_project(project: &Path) {
-    let init = std::process::Command::new("git")
-        .args(["init", "--quiet", "--initial-branch=main"])
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        init.status.success(),
-        "git init failed: {}",
-        String::from_utf8_lossy(&init.stderr)
-    );
-    let commit = std::process::Command::new("git")
-        .args([
+    git_output(project, &["init", "--quiet", "--initial-branch=main"]);
+    git_output(
+        project,
+        &[
             "-c",
             "user.name=Antislop Test",
             "-c",
@@ -155,14 +147,7 @@ pub fn initialize_git_project(project: &Path) {
             "--allow-empty",
             "-m",
             "initialize test project",
-        ])
-        .current_dir(project)
-        .output()
-        .unwrap();
-    assert!(
-        commit.status.success(),
-        "initial Git commit failed: {}",
-        String::from_utf8_lossy(&commit.stderr)
+        ],
     );
 }
 

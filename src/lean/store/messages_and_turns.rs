@@ -144,21 +144,19 @@ impl Store {
         assignment: Option<WorkflowAssignment>,
         recovery_origin: Option<&str>,
     ) -> Result<Turn> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let resolved_plan = Self::resolve_turn_plan(&tx, role, plan_id)?;
-        let turn = Self::insert_turn(
-            &tx,
-            conversation,
-            role,
-            provider,
-            upto_message,
-            resolved_plan,
-            assignment.as_ref(),
-            recovery_origin,
-        )?;
-        tx.commit()?;
-        Ok(turn)
+        self.transaction(|tx| {
+            let resolved_plan = Self::resolve_turn_plan(tx, role, plan_id)?;
+            Self::insert_turn(
+                tx,
+                conversation,
+                role,
+                provider,
+                upto_message,
+                resolved_plan,
+                assignment.as_ref(),
+                recovery_origin,
+            )
+        })
     }
 
     /// The position of the newest turn of `conversation`; later turns follow it.
@@ -255,12 +253,10 @@ impl Store {
 
     pub fn set_session(&self, turn: &str, session: &str) -> Result<()> {
         crate::require(!session.is_empty(), "provider session id is empty")?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        Self::validate_session_identity(&tx, turn, session)?;
-        Self::update_session_identity(&tx, turn, session)?;
-        tx.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            Self::validate_session_identity(tx, turn, session)?;
+            Self::update_session_identity(tx, turn, session)
+        })
     }
 
     pub fn set_turn_pid(&self, turn: &str, pid: u32) -> Result<()> {

@@ -40,7 +40,7 @@ fn finalization_derives_options_and_gates_from_rigor() {
 fn code_review_selection_accepts_only_report_only_review_tasks() {
     use crate::lean::core::plan::proposal::checked_team_plan;
 
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
 
     let analysis: TaskContract = serde_json::from_value(json!({
         "id":"review", "title":"Review target", "goal":"Inspect target and report verified findings without edits.",
@@ -102,7 +102,7 @@ fn code_review_selection_accepts_only_report_only_review_tasks() {
 fn no_quality_gates_preserves_requested_dependencies_without_gates_options_or_audit_task() {
     use crate::lean::core::plan::proposal::checked_team_plan;
 
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let config = Config::example();
 
     let parse = |value| serde_json::from_value::<TaskContract>(value).unwrap();
     let first = parse(json!({
@@ -155,16 +155,10 @@ fn no_quality_gates_preserves_requested_dependencies_without_gates_options_or_au
 fn writer_base_through_options_includes_both_dependency_chains_and_local_user_changes() {
     let project = test_tempdir();
     let root = project.path();
-    let init = std::process::Command::new("git")
-        .args(["init", "--quiet", "-b", "main"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join("user.txt"), "committed\n").unwrap();
     let head = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&root.join(".antislop"), config).unwrap();
+    let core = Core::open_example(&root.join(".antislop"));
     let conversation = core.start(root).unwrap();
     let specs: Vec<_> = [
         ("t1", vec![]),
@@ -302,17 +296,11 @@ fn writer_base_through_options_includes_both_dependency_chains_and_local_user_ch
 fn a_landed_result_releases_the_plan_base_for_later_tasks() {
     let project = test_tempdir();
     let root = project.path();
-    let init = std::process::Command::new("git")
-        .args(["init", "--quiet", "-b", "main"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    crate::test_resources::git_output(root, &["init", "--quiet", "-b", "main"]);
     std::fs::write(root.join(".gitignore"), ".antislop/\n").unwrap();
     std::fs::write(root.join("a.txt"), "v0\n").unwrap();
     let head = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
-    let core = Core::open(&root.join(".antislop"), config).unwrap();
+    let core = Core::open_example(&root.join(".antislop"));
     let conversation = core.start(root).unwrap();
     let specs: Vec<_> = [("t1", vec![]), ("t2", vec!["t1"])]
         .into_iter()

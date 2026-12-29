@@ -27,7 +27,7 @@ fn restarted(fixture: Fixture, state: &Path, between: impl FnOnce()) -> Fixture 
     drop(core);
     between();
     Fixture {
-        core: Core::open(state, config()).unwrap(),
+        core: Core::open_example(state),
         project,
         conversation,
         task,

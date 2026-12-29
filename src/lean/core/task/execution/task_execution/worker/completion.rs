@@ -145,12 +145,7 @@ mod tests {
     #[test]
     fn generated_completion_subjects_reach_distinct_task_result_commits() {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        )))
-        .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let cases = [
             (
                 "feature",
@@ -225,14 +220,7 @@ mod tests {
         for (id, subject, summary, source) in cases {
             let project = directory.path().join(id);
             std::fs::create_dir(&project).unwrap();
-            assert!(
-                std::process::Command::new("git")
-                    .args(["init", "-q"])
-                    .current_dir(&project)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            crate::test_resources::git_output(&project, &["init", "-q"]);
             std::fs::write(project.join("lib.rs"), "// base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             let conversation = core
@@ -332,14 +320,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q"]);
         std::fs::write(project.join(".gitignore"), ".antislop/\n").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let index = std::fs::read(project.join(".git/index")).unwrap();

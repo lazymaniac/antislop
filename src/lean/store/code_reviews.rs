@@ -7,34 +7,20 @@ use crate::require;
 use rusqlite::{Params, Row, Transaction, types::Type};
 use serde::de::DeserializeOwned;
 
-#[path = "code_reviews/create.rs"]
 mod create;
-#[path = "code_reviews/findings.rs"]
 mod findings;
-#[path = "code_reviews/fixes.rs"]
 mod fixes;
-#[path = "code_reviews/model.rs"]
 mod model;
-#[path = "code_reviews/offers.rs"]
 mod offers;
-#[path = "code_reviews/outcomes.rs"]
 mod outcomes;
-#[path = "code_reviews/parts.rs"]
 mod parts;
-#[path = "code_reviews/read.rs"]
 mod read;
-#[path = "code_reviews/rechecks.rs"]
 mod rechecks;
-#[path = "code_reviews/restart.rs"]
 mod restart;
-#[path = "code_reviews/summary.rs"]
 mod summary;
 #[cfg(test)]
-#[path = "code_reviews/tests.rs"]
 mod tests;
-#[path = "code_reviews/texts.rs"]
 mod texts;
-#[path = "code_reviews/work.rs"]
 mod work;
 
 pub(in crate::lean) use fixes::NewFix;
@@ -58,7 +44,28 @@ fn bump(tx: &Transaction<'_>, review: &str) -> Result<i64> {
     .ok_or_else(|| Error::Invalid(format!("no code review {review}")))
 }
 
+fn commit_if(
+    db: &mut Connection,
+    save: impl FnOnce(&Transaction<'_>) -> Result<bool>,
+) -> Result<bool> {
+    let tx = db.transaction()?;
+    let keep = save(&tx)?;
+    if keep {
+        tx.commit()?;
+    }
+    Ok(keep)
+}
+
 impl Store {
+    /// A no-op must also roll back the new revision and update timestamp.
+    fn update_review(
+        &self,
+        review: &str,
+        change: impl FnOnce(&Transaction<'_>, i64) -> Result<bool>,
+    ) -> Result<()> {
+        commit_if(&mut self.db(), |tx| change(tx, bump(tx, review)?)).map(drop)
+    }
+
     /// Writes `text` to the content store and returns the reference as JSON.
     /// The caller holds `content_write` until the reference commits.
     fn write_reference(&self, text: &str) -> Result<String> {

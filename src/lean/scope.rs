@@ -242,5 +242,4 @@ impl Store {
 }
 
 #[cfg(test)]
-#[path = "scope/tests.rs"]
 mod tests;

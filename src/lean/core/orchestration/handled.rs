@@ -135,5 +135,4 @@ fn history_entry(message: &Message) -> String {
 }
 
 #[cfg(test)]
-#[path = "handled/tests.rs"]
 mod tests;

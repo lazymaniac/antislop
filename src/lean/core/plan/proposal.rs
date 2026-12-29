@@ -4,7 +4,6 @@ use crate::lean::daemon::activation;
 use helpers::PreparedPlan;
 use helpers::review::RetainedProposal;
 
-#[path = "proposal/helpers.rs"]
 pub(in crate::lean::core) mod helpers;
 use crate::lean::core::plan::helpers::finalize_team_plan;
 use crate::lean::core::plan::preserved::unchanged_approved_ids;

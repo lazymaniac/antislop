@@ -655,10 +655,7 @@ mod tests {
     #[test]
     fn repeated_review_rejections_never_authorize_a_revision() {
         let directory = tempfile::tempdir().unwrap();
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../../examples/antislop.toml"))
-                .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap();
         let task = core
             .store
@@ -668,17 +665,7 @@ mod tests {
             )
             .unwrap()
             .remove(0);
-        let revision = PlanRevision {
-            scope: None,
-            plan: task.plan_id.clone(),
-            base_revision: 0,
-            reason: "Repair findings".into(),
-            tasks: vec![],
-            retire: vec![],
-            redo: vec![],
-            replacements: Default::default(),
-            finding_actions: Vec::new(),
-        };
+        let revision = PlanRevision::new(task.plan_id.clone(), 0, "Repair findings".into());
         for attempt in 0..5 {
             for severity in ["low", "medium", "high", "critical"] {
                 let review = Verdict {
@@ -717,21 +704,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::test_resources::git_output(&project, &["init", "-q"]);
         std::fs::write(project.join("source"), "original").unwrap();
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let index = std::fs::read(project.join(".git/index")).unwrap();
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../../../examples/antislop.toml"))
-                .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core
             .store
             .create_conversation(project.to_str().unwrap())

@@ -3,19 +3,19 @@ use super::*;
 use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, tui::theme::Tone};
 use serde_json::Value;
 
-pub(super) fn on_agent_final(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
+pub(super) fn on_agent_final(view: &mut View, payload: &Value, turn: &str) {
     use crate::lean::turn_result::TurnResult;
     /// Several times the effect a card shows, and still a few sentences.
     const HANDOVER_LIMIT: usize = 1_000;
-    let _ = (event, turn);
+    let Some(key) = view.roles.get(turn).map(String::as_str) else {
+        return;
+    };
+    let task_role = crate::lean::task_role(key);
+    if !matches!(key, PLANNER | ORCHESTRATOR) && task_role.is_none() {
+        return;
+    }
     let result = TurnResult::decode(payload["text"].as_str().unwrap_or_default());
-    if let Some((task, true)) = crate::lean::task_role(&key) {
+    if let Some((task, true)) = task_role {
         if let TurnResult::Review { verdict, .. } = result
             && let Some(row) = view.tasks.iter().find(|row| row.id == task)
         {
@@ -52,7 +52,7 @@ fn planning_attempt(payload: &Value, turn: &str) -> Option<(String, PlanningAtte
     Some((planning_family(role)?.to_owned(), attempt))
 }
 
-pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: String, turn: &str) {
+pub(super) fn on_turn_queued(view: &mut View, payload: &Value, turn: &str) {
     record_newest_attempt(view, payload, turn);
     let role = payload["role"].as_str().unwrap_or_default();
     let key = view.agent_key(role);
@@ -105,20 +105,13 @@ fn upsert_planning_attempt(view: &mut View, family: &str, attempt: LivePlanningA
     sync_planning_agent(view, family, None);
 }
 
-pub(super) fn on_turn_started(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _: String,
-    turn: &str,
-) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
+pub(super) fn on_turn_started(view: &mut View, event: &Value, payload: &Value, turn: &str) {
     let is_first_event_of_turn = !view.roles.contains_key(turn);
     if is_first_event_of_turn {
         record_newest_attempt(view, payload, turn);
     }
-    let key = view.agent_key(&text("role"));
-    let provider = text("provider");
+    let key = view.agent_key(event_text(payload, "role"));
+    let provider = event_text(payload, "provider");
     if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) && !turn.is_empty() {
         // A start may be the first event for this turn or carry exact membership.
         remember_action_turn(view, turn, payload);
@@ -135,8 +128,8 @@ pub(super) fn on_turn_started(
         }
         view.untagged_pr_turns.insert(turn.to_owned());
     }
-    start_role_activity(view, &key, &provider, payload, turn);
-    record_agent_start(view, &key, &provider, event, payload, turn);
+    start_role_activity(view, &key, provider, payload, turn);
+    record_agent_start(view, &key, provider, event, payload, turn);
 }
 
 fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
@@ -395,13 +388,7 @@ fn sync_planning_agent(view: &mut View, family: &str, fallback_outcome: Option<S
     }
 }
 
-pub(super) fn on_turn_parked(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _: String,
-    turn: &str,
-) {
+pub(super) fn on_turn_parked(view: &mut View, event: &Value, payload: &Value, turn: &str) {
     let label = format!(
         "parked — {}",
         park_reset_label(payload["reset_at_ms"].as_i64())
@@ -409,13 +396,7 @@ pub(super) fn on_turn_parked(
     set_park_state(view, event, payload, turn, Some(label));
 }
 
-pub(super) fn on_turn_waking(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _: String,
-    turn: &str,
-) {
+pub(super) fn on_turn_waking(view: &mut View, event: &Value, payload: &Value, turn: &str) {
     set_park_state(view, event, payload, turn, None);
 }
 
@@ -493,13 +474,7 @@ fn turn_profile(
         .or_else(|| payload["profile"].as_str().map(clean_line))
 }
 
-pub(super) fn on_agent_switched(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    _: String,
-    _: &str,
-) {
+pub(super) fn on_agent_switched(view: &mut View, event: &Value, payload: &Value) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default();
     let key = view.agent_key(text("role"));
     let switch = AgentSwitch::read(payload);
@@ -528,13 +503,8 @@ pub(super) fn on_agent_switched(
     }
 }
 
-pub(super) fn on_turn_finished(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
+pub(super) fn on_turn_finished(view: &mut View, event: &Value, payload: &Value, turn: &str) {
+    let key = view.roles.get(turn).cloned().unwrap_or_default();
     let key = if key.is_empty() {
         payload["role"]
             .as_str()
@@ -576,7 +546,7 @@ pub(super) fn on_turn_finished(
     if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         finish_orchestrator(view, payload, failed);
     } else if key == PLANNER && failed {
-        report_planner_failure(view, payload);
+        report_turn_failure(view, PLANNER, payload);
     } else if let Some(row) = view.row_of(&key) {
         row.activity = if failed {
             format!("✗ {}", payload["error"].as_str().unwrap_or_default())
@@ -645,13 +615,8 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
     }
 }
 
-pub(super) fn on_provider_activity(
-    view: &mut View,
-    event: &Value,
-    payload: &Value,
-    key: String,
-    turn: &str,
-) {
+pub(super) fn on_provider_activity(view: &mut View, event: &Value, payload: &Value, turn: &str) {
+    let key = view.roles.get(turn).cloned().unwrap_or_default();
     let is_family = is_planning_family(&key);
     let is_displayed = !is_family
         || view
@@ -704,7 +669,7 @@ fn finish_orchestrator(view: &mut View, payload: &Value, failed: bool) {
         view.advance_messages("delivered", "answered");
     }
     if failed {
-        report_orchestrator_failure(view, payload);
+        report_turn_failure(view, ORCHESTRATOR, payload);
     }
 }
 
@@ -731,30 +696,17 @@ fn finish_comment_turn(view: &mut View, comments: Vec<u64>, payload: &Value, fai
     }
 }
 
-fn report_orchestrator_failure(view: &mut View, payload: &Value) {
+fn report_turn_failure(view: &mut View, role: &str, payload: &Value) {
     let line = format!(
-        "✗ orchestrator: {} — {}",
-        payload["status"].as_str().unwrap_or_default(),
-        payload["error"].as_str().unwrap_or_default()
+        "✗ {role}: {} — {}",
+        event_text(payload, "status"),
+        event_text(payload, "error")
     );
     view.push(
         Style::default().fg(crate::lean::tui::theme::ayu::RED),
         line.clone(),
     );
-    view.system_card("Orchestrator", line, crate::lean::tui::theme::Tone::Failed);
-}
-
-fn report_planner_failure(view: &mut View, payload: &Value) {
-    let line = format!(
-        "✗ planner: {} — {}",
-        payload["status"].as_str().unwrap_or_default(),
-        payload["error"].as_str().unwrap_or_default()
-    );
-    view.push(
-        Style::default().fg(crate::lean::tui::theme::ayu::RED),
-        line.clone(),
-    );
-    view.system_card("Planner", line, crate::lean::tui::theme::Tone::Failed);
+    view.system_card(&capitalized(role), line, Tone::Failed);
 }
 
 fn finish_planning_turn(

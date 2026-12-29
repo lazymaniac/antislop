@@ -4,25 +4,11 @@ use super::super::config_write::{
 };
 use super::*;
 
-pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
-    route_pipeline(context, request, &[set_config_route, get_config_route])
-}
-
-fn set_config_route(context: &Context<'_>, request: Request) -> Result<Route> {
-    match request {
-        Request::Control(crate::lean::daemon::ControlRequest::SetConfig {
-            toml,
-            expected_revision,
-        }) => Ok(Route::Handled(set_config(
-            context,
-            toml,
-            expected_revision,
-        )?)),
-        request => Ok(Route::Unmatched(request)),
-    }
-}
-
-fn set_config(context: &Context<'_>, toml: String, expected_revision: String) -> Result<Value> {
+pub(super) fn set_config(
+    context: &Context<'_>,
+    toml: String,
+    expected_revision: String,
+) -> Result<Value> {
     let parsed = Config::from_toml(&toml)?;
     let core = context.core;
     let config = context.config;
@@ -100,16 +86,7 @@ fn config_reply(toml: String, config: &Path, warnings: Vec<ConfigUpdateWarning>)
     })?)
 }
 
-fn get_config_route(context: &Context<'_>, request: Request) -> Result<Route> {
-    match request {
-        Request::Control(crate::lean::daemon::ControlRequest::GetConfig) => {
-            Ok(Route::Handled(get_config(context)?))
-        }
-        request => Ok(Route::Unmatched(request)),
-    }
-}
-
-fn get_config(context: &Context<'_>) -> Result<Value> {
+pub(super) fn get_config(context: &Context<'_>) -> Result<Value> {
     let _guard = context.core.config.updating();
     let toml = std::fs::read_to_string(context.config)?;
     Ok(json!({

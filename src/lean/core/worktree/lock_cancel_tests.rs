@@ -29,7 +29,7 @@ fn config(directory: &Path) -> Config {
     let script = directory.join("fake-codex");
     fs::write(&script, AGENT).unwrap();
     fixture::interactive(&script);
-    let text = include_str!("../../../../examples/antislop.toml")
+    let text = crate::config::EXAMPLE_TOML
         .replace("binary = \"codex\"", &format!("binary = {script:?}"))
         .replace("provider = \"agy\"", "provider = \"codex\"");
     Config::from_toml(&text).unwrap()

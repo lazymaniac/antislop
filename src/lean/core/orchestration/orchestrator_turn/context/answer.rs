@@ -120,7 +120,6 @@ fn finish_interview(
 }
 
 #[cfg(test)]
-#[path = "answer/no_git_tests.rs"]
 mod no_git_tests;
 #[cfg(test)]
 mod tests {
@@ -133,12 +132,7 @@ mod tests {
         test: impl FnOnce(&Arc<Core>, &str, &str, u64, u64),
     ) {
         let directory = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        )))
-        .unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap().id;
         let tasks = core
             .store

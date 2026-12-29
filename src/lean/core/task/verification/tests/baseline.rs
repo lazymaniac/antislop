@@ -4,7 +4,6 @@ use crate::lean::git::worktree_lock::{hold_worktrees, wait_until, worktree_waite
 use crate::lean::store::runtime_moves::Relocation;
 use std::os::unix::fs::symlink;
 
-#[path = "baseline/denied.rs"]
 mod denied;
 
 fn baseline_of(state: &Path) -> PathBuf {
@@ -306,7 +305,7 @@ fn move_state(fixture: Fixture) -> (Fixture, PathBuf) {
     let former = baseline_of(&directory.path().join("state"));
     let moved = directory.path().join("moved");
     fs::rename(directory.path().join("state"), &moved).unwrap();
-    let config = Config::from_toml(include_str!("../../../../../../examples/antislop.toml"));
+    let config = Config::from_toml(crate::config::EXAMPLE_TOML);
     let core = Core::open(&moved, config.unwrap()).unwrap();
     let fixture = Fixture {
         directory,

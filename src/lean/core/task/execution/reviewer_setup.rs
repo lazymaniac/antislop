@@ -10,20 +10,17 @@ pub(in crate::lean) fn build<'a>(
     recovery_origin: Option<String>,
 ) -> TurnSetup<'a> {
     TurnSetup {
-        session_policy: SessionPolicy::TaskRound {
-            task: task.id.clone(),
-            round: task.round,
-        },
-        conversation,
-        plan_id: Some(task.plan_id.clone()),
-        role,
-        profile,
-        cwd: cwd.to_path_buf(),
         add_dirs,
-
-        upto_message: 0,
         recovery_origin,
         assignment: Some(store::WorkflowAssignment::for_task("task", &task.id)),
         review_generation: Some(task.input_generation),
+        ..TurnSetup::for_round(
+            conversation,
+            task,
+            task.round,
+            role,
+            profile,
+            cwd.to_path_buf(),
+        )
     }
 }
