@@ -120,6 +120,11 @@ one kind of work, and a project can replace them.
 - Reviewers and code reviews check that a saved result, approval or cached value
   is not used after what it was based on has changed. Dead code and the handling
   of errors are now asked by one check each instead of two.
+- Reviewers and code reviews now also look for numbers and texts in code that
+  need a name and for departures from the project's written conventions (H010),
+  a fixed bug without a test (R031), fixed addresses and ports (R411), a
+  deployment without a way back (R414), a demanded speed or load without a target
+  (R299) and wrong use of memory in C, C++ and `unsafe` code (R416).
 - antislop measures functions it did not see before: Rust functions visible in a
   path, generic methods and methods with any return type in C#, Java and Kotlin,
   typed arrow functions, and functions on one line. Blocks whose brace stands on

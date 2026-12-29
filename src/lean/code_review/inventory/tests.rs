@@ -69,8 +69,8 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     );
     assert_eq!(ids(&checks, |s| s == Source::Hygiene), hygiene);
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
-    assert_eq!((risks.len(), gates.len()), (55, 3));
-    assert_eq!(checks.len(), 5 + 2 + 55 + 8 + 3, "no id repeats");
+    assert_eq!((risks.len(), gates.len()), (56, 3));
+    assert_eq!(checks.len(), 5 + 2 + 56 + 8 + 3, "no id repeats");
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));

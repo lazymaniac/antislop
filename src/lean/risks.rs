@@ -146,7 +146,7 @@ mod tests {
             .collect();
         let ids: BTreeSet<_> = all.iter().map(|(_, check)| check.id.as_str()).collect();
         assert_eq!(ids.len(), all.len(), "ids are unique");
-        assert_eq!(all.len(), 108, "the shipped catalog has 108 rows");
+        assert_eq!(all.len(), 109, "the shipped catalog has 109 rows");
         let shared: usize = WorkKind::ALL
             .into_iter()
             .map(|kind| default_for_kind(kind).len())
@@ -172,6 +172,7 @@ mod tests {
         for (kind, id, duty) in [
             (WorkKind::CodeQuality, "R331", "say what failed and on what"),
             (WorkKind::Testing, "R332", "callers from before a change"),
+            (WorkKind::Testing, "R031", "a test for every fixed bug"),
         ] {
             let agent = crate::lean::tasks::PREDEFINED_AGENT_POOL
                 .iter()

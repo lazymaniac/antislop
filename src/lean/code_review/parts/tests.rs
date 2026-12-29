@@ -213,7 +213,7 @@ fn one_profile_gets_whole_work_kinds_in_as_few_lanes_as_possible() {
     let lanes = lanes(&config, &checks, &files).unwrap();
     let lists = lists(&lanes);
 
-    assert_eq!(judged(&checks).len(), 63);
+    assert_eq!(judged(&checks).len(), 64);
     let place = |id: &&str| checks.iter().position(|check| check.id == **id);
     assert!(lists.iter().all(|list| list.is_sorted_by_key(place)));
     let mut listed = lists.concat();

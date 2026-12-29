@@ -560,7 +560,7 @@ code and cannot be turned off:
 | H007 | Each function does one thing. |
 | H008 | The code is hard to misuse. |
 | H009 | There is no clearly simpler solution. |
-| H010 | Names and layout follow the project. |
+| H010 | Names, layout and conventions follow the project; a number or text that does not explain itself has a name. |
 | H011 | Every text introduces its context: a reader who knows the field but not this work can follow it. |
 
 They cover what the change adds or makes worse. For H001, H004 and H006–H011 an
@@ -734,8 +734,8 @@ and where it comes from.
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **108 checks** across the work kinds
-(implementation 26, security/performance 14, code quality 13, planning 10,
+reviews — the "risks". The binary ships **109 checks** across the work kinds
+(implementation 26, security/performance 15, code quality 13, planning 10,
 architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A

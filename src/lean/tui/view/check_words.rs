@@ -158,6 +158,7 @@ const FLAWS: &[(&str, &str)] = &[
         "R414",
         "scripts that hide a failure or publish unchecked work",
     ),
+    ("R416", "memory that is read or written the wrong way"),
     // Planning.
     ("R006", "guesses treated as requirements"),
     ("R007", "a plan that forgets review or migration"),
@@ -194,7 +195,7 @@ const FLAWS: &[(&str, &str)] = &[
     ),
     ("R330", "questions left without an answer"),
     // Testing.
-    ("R031", "requirements without a test"),
+    ("R031", "requirements or fixed bugs without a test"),
     ("R034", "tests that only repeat the code"),
     ("R035", "tests that pass even when the result is wrong"),
     ("R036", "stand-ins that hide real problems"),
