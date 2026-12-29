@@ -61,9 +61,21 @@ fn ask(job: &Job, part: &ReviewPart) -> Result<Option<String>> {
     let missing = || Error::Invalid("the summary part names no reviewer".into());
     let reviewer = part.reviewer.clone().ok_or_else(missing)?;
     let conversation = &job.slot.conversation;
-    let setup = independent_turn(core, conversation, SUMMARY_ROLE.into(), cwd, reviewer);
     let prompt = |inputs: &mut TurnInputs| told(&review, &found, &dir, inputs);
-    core.turn(setup, &job.slot.cancel, |_, inputs| Ok(prompt(inputs)))
+    job.slot.run_role_turn(
+        SUMMARY_ROLE,
+        |_| {
+            independent_turn(
+                core,
+                conversation,
+                SUMMARY_ROLE.into(),
+                cwd.clone(),
+                reviewer.clone(),
+            )
+        },
+        |_, inputs| Ok(prompt(inputs)),
+        || Ok(false),
+    )
 }
 
 fn found<'a>(core: &Core, review: &'a CodeReview) -> Result<Found<'a>> {

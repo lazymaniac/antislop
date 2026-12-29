@@ -2,13 +2,13 @@
 //! shown to work on.
 
 use super::*;
-use crate::lean::code_review::{AgentWork, SUMMARY_ROLE, Step};
-use crate::lean::tui::graph::{Graph, agent_heading};
+use crate::lean::code_review::{AgentWork, Step, SUMMARY_ROLE};
+use crate::lean::tui::graph::{agent_heading, Graph};
 use crate::lean::tui::palette::{Kind, Picker};
-use crate::lean::tui::view::{View, agent_name};
+use crate::lean::tui::view::{agent_name, View};
 use crate::lean::tui::work_units::{WorkUnitId, WorkUnits};
-use crate::lean::tui::{Theme, workbench};
-use serde_json::{Value, json};
+use crate::lean::tui::{workbench, Theme};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 mod findings;
@@ -220,6 +220,28 @@ fn entries_of_other_agents_stay_after_their_turns() {
     let kept: BTreeSet<_> = view.agents.keys().map(String::as_str).collect();
     assert_eq!(kept, roles.into());
     assert!(roles.iter().all(|role| view.agents[*role].turns == 1));
+}
+
+#[test]
+fn unblock_on_a_review_agent_targets_that_agent_not_the_orchestrator() {
+    let mut app = App::test_app();
+    app.view = reviewing(&["code-reviewer:1"]);
+    app.select_node("code-reviewer:1".into());
+    app.open_unblock(None);
+    let modal = app.unblock.as_ref().expect("review agent unblock modal");
+    assert_eq!(modal.task, "code-reviewer:1");
+    assert_eq!(modal.title, "Code reviewer 1");
+    assert_eq!(modal.choices.len(), 1);
+    assert_eq!(
+        modal.choices[0].action,
+        crate::lean::RecoveryAction::RestartAgent
+    );
+
+    app.unblock = None;
+    app.open_unblock(Some("code-verifier:1".into()));
+    let modal = app.unblock.as_ref().expect("named verifier unblock modal");
+    assert_eq!(modal.task, "code-verifier:1");
+    assert_eq!(modal.title, "Fact checker 1");
 }
 
 fn screen(app: &mut App, width: u16, height: u16) -> String {

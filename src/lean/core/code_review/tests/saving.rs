@@ -119,3 +119,121 @@ fn gate_and_judged_parts_keep_the_reviewer_chosen_at_the_start() {
     };
     assert_eq!(reviewers(&continued.parts), reviewers(&started));
 }
+
+#[test]
+fn independent_turn_picks_up_live_config_updates_for_a_stored_part() {
+    let fixture = Fixture::new();
+    let (dispatch, _) = recording(Some(PartKind::Judged));
+    let _review = fixture.start(dispatch).unwrap();
+    let started = fixture.finished().parts;
+    let stored = started
+        .iter()
+        .find(|part| part.kind == PartKind::Judged)
+        .and_then(|part| part.reviewer.clone())
+        .expect("judged part stores a reviewer");
+
+    let mut config = (*fixture.core.config_snapshot()).clone();
+    config.profiles.get_mut(&stored.profile).unwrap().model = Some("updated-model".into());
+    fixture.core.replace_config(config);
+
+    let setup = super::super::job::independent_turn(
+        &fixture.core,
+        &fixture.conversation,
+        "code-reviewer:1".into(),
+        fixture.project.clone(),
+        stored,
+    );
+    let chain = setup.profile.unwrap();
+    assert_eq!(chain.primary.model.as_deref(), Some("updated-model"));
+}
+
+#[test]
+fn restarting_a_review_agent_restarts_only_that_role_without_waking_orchestrator() {
+    let fixture = Fixture::new();
+    let (entered, ready) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release = Arc::new(Mutex::new(release_rx));
+    let tested = Arc::new(AtomicBool::new(false));
+    let dispatch: Dispatch = Arc::new(move |job, part, desk| {
+        if part.kind != PartKind::Judged || tested.swap(true, Ordering::SeqCst) {
+            return Ok(passed(part));
+        }
+        let role = format!("code-reviewer:{}", desk.name);
+        let first = job.slot.begin_role_turn(&role);
+        let other = job.slot.begin_role_turn("code-reviewer:other");
+        let _ = entered.send(role.clone());
+        wait_until(|| first.was_restarted() || job.slot.was_stopped());
+        assert!(first.was_restarted(), "targeted role should be restarted");
+        assert!(
+            !other.was_restarted(),
+            "unrelated review role must stay untouched"
+        );
+        assert!(
+            !job.slot.was_stopped(),
+            "whole review must stay running when one role restarts"
+        );
+        let _ = release.lock().unwrap().recv();
+        Ok(passed(part))
+    });
+    let _review = fixture.start(dispatch).unwrap();
+    let role = ready.recv_timeout(Duration::from_secs(30)).unwrap();
+
+    let notice = fixture
+        .core
+        .restart_review_agent(&fixture.conversation, &role)
+        .unwrap();
+    assert!(notice.contains(&role), "{notice}");
+    let _ = release_tx.send(());
+    let complete = fixture.finished();
+    assert_eq!(complete.state, ReviewState::Complete);
+    assert!(
+        fixture
+            .core
+            .store
+            .messages_after(&fixture.conversation, 0)
+            .unwrap()
+            .is_empty(),
+        "restarting a review agent must not inject orchestration messages"
+    );
+    assert!(
+        fixture
+            .core
+            .store
+            .last_turn(&fixture.conversation, ORCHESTRATOR)
+            .unwrap()
+            .is_none(),
+        "restarting a review agent must not wake the orchestrator"
+    );
+}
+
+#[test]
+fn restarting_a_stopped_review_agent_continues_the_review_without_waking_orchestrator() {
+    let fixture = Fixture::new();
+    let (review, _) = held_review(&fixture);
+    fixture.core.stop_code_review(&review).unwrap();
+    assert_eq!(fixture.finished().state, ReviewState::Stopped);
+
+    let notice = fixture
+        .core
+        .restart_review_agent(&fixture.conversation, "code-reviewer:1")
+        .unwrap();
+    assert!(notice.contains("continuing the code review"), "{notice}");
+    let after = fixture.finished();
+    assert_eq!(after.state, ReviewState::Complete);
+    assert!(
+        fixture
+            .core
+            .store
+            .messages_after(&fixture.conversation, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .core
+            .store
+            .last_turn(&fixture.conversation, ORCHESTRATOR)
+            .unwrap()
+            .is_none()
+    );
+}

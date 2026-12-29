@@ -25,7 +25,9 @@ mod summary;
 mod tests;
 mod work;
 
-use crate::lean::code_review::{Choices, HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope};
+use crate::lean::code_review::{
+    Choices, HOLDS_REVIEW, PAUSED, Pin, Private, Resolved, Scope, is_review_agent,
+};
 use crate::lean::store::{CodeReview, PartChange, PartKind, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
 pub use by_file::Wanted;
@@ -52,8 +54,40 @@ impl Core {
     pub fn stop_code_review(&self, review: &str) -> Result<()> {
         let idle = || Error::Invalid("this code review is not running".into());
         let job = self.code_review_job(review).ok_or_else(idle)?;
-        job.cancel.store(true, Ordering::SeqCst);
+        job.stop();
         Ok(())
+    }
+
+    /// Restarts only the named code review agent in a fresh session with the
+    /// current configuration. When the review itself is not running and has
+    /// remaining work, continues the review instead of waking the orchestrator.
+    pub fn restart_review_agent(
+        self: &Arc<Self>,
+        conversation: &str,
+        role: &str,
+    ) -> Result<String> {
+        require(
+            is_review_agent(role),
+            &format!("{role} is not a code review agent"),
+        )?;
+        let review = self.stored_code_review(conversation)?;
+        if let Some(job) = self.code_review_job(&review.id) {
+            if job.restart_role(role) {
+                return Ok(format!("restarting {role} in a fresh session"));
+            }
+            if self.store.paused(conversation)? {
+                return Err(Error::Invalid(
+                    "the session is paused; continue the session to resume the code review".into(),
+                ));
+            }
+            return Err(Error::Invalid(format!("{role} is not currently running")));
+        }
+        require(
+            self.missing_review_work(&review) > 0,
+            "this code review has no remaining work to restart",
+        )?;
+        self.continue_code_review(&review.id)?;
+        Ok("continuing the code review with the current configuration".into())
     }
 
     /// Runs what a review is missing; finished parts are not run again, and a

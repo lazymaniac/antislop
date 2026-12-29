@@ -254,6 +254,11 @@ fn recover(
     if task == ORCHESTRATOR && action == crate::lean::RecoveryAction::RestartAgent {
         return recover_orchestrator(client, conversation);
     }
+    if crate::lean::code_review::is_review_agent(task)
+        && action == crate::lean::RecoveryAction::RestartAgent
+    {
+        return recover_review_agent(client, conversation, task);
+    }
     if task == view::AUDITOR && action == crate::lean::RecoveryAction::RestartAgent {
         return client
             .call(&Request::Conversation(
@@ -268,6 +273,28 @@ fn recover(
             .map_err(|error| error.to_string());
     }
     recover_task(client, conversation, plan, task, action, message)
+}
+
+fn recover_review_agent(
+    client: &Client,
+    conversation: &str,
+    role: &str,
+) -> std::result::Result<String, String> {
+    client
+        .call(&Request::Conversation(
+            crate::lean::daemon::ConversationRequest::RestartReviewAgent {
+                conversation: conversation.into(),
+                operation_id: Some(crate::id()),
+                role: role.into(),
+            },
+        ))
+        .map(|reply| {
+            reply
+                .as_str()
+                .unwrap_or("restarting the code review agent")
+                .to_owned()
+        })
+        .map_err(|error| error.to_string())
 }
 
 fn recover_orchestrator(

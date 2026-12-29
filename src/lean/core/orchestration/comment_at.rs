@@ -308,6 +308,18 @@ impl Core {
                 flag.store(true, Ordering::SeqCst);
             }
         }
+        let slots: Vec<_> = self
+            .activity
+            .code_reviews
+            .lock()
+            .expect("code reviews mutex")
+            .values()
+            .filter_map(std::sync::Weak::upgrade)
+            .filter(|slot| slot.conversation == conversation)
+            .collect();
+        for slot in slots {
+            slot.stop();
+        }
         if let Err(error) = crate::lean::daemon::activation::cancel_conversation(self, conversation)
         {
             self.notice(

@@ -162,19 +162,35 @@ impl<'a> Judged<'a> {
         let position = self.part.position;
         let slot = &self.job.slot;
         slot.take_up(&role, Work::Part(position), &turn.shown)?;
-        let setup = TurnSetup {
-            session_policy: turn.policy,
-            ..independent_turn(
-                &slot.core,
-                &slot.conversation,
-                role.clone(),
-                directory.clone(),
-                reviewer,
-            )
-        };
-        slot.core.turn(setup, &slot.cancel, |context, inputs| {
-            Ok(prompt(&brief, context, inputs))
-        })?;
+        let step = turn.shown.step;
+        let review_id = &self.job.review.id;
+        slot.run_role_turn(
+            &role,
+            |fresh| TurnSetup {
+                session_policy: if fresh {
+                    SessionPolicy::Independent
+                } else {
+                    turn.policy.clone()
+                },
+                ..independent_turn(
+                    &slot.core,
+                    &slot.conversation,
+                    role.clone(),
+                    directory.clone(),
+                    reviewer.clone(),
+                )
+            },
+            |context, inputs| Ok(prompt(&brief, context, inputs)),
+            || match step {
+                Step::Check => slot.core.store.judged_reported(review_id, position),
+                Step::Confirm => slot
+                    .core
+                    .store
+                    .judged_candidates(review_id, position)
+                    .map(|candidates| candidates.is_empty()),
+                Step::Recheck => Ok(false),
+            },
+        )?;
         self.job.record_turn(position, &role)
     }
 

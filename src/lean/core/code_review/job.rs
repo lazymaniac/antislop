@@ -279,19 +279,20 @@ pub(super) fn independent_turn<'a>(
         SessionPolicy::Independent,
         conversation,
         role,
-        Ok(with_fallbacks(core, reviewer)),
+        Ok(current_reviewer(core, reviewer)),
         cwd,
     )
 }
 
-/// The reviewer was fixed at the start of the review. It has the fallbacks of
-/// its profile while its work is still routed to it.
-fn with_fallbacks(core: &Core, reviewer: ResolvedProfile) -> ProfileChain {
+/// Resolves the reviewer from the live configuration so that model, provider,
+/// effort, routing and fallback changes take effect when a review continues or
+/// an agent restarts. Falls back to the stored snapshot only if the route is
+/// no longer resolvable.
+fn current_reviewer(core: &Core, reviewer: ResolvedProfile) -> ProfileChain {
     let config = core.config_snapshot();
-    match config.resolve_chain(reviewer.work_kind, reviewer.role) {
-        Ok(chain) if chain.primary == reviewer => chain,
-        _ => reviewer.into(),
-    }
+    config
+        .resolve_chain(reviewer.work_kind, reviewer.role)
+        .unwrap_or_else(|_| reviewer.into())
 }
 
 /// Why an agent whose turn recorded `error` gave no result.

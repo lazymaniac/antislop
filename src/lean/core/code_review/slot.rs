@@ -2,7 +2,9 @@
 //! idle, busy, cancel and deletion see the review. The job's threads share it:
 //! the track of the rechecks, which gives it up, and one that runs parts.
 
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::code_review::{PLAN_RUNNING, REVIEW_RUNNING};
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 use std::ops::Deref;
 use std::ptr;
@@ -16,9 +18,12 @@ pub(super) const WAIT: Duration = Duration::from_millis(200);
 
 pub(in crate::lean::core) struct Slot {
     pub(super) core: Arc<Core>,
-    pub(super) conversation: String,
+    pub(in crate::lean::core) conversation: String,
     pub(super) review: String,
     pub(super) cancel: Arc<AtomicBool>,
+    /// Per-role cancel flags so one review agent can be restarted without
+    /// stopping the rest of the review.
+    role_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Held while a track makes or removes a checkout of the review.
     pub(super) checkouts: Mutex<()>,
     /// Set while a thread runs parts of the review.
@@ -27,6 +32,39 @@ pub(in crate::lean::core) struct Slot {
     pub(super) tracked: AtomicBool,
     /// How many reviewers may work at the same time.
     reviewers: AtomicU32,
+}
+
+/// Active turn registration of one review agent role.
+pub(super) struct RoleTurn<'a> {
+    slot: &'a Slot,
+    role: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl RoleTurn<'_> {
+    pub(super) fn cancel(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    pub(super) fn was_restarted(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst) && !self.slot.was_stopped()
+    }
+}
+
+impl Drop for RoleTurn<'_> {
+    fn drop(&mut self) {
+        let mut cancels = self
+            .slot
+            .role_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cancels
+            .get(&self.role)
+            .is_some_and(|flag| Arc::ptr_eq(flag, &self.cancel))
+        {
+            cancels.remove(&self.role);
+        }
+    }
 }
 
 /// The slot as the one thread that runs parts holds it; the job does not end
@@ -65,6 +103,88 @@ impl Slot {
     /// Whether the review was stopped; a runner returns as soon as it can.
     pub(super) fn was_stopped(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// Cancels the whole review and every active role turn in it.
+    pub(in crate::lean::core) fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        let cancels = self
+            .role_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for cancel in cancels.values() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Cancels only the active turn of `role` so its runner restarts it fresh.
+    pub(super) fn restart_role(&self, role: &str) -> bool {
+        let cancels = self
+            .role_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(cancel) = cancels.get(role) else {
+            return false;
+        };
+        cancel.store(true, Ordering::SeqCst);
+        true
+    }
+
+    pub(super) fn begin_role_turn(&self, role: &str) -> RoleTurn<'_> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut cancels = self
+            .role_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cancels.insert(role.to_owned(), cancel.clone());
+        if self.was_stopped() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        RoleTurn {
+            slot: self,
+            role: role.to_owned(),
+            cancel,
+        }
+    }
+
+    /// Runs one turn of `role`, restarting only this turn in a fresh session
+    /// with the live configuration when requested while the review runs.
+    pub(super) fn run_role_turn<'a, F, P, D>(
+        &'a self,
+        role: &str,
+        mut build_setup: F,
+        mut prompt: P,
+        mut already_done: D,
+    ) -> Result<Option<String>>
+    where
+        F: FnMut(bool) -> TurnSetup<'a>,
+        P: FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
+        D: FnMut() -> Result<bool>,
+    {
+        let mut fresh = false;
+        loop {
+            let guard = self.begin_role_turn(role);
+            let setup = build_setup(fresh);
+            let outcome = self.core.turn(setup, guard.cancel(), &mut prompt);
+            let restarted = guard.was_restarted();
+            drop(guard);
+            if restarted && !self.was_stopped() {
+                let _ = self.core.native.retire_role(&self.conversation, role);
+                if let Ok(Some(answer)) = outcome {
+                    return Ok(Some(answer));
+                }
+                if already_done()? {
+                    return Ok(None);
+                }
+                self.wait_while_paused()?;
+                if self.was_stopped() {
+                    return Ok(None);
+                }
+                fresh = true;
+                continue;
+            }
+            return outcome;
+        }
     }
 
     pub(super) fn runs_parts(&self) -> bool {
@@ -181,6 +301,7 @@ impl Core {
     fn new_slot(self: &Arc<Self>, conversation: &str, review: &str) -> Result<Arc<Slot>> {
         let slot = Arc::new(Slot {
             cancel: self.reserve_review(conversation)?,
+            role_cancels: Mutex::default(),
             core: self.clone(),
             conversation: conversation.to_owned(),
             review: review.to_owned(),

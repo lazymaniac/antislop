@@ -172,6 +172,25 @@ impl Unblock {
         modal
     }
 
+    pub fn review_agent(role: &str, title: &str, status: &str, reason: &str) -> Self {
+        let mut modal = Self::new(
+            "",
+            &TaskRow {
+                id: role.into(),
+                title: title.into(),
+                status: stop_status(status),
+                reason: Some(reason.into()),
+                ..TaskRow::default()
+            },
+        );
+        modal.choices = vec![choice(
+            RecoveryAction::RestartAgent,
+            "Restart this code review agent in a fresh session",
+            false,
+        )];
+        modal
+    }
+
     pub fn new(plan: &str, task: &TaskRow) -> Self {
         Self {
             plan: plan.to_owned(),

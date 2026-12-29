@@ -555,6 +555,13 @@ operations! {
         #[serde(default)]
         operation_id: Option<String>,
     },
+    // Restarts only one active code review agent in a fresh session.
+    regular Conversation(ConversationRequest) RestartReviewAgent {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        role: String,
+    },
     regular Conversation(ConversationRequest) MarkFindings {
         conversation: String,
         #[serde(default)]
