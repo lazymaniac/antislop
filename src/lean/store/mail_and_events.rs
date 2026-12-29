@@ -8,6 +8,22 @@ pub(super) mod plan_events;
 
 pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
 
+/// Insert an already encoded event with the database clock.
+pub(super) fn insert_event(
+    db: &Connection,
+    conversation: &str,
+    turn: Option<&str>,
+    plan: Option<&str>,
+    kind: &str,
+    payload: &Value,
+) -> Result<u64> {
+    db.execute(
+        INSERT_EVENT,
+        params![conversation, turn, plan, kind, payload.to_string()],
+    )?;
+    Ok(db.last_insert_rowid() as u64)
+}
+
 pub(super) fn log_turn_event(
     db: &Connection,
     conversation: &str,
@@ -54,45 +70,26 @@ impl SessionInfo {
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
     pub fn pending_mail_plans(&self) -> Result<Vec<(String, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT DISTINCT t.conversation_id,t.plan_id FROM tasks t JOIN mail m
              ON m.conversation_id=t.conversation_id
              AND m.recipient IN ('worker:' || t.id, 'reviewer:' || t.id, 'code-review:' || t.id)
              WHERE m.delivered_turn IS NULL",
-        )?;
-        Ok(statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
     }
 
     /// All mail in the conversation with queue and delivery states, oldest first.
     pub fn mail(&self, conversation: &str) -> Result<Vec<Mail>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT id,sender,recipient,kind,text,created_ms,delivered_turn,delivered_ms FROM mail
              WHERE conversation_id=?1 ORDER BY id",
-        )?;
-        let rows = statement.query_map([conversation], |row| {
-            let delivered_turn: Option<String> = row.get(6)?;
-            let state = if delivered_turn.is_some() {
-                "delivered"
-            } else {
-                "queued"
-            };
-            Ok(Mail {
-                id: row.get::<_, i64>(0)? as u64,
-                sender: row.get(1)?,
-                recipient: row.get(2)?,
-                kind: row.get(3)?,
-                text: self.content.sql_text(row, 4)?,
-                created_ms: row.get(5)?,
-                delivered_turn,
-                delivered_ms: row.get(7)?,
-                state: state.into(),
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            [conversation],
+            |row| self.mail_from_row(row),
+        )
     }
 
     /// Marks messages delivered by a turn that completed, and announces it.
@@ -114,12 +111,15 @@ impl Store {
     pub fn sessions(&self, conversation: &str) -> Result<Vec<SessionInfo>> {
         self.conversation(conversation)?;
         let db = self.db();
-        let mut statement = db.prepare(&format!(
-            "{} WHERE conversation_id=?1 ORDER BY started_ms ASC, sort_rowid ASC",
-            SessionInfo::SELECT
-        ))?;
-        let rows = statement.query_map([conversation], SessionInfo::from_row)?;
-        let mut sessions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut sessions = query_rows(
+            &db,
+            &format!(
+                "{} WHERE conversation_id=?1 ORDER BY started_ms ASC, sort_rowid ASC",
+                SessionInfo::SELECT
+            ),
+            [conversation],
+            SessionInfo::from_row,
+        )?;
         provider_blocks::name_switched_turns(&db, conversation, &mut sessions)?;
         Ok(sessions)
     }
@@ -204,15 +204,18 @@ impl Store {
         kind: &str,
         payload: &Value,
     ) -> Result<u64> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let payload = self.encode_event_payload(kind, payload)?;
         let db = self.db();
         let resolved_plan = self.resolve_event_plan(&db, turn, plan_id, &payload)?;
-        db.execute(
-            INSERT_EVENT,
-            params![conversation, turn, resolved_plan, kind, payload.to_string()],
-        )?;
-        Ok(db.last_insert_rowid() as u64)
+        insert_event(
+            &db,
+            conversation,
+            turn,
+            resolved_plan.as_deref(),
+            kind,
+            &payload,
+        )
     }
 
     pub fn events_since(&self, conversation: &str, after: u64, limit: usize) -> Result<Vec<Event>> {

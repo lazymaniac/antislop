@@ -1,9 +1,7 @@
-use super::super::tests::{
-    apply_page, approval_requested, assert_no_dispatch, dispatched, event, frame_text,
-    question_requested, replay_app,
-};
+use super::super::tests::{apply_page, assert_no_dispatch, dispatched, replay_app};
 use super::*;
 use crate::lean::tui::review::{Kind, ScopeCheck};
+use crate::lean::tui::tests::{approval_requested, event, frame_text, interview_question_event};
 use crate::lean::tui::{NavigationFocus, UpdateReceiver};
 use crossterm::event::KeyModifiers;
 use serde_json::json;
@@ -91,7 +89,7 @@ fn prompts_that_arrive_after_the_offer_are_ahead_of_it() {
         &mut app,
         vec![
             approval_requested(3, "cli", "user", "Run the check"),
-            question_requested(4),
+            interview_question_event(4),
         ],
     );
     let ids: Vec<_> = app.decision_queue().into_iter().map(|d| d.id).collect();

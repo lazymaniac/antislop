@@ -1,4 +1,5 @@
 use super::model::kind_names;
+use crate::lean::tui::tests::terminal_text;
 
 use super::*;
 use crate::config::ListingSource;
@@ -477,13 +478,7 @@ fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
             )
         })
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     assert!(text.contains("Configuration (project): /project/antislop.toml"));
     assert!(text.contains("Providers"));
     assert!(text.contains("Profiles"));
@@ -511,13 +506,7 @@ fn render_config(
             )
         })
         .unwrap();
-    let text = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text = terminal_text(&terminal);
     (terminal, text)
 }
 
@@ -574,13 +563,7 @@ fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
             )
         })
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     assert!(text.contains("Configuration (global): /global/antislop.toml"));
 
     let custom = ConfigEditor::new(source, "/tmp/custom.toml".into()).unwrap();
@@ -1158,13 +1141,7 @@ fn failed_discovery_shows_raw_error_and_save_still_works() {
     terminal
         .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     assert!(text.contains("field error"), "{text}");
     // Discovery never latches saving: pending stays clear and source() runs.
     assert!(!editor.pending);
@@ -1257,13 +1234,7 @@ fn failed_catalog_listing_renders_reason_source_and_candidates_together() {
     terminal
         .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     // The raw failure, the catalog source line AND the catalog candidates all
     // render together: the status never replaces the candidate list.
     assert!(text.contains("listing exploded"), "{text}");
@@ -1358,13 +1329,7 @@ fn gemini_provider_shows_effort_hint_and_save_succeeds() {
     terminal
         .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     assert!(text.contains("Gemini CLI has no effort control"), "{text}");
     // The hint is advisory only: saving still succeeds.
     let saved = editor.source().unwrap();
@@ -1586,13 +1551,7 @@ fn long_candidate_list_scrolls_keeping_selection_visible() {
     terminal
         .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
         .unwrap();
-    let text: String = terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let text: String = terminal_text(&terminal);
     assert!(
         text.contains("candidate-15"),
         "selection must stay visible: {text}"
@@ -3246,13 +3205,7 @@ fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() 
     for (width, height) in [(120, 30), (39, 12)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| editor.draw(frame)).unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        let text: String = terminal_text(&terminal);
         assert!(text.contains("Warning: profiles."), "{text}");
     }
 

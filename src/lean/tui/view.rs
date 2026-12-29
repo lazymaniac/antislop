@@ -954,6 +954,21 @@ impl View {
             .saturating_sub(1)
     }
 
+    pub(super) fn task_by_id(&self, id: &str) -> Option<&TaskRow> {
+        self.tasks.iter().find(|task| task.id == id)
+    }
+
+    pub(super) fn task_by_id_or_uuid(&self, id: &str) -> Option<&TaskRow> {
+        self.tasks
+            .iter()
+            .find(|task| task.id == id || task.uuid.as_deref() == Some(id))
+    }
+
+    pub(super) fn task_row_round(&self, key: &str) -> Option<u64> {
+        let (id, _) = crate::lean::task_role(key)?;
+        Some(self.task_by_id(id)?.round)
+    }
+
     pub(in crate::lean::tui) fn latest_agent_round(&self, key: &str) -> u64 {
         if is_planning_family(key) {
             return self.latest_family_round(key);
@@ -2303,14 +2318,8 @@ mod tests {
                 {"id": "t1", "change_kind":"none"}, {"id": "t2", "change_kind":"none", "depends_on": ["t1"]},
                 {"id": "t3", "change_kind":"none", "depends_on": ["t2"]}, {"id": "t4", "change_kind":"none"}]}),
         ));
-        let peers = |id: &str| -> Vec<String> {
-            view.tasks
-                .iter()
-                .find(|t| t.id == id)
-                .unwrap()
-                .parallel_with
-                .clone()
-        };
+        let peers =
+            |id: &str| -> Vec<String> { view.task_by_id(id).unwrap().parallel_with.clone() };
         assert_eq!(peers("t1"), ["t4"]);
         assert_eq!(peers("t3"), ["t4"]);
         assert_eq!(peers("t4"), ["t1", "t2", "t3"]);

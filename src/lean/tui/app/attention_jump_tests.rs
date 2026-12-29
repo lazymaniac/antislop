@@ -6,7 +6,8 @@ use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, dae
 use crate::lean::tui::decision_queue::tests::{assert_no_dispatch, dispatched};
 use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
 use crate::lean::tui::planview::BottomButton;
-use crate::lean::tui::tests::terminal_text;
+use crate::lean::tui::tests::{approval_requested, frame_text, key_ctrl, key_press, terminal_text};
+use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::workspace::ProjectConn;
 use crate::lean::{COMMENT_ORCHESTRATOR, Core, PLANNER};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -25,17 +26,11 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 fn press(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.key(key_press(code));
 }
 
 fn control(app: &mut App, key: char) {
-    app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
-}
-
-fn frame_text(app: &mut App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal_text(&terminal)
+    app.key(key_ctrl(key));
 }
 
 fn attention_snapshot(watermark: u64, items: &[Value]) -> Value {
@@ -117,21 +112,7 @@ fn session_stop_item(
 }
 
 fn approval_event(seq: u64, request: &str, summary: &str) -> Value {
-    json!({
-        "seq": seq,
-        "kind": "approval_requested",
-        "payload": {
-            "request": request,
-            "role": "worker:t1",
-            "provider": "codex",
-            "summary": summary,
-            "decider": "user",
-            "options": [
-                {"id": "allow", "label": "Allow", "decision": "allow_once"},
-                {"id": "deny", "label": "Deny", "decision": "deny"}
-            ]
-        }
-    })
+    approval_requested(seq, request, "user", summary)
 }
 
 fn plan_and_stopped_task_events(plan: &str, task: &str, status: &str, reason: &str) -> Vec<Value> {
@@ -792,11 +773,7 @@ fn attention_jump_keeps_overlays_of_every_conversation_it_covers() {
     let dir = tempfile::tempdir().unwrap();
     let proj = dir.path().canonicalize().unwrap();
     let (mut app, same, other) = two_conversations(&proj);
-    let comment = |text: &str| Editor {
-        diff_anchor: None,
-        target: "plan".into(),
-        input: InputBuffer::with_text(text),
-    };
+    let comment = |text: &str| Editor::new("plan", InputBuffer::with_text(text));
     app.open("conv-b".into());
     app.editor = Some(comment("unsent B"));
     app.graph_filters = Some(Default::default());
@@ -1740,12 +1717,7 @@ fn attention_jump_waiting_is_cancelled_by_a_click_that_opens_an_overlay() {
         .iter()
         .find(|(_, command)| *command == Command::SwitchConversation)
         .expect("conversation switcher in the header");
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x,
-        row: area.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(area.x, area.y));
     assert!(app.picker.is_some());
     assert!(!app.has_pending_attention_landing());
     replay(&mut app, true);
@@ -2281,7 +2253,7 @@ fn attention_jump_newer_review_closed_while_waiting_drops_the_older_one() {
 
 /// Every key that acts in the review, and the letters that walk it.
 fn review_keys() -> Vec<KeyEvent> {
-    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let plain = |code| key_press(code);
     let mut keys = vec![plain(KeyCode::Char('1')), plain(KeyCode::Enter)];
     keys.extend(
         "axcWVMrdDbgGjk2345CRothlv"
@@ -2386,11 +2358,7 @@ fn attention_jump_esc_closes_the_returned_review_also_as_a_repeat() {
 }
 
 fn draft(text: &str) -> Editor {
-    Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text(text),
-    }
+    Editor::new("worker:t1", InputBuffer::with_text(text))
 }
 
 /// Covers what `open` opens, returns it and keeps what was sent apart.
@@ -2415,7 +2383,7 @@ fn press_twice(app: &mut App, updates: &UpdateReceiver, keys: &[KeyEvent]) {
 }
 
 fn confirming_keys() -> Vec<KeyEvent> {
-    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let plain = |code| key_press(code);
     let mut keys = vec![plain(KeyCode::Enter)];
     keys.extend("y1 ".chars().map(|c| plain(KeyCode::Char(c))));
     keys.push(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -2609,12 +2577,7 @@ fn cell_of(app: &mut App, needle: &str) -> (u16, u16) {
 }
 
 fn mouse(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16)) {
-    app.mouse(event::MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(mouse_event(kind, column, row));
     frame_text(app);
 }
 

@@ -54,30 +54,31 @@ impl Store {
         self.read_messages_after(conversation, after, true)
     }
 
+    fn message_from_row(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+        Ok(Message {
+            seq: row.get::<_, i64>(0)? as u64,
+            author: row.get(1)?,
+            text: self.content.sql_text(row, 2)?,
+        })
+    }
+
     fn read_messages_after(
         &self,
         conversation: &str,
         after: u64,
         orchestration: bool,
     ) -> Result<Vec<Message>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT seq,author,text FROM messages WHERE conversation_id=?1 AND seq>?2
                AND seq NOT IN (SELECT message FROM message_classifications)
                AND (NOT ?3 OR seq NOT IN (
                  SELECT message FROM comments
                  WHERE conversation_id=?1 AND message>?2 AND target LIKE 'diff:%'))
              ORDER BY seq",
-        )?;
-        let rows =
-            statement.query_map(params![conversation, after as i64, orchestration], |row| {
-                Ok(Message {
-                    seq: row.get::<_, i64>(0)? as u64,
-                    author: row.get(1)?,
-                    text: self.content.sql_text(row, 2)?,
-                })
-            })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            params![conversation, after as i64, orchestration],
+            |row| self.message_from_row(row),
+        )
     }
 
     /// One author's messages after `after`.
@@ -87,19 +88,8 @@ impl Store {
         author: &str,
         after: u64,
     ) -> Result<Vec<Message>> {
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT seq,author,text FROM messages
-             WHERE conversation_id=?1 AND author=?2 AND seq>?3 AND seq NOT IN (SELECT message FROM message_classifications) ORDER BY seq",
-        )?;
-        let rows = statement.query_map(params![conversation, author, after as i64], |row| {
-            Ok(Message {
-                seq: row.get::<_, i64>(0)? as u64,
-                author: row.get(1)?,
-                text: self.content.sql_text(row, 2)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_rows(&self.db(), "SELECT seq,author,text FROM messages
+             WHERE conversation_id=?1 AND author=?2 AND seq>?3 AND seq NOT IN (SELECT message FROM message_classifications) ORDER BY seq", params![conversation, author, after as i64], |row| self.message_from_row(row))
     }
 
     /// How many messages `author` wrote since the user's last message.
@@ -269,27 +259,26 @@ impl Store {
     /// provider). Read before those turns become interrupted.
     pub fn running_processes(&self) -> Result<Vec<(u32, i64, String)>> {
         let db = self.db();
-        let mut statement = db.prepare(
+        let rows = query_rows(
+            &db,
             "SELECT pid, started_ms, provider FROM turns
              WHERE status IN ('running','parked') AND pid IS NOT NULL",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
     pub fn recorded_processes(&self) -> Result<Vec<(u32, i64, String)>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT pid,started_ms,provider FROM native_processes
              UNION
              SELECT pid,started_ms,provider FROM turns
              WHERE status IN ('running','parked') AND pid IS NOT NULL",
-        )?;
-        Ok(statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<std::result::Result<_, _>>()?)
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
     }
 
     pub fn finish_turn(&self, turn: &str, status: TurnStatus, error: Option<&str>) -> Result<()> {

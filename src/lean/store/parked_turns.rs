@@ -308,7 +308,7 @@ impl Store {
     /// Keeps the original prompt before anything can be written. It may be
     /// replaced only while it is proven unsubmitted.
     pub(in crate::lean) fn prepare_submission(&self, turn: &str, prompt: &str) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         self.transaction(|tx| self.insert_submission(tx, turn, 0, prompt))
     }
 
@@ -326,7 +326,7 @@ impl Store {
     /// Keeps a continuation prompt and returns its attempt number. An attempt
     /// that was never written is reused.
     pub(in crate::lean) fn prepare_continuation(&self, turn: &str, prompt: &str) -> Result<u32> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
         let (attempt, latest): (u32, Option<u8>) = tx.query_row(
@@ -533,7 +533,7 @@ impl Store {
     /// Parks a running turn, or updates the park that already owns it. The
     /// turn becomes `parked` and its task `waiting` in the same transaction.
     pub(in crate::lean) fn park(&self, request: &ParkRequest) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let inputs = request
             .inputs
             .iter()
@@ -986,16 +986,14 @@ impl Store {
             |row| row.get(0),
         )?;
         // The event holds a reference to the text, so the message is read.
-        let mut statement = db.prepare(
+        let messages = query_rows(
+            &db,
             "SELECT m.text FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
                JOIN messages m ON m.seq=json_extract(e.payload,'$.seq')
                WHERE t.id=?1 AND e.seq>?2 AND e.kind='message' AND m.author=?3",
+            params![turn, since, CODE_REVIEW],
+            |row| self.content.sql_text(row, 0),
         )?;
-        let messages = statement
-            .query_map(params![turn, since, CODE_REVIEW], |row| {
-                self.content.sql_text(row, 0)
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         let posted = messages.iter().any(|text| text.starts_with(heading));
         Ok((recorded, posted))
     }

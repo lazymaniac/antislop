@@ -170,7 +170,7 @@ impl Details {
     pub fn change_round(&mut self, view: &View, direction: isize) {
         let latest = self
             .task_id()
-            .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+            .and_then(|id| view.task_by_id(id))
             .map_or_else(
                 || {
                     self.available_rounds

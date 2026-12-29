@@ -158,10 +158,7 @@ fn append_task_context(
     let Some((id, reviewer)) = task_role(&state.role) else {
         return Ok(());
     };
-    let task = core
-        .store
-        .task_by_id(id)?
-        .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+    let task = core.store.require_task(id)?;
     let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
     // Only work that produces user-facing text needs the language sample;
     // reviewers and plain code/analysis workers do not write for the user.

@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 #[path = "../support/resources.rs"]
 mod resources;
+pub mod tui;
 #[allow(unused_imports)]
 pub use resources::{
     ChildGuard, TestDir, cleanup_failure, daemon_lock_released, daemon_lock_released_file,

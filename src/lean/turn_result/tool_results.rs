@@ -200,7 +200,7 @@ fn question_tool(args: &serde_json::Value) -> Result<TurnResult> {
         question: required_text(args, "question")?,
         options,
     };
-    question.id = crate::hash(serde_json::to_vec(&question)?)[..12].to_owned();
+    question.id = crate::hash_json(&question)?[..12].to_owned();
     question.validate()?;
     Ok(TurnResult::Question { question })
 }

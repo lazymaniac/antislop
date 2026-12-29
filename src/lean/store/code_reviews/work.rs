@@ -39,18 +39,21 @@ impl Store {
     ) -> Result<Vec<ReviewFinding>> {
         let db = self.db();
         let kind = role.split_inclusive(':').next().unwrap_or(role);
-        let mut statement = db.prepare(&format!(
-            "SELECT {} FROM code_review_findings
+        query_rows(
+            &db,
+            &format!(
+                "SELECT {} FROM code_review_findings
              WHERE review=?1 AND state NOT IN ('candidate','rejected','repeated')
              AND (part IN (SELECT w.part FROM code_review_work w WHERE w.review=?1 AND w.role=?2
                   AND NOT EXISTS(SELECT 1 FROM code_review_work later WHERE later.review=?1
                       AND later.part=w.part AND later.id>w.id AND later.role LIKE ?3||'%'))
                OR number IN (SELECT finding FROM code_review_work WHERE review=?1 AND role=?2))
              ORDER BY number",
-            findings::columns()
-        ))?;
-        let rows = statement.query_map(params![review, role, kind], findings::decode_finding)?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+                findings::columns()
+            ),
+            params![review, role, kind],
+            findings::decode_finding,
+        )
     }
 
     pub fn code_review_choices(&self, review: &str) -> Result<Choices> {

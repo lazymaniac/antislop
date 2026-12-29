@@ -1,5 +1,6 @@
 use super::*;
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crate::lean::tui::tests::mouse_event;
+use crossterm::event::{MouseButton, MouseEventKind};
 #[test]
 fn double_click_word_and_backwards_drag() {
     let area = ratatui::layout::Rect::new(0, 0, 12, 2);
@@ -8,18 +9,12 @@ fn double_click_word_and_backwards_drag() {
     buf.set_string(0, 1, "two", ratatui::style::Style::default());
     let mut selection = TextSelection::default();
     selection.draw_scrolled(&mut buf, Some(area), "chat".into(), 0);
-    let mouse = |kind, column, row| MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    };
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 6, 0));
-    selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 6, 0));
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 6, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 6, 0));
+    selection.mouse(mouse_event(MouseEventKind::Up(MouseButton::Left), 6, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 6, 0));
     assert_eq!(selection.text().as_deref(), Some("café"));
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2, 1));
-    selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 4, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 2, 1));
+    selection.mouse(mouse_event(MouseEventKind::Drag(MouseButton::Left), 4, 0));
     assert_eq!(selection.text().as_deref(), Some("café\ntwo"));
     buf.set_string(0, 0, "changed", ratatui::style::Style::default());
     selection.draw_scrolled(&mut buf, Some(area), "chat".into(), 0);
@@ -33,22 +28,16 @@ fn sgr_press_run_extends_the_selection_like_a_drag() {
     buf.set_string(0, 1, "gamma", ratatui::style::Style::default());
     let mut selection = TextSelection::default();
     selection.draw_scrolled(&mut buf, Some(area), "chat".into(), 0);
-    let mouse = |kind, column, row| MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    };
     // SGR terminals send a press for the initial click and another press for
     // every held movement; only the release distinguishes the end.
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0, 0));
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 0));
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 9, 0));
-    selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 9, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 0, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 4, 0));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 9, 0));
+    selection.mouse(mouse_event(MouseEventKind::Up(MouseButton::Left), 9, 0));
     assert_eq!(selection.text().as_deref(), Some("alpha beta"));
     // A later independent click still restarts the selection.
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0, 1));
-    selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 0, 1));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 0, 1));
+    selection.mouse(mouse_event(MouseEventKind::Up(MouseButton::Left), 0, 1));
     assert_eq!(selection.text().as_deref(), None);
 }
 #[test]
@@ -61,15 +50,9 @@ fn wrapped_rows_keep_whole_clusters_and_viewport_storage() {
     }
     let mut selection = TextSelection::default();
     selection.draw_scrolled(&mut buffer, Some(area), "wrapped".into(), 0);
-    let mouse = |kind, column, row| MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    };
     // Start on the second display column of the family emoji.
-    selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 3, 0));
-    selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 3, 1));
+    selection.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), 3, 0));
+    selection.mouse(mouse_event(MouseEventKind::Drag(MouseButton::Left), 3, 1));
     assert_eq!(selection.text().as_deref(), Some("👩‍👩‍👧‍👦\ncafé"));
     assert!(selection.cells.len() <= usize::from(area.width) * usize::from(area.height));
 }

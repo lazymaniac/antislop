@@ -249,10 +249,7 @@ fn prepare_agent(
 ) -> Result<PreparedAgent> {
     let (profile_name, effort, spec) = agent_spec(core, state, profile);
     if let Some((id, _reviewer)) = task_role(&state.role) {
-        let task = core
-            .store
-            .task_by_id(id)?
-            .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+        let task = core.store.require_task(id)?;
         let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
         contract.require_not_deferred()?;
     }
@@ -405,10 +402,7 @@ fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
     let Some((id, reviewer)) = task_role(&state.role) else {
         return Ok(());
     };
-    let task = core
-        .store
-        .task_by_id(id)?
-        .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+    let task = core.store.require_task(id)?;
     let contract: TaskContract = serde_json::from_value(task.spec)?;
     if reviewer {
         // The turn must be an exactly-registered marked review turn

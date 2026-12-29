@@ -104,10 +104,7 @@ impl Store {
     }
 
     fn conversations_matching(&self, query: &str) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare(query)?;
-        let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_column(&self.db(), query, [])
     }
 
     fn has_row(&self, query: &str, conversation: &str) -> Result<bool> {
@@ -124,9 +121,13 @@ fn insert_pause(tx: &Transaction<'_>, conversation: &str) -> Result<usize> {
 }
 
 fn append_paused_event(tx: &Transaction<'_>, conversation: &str, paused: bool) -> Result<()> {
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,NULL,'paused',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, json!({"paused": paused}).to_string()],
+    mail_and_events::insert_event(
+        tx,
+        conversation,
+        None,
+        None,
+        "paused",
+        &json!({"paused": paused}),
     )?;
     Ok(())
 }

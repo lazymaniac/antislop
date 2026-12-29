@@ -267,6 +267,7 @@ fn dispatch_event(app: &mut App, event: Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
     use crate::lean::tui::{Update, update_channel};
     use std::sync::mpsc;
 
@@ -442,13 +443,7 @@ mod tests {
                 .status
                 .contains("raw terminal draw failure")
         );
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        let text: String = terminal_text(&terminal);
         assert!(
             text.contains("raw terminal draw failure"),
             "the recovered rendering error must be visible, not hidden by a field diagnostic: {text}"

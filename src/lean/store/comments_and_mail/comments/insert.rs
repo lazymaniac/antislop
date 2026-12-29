@@ -7,18 +7,8 @@ pub(in crate::lean::store::comments_and_mail) fn insert_draft_comment(
     comment: &Comment,
     stored_text: &str,
 ) -> Result<Comment> {
-    let now = now_ms();
-    tx.execute(
-        "INSERT INTO comments(conversation_id,plan_id,target,label,text,status,message,created_ms,updated_ms) VALUES(?1,?2,?3,?4,?5,'draft',0,?6,?6)",
-        params![conversation, comment.plan_id, comment.target, comment.label, stored_text, now],
-    )?;
-    let draft = Comment {
-        id: tx.last_insert_rowid() as u64,
-        status: "draft".into(),
-        message: 0,
-        ..comment.clone()
-    };
-    append_comment_event(store, tx, conversation, &draft)?;
+    let draft = insert_comment_row(tx, conversation, comment, stored_text, "draft", now_ms())?;
+    append_comment_event(store, tx, conversation, &draft, None)?;
     Ok(draft)
 }
 
@@ -27,10 +17,23 @@ pub(in crate::lean::store::comments_and_mail) fn append_comment_event(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     comment: &Comment,
+    anchor: Option<CommentAnchor<'_>>,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,?3,'comment',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, store.comment_payload(comment)?.to_string(), comment.plan_id],
+    let mut payload = store.comment_payload(comment)?;
+    if let Some(anchor) = anchor {
+        payload["round"] = serde_json::to_value(anchor.round)?;
+        payload["run"] = serde_json::to_value(anchor.run)?;
+        if let Some(revision) = anchor.diff_revision {
+            payload["diff_revision"] = serde_json::to_value(revision)?;
+        }
+    }
+    mail_and_events::insert_event(
+        tx,
+        conversation,
+        None,
+        comment.plan_id.as_deref(),
+        "comment",
+        &payload,
     )?;
     Ok(())
 }
@@ -45,89 +48,46 @@ pub(in crate::lean::store::comments_and_mail) fn persist_comment(
 ) -> Result<Comment> {
     let stored = store.content.encode(&comment.text)?;
     let now = now_ms();
-    let id = insert_comment_row(tx, conversation, comment, &stored, now)?;
-    let message_text = store.content.encode(&text(id))?;
-    let message = insert_comment_message(
+    let mut saved = insert_comment_row(tx, conversation, comment, &stored, "open", now)?;
+    let message_text = store.content.encode(&text(saved.id))?;
+    saved.message = insert_message_at(
         tx,
         conversation,
+        "user",
         &message_text,
+        saved.plan_id.as_deref(),
         now,
-        comment.plan_id.as_deref(),
     )?;
-    let saved = link_comment_message(tx, id, message, comment)?;
-    save_comment_metadata(store, tx, conversation, &saved, anchor)?;
+    set_comment_message(tx, saved.id, saved.message)?;
+    tx.execute(
+        "INSERT INTO comment_scopes(comment_id,round,run) VALUES(?1,?2,?3)",
+        params![saved.id as i64, anchor.round, anchor.run],
+    )?;
+    append_comment_event(store, tx, conversation, &saved, Some(anchor))?;
     Ok(saved)
 }
 
-fn link_comment_message(
-    tx: &rusqlite::Transaction<'_>,
-    id: u64,
-    message: u64,
-    comment: &Comment,
-) -> Result<Comment> {
-    set_comment_message(tx, id, message)?;
-    Ok(Comment {
-        id,
-        status: "open".into(),
-        message,
-        ..comment.clone()
-    })
-}
-
-pub(in crate::lean::store::comments_and_mail) fn insert_comment_row(
+fn insert_comment_row(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     comment: &Comment,
     stored_text: &str,
+    status: &str,
     now: i64,
-) -> Result<u64> {
+) -> Result<Comment> {
     tx.execute(
-        "INSERT INTO comments(conversation_id,plan_id,target,label,text,status,message,created_ms,updated_ms) VALUES(?1,?2,?3,?4,?5,'open',0,?6,?6)",
-        params![conversation, comment.plan_id, comment.target, comment.label, stored_text, now],
+        "INSERT INTO comments(conversation_id,plan_id,target,label,text,status,message,created_ms,updated_ms) VALUES(?1,?2,?3,?4,?5,?6,0,?7,?7)",
+        params![conversation, comment.plan_id, comment.target, comment.label, stored_text, status, now],
     )?;
-    Ok(tx.last_insert_rowid() as u64)
+    Ok(Comment {
+        id: tx.last_insert_rowid() as u64,
+        status: status.into(),
+        message: 0,
+        ..comment.clone()
+    })
 }
 
-pub(in crate::lean::store::comments_and_mail) fn insert_comment_message(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    text: &str,
-    now: i64,
-    plan_id: Option<&str>,
-) -> Result<u64> {
-    tx.execute(
-        "INSERT INTO messages(conversation_id,author,text,created_ms) VALUES(?1,'user',?2,?3)",
-        params![conversation, text, now],
-    )?;
-    let message = tx.last_insert_rowid() as u64;
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,?3,'message',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, serde_json::json!({"seq": message, "author": "user", "text": text}).to_string(), plan_id],
-    )?;
-    Ok(message)
-}
-
-pub(in crate::lean::store::comments_and_mail) fn append_scoped_comment_event(
-    store: &Store,
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    comment: &Comment,
-    anchor: CommentAnchor<'_>,
-) -> Result<()> {
-    let mut payload = store.comment_payload(comment)?;
-    payload["round"] = serde_json::to_value(anchor.round)?;
-    payload["run"] = serde_json::to_value(anchor.run)?;
-    if let Some(revision) = anchor.diff_revision {
-        payload["diff_revision"] = serde_json::to_value(revision)?;
-    }
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,?3,'comment',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, payload.to_string(), comment.plan_id],
-    )?;
-    Ok(())
-}
-
-pub(in crate::lean::store::comments_and_mail) fn set_comment_message(
+pub(super) fn set_comment_message(
     tx: &rusqlite::Transaction<'_>,
     comment_id: u64,
     message: u64,
@@ -137,18 +97,4 @@ pub(in crate::lean::store::comments_and_mail) fn set_comment_message(
         params![message as i64, comment_id as i64],
     )?;
     Ok(())
-}
-
-fn save_comment_metadata(
-    store: &Store,
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    comment: &Comment,
-    anchor: CommentAnchor<'_>,
-) -> Result<()> {
-    tx.execute(
-        "INSERT INTO comment_scopes(comment_id,round,run) VALUES(?1,?2,?3)",
-        params![comment.id as i64, anchor.round, anchor.run],
-    )?;
-    append_scoped_comment_event(store, tx, conversation, comment, anchor)
 }

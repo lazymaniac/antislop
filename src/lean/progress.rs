@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::Digest;
 
 use crate::lean::tasks::{Verdict, counted_status};
 
@@ -99,8 +98,7 @@ impl Run {
 }
 
 fn basis(spec: &Value, generation: i64) -> String {
-    let digest = sha2::Sha256::digest(format!("{generation}:{spec}"));
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hash(format!("{generation}:{spec}"))
 }
 impl Progress {
     /// The first rejection establishes a baseline; subsequent rejection must close an earlier obligation.

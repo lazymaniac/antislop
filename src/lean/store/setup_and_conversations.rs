@@ -12,6 +12,16 @@ use schema::{
 };
 use std::path::PathBuf;
 
+impl Conversation {
+    pub(super) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            created_ms: row.get(2)?,
+        })
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let mut connection = Connection::open(path)?;
@@ -88,6 +98,10 @@ impl Store {
         self.connection.lock().expect("store mutex")
     }
 
+    pub(in crate::lean) fn lock_content(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.content_write.lock().expect("content write mutex")
+    }
+
     /// Commits the entire operation on success. An error drops the transaction
     /// and rolls back its writes before the database lock is released.
     pub(super) fn transaction<T>(
@@ -148,38 +162,23 @@ impl Store {
             .query_row(
                 "SELECT id,project,created_ms FROM conversations WHERE id=?1",
                 [id],
-                |row| {
-                    Ok(Conversation {
-                        id: row.get(0)?,
-                        project: row.get(1)?,
-                        created_ms: row.get(2)?,
-                    })
-                },
+                Conversation::from_row,
             )
             .optional()?
             .ok_or_else(|| Error::Invalid(format!("no conversation {id}")))
     }
 
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        query_rows(
+            &self.db(),
             "SELECT id,project,created_ms FROM conversations ORDER BY created_ms DESC LIMIT 200",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(Conversation {
-                id: row.get(0)?,
-                project: row.get(1)?,
-                created_ms: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+            [],
+            Conversation::from_row,
+        )
     }
 
     pub(in crate::lean) fn conversation_ids(&self) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT id FROM conversations")?;
-        let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_column(&self.db(), "SELECT id FROM conversations", [])
     }
 
     /// Permanently removes a stopped conversation and its persisted history.
@@ -187,7 +186,7 @@ impl Store {
     pub fn delete_session(&self, conversation: &str) -> Result<Option<String>> {
         // Match add_message's lock order: content writes acquire this before
         // the database mutex and keep it until their reference is committed.
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
@@ -235,7 +234,7 @@ impl Store {
         text: &str,
         paths: &[PathBuf],
     ) -> Result<Message> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut images = Vec::with_capacity(paths.len());
         for path in paths {
             let metadata = std::fs::metadata(path).map_err(|error| {
@@ -322,7 +321,7 @@ impl Store {
         payload: &Value,
         message: Option<&str>,
     ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let stored_message = message.map(|text| self.content.encode(text)).transpose()?;
         self.transaction(|tx| {
             append_run_event(tx, conversation, Some(plan), "code_review", payload.clone())?;
@@ -358,27 +357,25 @@ pub(super) fn insert_message(
     author: &str,
     stored_text: &str,
 ) -> Result<u64> {
-    tx.execute(
-        "INSERT INTO messages(conversation_id,author,text,created_ms) VALUES(?1,?2,?3,?4)",
-        params![conversation, author, stored_text, now_ms()],
-    )?;
-    let sequence = tx.last_insert_rowid() as u64;
-    insert_message_event(tx, conversation, author, stored_text, sequence)?;
-    Ok(sequence)
+    insert_message_at(tx, conversation, author, stored_text, None, now_ms())
 }
 
-fn insert_message_event(
-    tx: &rusqlite::Transaction<'_>,
+pub(super) fn insert_message_at(
+    tx: &Transaction<'_>,
     conversation: &str,
     author: &str,
-    text: &str,
-    sequence: u64,
-) -> Result<()> {
+    stored_text: &str,
+    plan: Option<&str>,
+    now: i64,
+) -> Result<u64> {
     tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,NULL,'message',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, serde_json::json!({"seq": sequence, "author": author, "text": text}).to_string()],
+        "INSERT INTO messages(conversation_id,author,text,created_ms) VALUES(?1,?2,?3,?4)",
+        params![conversation, author, stored_text, now],
     )?;
-    Ok(())
+    let sequence = tx.last_insert_rowid() as u64;
+    let payload = serde_json::json!({"seq":sequence,"author":author,"text":stored_text});
+    mail_and_events::insert_event(tx, conversation, None, plan, "message", &payload)?;
+    Ok(sequence)
 }
 
 impl Store {

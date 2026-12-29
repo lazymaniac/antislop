@@ -1,5 +1,5 @@
-use super::RoundState;
 use super::{ContinuationPhase, continuation_phase};
+use super::{Execution, RoundState};
 use crate::lean::core::plan::helpers::resume_scratch;
 use crate::lean::core::task::verification;
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
@@ -465,74 +465,61 @@ pub(super) fn is_recheck(
         .any(|mail| mail.kind == "agent_work"))
 }
 
-pub(super) struct WorkerRound<'a> {
-    pub core: &'a Arc<Core>,
-    pub conversation: &'a str,
-    pub task: &'a Task,
-    pub cancel: &'a AtomicBool,
-    pub spec: &'a TaskContract,
-    pub workdir: &'a Path,
-    pub project_text: &'a str,
-    pub add_dirs: &'a [PathBuf],
-    pub upstream: &'a str,
-    pub worker: &'a str,
-    pub round: u32,
-    pub state: &'a RoundState,
-    pub recheck: bool,
-    pub recovery_origin: Option<String>,
-    /// Failed project checks the worker must fix in this same round.
-    pub failure: Option<&'a str>,
-}
-
-pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
-    if input.recheck {
-        return Ok(Some(
-            input
-                .core
-                .store
-                .completed_task_output(input.task)?
-                .to_string(),
-        ));
-    }
-    run_worker_round(input)
-}
-
-fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
-    let setup = worker_setup(&input);
-    run_worker_turn(
-        input.core,
-        input.cancel,
-        setup,
-        input.project_text,
-        input.spec,
-        input
-            .failure
-            .map(str::to_owned)
-            .or_else(|| continuation(input.round, input.state, input.spec)),
-        input.upstream,
-    )
-}
-
-fn run_worker_turn(
-    core: &Core,
-    cancel: &AtomicBool,
-    setup: TurnSetup<'_>,
-    project_text: &str,
-    spec: &TaskContract,
-    continuation: Option<String>,
-    upstream: &str,
-) -> Result<Option<String>> {
-    let notice = announced_checks(core, spec);
-    core.turn(setup, cancel, |_, inputs| {
-        let spec = inputs.task_contract(spec, crate::lean::agent_tools::turn_inputs::ReadFor::Work);
-        let mut prompt =
-            tasks::worker_turn_prompt(project_text, &spec, continuation.as_deref(), upstream);
-        if !notice.is_empty() {
-            prompt.push_str("\n\n");
-            prompt.push_str(&notice);
+impl Execution<'_> {
+    pub(super) fn worker_report(
+        &self,
+        round: u32,
+        state: &RoundState,
+        recheck: bool,
+        recovery_origin: Option<String>,
+        failure: Option<&str>,
+    ) -> Result<Option<String>> {
+        if recheck {
+            return Ok(Some(
+                self.core
+                    .store
+                    .completed_task_output(self.task)?
+                    .to_string(),
+            ));
         }
-        Ok(prompt)
-    })
+        let setup = TurnSetup {
+            add_dirs: worker_dirs(&self.spec, &self.add_dirs),
+            recovery_origin,
+            assignment: Some(store::WorkflowAssignment::for_task("task", &self.task.id)),
+            ..TurnSetup::for_round(
+                self.conversation,
+                self.task,
+                round,
+                self.worker.clone(),
+                self.core
+                    .config_snapshot()
+                    .resolve_chain(self.spec.kind, RoleKind::Executor),
+                self.workdir.clone(),
+            )
+        };
+        // A failed check is repaired in the same round, ahead of any follow-up.
+        let continuation = failure
+            .map(str::to_owned)
+            .or_else(|| continuation(round, state, &self.spec));
+        let notice = announced_checks(self.core, &self.spec);
+        self.core.turn(setup, self.cancel, |_, inputs| {
+            let spec = inputs.task_contract(
+                &self.spec,
+                crate::lean::agent_tools::turn_inputs::ReadFor::Work,
+            );
+            let mut prompt = tasks::worker_turn_prompt(
+                &self.workdir.to_string_lossy(),
+                &spec,
+                continuation.as_deref(),
+                &self.upstream,
+            );
+            if !notice.is_empty() {
+                prompt.push_str("\n\n");
+                prompt.push_str(&notice);
+            }
+            Ok(prompt)
+        })
+    }
 }
 
 /// Only committed code results are verified.
@@ -541,25 +528,6 @@ fn announced_checks(core: &Core, spec: &TaskContract) -> String {
         return String::new();
     }
     verification::announced_checks(&core.config_snapshot().verification.commands)
-}
-
-fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
-    TurnSetup {
-        add_dirs: worker_dirs(input.spec, input.add_dirs),
-        recovery_origin: input.recovery_origin.clone(),
-        assignment: Some(store::WorkflowAssignment::for_task("task", &input.task.id)),
-        ..TurnSetup::for_round(
-            input.conversation,
-            input.task,
-            input.round,
-            input.worker.to_owned(),
-            input
-                .core
-                .config_snapshot()
-                .resolve_chain(input.spec.kind, RoleKind::Executor),
-            input.workdir.to_path_buf(),
-        )
-    }
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {

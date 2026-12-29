@@ -32,9 +32,9 @@ impl Store {
         Ok(plan)
     }
 
-    /// Compliance roles can inspect text results of the exact run bound at launch.
+    /// Coordinating roles can inspect text results of the exact run bound at launch.
     /// They cannot inherit access from a newer draft or a different conversation.
-    pub(in crate::lean) fn audit_dependency_scope(
+    pub(in crate::lean) fn plan_dependency_scope(
         &self,
         conversation: &str,
         role: &str,
@@ -69,15 +69,11 @@ impl Store {
                 "historical result belongs to another conversation",
             )?;
             reports.extend(self.worker_report_references(&ancestor, &source)?);
-            let sources = {
-                let db = self.db();
-                let mut query = db.prepare("SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation<=?2 UNION SELECT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1")?;
-                query
-                    .query_map(params![ancestor.id, ancestor.input_generation], |row| {
-                        row.get::<_, String>(0)
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?
-            };
+            let sources = query_column::<String>(
+                &self.db(),
+                "SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation<=?2 UNION SELECT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1",
+                params![ancestor.id, ancestor.input_generation],
+            )?;
             for id in sources {
                 pending.push(self.task_by_id(&id)?.ok_or_else(|| {
                     Error::Invalid("historical result producer disappeared".into())
@@ -111,26 +107,24 @@ impl Store {
         ancestor: &Task,
         current: &Task,
     ) -> Result<Vec<ReportReference>> {
-        let db = self.db();
-        let mut query = db.prepare("SELECT t.id,s.round,x.generation,length(cast(json_extract(r.result,'$.report') as blob)),json_extract(r.result,'$.type') FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation<=?3 AND t.status='done' AND t.role='worker:'||?1 AND json_extract(r.result,'$.type') IN ('completed','blocked') ORDER BY x.generation DESC,s.round DESC,t.started_ms DESC,t.rowid DESC")?;
-        Ok(query
-            .query_map(
-                params![ancestor.id, ancestor.round, ancestor.input_generation],
-                |row| {
-                    let generation = row.get(2)?;
-                    Ok(ReportReference {
-                        result_ref: row.get(0)?,
-                        round: row.get(1)?,
-                        input_generation: generation,
-                        bytes: row.get::<_, i64>(3)? as u64,
-                        result_type: row.get(4)?,
-                        producer_task: ancestor.id.clone(),
-                        current_inputs: ancestor.id == current.id
-                            && generation == current.input_generation,
-                    })
-                },
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+        query_rows(
+            &self.db(),
+            "SELECT t.id,s.round,x.generation,length(cast(json_extract(r.result,'$.report') as blob)),json_extract(r.result,'$.type') FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation<=?3 AND t.status='done' AND t.role='worker:'||?1 AND json_extract(r.result,'$.type') IN ('completed','blocked') ORDER BY x.generation DESC,s.round DESC,t.started_ms DESC,t.rowid DESC",
+            params![ancestor.id, ancestor.round, ancestor.input_generation],
+            |row| {
+                let generation = row.get(2)?;
+                Ok(ReportReference {
+                    result_ref: row.get(0)?,
+                    round: row.get(1)?,
+                    input_generation: generation,
+                    bytes: row.get::<_, i64>(3)? as u64,
+                    result_type: row.get(4)?,
+                    producer_task: ancestor.id.clone(),
+                    current_inputs: ancestor.id == current.id
+                        && generation == current.input_generation,
+                })
+            },
+        )
     }
 
     pub(in crate::lean) fn referenced_worker_report(

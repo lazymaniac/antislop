@@ -84,6 +84,8 @@ mod tests {
     use super::*;
     use crate::lean::daemon::{TerminalRequest, socket};
     use crate::lean::store::SessionInfo;
+    use crate::lean::tui::tests::terminal_text;
+    use crate::lean::tui::tests::{left_press, mouse_event};
     use crate::test_resources::tempdir;
     use crossterm::event::KeyEvent;
     use ratatui::{Terminal, backend::TestBackend};
@@ -146,12 +148,7 @@ mod tests {
                 );
                 app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
                 app.paste("MODAL-ONLY 👩‍💻");
-                app.mouse(event::MouseEvent {
-                    kind: event::MouseEventKind::ScrollDown,
-                    column: 2,
-                    row: 2,
-                    modifiers: KeyModifiers::NONE,
-                });
+                app.mouse(mouse_event(event::MouseEventKind::ScrollDown, 2, 2));
                 app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                 assert!(
                     received.try_recv().is_err(),
@@ -363,13 +360,7 @@ mod tests {
         );
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let output = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let output = terminal_text(&terminal);
         assert_eq!(app.workbench_terminal_owner(), "worker:t1");
         assert!(output.contains("pinned worker output"), "{output}");
         assert!(app.navigation.presentation().pinned);
@@ -665,13 +656,7 @@ mod tests {
             );
 
             terminal.draw(|frame| app.draw(frame)).unwrap();
-            let rendered = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let rendered = terminal_text(&terminal);
             assert!(rendered.contains(&marker), "{phase}: {rendered}");
             assert_eq!(app.native_views.len(), 1);
             assert!(app.native_views.contains_key(&key));
@@ -1262,12 +1247,7 @@ mod tests {
             .unwrap();
         wait_for_handle(&view, "h3");
         view.send(Command::Input(Input::Mouse {
-            event: event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: 1,
-                row: 1,
-                modifiers: KeyModifiers::NONE,
-            },
+            event: left_press(1, 1),
         }))
         .unwrap();
         wait_for_handle(&view, "h4");
@@ -1767,12 +1747,7 @@ mod tests {
         for input in [
             Input::Scroll { lines: 2 },
             Input::Mouse {
-                event: event::MouseEvent {
-                    kind: event::MouseEventKind::ScrollDown,
-                    column: 0,
-                    row: 0,
-                    modifiers: KeyModifiers::NONE,
-                },
+                event: mouse_event(event::MouseEventKind::ScrollDown, 0, 0),
             },
             Input::Key {
                 event: event::KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
@@ -2035,13 +2010,7 @@ mod tests {
             }
             app.sync_native_views();
             terminal.draw(|frame| app.draw(frame)).unwrap();
-            let text = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let text = terminal_text(terminal);
             assert!(app.notice.is_none(), "{label}: {:?}", app.notice);
             assert!(!text.contains("disconnected"), "{label}: {text}");
             assert!(!text.contains("detached"), "{label}: {text}");
@@ -2135,12 +2104,7 @@ mod tests {
         app.native_send(Input::Scroll { lines: 2 });
         pump_app(&mut app, &receiver, &mut terminal, "scroll", attached("h2"));
         app.native_send(Input::Mouse {
-            event: event::MouseEvent {
-                kind: event::MouseEventKind::ScrollDown,
-                column: 1,
-                row: 1,
-                modifiers: KeyModifiers::NONE,
-            },
+            event: mouse_event(event::MouseEventKind::ScrollDown, 1, 1),
         });
         pump_app(&mut app, &receiver, &mut terminal, "mouse", attached("h3"));
         still_native(&app);
@@ -2241,13 +2205,7 @@ mod tests {
         details.selected_round = Some(1);
         details.native.clear();
         terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect::<String>();
+        let text = terminal_text(&terminal);
         assert!(!text.contains("native-marker"));
         assert!(text.contains("L resume this session"));
     }

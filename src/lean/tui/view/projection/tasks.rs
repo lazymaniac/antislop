@@ -99,7 +99,7 @@ fn report_task_selection(
         .task_meta
         .get(id)
         .and_then(|meta| meta.options_for.as_deref())
-        .and_then(|target| view.tasks.iter().find(|task| task.id == target))
+        .and_then(|target| view.task_by_id(target))
         .map(|task| task.title.as_str())
         .unwrap_or(&progress.title);
     view.system_card(

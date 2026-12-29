@@ -205,5 +205,19 @@ pub(in crate::lean) struct RevisionLease<'a> {
     pub request: &'a str,
 }
 
+pub(in crate::lean) enum DirectRevision<'a> {
+    Reviewed(&'a RevisionLease<'a>),
+    Rigor(crate::lean::tasks::Team, &'a str),
+}
+
+pub(in crate::lean) struct RevisionApply<'a> {
+    pub conversation: &'a str,
+    pub revision: &'a PlanRevision,
+    pub baseline: &'a [Task],
+    pub specs: &'a [TaskContract],
+    pub affected: &'a std::collections::BTreeSet<String>,
+    pub is_accepted: bool,
+}
+
 #[path = "plan_revision/apply.rs"]
 mod apply;

@@ -216,9 +216,7 @@ fn agent_items(view: &View, dot: &str) -> Vec<(String, Action)> {
                 let task_key = task_role(&stage.id.0).and(stage.id.0.split_once(':'));
                 let label = if let Some((role, id)) = task_key {
                     let title = view
-                        .tasks
-                        .iter()
-                        .find(|task| task.id == id)
+                        .task_by_id(id)
                         .map_or(unit.title.as_str(), |task| task.title.as_str());
                     format!("{id} task {dot} {title} {dot} {role}")
                 } else {

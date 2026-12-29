@@ -199,11 +199,7 @@ fn settings_open_from_another_session_are_drawn_instead_of_the_screen() {
 }
 
 fn note_to_worker() -> Editor {
-    Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("my note"),
-    }
+    Editor::new("worker:t1", InputBuffer::with_text("my note"))
 }
 
 #[test]

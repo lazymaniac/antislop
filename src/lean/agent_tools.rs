@@ -41,12 +41,19 @@ fn planned_tasks(value: &Value) -> Result<Vec<PlannedTask>> {
         .collect()
 }
 
+fn can_read_plan(role: &str) -> bool {
+    matches!(
+        role,
+        ORCHESTRATOR | COMMENT_ORCHESTRATOR | "planner" | PLAN_REVIEWER | AUDITOR
+    ) || role.starts_with("code-review:")
+}
+
 fn revision_request_key(args: &Value) -> Result<String> {
     let mut payload = args.clone();
     if let Some(fields) = payload.as_object_mut() {
         fields.remove("turn");
     }
-    Ok(crate::hash(serde_json::to_vec(&payload)?))
+    crate::hash_json(&payload)
 }
 
 impl Core {

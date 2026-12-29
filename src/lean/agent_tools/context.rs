@@ -13,12 +13,7 @@ impl Core {
     ) -> Result<Value> {
         let task_reader = task_role(role);
         require(
-            task_reader.is_some() && tool == "read_task_contract"
-                || matches!(
-                    role,
-                    ORCHESTRATOR | COMMENT_ORCHESTRATOR | "planner" | PLAN_REVIEWER | AUDITOR
-                )
-                || role.starts_with("code-review:"),
+            task_reader.is_some() && tool == "read_task_contract" || can_read_plan(role),
             "tool unavailable for this role",
         )?;
         let plan = self.store.dependency_plan(conversation, role, turn)?;
@@ -46,10 +41,7 @@ impl Core {
                     ))
                 })?;
             if let Some((id, _)) = task_reader {
-                let own = self
-                    .store
-                    .task_by_id(id)?
-                    .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+                let own = self.store.require_task(id)?;
                 require(
                     own.plan_id == plan
                         && (target.id == id || own.spec["options_for"] == target.spec["id"]),
@@ -74,7 +66,7 @@ impl Core {
             self.store.plan_revision(&plan)? == revision,
             "plan context revision changed while reading; reread without cursor",
         )?;
-        let binding = crate::hash(serde_json::to_vec(&(
+        let binding = crate::hash_json(&(
             conversation,
             role,
             turn,
@@ -83,7 +75,7 @@ impl Core {
             tool,
             &args["task"],
             crate::hash(text.as_bytes()),
-        ))?);
+        ))?;
         if let Some(cursor) = args["cursor"].as_str() {
             require(
                 cursor
@@ -105,13 +97,7 @@ impl Core {
         turn: &str,
         args: &Value,
     ) -> Result<Value> {
-        require(
-            matches!(
-                role,
-                ORCHESTRATOR | COMMENT_ORCHESTRATOR | "planner" | PLAN_REVIEWER | AUDITOR
-            ) || role.starts_with("code-review:"),
-            "tool unavailable for this role",
-        )?;
+        require(can_read_plan(role), "tool unavailable for this role")?;
         let plan = self.store.dependency_plan(conversation, role, turn)?;
         let reference = required_text(args, "audit_ref")?;
         let seq = reference
@@ -133,7 +119,7 @@ impl Core {
             })?;
         let report = event.payload["report"].as_str();
         let text = report.unwrap_or("No separate auditor report was retained in this event. The verdict and findings remain available.");
-        let binding = crate::hash(serde_json::to_vec(&(conversation, role, turn, &reference))?);
+        let binding = crate::hash_json(&(conversation, role, turn, &reference))?;
         let (text, cursor) = page_text(text, &binding, args)?;
         Ok(
             json!({"audit_ref":reference,"plan":plan,"report":text,"report_available":report.is_some(),"verdict":{"approved":event.payload["approved"],"findings":event.payload["findings"],"error":event.payload["error"]},"complete":cursor.is_none(),"cursor":cursor}),

@@ -23,10 +23,7 @@ impl Core {
         let (task_id, _) = task_role(role)
             .filter(|(_, reviewer)| *reviewer)
             .ok_or_else(|| crate::invalid("carry_findings requires a task reviewer"))?;
-        let task = self
-            .store
-            .task_by_id(task_id)?
-            .ok_or_else(|| crate::invalid("task no longer exists"))?;
+        let task = self.store.require_task(task_id)?;
         let (_, previous) = self
             .store
             .previous_task_review(conversation, &task, turn)?

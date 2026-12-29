@@ -172,25 +172,27 @@ fn portion_checks(db: &Connection, review: &str, position: u32) -> Result<Vec<St
 /// that is decided while the agent works stays among them.
 fn known_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<ReviewFinding>> {
     let own = "FROM code_review_findings c WHERE c.review=?1 AND c.part=?2 AND c.state='candidate'";
-    let mut statement = db.prepare(&format!(
-        "SELECT {} FROM code_review_findings
+    query_rows(
+        db,
+        &format!(
+            "SELECT {} FROM code_review_findings
          WHERE review=?1 AND part<>?2 AND state<>'note'
          AND path IN (SELECT c.path {own}) AND number<(SELECT MAX(c.number) {own})
          ORDER BY number",
-        columns()
-    ))?;
-    let rows = statement.query_map(params![review, position], decode_finding)?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+            columns()
+        ),
+        params![review, position],
+        decode_finding,
+    )
 }
 
 /// The row id and candidate id of every undecided finding of a part.
 fn candidate_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<(String, String)>> {
-    let mut statement = db.prepare(
+    query_rows(
+        db,
         "SELECT id,number FROM code_review_findings
          WHERE review=?1 AND part=?2 AND state='candidate' ORDER BY number",
-    )?;
-    let rows = statement.query_map(params![review, position], |row| {
-        Ok((row.get(0)?, finding_label(row.get(1)?)))
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        params![review, position],
+        |row| Ok((row.get(0)?, finding_label(row.get(1)?))),
+    )
 }

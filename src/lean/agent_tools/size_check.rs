@@ -17,8 +17,7 @@ impl Core {
         let Some((id, false)) = task_role(role) else {
             return Ok(());
         };
-        let task = self.store.task_by_id(id)?;
-        let task = task.ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+        let task = self.store.require_task(id)?;
         let exceptions = Exception::list(&args["size_exceptions"])?;
         // The reviewer reads the reason of a failed measurement; it must not
         // keep the author from finishing.

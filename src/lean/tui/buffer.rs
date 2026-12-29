@@ -67,11 +67,7 @@ impl InputBuffer {
     }
 
     pub fn new() -> Self {
-        Self {
-            text: String::new(),
-            cursor: 0,
-            preferred_col: None,
-        }
+        Self::default()
     }
 
     pub fn with_text(text: impl Into<String>) -> Self {

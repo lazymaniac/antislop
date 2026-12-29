@@ -22,7 +22,7 @@ impl Store {
         id: &str,
         end: Rechecked<'_>,
     ) -> Result<()> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
         let Some(review) = checking(&tx, session, id)? else {
@@ -71,7 +71,7 @@ impl Store {
     /// Makes each finding whose recheck may be repeated wait for it again and
     /// says whether there was one.
     pub(in crate::lean) fn repeat_rechecks(&self, review: &str) -> Result<bool> {
-        let _content_write = self.content_write.lock().expect("content write mutex");
+        let _content_write = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
         let ids = repeatable_rechecks(&tx, review)?;

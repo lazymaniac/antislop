@@ -322,86 +322,51 @@ fn insert_marker_and_pin_tx(
     insert_raw_marker_and_pin_tx(tx, task, generation, &encoded)
 }
 
-/// Admit a newly created pin only after the same candidate and encoding
-/// checks used by the public pin API. Carry uses the raw insertion above so
-/// a historical, structurally valid selection is copied without applying
-/// new limits or normalizing its obligations.
-fn insert_admitted_marker_and_pin_tx(
+/// Validate a proposed selection even if this generation is already pinned.
+/// A legacy review always uses the defaults from its retained contract.
+fn resolve_pin_tx(
     tx: &rusqlite::Transaction<'_>,
     task: &str,
     generation: i64,
-    risks: &[ReviewRiskSelection],
-) -> Result<()> {
-    validate_candidate(risks)?;
-    insert_marker_and_pin_tx(tx, task, generation, risks)
+    pin: ReviewPin<'_>,
+) -> Result<Vec<ReviewRiskSelection>> {
+    check_target(tx, task, generation)?;
+    if let ReviewPin::Candidate(candidate) = pin {
+        validate_candidate(candidate)?;
+    }
+    let risks = match read_binding(tx, task, generation)? {
+        ReviewRiskBinding::Pinned(risks) => return Ok(risks),
+        ReviewRiskBinding::Legacy(risks) => {
+            validate_candidate(&risks)?;
+            risks
+        }
+        ReviewRiskBinding::Unreviewed => match pin {
+            ReviewPin::Candidate(candidate) => candidate.to_vec(),
+            ReviewPin::RequirePinned => {
+                return Err(Error::Invalid(format!(
+                    "no pinned review risk selection for task {task} generation {generation}; pin a selection before registering a marked review turn"
+                )));
+            }
+        },
+    };
+    insert_marker_and_pin_tx(tx, task, generation, &risks)?;
+    Ok(risks)
 }
 
-/// Resolve a generation's selection inside `tx`, pinning it if this is the
-/// first insertion. Pinned generations return the original; legacy-reviewed
-/// generations pin the derived defaults (never the candidate); genuinely
-/// unreviewed generations pin the supplied candidate. Broken bindings error.
-pub(crate) fn resolve_pin_tx(
-    tx: &rusqlite::Transaction<'_>,
-    task: &str,
-    generation: i64,
-    candidate: &[ReviewRiskSelection],
-) -> Result<Vec<ReviewRiskSelection>> {
+fn check_target(db: &Connection, task: &str, generation: i64) -> Result<()> {
     crate::require(
         generation >= 0,
         "review risk generation must be non-negative",
     )?;
-    crate::require(task_exists_tx(tx, task)?, &format!("no task {task}"))?;
-    validate_candidate(candidate)?;
-    if let Some(risks) = paired_binding_tx(tx, task, generation)? {
-        return Ok(risks);
-    }
-    if marked_by_turn_tx(tx, task, generation)? {
-        return Err(required_binding_missing_error(task, generation));
-    }
-    if has_legacy_reviewer_tx(tx, task, generation)? {
-        let risks = legacy_defaults_tx(tx, task)?;
-        insert_admitted_marker_and_pin_tx(tx, task, generation, &risks)?;
-        return Ok(risks);
-    }
-    insert_admitted_marker_and_pin_tx(tx, task, generation, candidate)?;
-    Ok(candidate.to_vec())
-}
-
-/// Require an already-pinned generation (upgrading a legacy-reviewed
-/// generation by pinning its derived defaults first). Unreviewed generations
-/// error: they need a supplied candidate.
-pub(crate) fn require_pinned_tx(
-    tx: &rusqlite::Transaction<'_>,
-    task: &str,
-    generation: i64,
-) -> Result<Vec<ReviewRiskSelection>> {
-    crate::require(
-        generation >= 0,
-        "review risk generation must be non-negative",
-    )?;
-    crate::require(task_exists_tx(tx, task)?, &format!("no task {task}"))?;
-    if let Some(risks) = paired_binding_tx(tx, task, generation)? {
-        return Ok(risks);
-    }
-    if marked_by_turn_tx(tx, task, generation)? {
-        return Err(required_binding_missing_error(task, generation));
-    }
-    if has_legacy_reviewer_tx(tx, task, generation)? {
-        let risks = legacy_defaults_tx(tx, task)?;
-        insert_admitted_marker_and_pin_tx(tx, task, generation, &risks)?;
-        return Ok(risks);
-    }
-    Err(Error::Invalid(format!(
-        "no pinned review risk selection for task {task} generation {generation}; pin a selection before registering a marked review turn"
-    )))
+    crate::require(task_exists_tx(db, task)?, &format!("no task {task}"))
 }
 
 fn binding_from_db(db: &Connection, task: &str, generation: i64) -> Result<ReviewRiskBinding> {
-    crate::require(
-        generation >= 0,
-        "review risk generation must be non-negative",
-    )?;
-    crate::require(task_exists_tx(db, task)?, &format!("no task {task}"))?;
+    check_target(db, task, generation)?;
+    read_binding(db, task, generation)
+}
+
+fn read_binding(db: &Connection, task: &str, generation: i64) -> Result<ReviewRiskBinding> {
     if let Some(risks) = paired_binding_tx(db, task, generation)? {
         return Ok(ReviewRiskBinding::Pinned(risks));
     }
@@ -463,7 +428,7 @@ impl Store {
                 "review risk pin for task {task} is guarded by expected generation {expected_generation}, but the task is at generation {current} (requested {generation})"
             ),
         )?;
-        let risks = resolve_pin_tx(&tx, task, generation, candidate)?;
+        let risks = resolve_pin_tx(&tx, task, generation, ReviewPin::Candidate(candidate))?;
         tx.commit()?;
         Ok(risks)
     }
@@ -621,14 +586,7 @@ impl Store {
                 "review turn for task {task} is guarded by expected generation {expected_generation}, but the task is at generation {current}"
             ),
         )?;
-        match pin {
-            ReviewPin::Candidate(candidate) => {
-                let _pinned = resolve_pin_tx(tx, task, current, candidate)?;
-            }
-            ReviewPin::RequirePinned => {
-                let _pinned = require_pinned_tx(tx, task, current)?;
-            }
-        }
+        resolve_pin_tx(tx, task, current, pin)?;
         let turn = Self::insert_turn(
             tx,
             conversation,
@@ -716,24 +674,9 @@ pub(crate) fn carry_review_risk_tx(
             ),
         )?;
     }
-    let (risks, retained) = match paired_binding_tx(tx, source, source_generation)? {
-        Some(risks) => {
-            // Preserve the original JSON payload as well as its decoded
-            // values when carrying a historical pin.
-            let raw = pin_json_tx(tx, source, source_generation)?
-                .expect("a paired binding has a pin payload");
-            (risks, Some(raw))
-        }
-        None => {
-            if marked_by_turn_tx(tx, source, source_generation)? {
-                return Err(required_binding_missing_error(source, source_generation));
-            }
-            if has_legacy_reviewer_tx(tx, source, source_generation)? {
-                (legacy_defaults_tx(tx, source)?, None)
-            } else {
-                return Ok(None);
-            }
-        }
+    let source_binding = read_binding(tx, source, source_generation)?;
+    let Some(risks) = source_binding.risks() else {
+        return Ok(None);
     };
     // First-insert-wins on the destination, with the same broken-binding
     // guards as a fresh pin; an existing destination pin is decoded and
@@ -741,10 +684,13 @@ pub(crate) fn carry_review_risk_tx(
     if paired_binding_tx(tx, destination, destination_generation)?.is_some() {
         return Ok(Some(source_generation));
     }
-    if let Some(raw) = retained {
+    if matches!(source_binding, ReviewRiskBinding::Pinned(_)) {
+        // Carry the original JSON, including historical formatting.
+        let raw = pin_json_tx(tx, source, source_generation)?
+            .expect("a paired binding has a pin payload");
         insert_raw_marker_and_pin_tx(tx, destination, destination_generation, &raw)?;
     } else {
-        insert_marker_and_pin_tx(tx, destination, destination_generation, &risks)?;
+        insert_marker_and_pin_tx(tx, destination, destination_generation, risks)?;
     }
     Ok(Some(source_generation))
 }

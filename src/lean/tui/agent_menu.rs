@@ -90,10 +90,10 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
     }
     let row = |stage: &str| {
         let (id, _) = crate::lean::task_role(stage)?;
-        view.tasks.iter().find(|task| task.id == id)
+        view.task_by_id(id)
     };
     let task = unit.task.as_deref();
-    let task = task.and_then(|id| view.tasks.iter().find(|task| task.id == id));
+    let task = task.and_then(|id| view.task_by_id(id));
     let stage = unit.active_stage(view).id.0.as_str();
     let stopped = row(stage).is_some_and(|task| unblock::is_blocked(&task.status))
         || unit.id == WorkUnitId::FinalAudit && view.audit_retryable();

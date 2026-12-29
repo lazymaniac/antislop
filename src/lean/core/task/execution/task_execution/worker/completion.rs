@@ -74,16 +74,16 @@ fn finish_report(
 
 fn save_checkpoint(task: &mut Task, spec: &TaskContract, worktree: Option<&Path>) -> Result<()> {
     if let Some(path) = worktree {
-        task.result = Some(commit_worker_files(
-            path,
-            spec,
-            if spec.change_kind() == tasks::ChangeKind::Artifact {
-                git::CommitPurpose::ArtifactCheckpoint
-            } else {
-                git::CommitPurpose::Checkpoint
-            },
-            false,
-        )?);
+        task.result = Some(if spec.change_kind() == tasks::ChangeKind::Artifact {
+            git::commit_artifacts(
+                path,
+                &spec.outputs,
+                git::CommitPurpose::ArtifactCheckpoint,
+                false,
+            )?
+        } else {
+            git::commit_all(path, git::CommitPurpose::Checkpoint)?
+        });
     }
     Ok(())
 }
@@ -92,9 +92,7 @@ pub(in crate::lean) fn commit_round(
     task: &mut Task,
     spec: &TaskContract,
     worktree: Option<&Path>,
-    _round: u32,
     report: &str,
-    summary: &str,
     commit_message: &str,
 ) -> Result<Option<String>> {
     task.report = Some(report.to_owned());
@@ -109,7 +107,6 @@ pub(in crate::lean) fn commit_round(
     };
     task.result = Some(result.clone());
     let files = git::changed_files(path, base, &result)?;
-    let _effect = tasks::bound_cut(summary, tasks::EFFECT_LIMIT);
     spec.validate_change_paths(&files)?;
     committed_changes(task, worktree)
 }
@@ -123,19 +120,6 @@ pub(in crate::lean) fn committed_changes(
     };
     let stat = git::diff_stat(path, base, result)?;
     Ok(Some(tasks::changes_text(base, result, &stat)))
-}
-
-fn commit_worker_files(
-    path: &Path,
-    spec: &TaskContract,
-    purpose: git::CommitPurpose,
-    require_all: bool,
-) -> Result<String> {
-    if spec.change_kind() == tasks::ChangeKind::Artifact {
-        git::commit_artifacts(path, &spec.outputs, purpose, require_all)
-    } else {
-        git::commit_all(path, purpose)
-    }
 }
 
 #[cfg(test)]
@@ -265,9 +249,7 @@ mod tests {
                 &mut task,
                 &spec,
                 Some(&worktree),
-                1,
                 &completed.report,
-                &completed.effect.0,
                 &completed.commit_message,
             )
             .unwrap();
@@ -356,9 +338,7 @@ mod tests {
             &mut task,
             &spec,
             Some(&worktree),
-            1,
             "Raport z rozmowy: napraw załączniki",
-            "Podsumowanie ustaleń",
             "docs: napraw załączniki i podsumuj ustalenia",
         )
         .unwrap_err()
@@ -372,9 +352,7 @@ mod tests {
             &mut task,
             &spec,
             Some(&worktree),
-            1,
             "Raport z rozmowy: napraw załączniki",
-            "Podsumowanie ustaleń",
             "docs: napraw załączniki i podsumuj ustalenia",
         )
         .unwrap();

@@ -239,9 +239,7 @@ pub(super) fn addressed_deliveries(
             });
             let (address, round) = if let Some((id, reviewer)) = task_role {
                 let task = view
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == id || task.uuid.as_deref() == Some(id))
+                    .task_by_id_or_uuid(id)
                     .ok_or_else(|| format!("Task {id} is not in the current plan"))?;
                 let uuid = task
                     .uuid
@@ -335,11 +333,7 @@ mod tests {
             for suffix in ["", "z"] {
                 let mut view = View::default();
                 view.plan_doc = format!("first line\n  {quote}{suffix}  ");
-                let mut editor = Editor {
-                    diff_anchor: None,
-                    target: "plan:line:2".into(),
-                    input: InputBuffer::default(),
-                };
+                let mut editor = Editor::new("plan:line:2", InputBuffer::default());
                 editor.input.text = "  draft e\u{301} 👩‍💻\nsecond line  ".into();
                 assert_eq!(
                     comment_text(&editor, &view),
@@ -362,11 +356,7 @@ mod tests {
             ("plan:line:invalid", None),
             ("plan", None),
         ] {
-            let mut editor = Editor {
-                diff_anchor: None,
-                target: target.into(),
-                input: InputBuffer::default(),
-            };
+            let mut editor = Editor::new(target, InputBuffer::default());
             editor.input.text = "  draft\nunchanged  ".into();
             let expected = match quote {
                 Some(quote) => format!("> {quote}\n  draft\nunchanged  "),

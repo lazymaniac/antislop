@@ -171,10 +171,7 @@ impl Store {
     }
 
     fn identifiers(&self, query: &str, conversation: Option<&str>) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare(query)?;
-        let rows = statement.query_map([conversation], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        query_column(&self.db(), query, [conversation])
     }
 
     /// Older plans can have task rows without a separate plan record.

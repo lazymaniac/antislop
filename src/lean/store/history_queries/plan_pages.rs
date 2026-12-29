@@ -42,14 +42,12 @@ fn plan_ids(
     offset: usize,
     limit: usize,
 ) -> Result<Vec<String>> {
-    let mut statement = db.prepare(
+    query_rows(
+        db,
         "SELECT id FROM plans WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT ?2 OFFSET ?3",
-    )?;
-    Ok(statement
-        .query_map(params![conversation, limit as i64, offset as i64], |row| {
-            row.get(0)
-        })?
-        .collect::<std::result::Result<_, _>>()?)
+        params![conversation, limit as i64, offset as i64],
+        |row| row.get(0),
+    )
 }
 
 fn active_plan(db: &rusqlite::Connection, conversation: &str) -> Result<Option<String>> {

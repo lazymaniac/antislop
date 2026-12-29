@@ -3,7 +3,7 @@
 use super::*;
 use crate::lean::tui::Theme;
 use crate::lean::tui::input_owner::{InputKind, InputOwner};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crate::lean::tui::tests::left_press;
 use ratatui::{Terminal, backend::TestBackend};
 
 fn frame(app: &mut App, width: u16, height: u16, theme: &Theme) -> Vec<String> {
@@ -19,12 +19,7 @@ fn click(app: &mut App, needle: &str) {
     let rows = frame(app, 80, 24, &Theme::new(true, false));
     let row = rows.iter().position(|row| row.contains(needle)).unwrap();
     let column = rows[row].find(needle).unwrap();
-    app.mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: column as u16,
-        row: row as u16,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(column as u16, row as u16));
 }
 
 #[test]

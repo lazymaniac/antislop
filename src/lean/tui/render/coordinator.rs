@@ -144,6 +144,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
+    use crate::lean::tui::tests::{left_press, mouse_event};
     use crate::lean::tui::{
         Editor, InputBuffer, input_owner::InputKind, input_owner::InputOwner, palette::Help,
     };
@@ -328,11 +330,7 @@ mod tests {
         assert!(!app.navigation.presentation().pinned);
 
         app.details.as_mut().unwrap().editing = false;
-        app.editor = Some(Editor {
-            diff_anchor: None,
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text(""),
-        });
+        app.editor = Some(Editor::new("worker:t1", InputBuffer::with_text("")));
         for character in "pz,.".chars() {
             app.key(event::KeyEvent::new(
                 KeyCode::Char(character),
@@ -528,13 +526,7 @@ mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(11, 4)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>()
+        let text = terminal_text(&terminal)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -546,11 +538,7 @@ mod tests {
     #[test]
     fn short_multiline_editor_preserves_overlay_precedence() {
         let mut app = App::test_app();
-        app.editor = Some(Editor {
-            diff_anchor: None,
-            target: "plan:p1".into(),
-            input: InputBuffer::with_text("\n\n\n\n"),
-        });
+        app.editor = Some(Editor::new("plan:p1", InputBuffer::with_text("\n\n\n\n")));
         app.help = Some(Help::Comment);
         let mut terminal = Terminal::new(TestBackend::new(20, 7)).unwrap();
 
@@ -605,12 +593,7 @@ mod tests {
                 let send = app.direction_actions.unwrap().0;
                 app.show_help(Help::Chat);
                 assert!(app.help.is_some());
-                app.mouse(event::MouseEvent {
-                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                    column: send.x,
-                    row: send.y,
-                    modifiers: KeyModifiers::NONE,
-                });
+                app.mouse(left_press(send.x, send.y));
                 assert!(
                     !app.sending,
                     "a covering dialog isolates the dock's Send action"
@@ -631,12 +614,7 @@ mod tests {
             // The dock highlights the first option, so a row for any other
             // option only raises it: no surface opens and nothing is asked.
             let raise_own = find_choice(&app, super::super::direction::Action::Highlight(2));
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: raise_own.x,
-                row: raise_own.y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(raise_own.x, raise_own.y));
             assert!(
                 !app.interview_visible(),
                 "a first click raises an option, it does not open the answer surface"
@@ -645,12 +623,7 @@ mod tests {
             // The raised option now carries the confirm, and confirming the
             // own-answer option opens the surface for a typed reply.
             let own = find_choice(&app, super::super::direction::Action::Answer(2));
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: own.x,
-                row: own.y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(own.x, own.y));
             assert!(app.interview_visible());
             app.paste("custom answer 👩\u{200d}💻e\u{301}");
             terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -661,20 +634,14 @@ mod tests {
             // The open form scrolled to the option it highlights, so bring the
             // first option back into view the way the user would.
             let review = find_choice(&app, super::super::direction::Action::Review);
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::ScrollUp,
-                column: review.x + 1,
-                row: review.y + 1,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(mouse_event(
+                event::MouseEventKind::ScrollUp,
+                review.x + 1,
+                review.y + 1,
+            ));
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let raise_first = find_choice(&app, super::super::direction::Action::Highlight(0));
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: raise_first.x,
-                row: raise_first.y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(raise_first.x, raise_first.y));
             let active = app.active_conversation_key();
             assert!(
                 !app.interview_forms[&active].sending,
@@ -682,12 +649,7 @@ mod tests {
             );
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let first = find_choice(&app, super::super::direction::Action::Answer(0));
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: first.x,
-                row: first.y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(first.x, first.y));
             assert_eq!(app.interview_forms[&active].selected, 0);
             assert!(
                 app.interview_forms[&active].sending,
@@ -805,12 +767,7 @@ mod tests {
                 .map(|x| terminal.backend().buffer()[(x, hit.y)].symbol())
                 .collect::<String>();
             assert_eq!(displayed.replace("👩‍💻 ", "👩‍💻"), label);
-            app.mouse(event::MouseEvent {
-                kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                column: hit.x,
-                row: hit.y,
-                modifiers: KeyModifiers::NONE,
-            });
+            app.mouse(left_press(hit.x, hit.y));
             assert_eq!(app.picker.as_ref().unwrap().kind, kind);
             if kind == Kind::Conversations {
                 assert_eq!(app.picker.as_ref().unwrap().selected, 1);

@@ -315,11 +315,7 @@ impl Core {
         if draining(self) {
             return;
         }
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         wake_locked(self, conversation, cancelled);
     }
 

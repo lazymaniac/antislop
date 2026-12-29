@@ -188,15 +188,13 @@ impl Store {
     }
 
     fn load_round_messages(&self, task: &str, round: u32) -> Result<Vec<Value>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m LEFT JOIN mail_scopes s ON s.mail_id=m.id
+        query_rows(&self.db(), "SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m LEFT JOIN mail_scopes s ON s.mail_id=m.id
             WHERE m.conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1)
             AND ((s.task_id=?1 AND s.round=?2 AND m.delivered_turn IS NULL
                 AND NOT EXISTS(SELECT 1 FROM mail_sources source WHERE source.mail_id=m.id)) OR m.delivered_turn IN (SELECT turn_id FROM turn_scopes WHERE task_id=?1 AND round=?2)
-                OR m.id IN (SELECT mail_id FROM mail_sources WHERE turn_id IN (SELECT turn_id FROM turn_scopes WHERE task_id=?1 AND round=?2))) ORDER BY m.id")?;
-        statement.query_map(params![task, round], |row| Ok(serde_json::json!({
+                OR m.id IN (SELECT mail_id FROM mail_sources WHERE turn_id IN (SELECT turn_id FROM turn_scopes WHERE task_id=?1 AND round=?2))) ORDER BY m.id", params![task, round], |row| Ok(serde_json::json!({
             "id":row.get::<_,i64>(0)?,"sender":row.get::<_,String>(1)?,"recipient":row.get::<_,String>(2)?,"text":self.content.sql_text(row,3)?,"delivered_turn":row.get::<_,Option<String>>(4)?
-        })))?.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+        })))
     }
 
     /// Read compact round snapshots without loading transcripts, mailbox contents
@@ -259,11 +257,16 @@ impl Store {
 }
 
 fn stored_rounds(db: &rusqlite::Connection, task: &str) -> Result<Vec<Value>> {
-    let mut statement =
-        db.prepare("SELECT round,status FROM task_rounds WHERE task_id=?1 ORDER BY round")?;
-    statement.query_map([task], |row| {
-        Ok(serde_json::json!({"round": row.get::<_, u32>(0)?, "status": row.get::<_, String>(1)?}))
-    })?.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    query_rows(
+        db,
+        "SELECT round,status FROM task_rounds WHERE task_id=?1 ORDER BY round",
+        [task],
+        |row| {
+            Ok(
+                serde_json::json!({"round": row.get::<_, u32>(0)?, "status": row.get::<_, String>(1)?}),
+            )
+        },
+    )
 }
 
 fn add_historical_rounds(
@@ -312,13 +315,20 @@ fn round_exists(rounds: &[Value], round: u32) -> bool {
 type HandoffRound = (u32, String, bool, bool);
 
 fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
-    let mut statement = db.prepare(
+    let rows = query_rows(
+        db,
         "SELECT t.id,t.role,t.status,t.session_id,t.finished_ms,t.provider,(SELECT profile FROM run_contexts WHERE turn_id=t.id),t.conversation_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
+        params![task, round],
+        |row| {
+            Ok((
+                row.get::<_, String>(7)?,
+                serde_json::json!({
+                    "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?,"finished_ms":row.get::<_,Option<i64>>(4)?,
+                    "provider":row.get::<_,String>(5)?,"profile":row.get::<_,Option<String>>(6)?
+                }),
+            ))
+        },
     )?;
-    let rows = statement.query_map(params![task, round], |row| Ok((row.get::<_,String>(7)?, serde_json::json!({
-        "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?,"finished_ms":row.get::<_,Option<i64>>(4)?,
-        "provider":row.get::<_,String>(5)?,"profile":row.get::<_,Option<String>>(6)?
-    }))))?.collect::<std::result::Result<Vec<_>, _>>()?;
     let Some((conversation, _)) = rows.first() else {
         return Ok(Vec::new());
     };
@@ -339,17 +349,16 @@ fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result
 }
 
 fn load_native_sessions(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
-    let mut statement = db.prepare(
+    query_rows(
+        db,
         "SELECT t.role,COALESCE(r.provider_thread_id,r.provider_session_id,t.session_id) FROM tasks k JOIN turns t ON t.conversation_id=k.conversation_id AND t.role IN ('worker:'||k.id,'reviewer:'||k.id) JOIN run_contexts r ON r.turn_id=t.id JOIN turn_scopes current_scope ON current_scope.turn_id=t.id AND current_scope.round=k.round WHERE k.id=?1 AND k.round=?2 AND t.id=(SELECT p.id FROM turns p WHERE p.conversation_id=t.conversation_id AND p.role=t.role ORDER BY p.started_ms DESC,p.rowid DESC LIMIT 1)",
-    )?;
-    statement
-        .query_map(params![task, round], |row| {
+        params![task, round],
+        |row| {
             Ok(serde_json::json!({
                 "role":row.get::<_,String>(0)?,"session_id":row.get::<_,Option<String>>(1)?
             }))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
+        },
+    )
 }
 
 fn load_handoff_round_rows(
@@ -357,13 +366,10 @@ fn load_handoff_round_rows(
     task: &str,
     through: u32,
 ) -> Result<Vec<HandoffRound>> {
-    let mut statement = db.prepare(
+    query_rows(
+        db,
         "SELECT r.round,r.content,EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id),EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id AND t.status='done') FROM task_rounds r WHERE r.task_id=?1 AND r.round>0 AND r.round<=?2 ORDER BY r.round DESC",
-    )?;
-    statement
-        .query_map(params![task, through], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
+        params![task, through],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )
 }

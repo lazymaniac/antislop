@@ -528,11 +528,7 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
         operation_id: "c-op-a".into(),
         generation: gen_b,
         request_id: 12,
-        editor: Editor {
-            diff_anchor: None,
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text("late failed comment A"),
-        },
+        editor: Editor::new("worker:t1", InputBuffer::with_text("late failed comment A")),
         result: Err("comment failed".into()),
     });
     app.apply_update(Update::Task {

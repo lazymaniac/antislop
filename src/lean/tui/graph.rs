@@ -278,7 +278,7 @@ fn is_pair(task: &TaskRow) -> bool {
 /// The task a card belongs to and the role it shows.
 fn task_card<'a>(view: &'a View, key: &str) -> Option<(&'a TaskRow, Role)> {
     let (id, reviewer) = crate::lean::task_role(key)?;
-    let task = view.tasks.iter().find(|task| task.id == id)?;
+    let task = view.task_by_id(id)?;
     let role = if is_pair(task) {
         Role::Pair
     } else if reviewer {

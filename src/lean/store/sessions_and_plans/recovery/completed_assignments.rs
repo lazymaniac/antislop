@@ -91,18 +91,15 @@ fn claim_settled(tx: &Transaction<'_>, key: &str) -> Result<Option<bool>> {
 }
 
 fn open_assignments(tx: &Transaction<'_>) -> Result<Vec<CompletedAssignment>> {
-    let mut statement = tx.prepare(OPEN_ASSIGNMENTS)?;
-    Ok(statement
-        .query_map([], |row| {
-            Ok(CompletedAssignment {
-                owner_kind: row.get(0)?,
-                owner_id: row.get(1)?,
-                turn: row.get(2)?,
-                floor: row.get(3)?,
-                conversation: row.get(4)?,
-            })
-        })?
-        .collect::<std::result::Result<_, _>>()?)
+    query_rows(tx, OPEN_ASSIGNMENTS, [], |row| {
+        Ok(CompletedAssignment {
+            owner_kind: row.get(0)?,
+            owner_id: row.get(1)?,
+            turn: row.get(2)?,
+            floor: row.get(3)?,
+            conversation: row.get(4)?,
+        })
+    })
 }
 
 fn assignment_applied(tx: &Transaction<'_>, completed: &CompletedAssignment) -> Result<bool> {

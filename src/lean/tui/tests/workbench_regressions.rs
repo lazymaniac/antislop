@@ -75,12 +75,11 @@ fn wheel_over_session_tasks_stops_at_orchestrator_without_scrolling_content() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let area = app.workbench_areas.list;
     for _ in 0..20 {
-        app.mouse(event::MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: area.x + 1,
-            row: area.y + 2,
-            modifiers: KeyModifiers::NONE,
-        });
+        app.mouse(mouse_event(
+            MouseEventKind::ScrollUp,
+            area.x + 1,
+            area.y + 2,
+        ));
     }
     assert_eq!(app.details.as_ref().unwrap().key, ORCHESTRATOR);
     assert_eq!(app.details.as_ref().unwrap().scroll, 0);
@@ -434,12 +433,7 @@ fn selecting_tasks_in_workbench_moves_and_reveals_the_graph_selection() {
         .take(usize::from(area.height))
         .position(|row| row.stage && row.key == "reviewer:t3")
         .unwrap() as u16;
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x,
-        row: area.y + reviewer,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(area.x, area.y + reviewer));
     assert_eq!(app.selected, "worker:t3");
     assert_eq!(app.selected_work_stage().as_deref(), Some("reviewer:t3"));
     app.key(key_press(KeyCode::Esc));

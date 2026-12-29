@@ -42,11 +42,7 @@ fn session(attempt: &str) -> SessionInfo {
 }
 
 fn editor(attempt: &str, text: &str) -> Editor {
-    Editor {
-        target: role(attempt),
-        input: InputBuffer::with_text(text),
-        diff_anchor: None,
-    }
+    Editor::new(role(attempt), InputBuffer::with_text(text))
 }
 
 fn result(
@@ -266,11 +262,10 @@ fn background_specialist_drafts_follow_the_family() {
         let first = app.active_conversation_key();
         app.sending_comment = true;
         app.comment_request_id = 7;
-        app.editor = Some(Editor {
-            target: "orchestrator".into(),
-            input: InputBuffer::with_text("open editor"),
-            diff_anchor: None,
-        });
+        app.editor = Some(Editor::new(
+            "orchestrator",
+            InputBuffer::with_text("open editor"),
+        ));
         if let Some(text) = stored {
             app.save_comment_draft(&role("b"), InputBuffer::with_text(text));
         }

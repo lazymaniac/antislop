@@ -14,11 +14,7 @@ impl Core {
         // Serialize review preparation and slot registration with session
         // deletion. Deletion takes plans before this lock, so this path must
         // not acquire plans while holding the lifecycle lock.
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         self.require_not_finishing(conversation)?;
         let work = self.prepare_code_review(conversation, plan, id, None)?;
@@ -41,11 +37,7 @@ impl Core {
         self: &Arc<Self>,
         claim: &InterruptionClaim,
     ) -> Result<()> {
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         let conversation = claim.conversation_id.as_str();
         if self.activity.review_running(conversation) {
@@ -162,11 +154,11 @@ impl Core {
         let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, &spec.id)?;
-        let binding = crate::hash(&serde_json::to_vec(&(
+        let binding = crate::hash_json(&(
             self.current_diff_comment_revision(conversation, &task)?,
             &task.spec,
             &comments,
-        ))?);
+        ))?;
         Ok(CodeReview {
             publication: ReviewPublication::new(conversation, plan, task.id, spec, selected_risks),
             cancel: Arc::default(),
@@ -896,11 +888,7 @@ mod tests {
 
         // Model review preparation holding the lifecycle gate while it
         // registers its active slot. Deletion queues behind that gate.
-        let lifecycle = core
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let lifecycle = core.locks.lifecycle();
         let deleting_core = core.clone();
         let conversation = session.id.clone();
         let deleting =

@@ -255,6 +255,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::terminal_text;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use serde_json::json;
 
@@ -363,13 +364,7 @@ mod tests {
         term.draw(|frame| browser.draw(frame)).unwrap();
         assert!(browser.plan_view.doc_area.width > 0);
         assert!(browser.plan_view.graph_area.x > browser.plan_view.doc_area.x);
-        let text = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = terminal_text(&term);
         assert!(text.contains("Plan History"), "{text}");
         assert!(text.contains("Original plan document"), "{text}");
         assert!(text.contains("Tasks"), "{text}");
@@ -380,13 +375,7 @@ mod tests {
         browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         term.draw(|frame| browser.draw(frame)).unwrap();
-        let scrolled = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let scrolled = terminal_text(&term);
         assert!(scrolled.contains("saved-line-"), "{scrolled}");
     }
 
@@ -416,24 +405,12 @@ mod tests {
         browser.sync_document();
         let mut term = Terminal::new(TestBackend::new(60, 10)).unwrap();
         term.draw(|frame| browser.draw(frame)).unwrap();
-        let text = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = terminal_text(&term);
         assert!(text.contains("No plan records are retained"), "{text}");
         browser.error = Some("database unavailable".into());
         browser.sync_document();
         term.draw(|frame| browser.draw(frame)).unwrap();
-        let text = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = terminal_text(&term);
         assert!(text.contains("database unavailable"), "{text}");
 
         let dir = tempfile::tempdir().unwrap();
@@ -449,13 +426,7 @@ mod tests {
         browser.error = Some("next page failed".into());
         let mut wide = Terminal::new(TestBackend::new(80, 20)).unwrap();
         wide.draw(|frame| browser.draw(frame)).unwrap();
-        let text = wide
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = terminal_text(&wide);
         assert!(text.contains("next page failed"), "{text}");
         assert!(text.contains("Plan "), "{text}");
     }

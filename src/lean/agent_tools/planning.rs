@@ -150,19 +150,17 @@ impl Core {
     fn planning_basis(&self, conversation: &str) -> Result<String> {
         // Draft revisions can reword scope without changing confirmed requirements.
         let requirements = self.store.workflow(conversation)?.summary;
-        let db = self.store.db();
-        let sources = db
-            .prepare(
-                "SELECT hash FROM conversation_sources WHERE conversation_id=?1 ORDER BY hash",
-            )?
-            .query_map([conversation], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(crate::hash(serde_json::to_vec(&(
+        let sources = store::query_column::<String>(
+            &self.store.db(),
+            "SELECT hash FROM conversation_sources WHERE conversation_id=?1 ORDER BY hash",
+            [conversation],
+        )?;
+        crate::hash_json(&(
             &requirements,
             // Preserve the key used before the first draft in existing conversations.
             &requirements,
             sources,
-        ))?))
+        ))
     }
 
     fn planning_request(
@@ -376,12 +374,7 @@ impl Core {
         );
         let _request = lock.lock().expect("planning consultation mutex");
         if let Some(request) = self.planning_request(conversation, &basis, kind)? {
-            let result = self.read_planning_result(
-                conversation,
-                PLANNER,
-                turn,
-                &json!({"reference":request["reference"]}),
-            )?;
+            let result = self.consultation_result(conversation, turn, &request)?;
             if args["refresh"] != true
                 || result["state"] == "running"
                 || serial.is_some() && result["state"] == "done"
@@ -396,12 +389,7 @@ impl Core {
                 .ok_or_else(|| {
                     Error::Invalid(format!("consult {} first", tasks::work_kind_name(*input)))
                 })?;
-            let result = self.read_planning_result(
-                conversation,
-                PLANNER,
-                turn,
-                &json!({"reference":request["reference"]}),
-            )?;
+            let result = self.consultation_result(conversation, turn, &request)?;
             require(
                 result["state"] == "done",
                 &format!(
@@ -566,6 +554,20 @@ impl Core {
         Ok(())
     }
 
+    fn consultation_result(
+        &self,
+        conversation: &str,
+        turn: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        self.read_planning_result(
+            conversation,
+            PLANNER,
+            turn,
+            &json!({"reference":request["reference"]}),
+        )
+    }
+
     pub(super) fn read_planning_result(
         &self,
         conversation: &str,
@@ -604,7 +606,7 @@ impl Core {
         let basis = self.planning_basis(conversation)?;
         let current = self.planning_request(conversation, &basis, kind)?;
         let historical = current.is_none_or(|current| current["reference"] != reference);
-        let binding = crate::hash(serde_json::to_vec(&(conversation, role, turn, &reference))?);
+        let binding = crate::hash_json(&(conversation, role, turn, &reference))?;
         let (report, cursor) = page_text(&report, &binding, args)?;
         Ok(
             json!({"reference":reference,"kind":request["kind"],"state":"done","historical":historical,"report":report,"complete":cursor.is_none(),"cursor":cursor}),
@@ -652,12 +654,7 @@ impl Core {
                         tasks::work_kind_name(kind)
                     ))
                 })?;
-            let result = self.read_planning_result(
-                conversation,
-                PLANNER,
-                turn,
-                &json!({"reference":request["reference"]}),
-            )?;
+            let result = self.consultation_result(conversation, turn, &request)?;
             require(
                 result["state"] == "done",
                 &format!(

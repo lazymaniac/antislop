@@ -9,7 +9,7 @@ use antislop::{
         tui::{App, Command, InputBuffer, UpdateReceiver},
     },
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::{
@@ -297,12 +297,7 @@ fn click_workflow_control(app: &mut App, label: &str) {
         })
         .unwrap_or_else(|| panic!("workflow control {label:?} absent: {}", capture(app)));
     let column = UnicodeWidthStr::width(&text[..start]) as u16;
-    app.mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(crate::common::tui::left_press(column, row));
     if cancel {
         assert!(app.picker.is_some());
         for ch in "Cancel current work".chars() {

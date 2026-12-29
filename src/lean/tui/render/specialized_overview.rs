@@ -420,13 +420,7 @@ mod delivery_tests {
             assert_eq!(details.text_area, content);
             assert_eq!(details.scroll, 17);
             assert_eq!(details.native_areas[0], Rect::new(2, 12, 56, 9));
-            let text = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let text = crate::lean::tui::tests::terminal_text(&terminal);
             assert!(text.contains("native session has not started"));
             assert!(!text.contains("PTY"));
             assert_eq!(terminal.backend().buffer()[(2, 12)].symbol(), "n");
@@ -455,13 +449,7 @@ mod delivery_tests {
                 );
             })
             .unwrap();
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let text = crate::lean::tui::tests::terminal_text(&terminal);
         assert!(text.contains("native session has not started"), "{text}");
         assert!(!text.contains("native terminal disconnected"), "{text}");
         assert!(!text.contains("To "), "{text}");

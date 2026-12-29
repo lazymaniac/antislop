@@ -146,14 +146,14 @@ pub(super) fn request(
         "request_id must contain 1–128 bytes",
     )?;
     // The retry signature describes the request, including the requested PATH.
-    let signature = crate::hash(serde_json::to_vec(&json!([
+    let signature = crate::hash_json(&json!([
         executable,
         project,
         config,
         path,
         conversation,
         task
-    ]))?);
+    ]))?;
     let _activation = core
         .runtime_activation_lock
         .lock()
@@ -537,11 +537,7 @@ pub(super) fn apply_when_idle(core: &Arc<Core>) -> Result<()> {
     }
     let graph = core.locks.graph();
     let integration = core.locks.integration();
-    let session = core
-        .locks
-        .session_lifecycle
-        .lock()
-        .expect("session lifecycle mutex");
+    let session = core.locks.lifecycle();
     let activation = core
         .runtime_activation_lock
         .lock()

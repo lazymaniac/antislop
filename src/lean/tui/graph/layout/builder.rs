@@ -152,7 +152,7 @@ fn task_matches(view: &View, key: &str, query: &str) -> bool {
     let Some((_, id)) = key.split_once(':') else {
         return false;
     };
-    let Some(task) = view.tasks.iter().find(|task| task.id == id) else {
+    let Some(task) = view.task_by_id(id) else {
         return false;
     };
     task_fields_match(task, query)

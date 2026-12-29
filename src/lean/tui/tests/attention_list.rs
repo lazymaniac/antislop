@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::tui::tests::terminal_text;
+use crate::lean::tui::tests::{left_press, mouse_event, terminal_text};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -59,12 +59,7 @@ fn attention_badge_counts_every_entry_including_none() {
         .find(|(_, command)| *command == Command::Attention)
         .unwrap()
         .0;
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: badge.x,
-        row: badge.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(badge.x, badge.y));
     assert!(app.attention_list.is_some());
 }
 
@@ -389,12 +384,7 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
         .find(|(_, cmd)| *cmd == Command::Attention)
         .unwrap()
         .0;
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: badge.x,
-        row: badge.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(badge.x, badge.y));
     assert!(app.attention_list.is_none());
     assert!(
         app.notice.as_deref().is_some_and(|n| n.contains("Ctrl+]")),
@@ -415,12 +405,7 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
     press(&mut app, KeyCode::Char('z'));
     app.paste("should-not-leak");
 
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::ScrollDown,
-        column: 20,
-        row: 10,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(mouse_event(MouseEventKind::ScrollDown, 20, 10));
     assert_eq!(selected(&app), "session:planner:b");
 
     // ? opens Help on top of Attention; Esc closes Help back to Attention.
@@ -440,12 +425,7 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
         .find(|(_, cmd)| *cmd == Command::Attention)
         .unwrap()
         .0;
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: badge.x,
-        row: badge.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(badge.x, badge.y));
     assert!(app.attention_list.is_none());
     assert_eq!(app.input.text, "keep draft 👩‍💻");
     assert_eq!(app.details.as_ref().unwrap().query, "find 👩‍💻 é");
@@ -747,12 +727,7 @@ fn row_of(app: &App, entry: bool) -> Rect {
 }
 
 fn click(app: &mut App, area: Rect) {
-    app.mouse(event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x,
-        row: area.y,
-        modifiers: KeyModifiers::NONE,
-    });
+    app.mouse(left_press(area.x, area.y));
 }
 
 #[test]

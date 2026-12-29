@@ -205,14 +205,14 @@ fn comment_revision(
     head: Option<&str>,
     patch: &str,
 ) -> Result<String> {
-    Ok(crate::hash(serde_json::to_vec(&(
+    crate::hash_json(&(
         plan,
         &task.id,
         task.round,
         base,
         head,
         crate::hash(patch.as_bytes()),
-    ))?))
+    ))
 }
 
 fn freshness_seed(

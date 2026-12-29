@@ -243,11 +243,7 @@ impl Core {
         }
     }
     pub(in crate::lean) fn operation(&self, conversation: &str) -> Result<OperationLease<'_>> {
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.require_accepting()?;
         self.require_not_finishing(conversation)?;
         let id = crate::id();
@@ -278,6 +274,12 @@ impl Locks {
     }
     pub(in crate::lean) fn source(&self, conversation: &str) -> Arc<Mutex<()>> {
         self.turn(conversation, "source-scope")
+    }
+
+    pub(in crate::lean) fn lifecycle(&self) -> MutexGuard<'_, ()> {
+        self.session_lifecycle
+            .lock()
+            .expect("session lifecycle mutex")
     }
 
     /// Held while a change lands on the user's branch or the scope it

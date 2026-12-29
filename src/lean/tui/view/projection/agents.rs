@@ -17,10 +17,10 @@ pub(super) fn on_agent_final(view: &mut View, payload: &Value, turn: &str) {
     let result = TurnResult::decode(payload["text"].as_str().unwrap_or_default());
     if let Some((task, true)) = task_role {
         if let TurnResult::Review { verdict, .. } = result
-            && let Some(row) = view.tasks.iter().find(|row| row.id == task)
+            && let Some(round) = view.task_row_round(key)
         {
             let story = view.stories.entry(task.to_owned()).or_default();
-            story.explain(row.round, &verdict.findings);
+            story.explain(round, &verdict.findings);
         }
         return;
     }

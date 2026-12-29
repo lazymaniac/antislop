@@ -121,7 +121,7 @@ fn draw_workbench(
         let delivers = app.diff.is_some()
             || details
                 .task_id()
-                .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
+                .and_then(|id| app.view.task_by_id(id))
                 .is_some_and(|task| task.change_kind.has_delivery());
         let (mut line, hits) =
             workbench::tab_line(tabs, &details.key, delivers, presentation.tab, theme);
@@ -408,11 +408,9 @@ fn draw_workbench_list(
         );
     }
     if rows.len().saturating_sub(start) + 5 < usize::from(area.height) {
-        let task = owner.split_once(':').and_then(|(_, id)| {
-            view.tasks
-                .iter()
-                .find(|task| task.id == id || task.uuid.as_deref() == Some(id))
-        });
+        let task = owner
+            .split_once(':')
+            .and_then(|(_, id)| view.task_by_id_or_uuid(id));
         let title = task.map_or("Session", |task| task.title.as_str());
         let role = owner.split(':').next().unwrap_or(owner);
         frame.render_widget(

@@ -279,13 +279,7 @@ fn states_and_long_unicode_wrap() {
         let view = View::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
         terminal.draw(|frame| loading.draw(frame, &view)).unwrap();
-        let rendered: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect();
+        let rendered: String = crate::common::tui::terminal_text(&terminal);
         assert!(
             rendered.contains("Loading task diff from daemon…"),
             "loading placeholder missing: {rendered}"

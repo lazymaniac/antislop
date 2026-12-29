@@ -18,11 +18,7 @@ impl Core {
 
     fn register_agent_review(&self, conversation: &str) -> Result<Option<Arc<AtomicBool>>> {
         // Make the active slot visible before deletion can pass its idle check.
-        let _lifecycle = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let _lifecycle = self.locks.lifecycle();
         self.store.conversation(conversation)?;
         self.require_accepting()?;
         let mut jobs = self
@@ -301,11 +297,7 @@ mod tests {
 
         // Hold the same lifecycle gate as deletion, queue a review resume,
         // then remove the session before allowing registration to continue.
-        let lifecycle = core
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let lifecycle = core.locks.lifecycle();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let review_core = Arc::clone(&core);
         let conversation = session.id.clone();

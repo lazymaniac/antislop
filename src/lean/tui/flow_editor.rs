@@ -446,9 +446,7 @@ impl FlowEditor {
 
     fn split_contracts(&self, view: &View, id: &str) -> Result<[TaskContract; 2], String> {
         let row = view
-            .tasks
-            .iter()
-            .find(|t| t.id == id)
+            .task_by_id(id)
             .ok_or_else(|| format!("Task {id} was not found"))?;
         if row.status == "approved" {
             return Err("Approved tasks cannot be split; add a dependent task (a).".into());
@@ -982,9 +980,7 @@ pub fn toggle_hold_revision(
 
 fn rewire_dependents(view: &View, task_id: &str) -> Result<Vec<TaskContract>, String> {
     let target = view
-        .tasks
-        .iter()
-        .find(|t| t.id == task_id)
+        .task_by_id(task_id)
         .ok_or_else(|| format!("Task not found: {task_id}"))?;
     if target.status == "approved" {
         return Err("An approved task cannot be retired.".into());
@@ -1034,14 +1030,10 @@ pub fn toggle_dependency_edge_revision(
         .ok_or_else(|| "No active plan w tej konwersacji.".to_owned())?;
     let base_revision = view.plan_head_revision;
     let from_row = view
-        .tasks
-        .iter()
-        .find(|t| t.id == from_id)
+        .task_by_id(from_id)
         .ok_or_else(|| format!("Source task not found: {from_id}"))?;
     let to_row = view
-        .tasks
-        .iter()
-        .find(|t| t.id == to_id)
+        .task_by_id(to_id)
         .ok_or_else(|| format!("Task not found: docelowego {to_id}"))?;
 
     // When either direction is already present, edit the dependent task.
@@ -1084,7 +1076,7 @@ pub fn is_unfinished_task(status: &str) -> bool {
 }
 
 pub fn downstream_unfinished_dependents(view: &View, task_id: &str) -> Vec<String> {
-    let Some(task) = view.tasks.iter().find(|t| t.id == task_id) else {
+    let Some(task) = view.task_by_id(task_id) else {
         return Vec::new();
     };
     if !is_unfinished_task(&task.status) {
@@ -1220,6 +1212,8 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
 mod tests {
     use super::*;
     use crate::lean::tasks::Team;
+    use crate::lean::tui::tests::left_press;
+    use crate::lean::tui::tests::terminal_text;
     use crate::lean::tui::{App, Command, Focus, NavigationFocus};
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
@@ -1380,13 +1374,7 @@ mod tests {
 
         let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
-        let rendered: String = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect();
+        let rendered: String = terminal_text(&term);
         assert!(rendered.contains("LINKING FROM t1"));
 
         // Esc cancels link mode without leaving Graph focus
@@ -1397,8 +1385,6 @@ mod tests {
 
     #[test]
     fn attention_inbox_mouse_click_opens_stopped_task_unblock_in_chat_and_graph_views() {
-        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-
         let mut app = App::test_app();
         app.view = sample_view_with_plan();
         app.view.tasks[0].status = "failed".into();
@@ -1421,12 +1407,7 @@ mod tests {
             })
             .expect("recovery action rendered in inspector");
 
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: area.x + 2,
-            row: area.y,
-            modifiers: KeyModifiers::NONE,
-        });
+        app.mouse(left_press(area.x + 2, area.y));
         assert_eq!(app.selected, "worker:t1");
         let unblock = app.unblock.as_ref().expect("unblock modal opened");
         assert_eq!(unblock.task, "t1");
@@ -1463,13 +1444,7 @@ mod tests {
         app.selected = "worker:t1".into();
         let mut term = Terminal::new(TestBackend::new(140, 32)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
-        let rendered: String = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect();
+        let rendered: String = terminal_text(&term);
         assert!(rendered.contains("1 task waits for this"), "{rendered}");
         assert!(rendered.contains("01:"), "{rendered}");
     }

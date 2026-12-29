@@ -99,8 +99,10 @@ fn plan_history_turn_rows(
             .collect::<Vec<_>>(),
     )?;
     let select = SessionInfo::SELECT;
-    let mut turn_stmt = db.prepare(&format!(
-        "{select} WHERE conversation_id=?1 AND plan_id=?2
+    query_rows(
+        db,
+        &format!(
+            "{select} WHERE conversation_id=?1 AND plan_id=?2
          UNION ALL
          {select} WHERE conversation_id=?1 AND (plan_id IS NULL OR plan_id<>?2)
            AND role IN (
@@ -109,10 +111,10 @@ fn plan_history_turn_rows(
              SELECT 'reviewer:' || value FROM json_each(?3)
            )
          ORDER BY started_ms ASC, sort_rowid ASC"
-    ))?;
-    Ok(turn_stmt
-        .query_map([conversation, plan_id, &task_ids], SessionInfo::from_row)?
-        .collect::<rusqlite::Result<_>>()?)
+        ),
+        [conversation, plan_id, &task_ids],
+        SessionInfo::from_row,
+    )
 }
 
 fn plan_history_scope(db: &rusqlite::Connection, plan_id: &str) -> Result<Option<String>> {

@@ -40,7 +40,7 @@ pub(super) fn draw(
     let kind = unit
         .task
         .as_deref()
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+        .and_then(|id| view.task_by_id(id))
         .map(|task| task.kind.as_str());
     let label = if health == Health::Working {
         kind.filter(|kind| !kind.is_empty()).unwrap_or("working")
@@ -149,13 +149,13 @@ fn failure<'a>(view: &'a View, unit: &WorkUnit) -> Option<&'a str> {
     unit.stages
         .iter()
         .filter_map(|stage| stage.id.0.split_once(':').map(|(_, id)| id))
-        .filter_map(|id| view.tasks.iter().find(|task| task.id == id))
+        .filter_map(|id| view.task_by_id(id))
         .find_map(|task| task.reason.as_deref())
 }
 
 fn task_activity<'a>(view: &'a View, unit: &WorkUnit) -> Option<&'a str> {
     let id = unit.task.as_deref()?;
-    let task = view.tasks.iter().find(|task| task.id == id)?;
+    let task = view.task_by_id(id)?;
     Some(task.activity.as_str()).filter(|text| !text.is_empty())
 }
 

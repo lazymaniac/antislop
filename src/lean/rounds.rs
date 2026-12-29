@@ -118,13 +118,8 @@ fn execution_signature_fields(
     effort: Option<&str>,
     configured_effort: crate::config::Effort,
 ) -> Result<String> {
-    use sha2::Digest;
-    let encoded = serde_json::to_vec(&json!({"profile":profile,"provider":provider,
-        "binary":binary,"args":args,"model":model,"effort":effort,"configured_effort":configured_effort}))?;
-    Ok(sha2::Sha256::digest(encoded)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    crate::hash_json(&json!({"profile":profile,"provider":provider,
+        "binary":binary,"args":args,"model":model,"effort":effort,"configured_effort":configured_effort}))
 }
 
 impl Core {

@@ -388,11 +388,7 @@ impl Core {
         // Keep the graph lock order used by plan execution, then serialize
         // durable reservation and worker registration against session deletion.
         let graph_guard = self.locks.graph();
-        let lifecycle_guard = self
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let lifecycle_guard = self.locks.lifecycle();
         self.require_accepting()?;
         self.store.conversation(conversation)?;
         require(
@@ -784,11 +780,7 @@ mod tests {
 
         // Hold deletion's lifecycle gate until submit_revision has acquired
         // the graph lock and is waiting to register its durable job.
-        let lifecycle = core
-            .locks
-            .session_lifecycle
-            .lock()
-            .expect("session lifecycle mutex");
+        let lifecycle = core.locks.lifecycle();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let submit_core = Arc::clone(&core);
         let conversation = session.id.clone();

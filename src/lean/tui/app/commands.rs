@@ -184,9 +184,7 @@ impl App {
             Ok((revision, message)) => {
                 let title = self
                     .view
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == target)
+                    .task_by_id(target)
                     .map(|task| task.title.clone())
                     .unwrap_or_default();
                 self.notice = Some(format!("✓ {message}"));
@@ -233,7 +231,7 @@ impl App {
             &self.selected
         };
         let id = key.split_once(':').map_or(key, |(_, id)| id);
-        self.view.tasks.iter().find(|task| task.id == id)
+        self.view.task_by_id(id)
     }
 
     pub fn open_flow_edit(&mut self) {
@@ -275,7 +273,7 @@ impl App {
     }
 
     pub fn open_flow_retire_task(&mut self, task_id: &str) {
-        let Some(task) = self.view.tasks.iter().find(|t| t.id == task_id).cloned() else {
+        let Some(task) = self.view.task_by_id(task_id).cloned() else {
             self.notice = Some(format!("Task not found: {task_id}"));
             return;
         };

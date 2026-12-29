@@ -42,13 +42,25 @@ pub fn require(condition: bool, message: &str) -> Result<()> {
         Err(Error::Invalid(message.into()))
     }
 }
+
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes.as_ref())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    digest_hex(&Sha256::digest(bytes.as_ref()))
 }
+
+fn digest_hex(digest: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
+}
+
+pub(crate) fn hash_json(value: &(impl serde::Serialize + ?Sized)) -> Result<String> {
+    Ok(hash(serde_json::to_vec(value)?))
+}
+
 pub fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }

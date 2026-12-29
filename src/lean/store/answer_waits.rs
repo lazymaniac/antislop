@@ -46,11 +46,7 @@ impl Store {
             let current: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM turns t WHERE t.id=?1 AND t.conversation_id=?2 AND t.role IN ('orchestrator','comment-orchestrator') AND t.status='running' AND NOT EXISTS(SELECT 1 FROM turns newer WHERE newer.conversation_id=t.conversation_id AND newer.role=t.role AND newer.rowid>t.rowid))",params![turn,conversation],|r|r.get(0))?;
             crate::require(current, "answer caller turn is closed or superseded")?;
         }
-        let signature = crate::hash(serde_json::to_vec(&serde_json::json!([
-            answer,
-            disposition,
-            target
-        ]))?);
+        let signature = crate::hash_json(&serde_json::json!([answer, disposition, target]))?;
         let previous: Option<(String, String)> = tx
             .query_row(
                 "SELECT signature,result FROM agent_answer_receipts WHERE request=?1 AND conversation=?2",

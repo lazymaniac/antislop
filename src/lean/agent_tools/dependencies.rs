@@ -9,7 +9,8 @@ impl Core {
         turn: &str,
         args: &Value,
     ) -> Result<Value> {
-        let normalized = self.source_arguments(role, args)?;
+        let reader = task_role(role).map(|(id, _)| id);
+        let normalized = self.source_arguments(reader, args)?;
         let args = normalized.as_ref().unwrap_or(args);
         let source = args["source"].as_str();
         let (requested, view) = match source {
@@ -18,63 +19,37 @@ impl Core {
                 args["view"].as_str().unwrap_or("report"),
             ),
             Some(source) => {
-                let (id, _) = task_role(role)
-                    .ok_or_else(|| crate::invalid("source: requires a task turn"))?;
-                let view = match source {
-                    "current_worker_report" => "report",
+                let id = reader.ok_or_else(|| crate::invalid("source: requires a task turn"))?;
+                match source {
+                    "current_worker_report" => ("self".into(), "report"),
                     "previous_review" => {
-                        let task = self
-                            .store
-                            .task_by_id(id)?
-                            .ok_or_else(|| crate::invalid("task no longer exists"))?;
-                        let Some((round, verdict)) =
-                            self.store.previous_task_review(conversation, &task, turn)?
-                        else {
-                            return self.no_review(&task.id, None);
-                        };
-                        let verdict = review_for_role(serde_json::to_value(verdict)?, role);
-                        let report = crate::lean::prompt_context::markdown(&verdict);
-                        let binding = crate::hash(serde_json::to_vec(&(
-                            turn,
-                            "previous_review",
-                            round,
-                            &verdict,
-                        ))?);
-                        let (report, cursor) = page_text(&report, &binding, args)?;
-                        return Ok(
-                            json!({"source":"previous_review","round":round,"report":report,
-                            "complete":cursor.is_none(),"cursor":cursor}),
-                        );
+                        return self.read_previous_review(conversation, role, turn, id, args);
                     }
                     _ => {
                         return Err(crate::invalid(
                             "source: expected current_worker_report or previous_review",
                         ));
                     }
-                };
-                ("self".into(), view)
+                }
             }
         };
         require(
             matches!(view, "report" | "review"),
             "view: expected report or review",
         )?;
-        if source.is_none()
-            && let Some((id, _)) = task_role(role)
-        {
-            let task = self
-                .store
-                .task_by_id(id)?
-                .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+        let coordinating = can_read_plan(role);
+        let scope = if let Some(id) = reader {
+            let task = self.store.require_task(id)?;
             require(
                 self.store.plan_conversation(&task.plan_id)? == conversation,
                 "task belongs to another conversation",
             )?;
-            let spec: TaskContract = serde_json::from_value(task.spec)?;
-            if let Some(input) = spec
-                .result_inputs
-                .iter()
-                .find(|input| input.alias == requested)
+            let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+            if source.is_none()
+                && let Some(input) = spec
+                    .result_inputs
+                    .iter()
+                    .find(|input| input.alias == requested)
             {
                 require(
                     view == "report",
@@ -94,13 +69,8 @@ impl Core {
                 )?;
                 let output = self.store.referenced_worker_report(&reference)?;
                 let report = dependency_report_text(&output)?;
-                let binding = crate::hash(serde_json::to_vec(&(
-                    conversation,
-                    role,
-                    turn,
-                    task.input_generation,
-                    input,
-                ))?);
+                let binding =
+                    crate::hash_json(&(conversation, role, turn, task.input_generation, input))?;
                 let (report, cursor) = page_text(&report, &binding, args)?;
                 let evidence = self.store.result_evidence(&input.result_ref)?;
                 return Ok(
@@ -110,55 +80,27 @@ impl Core {
                     "evidence":evidence,"report":report,"complete":cursor.is_none(),"cursor":cursor}),
                 );
             }
-        }
-        let scope = self.dependency_reader_scope(conversation, role, turn)?;
-        let coordinating = matches!(
-            role,
-            ORCHESTRATOR | COMMENT_ORCHESTRATOR | "planner" | PLAN_REVIEWER | AUDITOR
-        ) || role.starts_with("code-review:");
-        let task = scope.tasks.iter().rev().find(|task| {
-            if source.is_some() { return task_role(role).is_some_and(|(id, _)| id == task.id); }
-            if task_role(role).is_some_and(|(id, _)| id == task.id) && requested != "self" { return false; }
-            (task.id == requested || (requested == "self" && task_role(role).is_some_and(|(id, _)| id == task.id)))
-                || task.spec["id"].as_str() == Some(&requested)
-                || (requested == "selected_approach"
-                    && scope.selected_for.as_deref().is_some_and(|id| task.spec["options_for"] == id))
-                || self.store.completed_task_result(task).is_ok_and(|(producer, _)| producer == requested)
-        }).ok_or_else(|| {
-            let available = scope.tasks.iter().map(|task| {
-                format!("{} [task id {}]", task.spec["id"].as_str().unwrap_or("?"), task.id)
-            }).take(20).collect::<Vec<_>>().join(", ");
-            Error::Invalid(format!("dependency {requested:?} is not an input of this task or is unknown in its bound scope; pass one of these names as dependency (its task id is also accepted): {available}. A dependency is a name or task id, never a result_ref; leave result_ref out to read its current report"))
-        })?;
+            self.task_dependency_scope(task, spec)?
+        } else {
+            require(coordinating, "tool unavailable for this role")?;
+            let (tasks, generation) = self.store.plan_dependency_scope(conversation, role, turn)?;
+            DependencyScope {
+                tasks,
+                generation,
+                selected_for: None,
+            }
+        };
+        let task = scope.resolve(&self.store, reader, &requested, source.is_some())?;
+        let own_history = reader == Some(task.id.as_str());
         require(
-            task.status == status::APPROVED
-                || coordinating
-                || task_role(role).is_some_and(|(id, _)| id == task.id),
+            task.status == status::APPROVED || coordinating || own_history,
             "dependency is not approved",
         )?;
-        let requested_round = args
-            .get("round")
-            .filter(|v| !v.is_null())
-            .map(|value| {
-                value
-                    .as_u64()
-                    .and_then(|n| u32::try_from(n).ok())
-                    .ok_or_else(|| Error::Invalid("round: expected a non-negative integer".into()))
-            })
-            .transpose()?;
+        let requested_round = Option::<u32>::deserialize(&args["round"])
+            .map_err(|_| crate::invalid("round: expected a non-negative integer"))?;
         let history = self.store.dependency_reports(task)?;
-        let result_ref = args
-            .get("result_ref")
-            .filter(|v| !v.is_null())
-            .map(|v| {
-                v.as_str()
-                    .ok_or_else(|| Error::Invalid("result_ref: expected a report reference".into()))
-            })
-            .transpose()?;
-        let own_history = task_role(role).is_some_and(|(id, _)| id == task.id);
-        let readable_default = |r: &&store::dependency_results::ReportReference| {
-            r.current_inputs && (r.result_type == "completed" || own_history || coordinating)
-        };
+        let result_ref = Option::<&str>::deserialize(&args["result_ref"])
+            .map_err(|_| crate::invalid("result_ref: expected a report reference"))?;
         let selected = if let Some(reference) = result_ref {
             Some(
                 history
@@ -169,20 +111,20 @@ impl Core {
                         self.report_reference_error(conversation, reference, &history)
                     })?,
             )
-        } else if let Some(round) = requested_round {
-            history
-                .reports
-                .iter()
-                .find(|r| r.round == round && readable_default(r))
-        } else if source.is_some() {
-            history.reports.iter().find(readable_default)
         } else {
-            history.reports.iter().find(readable_default).or_else(|| {
-                history
-                    .reports
-                    .iter()
-                    .find(|r| Some(&r.result_ref) == history.retained.as_ref())
-            })
+            let current = history.reports.iter().find(|r| {
+                r.current_inputs
+                    && (r.result_type == "completed" || own_history || coordinating)
+                    && requested_round.is_none_or(|round| r.round == round)
+            });
+            if requested_round.is_some() || source.is_some() {
+                current
+            } else {
+                current.or_else(|| {
+                    let retained = history.retained.as_ref()?;
+                    history.reports.iter().find(|r| &r.result_ref == retained)
+                })
+            }
         };
         if let Some(selected) = selected {
             require(
@@ -210,7 +152,7 @@ impl Core {
                     })?
                     .to_owned()
             };
-            let binding = crate::hash(serde_json::to_vec(&(
+            let binding = crate::hash_json(&(
                 conversation,
                 role,
                 turn,
@@ -219,7 +161,7 @@ impl Core {
                 round,
                 view,
                 crate::hash(report.as_bytes()),
-            ))?);
+            ))?;
             let (report, cursor) = page_text(&report, &binding, args)?;
             return Ok(
                 json!({"dependency":requested,"view":view,"round":round,"result_id":producer,
@@ -236,10 +178,10 @@ impl Core {
         let round = selected.map_or(history.producer.round, |r| r.round);
         let generation = selected.map_or(history.producer.input_generation, |r| r.input_generation);
         let historical = selected.is_some_and(|r| !r.current_inputs);
-        let selected_producer = selected.map(|r| r.producer_task.clone());
+        let selected_producer = selected.map(|r| &r.producer_task);
         let result_type = selected.map_or("completed", |r| r.result_type.as_str());
-        let selected_ref = selected.map(|r| r.result_ref.clone());
-        let producer = history.producer.id.clone();
+        let selected_ref = selected.map(|r| &r.result_ref);
+        let producer = &history.producer.id;
         let output = if let Some(reference) = selected {
             self.store.referenced_worker_report(reference)?
         } else {
@@ -264,42 +206,64 @@ impl Core {
             available_rounds.push(round);
         }
         let evidence = selected_ref
-            .as_deref()
             .map(|id| self.store.result_evidence(id))
             .transpose()?
             .unwrap_or_default();
         let report = dependency_report_text(&output)?;
-        let binding = crate::hash(serde_json::to_vec(&(
+        let binding = crate::hash_json(&(
             conversation,
             role,
             turn,
             scope.generation,
             task.input_generation,
             &task.id,
-            &producer,
+            producer,
             round,
             generation,
             &selected_ref,
             crate::hash(report.as_bytes()),
-        ))?);
+        ))?;
         let (page, cursor) = page_text(&report, &binding, args)?;
         Ok(
             json!({"dependency":requested,"task_status":task.status,"task_approved":task.status == status::APPROVED,"result_type":result_type,"result_id":producer,"round":round,"available_rounds":available_rounds,"report_history":history.reports,"result_ref":selected_ref,"input_generation":generation,"historical":historical,"retained_for_review":history.retained.is_some(),"compatibility_reviewed":result_type == "completed" && history.retained.is_some() && task.status == status::APPROVED,"report_producer":selected_producer,"evidence":evidence,"report":page,"complete":cursor.is_none(),"cursor":cursor}),
         )
     }
 
+    fn read_previous_review(
+        &self,
+        conversation: &str,
+        role: &str,
+        turn: &str,
+        id: &str,
+        args: &Value,
+    ) -> Result<Value> {
+        let task = self.store.require_task(id)?;
+        let Some((round, verdict)) = self.store.previous_task_review(conversation, &task, turn)?
+        else {
+            return self.no_review(&task.id, None);
+        };
+        let verdict = review_for_role(serde_json::to_value(verdict)?, role);
+        let report = crate::lean::prompt_context::markdown(&verdict);
+        let binding = crate::hash_json(&(turn, "previous_review", round, &verdict))?;
+        let (report, cursor) = page_text(&report, &binding, args)?;
+        Ok(
+            json!({"source":"previous_review","round":round,"report":report,
+                            "complete":cursor.is_none(),"cursor":cursor}),
+        )
+    }
+
     /// `source` names one report of the reader's own task. Arguments that
     /// repeat it are dropped, and an explicit round selects that round of the
     /// same report; only a contradiction is refused.
-    fn source_arguments(&self, role: &str, args: &Value) -> Result<Option<Value>> {
+    fn source_arguments(&self, reader: Option<&str>, args: &Value) -> Result<Option<Value>> {
         let Some(source) = args["source"].as_str() else {
             return Ok(None);
         };
-        let own = match (args["dependency"].as_str(), task_role(role)) {
+        let own = match (args["dependency"].as_str(), reader) {
             (None, _) | (Some("self"), _) => {
                 args["dependency"].is_null() || args["dependency"].is_string()
             }
-            (Some(name), Some((id, _))) => {
+            (Some(name), Some(id)) => {
                 name == id
                     || self
                         .store
@@ -344,94 +308,84 @@ impl Core {
         )
     }
 
-    pub(super) fn dependency_reader_scope(
-        &self,
-        conversation: &str,
-        role: &str,
-        turn: &str,
-    ) -> Result<DependencyScope> {
-        if let Some((id, _)) = task_role(role) {
-            let task = self
-                .store
-                .task_by_id(id)?
-                .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
-            require(
-                self.store.plan_conversation(&task.plan_id)? == conversation,
-                "task belongs to another conversation",
-            )?;
-            let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-            let mut allowed = spec
-                .depends_on
-                .iter()
-                .cloned()
-                .collect::<std::collections::HashSet<_>>();
-            // selected_approach is a handoff alias for this task's local options.
-            // It does not grant access to options owned by another task.
-            let inputs = self.store.dependency_inputs(&task.plan_id, &spec)?;
-            allowed.extend(inputs.into_iter().map(|input| input.id));
-            let plan_tasks = self.store.plan(&task.plan_id)?;
-            let mut pending = allowed.iter().cloned().collect::<Vec<_>>();
-            while let Some(name) = pending.pop() {
-                if let Some(ancestor) = plan_tasks.iter().find(|task| task.spec["id"] == name) {
-                    for dependency in ancestor.spec["depends_on"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                    {
-                        if allowed.insert(dependency.to_owned()) {
-                            pending.push(dependency.to_owned());
-                        }
-                    }
-                }
-            }
-            let mut tasks: Vec<Task> = plan_tasks
-                .into_iter()
-                .filter(|candidate| {
-                    candidate.spec["id"]
-                        .as_str()
-                        .is_some_and(|id| allowed.contains(id))
-                        || candidate.spec["options_for"] == spec.id
-                })
-                .collect();
-            let generation = task.input_generation;
-            tasks.push(task);
-            return Ok(DependencyScope {
-                tasks,
-                generation,
-                selected_for: Some(spec.id),
-            });
-        }
-        if matches!(role, "auditor") {
-            let (tasks, generation) =
-                self.store
-                    .audit_dependency_scope(conversation, role, turn)?;
-            return Ok(DependencyScope {
-                tasks,
-                generation,
-                selected_for: None,
-            });
-        }
-        require(
-            matches!(
-                role,
-                ORCHESTRATOR | COMMENT_ORCHESTRATOR | "planner" | PLAN_REVIEWER | AUDITOR
-            ) || role.starts_with("code-review:"),
-            "tool unavailable for this role",
-        )?;
-        let plan = self.store.dependency_plan(conversation, role, turn)?;
+    fn task_dependency_scope(&self, task: Task, spec: TaskContract) -> Result<DependencyScope> {
+        let inputs = self.store.dependency_inputs(&task.plan_id, &spec)?;
+        let mut tasks = self.store.plan(&task.plan_id)?;
+        let by_id: std::collections::HashMap<_, _> = tasks
+            .iter()
+            .rev()
+            .filter_map(|task| Some((task.spec["id"].as_str()?, &task.spec)))
+            .collect();
+        let direct = spec
+            .depends_on
+            .iter()
+            .chain(inputs.iter().map(|input| &input.id));
+        let allowed: std::collections::HashSet<_> =
+            tasks::reachable(direct.map(String::as_str), |id| {
+                by_id
+                    .get(id)
+                    .and_then(|spec| spec["depends_on"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+            })
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        // The selected_approach alias covers only this task's own local options.
+        tasks.retain(|candidate| {
+            candidate.spec["id"]
+                .as_str()
+                .is_some_and(|id| allowed.contains(id))
+                || candidate.spec["options_for"] == spec.id
+        });
+        let generation = task.input_generation;
+        tasks.push(task);
         Ok(DependencyScope {
-            tasks: self.store.plan(&plan)?,
-            generation: self.store.plan_revision(&plan)?,
-            selected_for: None,
+            tasks,
+            generation,
+            selected_for: Some(spec.id),
         })
     }
 }
 
-pub(super) struct DependencyScope {
-    pub(super) tasks: Vec<Task>,
+struct DependencyScope {
+    tasks: Vec<Task>,
     generation: i64,
     selected_for: Option<String>,
+}
+
+impl DependencyScope {
+    fn resolve(
+        &self,
+        store: &Store,
+        reader: Option<&str>,
+        requested: &str,
+        own_only: bool,
+    ) -> Result<&Task> {
+        let found = self.tasks.iter().rev().find(|task| {
+            let own = reader == Some(task.id.as_str());
+            if own_only || own {
+                return own && requested == "self";
+            }
+            task.id == requested
+                || task.spec["id"].as_str() == Some(requested)
+                || (requested == "selected_approach"
+                    && self
+                        .selected_for
+                        .as_deref()
+                        .is_some_and(|id| task.spec["options_for"] == id))
+                || store
+                    .completed_task_result(task)
+                    .is_ok_and(|(producer, _)| producer == requested)
+        });
+        found.ok_or_else(|| {
+            let available = self.tasks.iter().take(20).map(|task| {
+                format!("{} [task id {}]", task.spec["id"].as_str().unwrap_or("?"), task.id)
+            }).collect::<Vec<_>>().join(", ");
+            Error::Invalid(format!("dependency {requested:?} is not an input of this task or is unknown in its bound scope; pass one of these names as dependency (its task id is also accepted): {available}. A dependency is a name or task id, never a result_ref; leave result_ref out to read its current report"))
+        })
+    }
 }
 
 fn review_for_role(mut verdict: Value, role: &str) -> Value {
@@ -459,11 +413,11 @@ fn dependency_report_text(output: &Value) -> Result<String> {
 }
 
 /// Cursor leases include the reader turn and the immutable result identity.
-pub(super) fn page_text(
-    text: &str,
+pub(super) fn page_text<'a>(
+    text: &'a str,
     binding: &str,
     args: &Value,
-) -> Result<(String, Option<String>)> {
+) -> Result<(&'a str, Option<String>)> {
     let offset = match args.get("cursor").filter(|v| !v.is_null()) {
         None => 0,
         Some(value) => {
@@ -489,7 +443,7 @@ pub(super) fn page_text(
         end -= 1;
     }
     Ok((
-        text[offset..end].to_owned(),
+        &text[offset..end],
         (end < text.len()).then(|| format!("{binding}:{end}")),
     ))
 }

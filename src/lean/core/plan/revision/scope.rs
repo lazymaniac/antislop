@@ -22,7 +22,7 @@ impl Core {
             .ok_or_else(|| Error::Invalid("plan has no scope".into()))?;
         let old = self.store.scope(conversation, &old_id)?;
         let scope = self.store.create_scope(conversation, summary)?;
-        let fingerprint = crate::hash(serde_json::to_vec(&(revision, &scope.id, &old_id))?);
+        let fingerprint = crate::hash_json(&(revision, &scope.id, &old_id))?;
         let document = tasks::render_plan_document(
             &format!(
                 "# Scope change awaiting acceptance\n\n## Accepted scope\n{}\nOriginal documents: {}\n\n## Proposed scope\n{}\nOriginal documents: {}\n\n## Reason\n{}",

@@ -23,11 +23,7 @@ impl App {
 
     pub(super) fn open_comment_editor(&mut self, target: String) {
         let input = self.get_comment_draft(&target);
-        self.open_editor(Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
+        self.open_editor(Editor::new(target, input));
     }
 
     pub(super) fn leave_composer(&mut self) {
@@ -147,11 +143,7 @@ impl App {
     }
 
     pub fn save_comment_draft(&mut self, target: &str, input: InputBuffer) {
-        self.save_comment_editor(Editor {
-            target: target.to_owned(),
-            input,
-            diff_anchor: None,
-        });
+        self.save_comment_editor(Editor::new(target, input));
     }
 
     /// Where `editor` saves its text: under the plan it comments on.

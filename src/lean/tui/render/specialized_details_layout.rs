@@ -39,20 +39,14 @@ pub(super) fn clean_header_spans(spans: &mut [Span<'static>], theme: &Theme) {
 }
 
 pub(super) fn latest_round(details: &Details, view: &View) -> u64 {
-    details
-        .task_id()
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-        .map_or_else(
-            || {
-                details
-                    .task
-                    .as_ref()
-                    .and_then(|task| task["round"].as_u64())
-                    .unwrap_or(0)
-                    .max(view.latest_family_round(&details.key))
-            },
-            |task| task.round,
-        )
+    view.task_row_round(&details.key).unwrap_or_else(|| {
+        details
+            .task
+            .as_ref()
+            .and_then(|task| task["round"].as_u64())
+            .unwrap_or(0)
+            .max(view.latest_family_round(&details.key))
+    })
 }
 
 pub(super) fn round_label(details: &Details, selected: u64) -> String {

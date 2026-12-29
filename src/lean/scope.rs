@@ -140,7 +140,7 @@ impl Store {
 
     pub fn register_source(&self, conversation: &str, text: &str) -> Result<Source> {
         self.conversation(conversation)?;
-        let _write = self.content_write.lock().expect("content write mutex");
+        let _write = self.lock_content();
         let hash = crate::hash(text.as_bytes());
         if let Some(source)=self.db().query_row("SELECT id,hash,reference FROM conversation_sources WHERE conversation_id=?1 AND hash=?2",params![conversation,hash],|r|Ok(Source{id:r.get(0)?,hash:r.get(1)?,reference:r.get(2)?})).optional()? {
             return Ok(source);

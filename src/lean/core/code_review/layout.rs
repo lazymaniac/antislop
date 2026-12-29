@@ -1,5 +1,6 @@
-//! What a new review stores: everything its parts need, fixed at the start so
-//! that later configuration edits do not change it.
+//! What a new review stores: its scope, inventory, limits and initial part
+//! layout. Reviewer profiles are resolved again from live configuration when
+//! each part runs so model or provider updates take effect on continuation.
 
 use crate::config::{Config, RoleKind, WorkKind};
 use crate::lean::code_review::{

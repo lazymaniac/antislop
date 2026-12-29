@@ -16,14 +16,13 @@ pub(super) struct ReviewContext<'a> {
     pub(super) interrupted: Option<&'a InterruptionClaim>,
 }
 
-pub(super) enum DirectRevision<'a> {
-    Reviewed(&'a super::store::RevisionLease<'a>),
-    Rigor(tasks::Team, &'a str),
-}
+pub(super) use crate::lean::store::DirectRevision;
+use crate::lean::store::RevisionApply;
 
 struct ReviewData<'a> {
     context: &'a ReviewContext<'a>,
     approved: &'a ApprovedRevisionWork,
+    affected: &'a BTreeSet<String>,
     request: &'a str,
     checkpoints: &'a [Value],
 }
@@ -42,6 +41,7 @@ impl Core {
         self.review_revision(&ReviewData {
             context: &context,
             approved: &approved,
+            affected: &affected,
             request: lease.request,
             checkpoints: &checkpoints,
         })?;
@@ -62,15 +62,27 @@ impl Core {
                 lease.request,
             );
         }
-        self.apply_after_review(&context, lease, affected, &checkpoints)
+        let apply = RevisionApply {
+            conversation: context.conversation,
+            revision: context.revision,
+            baseline: context.baseline,
+            specs: context.specs,
+            affected: &affected,
+            is_accepted: true,
+        };
+        self.commit_revision(
+            &apply,
+            DirectRevision::Reviewed(lease),
+            context.cancel,
+            Some(&checkpoints),
+        )
     }
 
     fn review_revision(self: &Arc<Self>, data: &ReviewData<'_>) -> Result<()> {
         let context = data.context;
         let previous = previous_specs(context);
-        let affected = affected_tasks(context.baseline, context.specs, &context.revision.redo);
         let held: Vec<_> = context.baseline.iter()
-            .filter(|task| task.status == status::COORDINATING && !affected.contains(&task.id))
+            .filter(|task| task.status == status::COORDINATING && !data.affected.contains(&task.id))
             .map(|task| json!({"task":task.spec["id"],"runtime_id":task.id,"status":task.status,"input_generation":task.input_generation}))
             .collect();
         // Checkpoint bindings and coordinating holds are emitted only when
@@ -175,43 +187,6 @@ impl Core {
         )))
     }
 
-    fn apply_after_review(
-        &self,
-        context: &ReviewContext<'_>,
-        lease: &super::store::RevisionLease<'_>,
-        affected: BTreeSet<String>,
-        checkpoints: &[Value],
-    ) -> Result<()> {
-        self.cancel_affected_tasks(&affected);
-        self.wait_for_affected_tasks(&affected, context.cancel)?;
-        let source = self.locks.source(context.conversation);
-        let _source = self.hold_unreviewed(&source, &affected, context.cancel)?;
-        require(!context.cancel.load(Ordering::SeqCst), "revision cancelled")?;
-        require(
-            self.store
-                .revision_checkpoints(context.conversation, context.revision)?
-                == checkpoints,
-            "checkpoint source changed during revision review; review the new source before adoption",
-        )?;
-        self.checkpoint_revision_work(&affected)?;
-        let _graph = self.locks.graph();
-        let _integration = self.locks.integration();
-        require(!context.cancel.load(Ordering::SeqCst), "revision cancelled")?;
-        self.store.apply_plan_revision(
-            context.conversation,
-            context.revision,
-            context.baseline,
-            context.specs,
-            &affected,
-            lease,
-        )?;
-        for id in affected {
-            self.queue_worktree_cleanup(&id);
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_direct_revision(
         self: &Arc<Self>,
         conversation: &str,
@@ -219,7 +194,6 @@ impl Core {
         baseline: &[Task],
         specs: &[TaskContract],
         change: DirectRevision<'_>,
-
         is_accepted: bool,
     ) -> Result<()> {
         let operation = self.operation(conversation)?;
@@ -229,41 +203,49 @@ impl Core {
             let _graph = self.locks.graph();
             RevisionBarrier::new(self, affected.clone())
         };
-        if is_accepted {
-            self.cancel_affected_tasks(&affected);
-            self.wait_for_affected_tasks(&affected, cancel)?;
+        let apply = RevisionApply {
+            conversation,
+            revision,
+            baseline,
+            specs,
+            affected: &affected,
+            is_accepted,
+        };
+        self.commit_revision(&apply, change, cancel, None)
+    }
+
+    fn commit_revision(
+        &self,
+        apply: &RevisionApply<'_>,
+        change: DirectRevision<'_>,
+        cancel: &AtomicBool,
+        checkpoints: Option<&[Value]>,
+    ) -> Result<()> {
+        let affected = apply.affected;
+        if apply.is_accepted {
+            self.cancel_affected_tasks(affected);
+            self.wait_for_affected_tasks(affected, cancel)?;
         }
-        let source = self.locks.source(conversation);
-        let _source = self.hold_unreviewed(&source, &affected, cancel)?;
+        let source = self.locks.source(apply.conversation);
+        let _source = self.hold_unreviewed(&source, affected, cancel)?;
         require(!cancel.load(Ordering::SeqCst), "revision cancelled")?;
-        if is_accepted {
-            self.checkpoint_revision_work(&affected)?;
+        if let Some(checkpoints) = checkpoints {
+            require(
+                self.store
+                    .revision_checkpoints(apply.conversation, apply.revision)?
+                    == checkpoints,
+                "checkpoint source changed during revision review; review the new source before adoption",
+            )?;
+        }
+        if apply.is_accepted {
+            self.checkpoint_revision_work(affected)?;
         }
         let _graph = self.locks.graph();
         let _integration = self.locks.integration();
         require(!cancel.load(Ordering::SeqCst), "revision cancelled")?;
-        match change {
-            DirectRevision::Reviewed(lease) => self.store.apply_plan_revision_with_options(
-                conversation,
-                revision,
-                baseline,
-                specs,
-                &affected,
-                lease,
-                is_accepted,
-            )?,
-            DirectRevision::Rigor(team, reason) => self.store.apply_plan_rigor(
-                conversation,
-                revision,
-                baseline,
-                specs,
-                &affected,
-                (team, reason),
-                is_accepted,
-            )?,
-        }
+        self.store.apply_revision(apply, change)?;
         for id in affected {
-            self.queue_worktree_cleanup(&id);
+            self.queue_worktree_cleanup(id);
         }
         Ok(())
     }
@@ -395,15 +377,18 @@ pub(super) fn affected_tasks(
             changed.insert(id.to_owned());
         }
     }
+    let mut seen = BTreeSet::new();
+    let unique = specs.iter().filter(|task| seen.insert(&task.id));
+    let dependents = tasks::Dependents::new(unique.map(tasks::PeerNode::from));
+    let affected = tasks::reachable(changed.iter().map(String::as_str), |id| {
+        dependents.children_of(id).iter().copied()
+    });
     baseline
         .iter()
         .filter(|task| {
-            task.spec["id"].as_str().is_some_and(|id| {
-                changed.contains(id)
-                    || changed
-                        .iter()
-                        .any(|dep| tasks::depends_transitively(specs, id, dep))
-            })
+            task.spec["id"]
+                .as_str()
+                .is_some_and(|id| affected.contains(id))
         })
         .map(|task| task.id.clone())
         .collect()

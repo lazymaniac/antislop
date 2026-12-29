@@ -233,6 +233,16 @@ pub struct Editor {
     pub input: InputBuffer,
 }
 
+impl Editor {
+    pub fn new(target: impl Into<String>, input: InputBuffer) -> Self {
+        Self {
+            target: target.into(),
+            input,
+            diff_anchor: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffCommentAnchor {
     pub plan: String,

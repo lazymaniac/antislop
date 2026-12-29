@@ -28,11 +28,11 @@ pub(in crate::lean) fn conflict_basis(
     change: &str,
     onto: &str,
 ) -> Result<String> {
-    Ok(crate::hash(serde_json::to_vec(&(
+    crate::hash_json(&(
         git::tree_identity(tree, base)?,
         git::tree_identity(tree, change)?,
         git::tree_identity(tree, onto)?,
-    ))?))
+    ))
 }
 
 pub(super) struct Repair<'a> {
