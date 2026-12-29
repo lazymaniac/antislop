@@ -136,11 +136,12 @@ fn function_places(
     limits: &Limits,
 ) -> Vec<Place> {
     let test = file.test || function.test;
-    let values = |f: &Function| [f.lines, f.nesting, f.parameters];
+    let values = |f: &Function| [f.lines, f.nesting, f.parameters, f.branches];
     let rules = [
         (Rule::FunctionLines, limits.max_function_lines, test),
         (Rule::Nesting, limits.max_nesting, false),
         (Rule::Parameters, limits.max_parameters, false),
+        (Rule::Branches, limits.max_branches, false),
     ];
     let place = |(index, (rule, limit, lenient))| {
         let value = values(function)[index];

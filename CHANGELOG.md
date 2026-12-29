@@ -227,9 +227,10 @@ one kind of work, and a project can replace them.
   reviewer checks it.
 - The size of written code is measured when a worker finishes, in any
   programming language: functions under 30 lines of code, files under 300,
-  nesting up to 3, parameters up to 5, no spaces at the end of lines. The worker
-  fixes the listed places in the same turn or gives a reason, which the reviewer
-  judges (H005). Limits are set in `[code_size]` of `antislop.toml`.
+  nesting up to 3, parameters up to 5, up to 10 branches in a function, no spaces
+  at the end of lines. The worker fixes the listed places in the same turn or
+  gives a reason, which the reviewer judges (H005). Limits are set in
+  `[code_size]` of `antislop.toml`.
 - The model picker's built-in lists match the current CLIs, including Claude
   Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in

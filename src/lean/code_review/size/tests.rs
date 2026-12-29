@@ -15,6 +15,7 @@ fn limits() -> Limits {
         max_file_lines: 10,
         max_nesting: 1,
         max_parameters: 2,
+        max_branches: 2,
         ..Limits::default()
     }
 }
@@ -23,6 +24,7 @@ const LONG: &str =
     "// long\nfn long() {\n    a();\n    b();\n    c();\n    d();\n    e();\n    f();\n}\n";
 const DEEP: &str =
     "fn deep() {\n    if a {\n        if b {\n            c();\n        }\n    }\n}\n";
+const FORKED: &str = "fn forked() {\n    if a {}\n    if b {}\n    if c {}\n}\n";
 const WIDE: &str = "\n\nfn wide(a: u8, b: u8, c: u8) {}\n";
 const SPACES: &str = "fn spaces() {}\nfn more() {} \n";
 
@@ -37,6 +39,7 @@ fn planted() -> TempDir {
     write(root, "src/long.rs", LONG);
     write(root, "src/large.rs", &large());
     write(root, "src/nested/deep.rs", DEEP);
+    write(root, "src/nested/forked.rs", FORKED);
     write(root, "src/nested/wide.rs", WIDE);
     write(root, "src/spaces.rs", SPACES);
     write(root, "src/clean.rs", "fn clean(a: u8) {}\n");
@@ -71,10 +74,13 @@ fn statuses(review: &SizeReview) -> Vec<CheckStatus> {
     review.checks.iter().map(|check| check.status).collect()
 }
 
-const PLANTED: [At<'static>; 5] = [
+const RULES: usize = Rule::ALL.len();
+
+const PLANTED: [At<'static>; RULES] = [
     ("size:file_lines", "src/large.rs", 1),
     ("size:function_lines", "src/long.rs", 2),
     ("size:nesting", "src/nested/deep.rs", 1),
+    ("size:branches", "src/nested/forked.rs", 1),
     ("size:parameters", "src/nested/wide.rs", 3),
     ("size:trailing_spaces", "src/spaces.rs", 2),
 ];
@@ -84,7 +90,7 @@ fn each_planted_violation_is_found_at_its_line() {
     let dir = planted();
     let found = review(dir.path(), Scope::Project);
     assert_eq!(places(&found.findings), PLANTED);
-    assert_eq!(statuses(&found), [CheckStatus::Failed; 5]);
+    assert_eq!(statuses(&found), [CheckStatus::Failed; RULES]);
     let checks: Vec<&str> = found.checks.iter().map(|c| c.check.as_str()).collect();
     let rules = Rule::ALL.map(|rule| format!("size:{}", rule.name()));
     assert_eq!(checks, rules);
@@ -123,7 +129,7 @@ fn oversized_tests_are_notes_that_fail_no_rule() {
         (note.state, note.severity),
         (FindingState::Note, Severity::Low)
     );
-    assert_eq!(statuses(&found), [CheckStatus::Passed; 5]);
+    assert_eq!(statuses(&found), [CheckStatus::Passed; RULES]);
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn an_unchanged_oversized_function_counts_for_its_file_and_not_for_a_diff() {
     write(root, "src/long.rs", &format!("{LONG}fn new() {{}}\n"));
     let diff = review(root, Scope::WorkingDiff);
     assert_eq!(diff.findings, []);
-    assert_eq!(statuses(&diff), [CheckStatus::Passed; 5]);
+    assert_eq!(statuses(&diff), [CheckStatus::Passed; RULES]);
     let file = review(root, paths(&["src/long.rs"]));
     assert_eq!(places(&file.findings), [PLANTED[1]]);
 }
@@ -172,7 +178,7 @@ fn unread_files_are_named_under_the_rules_on_functions() {
     assert_eq!(found.unmeasured[0].path, "open.rs");
     let note = "Functions not measured in open.rs: a text literal never ends";
     let notes: Vec<&str> = found.checks.iter().map(|c| c.note.as_str()).collect();
-    assert_eq!(notes, [note, "", note, note, ""]);
+    assert_eq!(notes, [note, "", note, note, note, ""]);
 }
 
 #[test]
@@ -183,17 +189,17 @@ fn a_scope_without_source_code_is_not_applicable_unless_it_has_a_finding() {
     write(dir.path(), "LICENSE", "text\n");
     commit(dir.path(), "documents");
     let found = review(dir.path(), Scope::Project);
-    let mut expected = [CheckStatus::NotApplicable; 5];
+    let mut expected = [CheckStatus::NotApplicable; RULES];
     assert_eq!(statuses(&found), expected);
     assert_eq!(found.checks[0].note, "No file of the scope is source code.");
 
     write(dir.path(), "data.toml", "a = 1 \n");
-    expected[4] = CheckStatus::Failed;
+    expected[RULES - 1] = CheckStatus::Failed;
     assert_eq!(statuses(&review(dir.path(), Scope::Project)), expected);
 
     write(dir.path(), "run", "#!/bin/sh\necho\n");
     let script = review(dir.path(), paths(&["run", "LICENSE"]));
-    assert_eq!(statuses(&script), [CheckStatus::Passed; 5]);
+    assert_eq!(statuses(&script), [CheckStatus::Passed; RULES]);
 }
 
 #[test]
@@ -206,7 +212,7 @@ fn switched_off_rules_measure_nothing() {
     let mut scope = resolved(dir.path(), Scope::Project);
     scope.commit = "not a commit".into();
     let found = measure_and_review(dir.path(), &scope, &off).unwrap();
-    assert_eq!(statuses(&found), [CheckStatus::SwitchedOff; 5]);
+    assert_eq!(statuses(&found), [CheckStatus::SwitchedOff; RULES]);
     assert_eq!((found.findings, found.unmeasured), (vec![], vec![]));
 }
 
@@ -242,5 +248,5 @@ fn size_at_516da1118() {
         files.len(),
         found.unmeasured.len(),
     );
-    assert_eq!((failed.len(), files.len()), (967, 321));
+    assert_eq!((failed.len(), files.len()), (1213, 367));
 }

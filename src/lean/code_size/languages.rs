@@ -17,6 +17,7 @@ pub(super) const PLAIN: Syntax = Syntax {
     long_brackets: false,
     heredocs: false,
     patterns: false,
+    markup: false,
 };
 
 const SLASH: Syntax = Syntax {
@@ -88,6 +89,7 @@ pub(super) fn known(extension: &str) -> Option<Syntax> {
             single_quotes: true,
             backticks: true,
             patterns: true,
+            markup: true,
             triple_quotes: false,
             raw_text: false,
             ..CALLS

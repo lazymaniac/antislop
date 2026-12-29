@@ -50,7 +50,7 @@ src
    bootstrap/files Identity(C) +copy_synced,sync_file
    bootstrap.rs +bootstrap
    chat +run
-   presentation +describe,print,summary_card
+   presentation +describe,print
    setup +setup
   cli.rs Options(C) +chat,resolve_config
   code_review
@@ -82,6 +82,7 @@ src
    scope.rs Scope(E) ScopeFile(C)
    size +measure_sizes,size_review
   code_size
+   branches +count
    change +read,trailing_spaces
    compare +places
    extent +end,signature
@@ -95,10 +96,10 @@ src
     literals
    mask.rs +mask
    metrics +measure
-   nesting +depth
+   nesting +depth,keywords
    outline +outline
    parameters +count,group_end
-   syntax +guess
+   syntax Syntax(C) +guess
    text Exception(C) +note
   code_size.rs Limits(C) +measure
   content
@@ -256,10 +257,10 @@ src
     execution
      reviewer_setup +build
      task_execution
-      review +run,save_verdict
+      review
       rounds
       worker/completion +commit_round,complete_report
-      worker.rs +run,writer_worktree
+      worker.rs +is_recheck,writer_worktree
      task_execution.rs Execution(C) InterruptedRound(E)
     execution.rs
     feedback_helpers +land,review_json
@@ -318,7 +319,7 @@ src
     conversation +route
     history +route,session
     mod Context(C) +handle
-    planning/mod +check_{plan,task}
+    planning/mod +check_plan,select_team
     terminal +route
    lease +scope
    lifecycle/completion_actions
@@ -396,7 +397,7 @@ src
    tools +scoped_{tool_list,tools}
    transport +forward,serve
   mod Core(C) +task_role
-  names +fit_branch,is_sha256_hex
+  names +fit_branch,unique_id
   native
    approvals
     claude/trust +detect
@@ -486,7 +487,7 @@ src
    comment_mail_state
    comments_and_mail
     comments
-     insert +append_comment_event,insert_draft_comment
+     insert +append_comment_event,set_comment_message
      updates +draft_message,load_comment
     mail +append_mail_event,insert_mail_row
    comments_and_mail.rs
@@ -498,7 +499,7 @@ src
    mail_and_events
     event_encoding
     plan_events
-   mail_and_events.rs +deliver_mail_tx,log_turn_event
+   mail_and_events.rs +{insert,log_turn}_event
    messages_and_turns
    operations
    parked_turns LaunchEvidence,ParkedSpec(C)
@@ -537,7 +538,7 @@ src
     completion_actions
     goal
     schema +add_review_choices,widen_approval_modes
-   setup_and_conversations.rs +insert_{conversation,message}
+   setup_and_conversations.rs +insert_{message,message_at}
    task_progress
    turn_results +keep_first_result
    turn_status TurnStatus(E)
@@ -951,6 +952,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 398,191 LOC · input 3,672,055 · output 5,986 tokens · state 4730c4ae5cf0 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 396,606 LOC · input 3,661,413 · output 5,987 tokens · state 7cc622555255 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

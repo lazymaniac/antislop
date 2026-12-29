@@ -189,4 +189,5 @@ reviewer = "agent"
 # max_file_lines = 299
 # max_nesting = 3
 # max_parameters = 5
+# max_branches = 10
 # exclude = ["vendor/**"]

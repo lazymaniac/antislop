@@ -70,7 +70,11 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
     assert_eq!(ids(&checks, |s| s == Source::Hygiene), hygiene);
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gates);
     assert_eq!((risks.len(), gates.len()), (56, 3));
-    assert_eq!(checks.len(), 5 + 2 + 56 + 8 + 3, "no id repeats");
+    assert_eq!(
+        checks.len(),
+        Rule::ALL.len() + 2 + 56 + 8 + 3,
+        "no id repeats"
+    );
     let unique: BTreeSet<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     assert_eq!(unique.len(), checks.len());
     assert!(checks.iter().all(|check| !check.text.trim().is_empty()));
@@ -221,7 +225,7 @@ fn replaced_list_disables_only_the_missing_shipped_risks() {
 fn switched_off_code_size_disables_the_size_checks() {
     let checks = checks_of(&config_with("[code_size]\nenabled = false\n"));
     assert_eq!(disabled(&checks), ids(&checks, |s| s == Source::Size));
-    assert_eq!(disabled(&checks).len(), 5);
+    assert_eq!(disabled(&checks).len(), Rule::ALL.len());
 }
 
 #[test]

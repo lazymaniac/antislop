@@ -9,7 +9,11 @@ use crate::lean::*;
 
 pub(super) fn run(job: &Job, part: &ReviewPart) -> Result<PartDone> {
     let review = &job.review;
-    let sizes = size_review(&job.repository, &measured_scope(review), job.sizes()?)?;
+    let mut sizes = size_review(&job.repository, &measured_scope(review), job.sizes()?)?;
+    // A review started by an older version does not hold every rule.
+    sizes
+        .findings
+        .retain(|finding| part.checks.contains(&finding.check));
     let results = part.checks.iter().map(|check| {
         let mut measured = sizes.checks.iter();
         let measured = measured.find(|result| result.check == *check).cloned();

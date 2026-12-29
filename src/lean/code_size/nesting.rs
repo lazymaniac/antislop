@@ -26,8 +26,7 @@ pub(super) fn depth(block: &[Line]) -> usize {
         let branches = before == Some(line.indent) && branches(&line.text);
         let next = placed.get(index + 1);
         let nests = next.is_some_and(|next| {
-            let brace = opens_below(line, next);
-            (brace || next.indent > line.indent) && (branches || decides(&line.text, brace))
+            starts_decision(line, next) || (branches && opens_block(line, next))
         });
         if nests {
             open.push(line.indent);
@@ -51,6 +50,15 @@ fn close(open: &mut Vec<usize>, line: &Line) -> Option<usize> {
     ended
 }
 
+/// Whether `line` holds a decision whose block begins with `next`.
+pub(super) fn starts_decision(line: &Line, next: &Line) -> bool {
+    opens_block(line, next) && decides(&line.text, opens_below(line, next))
+}
+
+fn opens_block(line: &Line, next: &Line) -> bool {
+    next.indent > line.indent || opens_below(line, next)
+}
+
 /// Whether the block of `line` opens with a brace on a line of its own.
 fn opens_below(line: &Line, next: &Line) -> bool {
     next.indent == line.indent && next.text.starts_with('{') && !line.text.trim_end().ends_with(';')
@@ -67,15 +75,24 @@ fn decides(text: &str, brace: bool) -> bool {
     let end = text.trim_end();
     let opens = end.ends_with(['{', ':']) || end.ends_with(" with") || end.ends_with(" of");
     let opens = brace || opens && !end.ends_with("=> {") && !end.ends_with("-> {");
+    keywords(text).any(|(word, _)| {
+        let label = word == "case" && end.ends_with(':');
+        ALWAYS.contains(&word.as_str()) || (opens && !label && OPENING.contains(&word.as_str()))
+    })
+}
+
+/// The words of `text` in lower case, each with what follows it. A member, a
+/// variable or a part of a path is left out, since it is no keyword.
+pub(super) fn keywords(text: &str) -> impl Iterator<Item = (String, &str)> {
+    let ends = |c: char| !(c.is_alphanumeric() || c == '_');
     let mut before = ' ';
-    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|part| {
-            let word = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-            let free = !matches!(before, '.' | '$' | '@' | '-' | '?' | ':');
-            before = part.chars().last().unwrap_or(' ');
-            let label = word == "case" && end.ends_with(':');
-            let lower = word.to_ascii_lowercase();
-            free && (ALWAYS.contains(&lower.as_str())
-                || (opens && !label && OPENING.contains(&lower.as_str())))
-        })
+    let mut at = 0;
+    text.split_inclusive(ends).filter_map(move |part| {
+        let word = part.trim_end_matches(ends);
+        let rest = &text[at + word.len()..];
+        let free = !matches!(before, '.' | '$' | '@' | '-' | '?' | ':');
+        before = part.chars().last().unwrap_or(' ');
+        at += part.len();
+        (free && !word.is_empty()).then(|| (word.to_ascii_lowercase(), rest))
+    })
 }

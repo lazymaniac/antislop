@@ -522,10 +522,14 @@ contains the section.
 ### Size of written code (`[code_size]`)
 
 When a worker finishes a code task, antislop measures the change: lines of code
-per function (at most 29) and per file (299), nesting (3), parameters (5) and
-spaces at the end of lines. The worker gets the list of places to fix and
-continues in the same turn. A place may stay over a limit with a reason, which
-the reviewer judges.
+per function (at most 29) and per file (299), nesting (3), parameters (5),
+branches per function (10) and spaces at the end of lines. The worker gets the
+list of places to fix and continues in the same turn. A place may stay over a
+limit with a reason, which the reviewer judges.
+
+A branch is a condition, a loop, a `? :`, a `try` or a selection such as `switch`
+or `match`. A selection counts once however many cases it has; a condition inside
+a case counts too. `else`, `&&` and `||` do not count.
 
 It works for any programming language, because it reads comments, text, brackets
 and indentation. Files it cannot read are named to the reviewer and never stop a
@@ -543,7 +547,8 @@ exclude = ["vendor/**"]
 ```
 
 Edit this section as TOML; the configuration editor keeps it unchanged. Versions
-of antislop without this feature reject a file that contains it.
+of antislop without this feature reject a file that contains it, and versions
+that do not count branches yet reject `max_branches`.
 
 ### What every review of written code checks
 

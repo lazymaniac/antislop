@@ -34,6 +34,8 @@ pub(super) struct Syntax {
     pub long_brackets: bool,
     pub heredocs: bool,
     pub patterns: bool,
+    /// Text of a page may stand in the code, as in JSX.
+    pub markup: bool,
 }
 
 /// Reads the comment marker of an unknown language off its own lines.
