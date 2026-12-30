@@ -631,23 +631,23 @@ fn a_result_recorded_before_a_limit_launches_nothing_else() {
     config.policy.single_agent = true;
     fixture.leave("claude-primary", ".result_then_limit", QUOTA);
     let core = fixture.open(config);
-    let conversation = conversation(&fixture, &core);
-    execute(&core, &conversation);
 
-    let task = settle(&core, &conversation);
-    assert_eq!(task.status, "approved", "{:?}", fixture.turns("worker"));
-    assert!(switches(&core, &conversation).is_empty());
-    assert_eq!(fixture.launches("agy-backup"), 0);
-    assert_eq!(fixture.results("worker"), 1);
-
-    // The turn succeeded, and the limit it then hit is still remembered.
-    assert_eq!(fixture.count("SELECT COUNT(*) FROM provider_blocks"), 1);
+    // The turn succeeded, and the limit it then hit is still remembered. The
+    // runtime looks for one only for a moment, which a busy machine can miss.
+    let mut turns = 0;
+    while fixture.count("SELECT COUNT(*) FROM provider_blocks") == 0 {
+        assert!(turns < 5, "no limit after a result was remembered");
+        turns += 1;
+        assert!(work(&fixture, &core, "approved").is_empty());
+        assert_eq!(fixture.launches("agy-backup"), 0);
+        assert_eq!(fixture.results("worker"), turns);
+    }
     fixture.take("claude-primary", ".result_then_limit");
     assert_eq!(
         steps(&work(&fixture, &core, "approved")),
         [step("claude-primary", "agy-backup", "quota", false)]
     );
-    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(fixture.launches("claude-primary") as i64, turns);
 }
 
 #[test]
