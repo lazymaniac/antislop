@@ -128,7 +128,8 @@ fn a_stopped_review_is_rechecked_and_takes_another_fix_only_after_that() {
     fixture.unset(".hold-recheck");
     fixture.settled_as(JUDGED, Outcome::Fixed);
     fixture.set(".fix", &solved().to_string());
-    fixed_until_checking(&fixture, 0);
+    let session = fixture.planned(Team::SmallChange);
+    fixture.start(&session);
 
     fixture.wait_for_all(Outcome::Fixed);
     let after = fixture.project.finished();

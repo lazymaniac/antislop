@@ -439,9 +439,8 @@ fn responsive_breakpoints() {
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
     tui.wait_text("Breakpoint task");
 
-    // 120 <-> 119: the Canvas Inspector is a side pane at >= 120 columns and
-    // collapses below; `b` toggles it explicitly in compact view.
-    tui.key(b"b");
+    // 120 <-> 119: the Canvas Inspector is a side pane at >= 120 columns, open
+    // from the start, and collapses below; `b` toggles it in compact view.
     tui.wait_for("120x30 Canvas Inspector side pane", |d| {
         d.text().contains("No messages yet.") && d.text().contains("Breakpoint task")
     });

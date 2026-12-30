@@ -51,7 +51,13 @@ def main():
         for name in GIT_SELECTORS:
             env.pop(name, None)
         # Skip machine and user config, including any inherited hooksPath.
-        env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null')
+        # Git finds no author by itself on every machine, and names the first
+        # branch `master` on some.
+        config = Path(env['ANTISLOP_TEST_ROOT']) / 'gitconfig'
+        config.write_text('[user]\n\tname = Antislop Test\n'
+                          '\temail = antislop-test@example.invalid\n'
+                          '[init]\n\tdefaultBranch = main\n')
+        env.update(GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_SYSTEM='/dev/null')
         # git init copies hooks from an inherited GIT_TEMPLATE_DIR into each
         # fixture and the first fixture commit executes them. Force an owned
         # empty template so inherited hooks can never run.

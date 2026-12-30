@@ -33,6 +33,14 @@ pub(super) fn with_scratch_index<T>(
 fn copy_index(index: &Path, scratch: &Path) -> Result<()> {
     if index.exists() {
         fs::copy(index, scratch)?;
+        // Git compares the time of the index with that of a file to notice an
+        // edit made just after the index was written. A copy with a new time,
+        // as on Linux, would hide such an edit.
+        let written = fs::metadata(index)?.modified()?;
+        fs::File::options()
+            .write(true)
+            .open(scratch)?
+            .set_modified(written)?;
     }
     Ok(())
 }
