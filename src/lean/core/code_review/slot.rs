@@ -11,10 +11,12 @@ use std::ptr;
 use std::sync::atomic::AtomicU32;
 use std::sync::{PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a track looks again while it waits.
 pub(super) const WAIT: Duration = Duration::from_millis(200);
+/// How long a continue waits for a stopped job to be gone.
+const LEAVING: Duration = Duration::from_secs(2);
 
 pub(in crate::lean::core) struct Slot {
     pub(super) core: Arc<Core>,
@@ -273,6 +275,16 @@ impl Core {
         let jobs = self.activity.code_reviews.lock();
         let jobs = jobs.expect("code reviews mutex");
         jobs.get(review).and_then(Weak::upgrade)
+    }
+
+    /// A stopped job saves its end just before it gives the slot up. Whoever
+    /// reads that end and continues at once waits here for the slot.
+    pub(super) fn await_stopped_job(&self, review: &str) {
+        let deadline = Instant::now() + LEAVING;
+        let stopped = |job: Arc<Slot>| job.was_stopped();
+        while self.code_review_job(review).is_some_and(stopped) && Instant::now() < deadline {
+            thread::sleep(WAIT / 20);
+        }
     }
 
     /// Takes the review slot, or says why no review can run here now.
