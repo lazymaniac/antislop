@@ -24,6 +24,10 @@ struct NavigationFixture {
     child: common::ChildGuard,
     client: Client,
     project: PathBuf,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only the macOS clipboard test reads it")
+    )]
     state: PathBuf,
     cli: PathBuf,
     _root: common::TestDir,
