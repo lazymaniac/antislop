@@ -721,7 +721,10 @@ mod integration_batch_tests {
             "producer acceptance remains available while final integration lands its result"
         );
 
-        // Running the approved batch again writes what the user discarded.
+        // Running the approved batch again writes what the user discarded. The
+        // same commit made in the same second would share the hash of the first
+        // landing and count as reported.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         std::fs::remove_file(session.join("delivered.txt")).unwrap();
         let mut repeated = finalizer.clone();
         repeated.status = status::WORKING.into();

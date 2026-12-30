@@ -1461,6 +1461,15 @@ fn a_rebuilt_frontend_with_changed_configuration_reconnects_to_running_work() {
     reconnect_to_busy_daemon(true, true);
 }
 
+/// Copies a program that the test then runs. Another process writes the copy:
+/// Linux runs no file that is open for writing, and a child that another test
+/// starts meanwhile would hold the file open if this process wrote it.
+fn copy_program(from: impl AsRef<std::path::Path>, to: &std::path::Path) {
+    let mut copy = std::process::Command::new("cp");
+    let copied = copy.arg(from.as_ref()).arg(to).status().unwrap();
+    assert!(copied.success());
+}
+
 fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     let dir = common::tempdir();
     let dir = dir.path();
@@ -1483,7 +1492,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     if rebuilt {
         // A different executable path has a different build identity, just
         // like a rebuilt or reinstalled frontend.
-        std::fs::copy(current_build, &old_build).unwrap();
+        copy_program(current_build, &old_build);
     }
     let run = |binary: &std::path::Path, message: &str| {
         common::assert_test_socket(std::path::Path::new("../state"), &project);
@@ -2232,7 +2241,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         .unwrap()
         .to_owned();
     let successor = dir.join("antislop-successor");
-    std::fs::copy(executable, &successor).unwrap();
+    copy_program(executable, &successor);
     let target = antislop::lean::daemon::build_identity(&successor).unwrap();
     let request = |path| {
         Request::Control(ControlRequest::ActivateRuntime {
@@ -2302,7 +2311,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         dir.join("agent-entered").exists()
     });
     let second = dir.join("antislop-successor-2");
-    std::fs::copy(executable, &second).unwrap();
+    copy_program(executable, &second);
     let second_build = antislop::lean::daemon::build_identity(&second).unwrap();
     let request = Request::Control(ControlRequest::ActivateRuntime {
         request_id: None,
