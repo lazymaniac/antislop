@@ -4,7 +4,7 @@
 use super::reply::{FileChecks, FilesPage, SkippedPage};
 use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile};
 use super::{FileCheck, FileRow, FixCheck};
-use crate::lean::code_review::{Choices, Scope};
+use crate::lean::code_review::{Choices, Scope, Topic};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
 use crate::lean::tasks::Team;
 use crate::lean::tui::details::AgentFinding;
@@ -20,6 +20,8 @@ const PAGE: usize = 500;
 const UNSUPPORTED: &str =
     "this daemon does not offer code review (it lacks code_review_v1); restart the daemon";
 
+const NO_TOPICS: &str = "this daemon does not offer security reviews; restart the daemon";
+
 pub fn read(client: &Client, conversation: &str) -> Read {
     supported(client)?;
     let request = ConversationRequest::CodeReview {
@@ -28,13 +30,24 @@ pub fn read(client: &Client, conversation: &str) -> Read {
     parsed(call(client, request)?)
 }
 
-pub fn check(client: &Client, conversation: &str, scope: Scope) -> Result<Preview, String> {
+/// An older daemon does not read the topic and would review everything.
+pub fn check(
+    client: &Client,
+    conversation: &str,
+    scope: Scope,
+    topic: Topic,
+) -> Result<Preview, String> {
     supported(client)?;
     let request = ConversationRequest::ResolveReviewScope {
         conversation: conversation.into(),
         scope,
+        topic,
     };
-    parsed(call(client, request)?)
+    let preview: Preview = parsed(call(client, request)?)?;
+    match preview.topic == topic {
+        true => Ok(preview),
+        false => Err(NO_TOPICS.into()),
+    }
 }
 
 /// The next page of the findings that changed after `after`, the last listed

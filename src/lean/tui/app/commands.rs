@@ -54,6 +54,7 @@ impl App {
             Command::ToggleNotifications => self.toggle_notifications(),
             Command::ToggleFinePixels => self.toggle_fine_pixels(),
             Command::CodeReview => self.open_code_review(),
+            Command::SecurityReview => self.open_security_review(),
             Command::FocusNext(kind) => self.focus_next(kind),
             Command::Attention => self.toggle_attention(),
             _ => {}

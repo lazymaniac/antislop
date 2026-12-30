@@ -86,19 +86,25 @@ control of the conversation and return at once. A session holds one review.
 `files` and `lines`, the first 50 reviewed `paths`, how many of the reviewed
 files are `uncommitted` (changed since HEAD) and `new` (not in HEAD), both
 null for a commit or range and without Git, the `skipped` files, the number of
-enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`) and
-the `switched_off` checks. The daemon keeps this preview in memory for the
+enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`,
+`security`, `dependency`) and the `switched_off` checks. With
+`"topic":"security"` it answers for a review that looks for weaknesses and
+dependencies instead of `"everything"`, and names that `topic`; a daemon that
+does not know the field answers without one. The daemon keeps this preview in memory for the
 frontend and the repository that holds `commit`. `start_code_review` with its
 `scope` and `commit` uses exactly that value, also in another session of a Git
 project, and returns `{"review": <id>}`. Any other pair, or a restarted daemon,
-is refused with `check the scope again`. Without Git every session has its own
+is refused with `check the scope again`. Its optional `choices` hold how many
+`reviewers` work at once, whether findings of low severity are reported
+(`trifles`) and the `topic`. `choose_for_code_review` changes the first two while
+the review runs. Without Git every session has its own
 repository, so only the session that previewed can start.
 
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
 state; a fixed one counts as `fixed` instead, and with `files_left`, the files
-a size, risk or hygiene check has not reached), `missing` (parts and failed or
+a check that judges files has not reached), `missing` (parts and failed or
 stopped rechecks a continue would run), the number of reviewed `files`, of
 `skipped` and of `unreadable` files, the number of `marked` findings and
 `revision`. Read it again after each `code_review_progress` event.

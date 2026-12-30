@@ -11,12 +11,14 @@ use std::collections::BTreeMap;
 const LISTED: usize = 5;
 const ONE_AT_A_TIME: &str = "This project runs one agent at a time, so one reviewer works whatever you choose (single_agent in the configuration).";
 /// What each source is called, by its [`Source::name`].
-const SOURCES: [(&str, &str); 5] = [
+const SOURCES: [(&str, &str); 7] = [
     ("size", "size"),
     ("command", "project commands"),
     ("risk", "risks"),
     ("hygiene", "hygiene"),
     ("gate", "gates"),
+    ("security", "security"),
+    ("dependency", "dependencies"),
 ];
 
 pub(super) fn preview_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
@@ -75,7 +77,7 @@ fn skipped_rows(rows: &mut Rows, files: &[&SkippedFile], what: &str, theme: &The
 fn check_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
     rows.text(1, "Checks that will run", theme.title());
     let enabled = SOURCES.iter().filter_map(|(source, label)| {
-        let number = preview.checks.get(*source)?;
+        let number = preview.checks.get(*source).filter(|number| **number > 0)?;
         Some(format!("{label} {number}"))
     });
     let enabled: Vec<String> = enabled.collect();
@@ -104,6 +106,10 @@ fn source_name(source: Source) -> String {
     let label = known.map_or(source.name(), |(_, label)| label);
     match source {
         Source::Risk(kind) | Source::Gate(kind) => format!("{label} for {}", work_kind_name(kind)),
-        Source::Size | Source::Command | Source::Hygiene => label.into(),
+        Source::Size
+        | Source::Command
+        | Source::Hygiene
+        | Source::Security
+        | Source::Dependency => label.into(),
     }
 }

@@ -584,7 +584,7 @@ fn wait_unlocked_file(lock: &std::fs::File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::code_review::Scope;
+    use crate::lean::code_review::{Scope, Topic};
     use crate::lean::daemon::SessionRequest;
     use serde_json::json;
     use std::os::unix::net::UnixListener;
@@ -796,6 +796,7 @@ mod tests {
         let scope = ConversationRequest::ResolveReviewScope {
             conversation: conversation(),
             scope: Scope::Project,
+            topic: Topic::Everything,
         };
         let fix = ConversationRequest::PreviewFix {
             conversation: conversation(),

@@ -48,6 +48,7 @@ pub enum Command {
     /// Between the finest pixels and those that every font has.
     ToggleFinePixels,
     CodeReview,
+    SecurityReview,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
     Palette,
@@ -57,7 +58,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 14] = [
+pub(super) const COMMANDS: [(Command, &str); 15] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -77,6 +78,10 @@ pub(super) const COMMANDS: [(Command, &str); 14] = [
     (
         Command::CodeReview,
         "Code review: choose the scope and start",
+    ),
+    (
+        Command::SecurityReview,
+        "Security review: find weaknesses and bring dependencies up to date",
     ),
     (
         Command::TakeControl,

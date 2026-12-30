@@ -26,7 +26,8 @@ struct Judged<'a> {
     part: &'a ReviewPart,
     desk: &'a Desk,
     checks: Vec<Check>,
-    /// The files to judge: those of the part, for a gate the whole scope.
+    /// The files to judge: those of the part, for a gate without any the whole
+    /// scope.
     files: Vec<PartFile>,
     /// The measured sizes, for a part that judges them.
     sizes: Option<&'a Report>,
@@ -61,7 +62,9 @@ impl<'a> Judged<'a> {
             desk,
             checks: checks.cloned().collect(),
             files: match part.kind {
-                PartKind::Gate => job.review.files_in_full().cloned().collect(),
+                PartKind::Gate if part.files.is_empty() => {
+                    job.review.files_in_full().cloned().collect()
+                }
                 _ => part.files.clone(),
             },
             sizes: sizes(job, part)?,

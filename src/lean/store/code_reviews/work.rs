@@ -3,7 +3,7 @@
 //! what it works on now, and all of them whose findings are its own.
 
 use super::*;
-use crate::lean::code_review::{Choices, Work};
+use crate::lean::code_review::{Check, Choices, Topic, Work};
 
 /// What the agent of a role works on now, and in which review.
 pub(super) struct Taken {
@@ -58,12 +58,13 @@ impl Store {
 
     pub fn code_review_choices(&self, review: &str) -> Result<Choices> {
         let choices = self.db().query_row(
-            "SELECT reviewers,trifles FROM code_reviews WHERE id=?1",
+            "SELECT reviewers,trifles,inventory FROM code_reviews WHERE id=?1",
             [review],
             |row| {
                 Ok(Choices {
                     reviewers: row.get(0)?,
                     trifles: row.get(1)?,
+                    topic: Topic::of(&json::<Vec<Check>>(row, 2)?),
                 })
             },
         );
@@ -71,6 +72,7 @@ impl Store {
         choices.optional()?.ok_or_else(missing)
     }
 
+    /// What the review looks for stays as it is.
     pub fn set_code_review_choices(&self, review: &str, choices: Choices) -> Result<()> {
         require(
             choices.reviewers > 0,

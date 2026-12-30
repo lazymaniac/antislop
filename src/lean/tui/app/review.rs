@@ -52,6 +52,15 @@ impl App {
         self.perform_review(act);
     }
 
+    /// The review screen for `/security-review`.
+    pub(in crate::lean::tui) fn open_security_review(&mut self) {
+        self.open_code_review();
+        let paused = self.view.paused;
+        let screen = self.review.get_or_insert_default();
+        let act = screen.look_for_security(Instant::now(), paused);
+        self.perform_review(act);
+    }
+
     pub(in crate::lean::tui) fn review_visible(&self) -> bool {
         ReviewScreen::on_display(self.review.as_ref())
     }
@@ -163,8 +172,12 @@ impl App {
     /// Checks the scope on the form, or starts a review of it.
     fn send_form(&mut self, act: Act) {
         match act {
-            Act::Check { request, scope } => self.ask_review(move |client, conversation| {
-                let result = daemon::check(client, conversation, scope);
+            Act::Check {
+                request,
+                scope,
+                topic,
+            } => self.ask_review(move |client, conversation| {
+                let result = daemon::check(client, conversation, scope, topic);
                 Reply::Checked { request, result }
             }),
             Act::Start {

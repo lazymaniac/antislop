@@ -22,6 +22,7 @@ pub use rows::{Finding, Listing, Page};
 pub use titles::{CheckMeta, title_of};
 
 use super::reply::CheckInfo;
+use crate::lean::code_review::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the cursor stays on while lines come and go.
@@ -276,7 +277,9 @@ impl Findings {
         let reported = rows.flat_map(|row| row.also.iter().chain([&row.check]));
         let mut checks: BTreeSet<String> = reported.cloned().collect();
         checks.extend(self.filter.checks.iter().cloned());
-        self.menu = Some(Menu::new(checks));
+        let sources = self.checks.values().filter_map(|check| check.source);
+        let sources = sources.map(Source::name).collect();
+        self.menu = Some(Menu::new(&sources, checks));
     }
 
     /// What Ctrl+Y copies when nothing is selected with the pointer.

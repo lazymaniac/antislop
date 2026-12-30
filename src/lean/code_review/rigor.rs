@@ -26,7 +26,15 @@ pub fn recommend(marked: &[(Source, Option<&str>)]) -> Option<Recommendation> {
     let (team, reason) = if marked.iter().any(|(source, _)| secures(*source)) {
         (
             Team::SecurityFix,
-            "A marked finding comes from a security and performance risk or gate.",
+            "A marked finding comes from a security check or a security and performance risk or gate.",
+        )
+    } else if marked
+        .iter()
+        .all(|(source, _)| *source == Source::Dependency)
+    {
+        (
+            Team::Refactoring,
+            "All marked findings are about dependencies, and a newer version has to keep the behavior.",
         )
     } else if files.collect::<HashSet<_>>().len() <= SMALL_FILES {
         (
@@ -50,7 +58,9 @@ pub fn recommend(marked: &[(Source, Option<&str>)]) -> Option<Recommendation> {
 fn secures(source: Source) -> bool {
     matches!(
         source,
-        Source::Risk(WorkKind::SecurityPerformance) | Source::Gate(WorkKind::SecurityPerformance)
+        Source::Security
+            | Source::Risk(WorkKind::SecurityPerformance)
+            | Source::Gate(WorkKind::SecurityPerformance)
     )
 }
 
@@ -94,6 +104,7 @@ mod tests {
     #[test]
     fn a_security_risk_or_gate_outweighs_few_and_many_files() {
         for source in [
+            Source::Security,
             Source::Risk(WorkKind::SecurityPerformance),
             Source::Gate(WorkKind::SecurityPerformance),
         ] {
@@ -102,6 +113,14 @@ mod tests {
             marked.push((source, Some("a.rs")));
             assert_eq!(team(&marked), Team::SecurityFix);
         }
+    }
+
+    #[test]
+    fn upgrades_alone_have_to_keep_the_behavior() {
+        let mut marked = each(Source::Dependency, &FOUR[..1]);
+        assert_eq!(team(&marked), Team::Refactoring);
+        marked.push((Source::Security, Some("a.rs")));
+        assert_eq!(team(&marked), Team::SecurityFix);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! What a check agent and a confirm agent are told. Prompts name files and
 //! line ranges; the agents read the contents in their checkout.
 
-use super::{Check, CheckResult, CheckStatus, PartFile};
+use super::security::tools_text;
+use super::{Check, CheckResult, CheckStatus, PartFile, Source};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_size::{self, Place, Report, Unmeasured};
 use crate::lean::{build_turn, prompt_context, prompts, tasks};
@@ -125,10 +126,27 @@ pub(in crate::lean) fn gate_check_prompt(
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),
-        commands = command_list(commands),
+        commands = match dependency_text(brief) {
+            Some(text) => text,
+            None => command_list(commands),
+        },
         FINDING_RULES = prompts::FINDING_RULES,
         trifles = no_trifles(brief),
     )
+}
+
+/// How to ask what is behind and what is unsafe; `None` for checks that are not
+/// about dependencies.
+fn dependency_text(brief: &Brief<'_>) -> Option<String> {
+    let mut checks = brief.checks.iter();
+    let asked = checks.any(|check| check.source == Source::Dependency);
+    let paths = brief.files.iter().map(|file| file.path.as_str());
+    asked.then(|| {
+        format!(
+            prompts::template!(DEPENDENCY_TOOLS),
+            tools = tools_text(paths)
+        )
+    })
 }
 
 /// Only a command that passed or failed has a result and need not run again.

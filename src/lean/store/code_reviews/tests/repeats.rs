@@ -284,3 +284,36 @@ fn a_review_from_before_is_opened_with_the_new_column() {
     judging.decide(0, vec![tested("F1", Tested::Holds, Severity::Low)]);
     assert_eq!(judging.listed(), ["F1 low "]);
 }
+
+#[test]
+fn a_confirmed_upgrade_is_marked_until_the_user_removes_the_mark() {
+    let judging = Judging::new();
+    let found = ["D001", "D002", "D003", "D001"].map(|check| reported(check, Severity::Low));
+    judging.report(0, found.into());
+    let holds = |finding| tested(finding, Tested::Holds, Severity::Low);
+    judging.decide(
+        0,
+        vec![
+            holds("F1"),
+            holds("F4"),
+            holds("F5"),
+            holds("F6"),
+            tested("F7", Tested::Rejected, Severity::Low),
+        ],
+    );
+    let marked = || {
+        let details = judging.details().into_iter();
+        let marked = details.filter(|detail| detail.finding.marked);
+        marked.map(|detail| detail.finding).collect::<Vec<_>>()
+    };
+    let numbers: Vec<u32> = marked().iter().map(|finding| finding.number).collect();
+    assert_eq!(numbers, [4, 5]);
+
+    let store = &judging.fixture.store;
+    let first = [marked()[0].id.clone()];
+    store
+        .mark_code_review_findings(&judging.review, &first, false)
+        .unwrap();
+    let left: Vec<u32> = marked().iter().map(|finding| finding.number).collect();
+    assert_eq!(left, [5]);
+}

@@ -1,7 +1,7 @@
 //! A review asked for in chat, which an agent prepared for the screen.
 
 use super::*;
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Scope, Topic};
 use crate::lean::store::now_ms;
 use crate::lean::tui::InputBuffer;
 use crate::lean::tui::planhistory::Browser;
@@ -252,7 +252,7 @@ fn every_kind_of_scope_fills_the_form_as_it_was_named() {
     ];
     for scope in scopes {
         let mut form = ReviewScreen::default().form;
-        form.fill(&scope);
+        form.fill(&scope, Topic::Everything);
         assert_eq!(form.scope(), scope);
     }
 }

@@ -1,8 +1,8 @@
 //! What a key or a click on the review screen means.
 
 use super::movement::is_chord;
-use super::{Asked, Held, Hit, Kind, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
-use crate::lean::code_review::{Choices, Scope};
+use super::{Asked, Held, Hit, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
+use crate::lean::code_review::{Choices, Scope, Topic};
 use crate::lean::tasks::Team;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::mem;
@@ -25,6 +25,7 @@ pub enum Act {
     Check {
         request: u64,
         scope: Scope,
+        topic: Topic,
     },
     Start {
         scope: Scope,
@@ -174,12 +175,12 @@ impl ReviewScreen {
         Act::None
     }
 
-    /// A change of the scope makes its check outdated.
+    /// Another scope or topic makes the check outdated.
     fn edit(&mut self, change: impl FnOnce(&mut ScopeForm)) {
-        let before = self.form.scope();
+        let before = (self.form.scope(), self.form.topic);
         change(&mut self.form);
         self.follow_focus = true;
-        if self.form.scope() != before {
+        if (self.form.scope(), self.form.topic) != before {
             self.check = ScopeCheck::Unchecked;
         }
     }
@@ -206,11 +207,37 @@ impl ReviewScreen {
         self.renewing = true;
         self.scroll = 0;
         self.last_enter = Some(now);
-        self.edit(|form| {
-            form.kind = Kind::Project;
-            form.focus = None;
-        });
+        self.edit(|form| form.fill(&Scope::Project, Topic::Everything));
         self.begin_check()
+    }
+
+    /// Checks the whole project for a security review at once, unless the
+    /// screen already shows one. As with an accepted offer, a held Enter does
+    /// not start it.
+    pub fn look_for_security(&mut self, now: Instant, paused: bool) -> Act {
+        if self.topic() == Topic::Security || self.starting() {
+            return Act::None;
+        }
+        self.last_enter = Some(now);
+        self.edit(|form| form.fill(&Scope::Project, Topic::Security));
+        self.bring_up_once_read(paused)
+    }
+
+    /// What the review on screen looks for, or the one on the form.
+    fn topic(&self) -> Topic {
+        match &self.held {
+            Held::Review(review) if !self.renewing => review.topic(),
+            _ => self.form.topic,
+        }
+    }
+
+    /// Before the first read, a review that the session holds cannot be seen.
+    fn bring_up_once_read(&mut self, paused: bool) -> Act {
+        if self.held == Held::Unread {
+            self.unshown = Some(paused);
+            return Act::None;
+        }
+        self.bring_up_form(paused)
     }
 
     /// The first Enter checks the scope, the second starts the review.
@@ -248,14 +275,9 @@ impl ReviewScreen {
             return Act::None;
         }
         self.prepared = requested.seq;
-        self.form.fill(&requested.scope);
+        self.form.fill(&requested.scope, Topic::Everything);
         self.check = ScopeCheck::Unchecked;
-        // Before the first read, a review that still runs cannot be seen.
-        if self.held == Held::Unread {
-            self.unshown = Some(paused);
-            return Act::None;
-        }
-        self.bring_up_form(paused)
+        self.bring_up_once_read(paused)
     }
 
     /// Brings up the filled form and checks it. A review that still runs stays
@@ -264,7 +286,12 @@ impl ReviewScreen {
         if self.starting() {
             return Act::None;
         }
-        if matches!(self.held, Held::Review(_)) {
+        if let Held::Review(review) = &self.held {
+            // The security review was asked for before it was known that the
+            // session holds one.
+            if review.topic() == Topic::Security && self.form.topic == Topic::Security {
+                return Act::None;
+            }
             self.renew(paused);
             if !self.renewing {
                 return Act::None;
@@ -279,6 +306,7 @@ impl ReviewScreen {
         Act::Check {
             request: self.checks,
             scope: self.form.scope(),
+            topic: self.form.topic,
         }
     }
 
@@ -307,7 +335,7 @@ impl ReviewScreen {
             KeyCode::BackTab | KeyCode::Left => {
                 self.show_tab(Tab::ALL[(self.tab as usize + 2) % 3]);
             }
-            KeyCode::Char('n') => self.renew(paused),
+            KeyCode::Char('n') => self.renew_same(paused),
             _ => {}
         }
     }
@@ -321,6 +349,13 @@ impl ReviewScreen {
         self.coverage.searching = false;
         self.coverage.open = None;
         self.reopen_fix();
+    }
+
+    /// Another review like the held one.
+    fn renew_same(&mut self, paused: bool) {
+        let topic = self.topic();
+        self.edit(|form| form.topic = topic);
+        self.renew(paused);
     }
 
     fn renew(&mut self, paused: bool) {

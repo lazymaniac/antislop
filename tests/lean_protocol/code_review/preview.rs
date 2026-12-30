@@ -98,3 +98,38 @@ fn a_code_review_starts_only_from_the_preview_and_keeps_its_unreadable_files() {
     let later = screen.session();
     assert_nothing_starts(&screen, start_of(&later, &preview), &later);
 }
+
+#[test]
+fn a_security_review_is_previewed_and_started_with_its_topic() {
+    let screen = Screen::held();
+    let conversation = screen.session();
+    let preview = screen.ok(
+        json!({"op":"resolve_review_scope","conversation":conversation,
+        "scope":"project","topic":"security"}),
+    );
+    assert_eq!(preview["topic"], "security");
+    let checks = &preview["checks"];
+    assert_eq!(
+        (&checks["security"], &checks["gate"]),
+        (&json!(14), &json!(1))
+    );
+    for other in ["size", "command", "hygiene", "dependency"] {
+        assert_eq!(checks[other], 0, "{other}");
+    }
+
+    let mut start = start_of(&conversation, &preview);
+    start["choices"] = json!({"reviewers":1,"trifles":true,"topic":"security"});
+    screen.ok(start);
+    assert_eq!(screen.review(&conversation)["choices"]["topic"], "security");
+
+    // What it looks for is settled; the rest may still change.
+    screen.ok(
+        json!({"op":"choose_for_code_review","conversation":conversation,
+        "operation_id":antislop::id(),"choices":{"reviewers":2,"trifles":true}}),
+    );
+    let choices = &screen.review(&conversation)["choices"];
+    assert_eq!(
+        *choices,
+        json!({"reviewers":2,"trifles":true,"topic":"security"})
+    );
+}

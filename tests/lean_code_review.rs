@@ -30,5 +30,7 @@ mod recheck;
 mod recheck_run;
 #[path = "lean_code_review/runner.rs"]
 mod runner;
+#[path = "lean_code_review/security.rs"]
+mod security;
 #[path = "lean_code_review/summary.rs"]
 mod summary;

@@ -2,7 +2,7 @@
 
 use super::repeats::{join, release, worst_repeat};
 use super::*;
-use crate::lean::code_review::{FindingState, Severity};
+use crate::lean::code_review::{FindingState, Severity, UPGRADE_CHECKS};
 use crate::lean::content::Slice;
 use crate::lean::prompts;
 use crate::lean::store::code_reviews::{read::part_rows, scope_files};
@@ -65,7 +65,22 @@ pub(super) fn save_rulings(
     for (finding, same) in repeats {
         join(tx, part, (&finding, same), &scope)?;
     }
+    mark_upgrades(tx, part)?;
     conclude_checks(tx, part)
+}
+
+/// Marks what asks for a newer version, so that a fix takes it unless the user
+/// removes the mark: up-to-date dependencies are what a security review is
+/// started for.
+fn mark_upgrades(tx: &Transaction<'_>, part: &Finished<'_>) -> Result<()> {
+    for check in UPGRADE_CHECKS {
+        tx.execute(
+            "UPDATE code_review_findings SET marked=1
+             WHERE review=?1 AND part=?2 AND check_id=?3 AND state=?4 AND outcome IS NULL",
+            params![part.review, part.position, check, word(FindingState::Open)?],
+        )?;
+    }
+    Ok(())
 }
 
 /// A finding that waits for its decision.

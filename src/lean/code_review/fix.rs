@@ -1,7 +1,7 @@
 //! The fix of marked findings: its confirmed scope and what every plan of it
 //! must hold.
 
-use super::{FindingState, Freshness, finding_label, place_text};
+use super::{FindingState, Freshness, UPGRADE_CHECKS, finding_label, place_text};
 use crate::lean::prompt_context::{markdown, untrusted};
 use crate::lean::prompts;
 use crate::lean::store::{FindingDetail, ReviewFinding};
@@ -28,6 +28,15 @@ pub fn confirmed_fix(findings: &[(FindingDetail, Freshness)], start: &str) -> Fi
         request = request,
         findings = entries.join("\n\n")
     );
+    let upgrades = taken.iter().map(|(detail, _)| &detail.finding);
+    let upgrades = upgrades.filter(|finding| UPGRADE_CHECKS.contains(&&*finding.check));
+    let upgrades = labels(upgrades.map(|finding| finding.number));
+    if !upgrades.is_empty() {
+        summary.push_str(&format!(
+            prompts::template!(FIX_UPGRADES),
+            findings = upgrades
+        ));
+    }
     if !left.is_empty() {
         let numbers = left.iter().map(|(detail, _)| detail.finding.number);
         summary.push_str(&format!(

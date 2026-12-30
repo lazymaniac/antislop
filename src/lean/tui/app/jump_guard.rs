@@ -141,7 +141,7 @@ impl App {
             Command::Filter => InputOwner::Filters,
             Command::TaskActions => InputOwner::Recovery,
             Command::Comment | Command::Reject => InputOwner::Editor,
-            Command::CodeReview => InputOwner::Review,
+            Command::CodeReview | Command::SecurityReview => InputOwner::Review,
             _ => return,
         };
         self.release_hold(owner);

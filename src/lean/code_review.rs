@@ -10,6 +10,7 @@ mod filter;
 mod fix;
 mod freshness;
 mod inventory;
+mod manifests;
 mod model;
 mod offer;
 mod part;
@@ -20,7 +21,9 @@ mod refusal;
 mod reviewed;
 mod rigor;
 mod scope;
+mod security;
 mod size;
+mod topic;
 
 pub use agent_work::{AgentWork, Step};
 pub use choices::{Choices, DEFAULT_REVIEWERS};
@@ -33,6 +36,7 @@ pub(in crate::lean) use freshness::{
 };
 pub use freshness::{FixCheck, FixPreview, FixStart, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, check_title, inventory};
+pub(in crate::lean) use manifests::manifest_groups;
 pub use model::*;
 pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};
 pub use part::{
@@ -52,4 +56,6 @@ use reviewed::is_document;
 pub use rigor::Recommendation;
 use rigor::recommend;
 pub use scope::*;
+pub(in crate::lean) use security::UPGRADE_CHECKS;
 pub use size::{SizeReview, measure_sizes, size_review};
+pub use topic::Topic;

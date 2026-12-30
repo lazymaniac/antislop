@@ -83,6 +83,8 @@ fn topic(source: Source) -> &'static str {
         Source::Size => "code size",
         Source::Command => "project checks",
         Source::Hygiene => "clean code",
+        Source::Security => "security",
+        Source::Dependency => "dependencies",
         Source::Risk(kind) | Source::Gate(kind) => work_topic(kind),
     }
 }

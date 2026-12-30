@@ -26,7 +26,7 @@ pub use reply::{
     Advice, CheckInfo, Failure, FileCheck, FileRow, FixCheck, FixReply, FixShown, Fresh, PartInfo,
     Preview, Read, Reply, ReviewInfo, SkippedFile, Started,
 };
-pub use scope::{Field, Kind, ScopeForm};
+pub use scope::{CHOICES, Field, Kind, ScopeForm};
 
 use ratatui::layout::{Position, Rect};
 use std::time::Instant;

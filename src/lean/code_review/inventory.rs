@@ -1,7 +1,8 @@
 //! The checks a review runs, collected from the sources that define them.
 
-use super::Reviewed;
 use super::brief::SIZE_CHECK;
+use super::security::{SECURITY_GATE, security_checks};
+use super::{Reviewed, Topic};
 use crate::config::review_risks::{code_review_use, effective, problem_of, shipped};
 use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::lean::code_size::{Limits, Rule};
@@ -23,10 +24,22 @@ pub enum Source {
     Risk(WorkKind),
     Hygiene,
     Gate(WorkKind),
+    /// A weakness that a security review looks for in the code.
+    Security,
+    /// A question about what the project depends on.
+    Dependency,
 }
 
 impl Source {
-    pub const NAMES: [&str; 5] = ["size", "command", "risk", "hygiene", "gate"];
+    pub const NAMES: [&str; 7] = [
+        "size",
+        "command",
+        "risk",
+        "hygiene",
+        "gate",
+        "security",
+        "dependency",
+    ];
 
     /// The source without the kind of work a risk or a gate belongs to.
     pub fn name(self) -> &'static str {
@@ -36,6 +49,8 @@ impl Source {
             Self::Risk(_) => "risk",
             Self::Hygiene => "hygiene",
             Self::Gate(_) => "gate",
+            Self::Security => "security",
+            Self::Dependency => "dependency",
         }
     }
 }
@@ -54,7 +69,7 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(id: String, source: Source, text: String) -> Self {
+    pub(super) fn new(id: String, source: Source, text: String) -> Self {
         Self {
             id,
             source,
@@ -65,9 +80,18 @@ impl Check {
     }
 }
 
-/// The checks that fit what is reviewed, including the ones the configuration
-/// switched off.
+/// The checks that fit what is reviewed and what the review looks for,
+/// including the ones the configuration switched off.
 pub fn inventory(config: &Config, reviewed: Reviewed) -> Result<Vec<Check>> {
+    let mut checks = match reviewed.topic {
+        Topic::Everything => all_checks(config)?,
+        Topic::Security => security_checks(config),
+    };
+    checks.retain(|check| reviewed.fits(check));
+    Ok(checks)
+}
+
+fn all_checks(config: &Config) -> Result<Vec<Check>> {
     let mut checks: Vec<Check> = size_checks(&config.code_size).collect();
     checks.extend(command_checks(&config.verification.commands));
     for kind in WorkKind::ALL {
@@ -75,7 +99,6 @@ pub fn inventory(config: &Config, reviewed: Reviewed) -> Result<Vec<Check>> {
     }
     checks.extend(hygiene_checks());
     checks.extend(gate_checks());
-    checks.retain(|check| reviewed.fits(check.used));
     Ok(checks)
 }
 
@@ -191,7 +214,9 @@ fn gate_text(agent: &PredefinedAgent) -> &'static str {
 /// What a check is called where it is listed.
 pub fn check_title(id: &str, source: Option<Source>, text: &str) -> String {
     match source {
-        Some(Source::Risk(_)) => format!("{id} {}", problem_of(text)),
+        Some(Source::Risk(_) | Source::Security | Source::Dependency) => {
+            format!("{id} {}", problem_of(text))
+        }
         Some(Source::Hygiene) => format!("{id} {text}"),
         Some(Source::Command) => text.to_owned(),
         Some(Source::Size) => size_title(id),
@@ -209,6 +234,9 @@ fn size_title(id: &str) -> String {
 }
 
 fn gate_title(id: &str) -> String {
+    if id == SECURITY_GATE {
+        return prompts::SECURITY_AUDIT_TITLE.to_owned();
+    }
     let agent = id.trim_start_matches("gate:");
     let known = PREDEFINED_AGENT_POOL.iter().find(|known| known.id == agent);
     known.map_or_else(|| id.to_owned(), |known| known.title.to_owned())

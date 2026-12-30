@@ -5,6 +5,7 @@ const SCREEN: &[&str] = &[
     "Tab / Shift+Tab  next / previous field",
     "←/→              change the kind of scope or a choice; move in a text field",
     "Enter            check the scope; press again to start the review",
+    "Looks for        everything, or security with dependencies (/security-review)",
     "↑/↓, PgUp/PgDn   scroll",
     "1 / 2 / 3        Findings / Coverage / Fix",
 ];

@@ -218,6 +218,8 @@ impl<'a> Rows<'a> {
             CoverageKey::Commands => "Project commands".into(),
             CoverageKey::Risks(kind) => format!("Risks: {kind}"),
             CoverageKey::Hygiene => "Hygiene".into(),
+            CoverageKey::Security => "Security".into(),
+            CoverageKey::Dependencies => "Dependencies".into(),
             CoverageKey::Gates => "Gates".into(),
             CoverageKey::Other => "Other checks".into(),
             CoverageKey::File(path) => fit_end(&self.theme.clean(path), room, self.theme),
