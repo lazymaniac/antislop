@@ -5,8 +5,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::thread;
-use std::time::{Duration, Instant};
 
 static WAITING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
@@ -65,12 +63,9 @@ pub(super) fn record(run: impl FnOnce()) -> Vec<(String, bool)> {
 }
 
 /// Waits for a state; the deadline only ends a test that would hang.
-pub(crate) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(5));
-    }
+#[track_caller]
+pub(crate) fn wait_until(what: &str, done: impl FnMut() -> bool) {
+    crate::test_resources::wait_for(what, 5, done);
 }
 
 /// Lets the waiting scripts of its directory go on, at the latest on drop.

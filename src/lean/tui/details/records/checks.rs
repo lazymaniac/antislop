@@ -137,10 +137,3 @@ fn evidence_lines(row: &CheckRow) -> Vec<(Style, String)> {
     };
     vec![line]
 }
-
-fn label(text: &str) -> (Style, String) {
-    (
-        Style::default().add_modifier(Modifier::BOLD),
-        text.to_owned(),
-    )
-}

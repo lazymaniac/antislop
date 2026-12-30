@@ -424,17 +424,6 @@ fn activity_record(agent: &Agent) -> Rc<DetailRecord> {
     record(lines, " ")
 }
 
-fn plain(text: String) -> (Style, String) {
-    (Style::default(), text)
-}
-
-fn label(text: &str) -> (Style, String) {
-    (
-        Style::default().add_modifier(Modifier::BOLD),
-        text.to_owned(),
-    )
-}
-
 fn readable_goal_context(goal: &str) -> String {
     let mut output = String::with_capacity(goal.len());
     let mut cursor = 0;

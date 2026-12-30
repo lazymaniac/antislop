@@ -54,35 +54,66 @@ impl View {
         );
     }
 
-    /// What is happening now, one line per active step, for the progress
-    /// overlay. Waiting and idle states are named, never shown as activity.
-    pub fn progress(&self) -> Vec<String> {
-        self.now_click_rows(usize::MAX)
+    /// The status bar follows the first step, in the same order as progress().
+    fn progress_steps(&self) -> impl Iterator<Item = ProgressStep<'_>> {
+        let tasks = self
+            .tasks
+            .iter()
+            .filter_map(|task| match task.status.as_str() {
+                "working" => Some(ProgressStep::Task(task, "worker")),
+                "reviewing" => Some(ProgressStep::Task(task, "reviewer")),
+                "waiting" => Some(ProgressStep::Waiting(&task.id)),
+                _ => None,
+            });
+        let agents = [crate::lean::PLANNER, PLAN_REVIEWER, AUDITOR]
             .into_iter()
-            .map(|entry| entry.text)
-            .collect()
+            .filter(|key| self.agents.get(*key).is_some_and(|agent| agent.running))
+            .map(ProgressStep::Agent);
+        self.paused
+            .then_some(ProgressStep::Paused)
+            .into_iter()
+            .chain(self.orchestrator_activity().map(ProgressStep::Orchestrator))
+            .chain(tasks)
+            .chain(agents)
     }
 
-    pub(in crate::lean::tui) fn now_click_rows(&self, limit: usize) -> Vec<ProgressEntry> {
-        let mut entries = initial_progress(self)
-            .into_iter()
-            .take(limit)
-            .collect::<Vec<_>>();
-        entries.extend(task_progress(
-            &self.tasks,
-            limit.saturating_sub(entries.len()),
-        ));
-        entries.extend(agent_progress(self, limit.saturating_sub(entries.len())));
-        if entries.is_empty() {
-            if limit == 0 {
-                return entries;
-            }
-            entries.push(ProgressEntry {
-                text: self.waiting_progress(),
-                agent: None,
-            });
+    pub(in crate::lean::tui) fn progress_agent(&self) -> Option<String> {
+        match self.progress_steps().next()? {
+            ProgressStep::Paused | ProgressStep::Waiting(_) => None,
+            ProgressStep::Orchestrator(_) => Some(ORCHESTRATOR.into()),
+            ProgressStep::Task(task, role) => Some(format!("{role}:{}", task.id)),
+            ProgressStep::Agent(key) => Some(key.into()),
         }
-        entries
+    }
+
+    /// What is happening now, one line per active step.
+    pub fn progress(&self) -> Vec<String> {
+        let mut lines: Vec<_> = self
+            .progress_steps()
+            .map(|step| match step {
+                ProgressStep::Paused => "⏸ paused: new steps wait".into(),
+                ProgressStep::Orchestrator(activity) => clean(&activity),
+                ProgressStep::Task(task, _) => {
+                    let activity = if let Some(check) = taskinfo::check_activity(task) {
+                        check
+                    } else if task.activity.is_empty() {
+                        "…".into()
+                    } else {
+                        clean(&task.activity)
+                    };
+                    format!("{} {}: {activity}", task.id, taskinfo::state_label(task))
+                }
+                ProgressStep::Waiting(id) => format!("{id} waiting"),
+                ProgressStep::Agent(key) => {
+                    let doing = taskinfo::doing(self, key).unwrap_or_else(|| "…".to_owned());
+                    format!("{}: {doing}", agent_name(key))
+                }
+            })
+            .collect();
+        if lines.is_empty() {
+            lines.push(self.waiting_progress());
+        }
+        lines
     }
 
     fn waiting_progress(&self) -> String {
@@ -105,67 +136,12 @@ impl View {
     }
 }
 
-fn initial_progress(view: &View) -> Vec<ProgressEntry> {
-    let mut lines = Vec::new();
-    if view.paused {
-        lines.push(ProgressEntry {
-            text: "⏸ paused: new steps wait".into(),
-            agent: None,
-        });
-    }
-    if let Some(activity) = view.orchestrator_activity() {
-        lines.push(ProgressEntry {
-            text: clean(&activity),
-            agent: Some(ORCHESTRATOR.into()),
-        });
-    }
-    lines
-}
-
-fn task_progress(tasks: &[TaskRow], limit: usize) -> impl Iterator<Item = ProgressEntry> + '_ {
-    tasks
-        .iter()
-        .filter_map(|task| match task.status.as_str() {
-            "working" | "reviewing" => {
-                let activity = if let Some(check) = taskinfo::check_activity(task) {
-                    check
-                } else if task.activity.is_empty() {
-                    "…".into()
-                } else {
-                    clean(&task.activity)
-                };
-                let role = if task.status == "reviewing" {
-                    "reviewer"
-                } else {
-                    "worker"
-                };
-                Some(ProgressEntry {
-                    text: format!("{} {}: {activity}", task.id, taskinfo::state_label(task)),
-                    agent: Some(format!("{role}:{}", task.id)),
-                })
-            }
-            "waiting" => Some(ProgressEntry {
-                text: format!("{} waiting", task.id),
-                agent: None,
-            }),
-            _ => None,
-        })
-        .take(limit)
-}
-
-fn agent_progress(view: &View, limit: usize) -> impl Iterator<Item = ProgressEntry> + '_ {
-    [crate::lean::PLANNER, PLAN_REVIEWER, AUDITOR]
-        .into_iter()
-        .filter_map(|key| {
-            view.agents.get(key).filter(|agent| agent.running).map(|_| {
-                let doing = taskinfo::doing(view, key).unwrap_or_else(|| "…".to_owned());
-                ProgressEntry {
-                    text: format!("{}: {doing}", agent_name(key)),
-                    agent: Some((*key).into()),
-                }
-            })
-        })
-        .take(limit)
+enum ProgressStep<'a> {
+    Paused,
+    Orchestrator(String),
+    Task(&'a TaskRow, &'static str),
+    Waiting(&'a str),
+    Agent(&'static str),
 }
 
 fn review_word(review: &Value) -> String {

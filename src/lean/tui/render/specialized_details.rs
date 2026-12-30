@@ -18,7 +18,7 @@ impl Details {
         let body = self.draw_round_header(frame, areas.body, view, &theme);
         if self.on_tab(WorkbenchTab::Conversation) {
             self.draw_conversation(frame, body, areas.footer, view, &theme);
-        } else if !self.draw_secondary_screen(frame, body, areas.footer, view, &theme, false) {
+        } else if !self.draw_secondary_screen(frame, body, areas.footer, view, &theme) {
             self.draw_detail_content(frame, body, areas.footer, view, &theme);
         }
     }
@@ -73,7 +73,7 @@ impl Details {
         theme: &Theme,
     ) {
         let inner = self.draw_detail_block(frame, body, theme);
-        let width = usize::from(inner.width.saturating_sub(1));
+        let width = usize::from(self.text_area.width);
         let records = self.project_dialogue_entries(view);
         self.layout_cache
             .update_chat(records, &self.query, width, theme);
@@ -116,7 +116,7 @@ impl Details {
             })
             .collect::<Vec<_>>();
         draw_rows(frame.buffer_mut(), self.text_area, &rows);
-        draw_record_scrollbar(frame, inner, total, self.scroll, theme);
+        draw_scrollbar(frame, inner, total, self.scroll, theme);
         let mut hint = if self.searching {
             records_hint(self, footer.width, theme)
         } else {
@@ -184,105 +184,28 @@ impl Details {
         footer: Rect,
         view: &View,
         theme: &Theme,
-        external_terminal: bool,
     ) -> bool {
         self.split = false;
-        if self.draw_overview_screen(frame, body, footer, view, theme, external_terminal) {
-            return true;
-        }
-        self.draw_dashboard_screen(frame, body, footer, view, theme)
-    }
-
-    fn draw_overview_screen(
-        &mut self,
-        frame: &mut Frame,
-        body: Rect,
-        footer: Rect,
-        view: &View,
-        theme: &Theme,
-        external_terminal: bool,
-    ) -> bool {
-        if external_terminal && self.overview() {
-            self.draw_dashboard(frame, view, body, theme);
-            self.draw_footer_hint(
-                frame,
-                footer,
-                overview_split_hint(self.searching, &self.query, footer.width, theme),
-                theme,
-            );
-            return true;
-        }
         if !self.overview() || self.key == "conversation" || !self.query.is_empty() {
             return false;
         }
-        if self.task_id().is_some()
+        let hint = if self.task_id().is_some()
             && let Some([info, terminal]) = overview_split(body)
         {
-            return self.draw_split_overview(frame, view, info, terminal, footer, theme);
-        }
-        self.draw_single_overview(frame, body, footer, view, theme)
-    }
-
-    fn draw_split_overview(
-        &mut self,
-        frame: &mut Frame,
-        view: &View,
-        info: Rect,
-        terminal: Rect,
-        footer: Rect,
-        theme: &Theme,
-    ) -> bool {
-        self.split = true;
-        self.draw_dashboard(frame, view, info, theme);
-        self.draw_overview(frame, view, terminal, theme);
-        self.draw_footer_hint(
-            frame,
-            footer,
-            overview_split_hint(self.searching, &self.query, footer.width, theme),
-            theme,
-        );
-        true
-    }
-
-    fn draw_single_overview(
-        &mut self,
-        frame: &mut Frame,
-        body: Rect,
-        footer: Rect,
-        view: &View,
-        theme: &Theme,
-    ) -> bool {
-        if !self.show_info {
+            self.split = true;
+            self.draw_dashboard(frame, view, info, theme);
+            self.draw_overview(frame, view, terminal, theme);
+            overview_split_hint(self.searching, &self.query, footer.width, theme)
+        } else if !self.show_info {
             self.draw_overview(frame, view, body, theme);
-            self.draw_footer_hint(
-                frame,
-                footer,
-                overview_hint(self.searching, &self.query, footer.width, theme),
-                theme,
-            );
-            return true;
-        }
-        false
-    }
-
-    fn draw_dashboard_screen(
-        &mut self,
-        frame: &mut Frame,
-        body: Rect,
-        footer: Rect,
-        view: &View,
-        theme: &Theme,
-    ) -> bool {
-        if !self.dashboard_visible() || body.height < 4 || body.width < 24 {
+            overview_hint(self.searching, &self.query, footer.width, theme)
+        } else if self.dashboard_visible() && body.height >= 4 && body.width >= 24 {
+            self.draw_dashboard(frame, view, body, theme);
+            dashboard_hint(self.searching, &self.query, footer.width, theme)
+        } else {
             return false;
-        }
-        self.draw_dashboard(frame, view, body, theme);
-        self.draw_footer_hint(
-            frame,
-            footer,
-            dashboard_hint(self.searching, &self.query, footer.width, theme),
-            theme,
-        );
+        };
+        self.draw_footer_hint(frame, footer, hint, theme);
         true
     }
 
@@ -307,55 +230,36 @@ impl Details {
         theme: &Theme,
     ) {
         let inner = self.draw_detail_block(frame, body, theme);
-        let width = usize::from(inner.width.saturating_sub(1));
-        if self.draw_document(frame, inner, footer, width, theme) {
-            return;
+        let width = usize::from(self.text_area.width);
+        if let Some(document) = document_key(self).and_then(|key| self.documents.get(key)) {
+            let result = document.viewport_filtered(
+                width,
+                usize::from(inner.height),
+                self.scroll,
+                false,
+                &self.query,
+            );
+            self.draw_document_result(frame, inner, result, theme);
+        } else {
+            self.draw_records(frame, inner, view, width, theme);
         }
-        self.draw_records(frame, inner, footer, view, width, theme);
-    }
-
-    fn draw_detail_block(&mut self, frame: &mut Frame, body: Rect, theme: &Theme) -> Rect {
-        let block = detail_block(self, body, theme);
-        let inner = block.inner(body);
-        frame.render_widget(block, body);
-        self.text_area = Rect::new(
-            inner.x,
-            inner.y,
-            inner.width.saturating_sub(1),
-            inner.height,
-        );
-        inner
-    }
-
-    fn draw_document(
-        &mut self,
-        frame: &mut Frame,
-        inner: Rect,
-        footer: Rect,
-        width: usize,
-        theme: &Theme,
-    ) -> bool {
-        let Some(key) = document_key(self) else {
-            return false;
-        };
-        let Some(document) = self.documents.get(key) else {
-            return false;
-        };
-        let result = document.viewport_filtered(
-            width,
-            usize::from(inner.height),
-            self.scroll,
-            false,
-            &self.query,
-        );
-        self.draw_document_result(frame, inner, result, theme);
         self.draw_footer_hint(
             frame,
             footer,
             records_hint(self, footer.width, theme),
             theme,
         );
-        true
+    }
+
+    fn draw_detail_block(&mut self, frame: &mut Frame, body: Rect, theme: &Theme) -> Rect {
+        let block = detail_block(self, body, theme);
+        let inner = block.inner(body);
+        frame.render_widget(block, body);
+        self.text_area = Rect {
+            width: inner.width.saturating_sub(1),
+            ..inner
+        };
+        inner
     }
 
     fn draw_document_result(
@@ -392,14 +296,13 @@ impl Details {
             .map(|(_, text)| Line::raw(theme.clean(&text)))
             .collect::<Vec<_>>();
         frame.render_widget(Paragraph::new(lines), self.text_area);
-        draw_document_scrollbar(frame, inner, page.total, page.scroll, theme);
+        draw_scrollbar(frame, inner, page.total, page.scroll, theme);
     }
 
     fn draw_records(
         &mut self,
         frame: &mut Frame,
         inner: Rect,
-        footer: Rect,
         view: &View,
         width: usize,
         theme: &Theme,
@@ -432,12 +335,6 @@ impl Details {
             ),
             self.text_area,
         );
-        draw_record_scrollbar(frame, inner, lines.len(), self.scroll, theme);
-        self.draw_footer_hint(
-            frame,
-            footer,
-            records_hint(self, footer.width, theme),
-            theme,
-        );
+        draw_scrollbar(frame, inner, lines.len(), self.scroll, theme);
     }
 }

@@ -166,15 +166,8 @@ fn open_task_diff(tui: &mut Foreground, title: &str) {
 fn wide_and_compact_file_picker() {
     let base_sha = std::cell::RefCell::new(String::new());
     let head_sha = std::cell::RefCell::new(String::new());
-    let codex_only = FixtureOptions {
-        custom_config_toml: Some(
-            include_str!("../../examples/antislop.toml")
-                .replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-        ..FixtureOptions::default()
-    };
     let mut fixture = Fixture::with_options(
-        codex_only,
+        FixtureOptions::codex_only(),
         |_, project| {
             let base = commit_files(
                 project,
@@ -339,15 +332,8 @@ fn states_and_long_unicode_wrap() {
     //    80x24 + 160x50, NO_COLOR=1, and ANTISLOP_ASCII=1.
     let base_sha = std::cell::RefCell::new(String::new());
     let head_sha = std::cell::RefCell::new(String::new());
-    let codex_only = FixtureOptions {
-        custom_config_toml: Some(
-            include_str!("../../examples/antislop.toml")
-                .replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-        ..FixtureOptions::default()
-    };
     let mut fixture = Fixture::with_options(
-        codex_only,
+        FixtureOptions::codex_only(),
         |_, project| {
             let base = commit_files(
                 project,
@@ -425,16 +411,9 @@ fn states_and_long_unicode_wrap() {
 fn comment_anchors_draft_and_review() {
     let base_sha = std::cell::RefCell::new(String::new());
     let head_sha = std::cell::RefCell::new(String::new());
-    let codex_only = FixtureOptions {
-        custom_config_toml: Some(
-            include_str!("../../examples/antislop.toml")
-                .replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-        ..FixtureOptions::default()
-    };
     let plan_id = std::cell::RefCell::new(String::new());
     let mut fixture = Fixture::with_options(
-        codex_only,
+        FixtureOptions::codex_only(),
         |_, project| {
             let base = commit_files(
                 project,
@@ -573,15 +552,8 @@ fn comment_anchors_draft_and_review() {
 fn historical_round_diff_guardrails() {
     let base_sha = std::cell::RefCell::new(String::new());
     let head_sha = std::cell::RefCell::new(String::new());
-    let codex_only = FixtureOptions {
-        custom_config_toml: Some(
-            include_str!("../../examples/antislop.toml")
-                .replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-        ..FixtureOptions::default()
-    };
     let mut fixture = Fixture::with_options(
-        codex_only,
+        FixtureOptions::codex_only(),
         |_, project| {
             let base = commit_files(project, "hist base", &[("src/a.rs", Some("fn a() {}\n"))]);
             let head = commit_files(

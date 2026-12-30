@@ -14,18 +14,18 @@ src
   catalog +catalog_models
   diagnostics +toml_error
   discovery/rows
-  discovery.rs DiscoveryControl,DiscoveryRun(C) +discover_models
-  model CodeReviewUse(E) Profile,ProviderConfig(C)
+  discovery.rs DiscoveryControl,DiscoveryRun(C)
+  model CodeReviewUse(E) ProviderConfig(C)
   resolution +resolve_command
-  review_risks +account_selection,shipped,validate_admission
+  review_risks +account_selection,shipped
   risk_tests
-  validation +issues,same_provider_warnings,string_array_from_text
+  validation +same_provider_warnings,string_array_from_text
  config.rs ProfileChain(C)
  lean
   agent
    errors +clip_tail,persisted_error
    shell_group ShellGroup(C)
-  agent.rs Spec(C) +name,provider
+  agent.rs +name,provider
   agent_tools
    context
    controls
@@ -64,6 +64,7 @@ src
    fix FixScope(C) +confirmed_fix
    freshness File,Version(C)
    inventory +check_title,inventory
+   manifests +ecosystem_of,manifest_groups
    model CheckResult,NewFinding(C)
    offer +tally_whole_project
    part Part,PartFile(C)
@@ -80,7 +81,9 @@ src
     select +collapse_dots
     symbol Search(C)
    scope.rs Scope(E) ScopeFile(C)
+   security +security_checks,tools_text
    size +measure_sizes,size_review
+   topic Topic(E)
   code_size
    branches +count
    change +read,trailing_spaces
@@ -244,6 +247,7 @@ src
     delete.rs
     finish FinishLease(C)
     naming +sanitize_branch_slug,unique_branch_name
+    next_plan
     record SessionBranch(C) +read_record
    session_branch.rs
    state Activity,Locks(C)
@@ -694,7 +698,7 @@ src
     filters Relations,Scope(C)
     grouped +activity,draw
     health/cards +{card,effect}_lines
-    health.rs +mark,stage_glyph
+    health.rs Health(E) +mark
     layout
      builder
      constructors
@@ -835,12 +839,12 @@ src
     specialized_dashboard
     specialized_dashboard_cards +dashboard_card_lines
     specialized_details
-    specialized_details_layout +detail_areas,draw_record_scrollbar
+    specialized_details_layout +detail_areas,draw_scrollbar
     specialized_overview
     specialized_screens
      graph
       inspector/review_work
-      inspector.rs +role_window
+      inspector.rs +footer,role_window
       summary
      graph.rs
     specialized_screens.rs +draw_secondary_or_main
@@ -862,7 +866,7 @@ src
     findings
      detail Detail(C)
      filter Filter(C)
-     index Grouping(E) Index(C)
+     index Index(C)
      keys +type_filter
      mark
      marks Marks(C)
@@ -940,18 +944,18 @@ src
    findings/decisions +confirm_tool,require_decisions
    findings.rs +report_tool
    review +task_tool_result
-   tool_results +required_text,tool_result
-   types Selection(C) TurnResult(E)
+   tool_results +required_text
+   types TurnResult(E)
    validation +validate_session_branch_name
   workflow/reframing +retire_claimed_reframing
-  workflow.rs Workflow(C) +begin_interview
- lib +invalid,require
+  workflow.rs Workflow(C)
+ lib +require
  main
  transport
   frame
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 397,759 LOC · input 3,673,079 · output 5,987 tokens · state ad9e88530a7b · features constants,private · targets AGENTS.md · budget 6000 A9
+· 397,348 LOC · input 3,669,778 · output 5,985 tokens · state 305a7202fc52 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

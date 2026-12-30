@@ -49,7 +49,7 @@ impl Card<'_> {
             Some(Role::Worker) => "worker".to_owned(),
             Some(Role::Reviewer) => "reviewer".to_owned(),
             Some(Role::Pair) => "options".to_owned(),
-            None => node_name(&self.node.key),
+            None => agent_name(&self.node.key),
         };
         // The work kind goes after the role while at least a few of its
         // letters fit.

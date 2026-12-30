@@ -10,7 +10,7 @@
 use crate::support::helpers::{
     BACKSPACE, CTRL_R, ENTER, ESC, PAGE_UP, escape, leave_autofocused_composer, settle,
 };
-use crate::support::{Fixture, FixtureOptions, Keyboard, MultiProjectFixture, cases, providers};
+use crate::support::{Fixture, Keyboard, MultiProjectFixture, cases, providers};
 use antislop::lean::daemon::{ConversationRequest, Request};
 use antislop::lean::store::Store;
 use serde_json::json;
@@ -38,19 +38,7 @@ fn seed_plan(store: &Store, conversation: &str, id: &str, title: &str) {
         "goal": "Verify the palette and picker surfaces", "kind": "analysis",
         "change_kind": "none",
     });
-    let tasks = store
-        .add_plan(conversation, std::slice::from_ref(&spec))
-        .unwrap();
-    let plan = &tasks[0].plan_id;
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(plan),
-            "plan_proposed",
-            &json!({"plan": plan, "document": "# Palette plan witness", "tasks": [spec]}),
-        )
-        .unwrap();
+    crate::support::helpers::propose_task(store, conversation, "# Palette plan witness", spec);
 }
 
 /// Captures the fixture project directory so a seeded sibling conversation
@@ -139,8 +127,7 @@ fn ui_pk_002() {
     // carries its own pending decision. `n` then adds session C.
     let captured = project_capture();
     let sink = captured.clone();
-    let mut fixture = Fixture::with_options(
-        FixtureOptions::default(),
+    let mut fixture = Fixture::configured(
         move |_, project| remember_project(&sink, project),
         move |store, conversation| {
             store
@@ -315,8 +302,7 @@ fn ui_pk_003() {
     let capture = deleted_id.clone();
     let project_dir = project_capture();
     let sink = project_dir.clone();
-    let mut fixture = Fixture::with_options(
-        FixtureOptions::default(),
+    let mut fixture = Fixture::configured(
         move |_, project| remember_project(&sink, project),
         move |store, conversation| {
             store

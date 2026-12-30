@@ -61,34 +61,17 @@ impl Details {
         self.save_current_tab();
         self.workbench_tab = None;
         self.key = new_key;
-        self.conversation_comments.clear();
-        self.selected_conversation_comment = None;
-        self.reveal_attachment = false;
         let tabs = tabs_for(&self.key);
         if !tabs.contains(&self.tab) {
             self.tab = tabs[0];
         }
-        self.fetch_in_flight = false;
         self.show_info = false;
         self.selected_round = None;
-        self.resume_round = false;
         self.task_uuid = None;
         self.available_rounds.clear();
-        self.documents.clear();
-        self.selected_result_document = None;
-        self.result_index.clear();
-        self.result_index_membership.clear();
-        self.result_metadata.clear();
-        self.result_metadata_source = serde_json::Value::Null;
-        self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
-        self.result_loading = None;
-        self.result_error = None;
-        self.resume_round = false;
-        self.panel_scroll = [0; 2];
+        self.clear_task_content();
         self.panel_expanded = [false; 2];
         self.active_panel = 0;
-        // A different element is a different task: its old record is gone.
-        self.task = None;
         self.fetch_in_flight = false;
         self.fetched_round = None;
         self.fetched_generation = None;
@@ -195,25 +178,28 @@ impl Details {
                 return;
             }
             self.selected_round = (round != latest).then_some(round);
-            self.conversation_comments.clear();
-            self.selected_conversation_comment = None;
-            self.reveal_attachment = false;
+            self.clear_task_content();
             self.editing = false;
-            self.task = None;
-            self.documents.clear();
-            self.selected_result_document = None;
-            self.result_index.clear();
-            self.result_index_membership.clear();
-            self.result_metadata.clear();
-            self.result_metadata_source = serde_json::Value::Null;
-            self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
-            self.result_loading = None;
-            self.result_error = None;
-            self.resume_round = false;
             self.scroll = 0;
-            self.panel_scroll = [0; 2];
             self.follow = false;
         }
+    }
+
+    /// Discard the previous task or round's records and invalidate outstanding result reads.
+    fn clear_task_content(&mut self) {
+        self.task = None;
+        self.conversation_comments.clear();
+        self.selected_conversation_comment = None;
+        self.reveal_attachment = false;
+        self.documents.clear();
+        self.selected_result_document = None;
+        self.result_index.clear();
+        self.result_index_membership.clear();
+        self.result_metadata.clear();
+        self.result_metadata_source = serde_json::Value::Null;
+        self.invalidate_result_read();
+        self.resume_round = false;
+        self.panel_scroll = [0; 2];
     }
 
     pub fn save_current_tab(&mut self) {
@@ -254,6 +240,12 @@ impl Details {
             .unwrap_or_default();
     }
 
+    fn invalidate_result_read(&mut self) {
+        self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
+        self.result_loading = None;
+        self.result_error = None;
+    }
+
     pub fn change_result_document(&mut self, direction: isize) {
         let keys = &self.result_index;
         if keys.is_empty() {
@@ -267,9 +259,7 @@ impl Details {
             .unwrap_or(0);
         let next = (at as isize + direction).rem_euclid(keys.len() as isize) as usize;
         self.selected_result_document = Some(keys[next].clone());
-        self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
-        self.result_loading = None;
-        self.result_error = None;
+        self.invalidate_result_read();
         self.reveal_attachment = true;
         self.follow = false;
     }
@@ -294,18 +284,16 @@ impl Details {
         let mut keys = Vec::new();
         let mut records = std::collections::HashMap::new();
         let mut membership = std::collections::HashSet::new();
-        let mut artifacts = Vec::new();
         for item in &metadata {
             if let Some(id) = item["id"].as_str() {
                 let key = format!("result_document:{id}");
                 if membership.insert(key.clone()) {
-                    artifacts.push(key.clone());
+                    keys.push(key.clone());
                 }
                 records.insert(key, item.clone());
             }
         }
-        artifacts.sort();
-        keys.extend(artifacts);
+        keys.sort();
         let mut cached = self
             .documents
             .keys()
@@ -325,9 +313,7 @@ impl Details {
             .is_some_and(|key| !self.has_result_key(key))
         {
             self.selected_result_document = None;
-            self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
-            self.result_loading = None;
-            self.result_error = None;
+            self.invalidate_result_read();
         }
         if self.selected_result_document.is_none() {
             self.selected_result_document = self.result_index.first().cloned();

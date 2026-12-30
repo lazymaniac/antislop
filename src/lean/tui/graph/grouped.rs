@@ -47,11 +47,7 @@ pub(super) fn draw(
     } else {
         health.name()
     };
-    let glyph = if health == Health::Waiting && view.queued_position(&stage.id.0).is_some() {
-        health::stage_glyph(view, &stage.id.0, theme)
-    } else {
-        theme.status_glyph(health.name()).into()
-    };
+    let glyph = health.stage_glyph(view, &stage.id.0, theme);
     let state = format!("{glyph} {label}");
     let elapsed = super::super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
     let state_width = width.saturating_sub(elapsed.width() + 1);
@@ -114,7 +110,7 @@ pub(super) fn draw(
                     "›".into()
                 }
             } else {
-                health::stage_glyph(view, &stage.id.0, theme)
+                health.stage_glyph(view, &stage.id.0, theme)
             },
             stage.label.to_lowercase()
         );

@@ -1,5 +1,5 @@
 use super::super::*;
-use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+use super::specialized_details_layout::draw_scrollbar;
 
 struct DashboardRows {
     columns: [Vec<Line<'static>>; 2],
@@ -23,7 +23,7 @@ impl Details {
         self.reveal_dashboard_focus(&rows.starts, height, rows.total);
         let areas = dashboard_areas(area, two, column_width);
         self.paint_dashboard(frame, &rows, &areas, two, height);
-        self.paint_dashboard_scrollbar(frame, area, theme, rows.total, height);
+        draw_scrollbar(frame, area, rows.total, self.dash_scroll, theme);
     }
 
     fn dashboard_rows(
@@ -94,31 +94,6 @@ impl Details {
             let from = self.dash_scroll.min(end);
             frame.render_widget(Paragraph::new(lines[from..end].to_vec()), area);
         }
-    }
-
-    fn paint_dashboard_scrollbar(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        theme: &Theme,
-        total: usize,
-        height: usize,
-    ) {
-        if total <= height || area.width == 0 {
-            return;
-        }
-        let bottom = total.saturating_sub(height);
-        let mut state = ScrollbarState::new(bottom.saturating_add(1))
-            .position(self.dash_scroll)
-            .viewport_content_length(height);
-        let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None)
-            .track_symbol(Some(theme.glyphs().track))
-            .thumb_symbol(theme.glyphs().thumb)
-            .track_style(theme.faint())
-            .thumb_style(theme.dim());
-        frame.render_stateful_widget(bar, area, &mut state);
     }
 }
 

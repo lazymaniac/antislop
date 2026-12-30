@@ -17,8 +17,7 @@ impl App {
         let theme = &theme.with_office(self.office_view);
         // Keys and the pointer lay the graph out for the theme on screen.
         self.graph_theme = Some(*theme);
-        let (inner, now_area, progress, inspector) = self.graph_areas(frame, area, theme);
-        self.now_area = now_area;
+        let (inner, inspector) = self.graph_areas(frame, area, theme);
         if self.graph_anim.is_some() {
             // The card moves while it grows: keep it in view each frame.
             self.graph_revealed = None;
@@ -27,18 +26,11 @@ impl App {
         let step = expansion.1;
         let mut graph = self.lay_out_graph(&expansion);
         self.replace_selection(graph.work.card_key(&self.selected));
-        self.now_click_targets = progress
-            .iter()
-            .map(|entry| {
-                entry.agent.as_ref().map(|agent| {
-                    let key = graph.work.card_key(agent);
-                    (
-                        agent.clone(),
-                        graph.node(&key).is_some_and(|node| node.visible),
-                    )
-                })
-            })
-            .collect();
+        self.now_click_target = self.view.progress_agent().map(|agent| {
+            let key = graph.work.card_key(&agent);
+            let visible = graph.node(&key).is_some_and(|node| node.visible);
+            (agent, visible)
+        });
         let focus = self.selected.clone();
         self.follow_work(&graph);
         if self.selected != focus {
@@ -91,7 +83,6 @@ impl App {
             self.draw_expanded_card_panels(frame, inner, &graph, theme);
             self.draw_expanded_entry_arrows(frame, inner, &graph, theme);
         }
-        self.draw_progress(frame, now_area, &progress, theme);
         self.draw_agent_menu(frame, inner, theme);
         self.draw_absence(frame, inner, theme);
         told
@@ -363,12 +354,7 @@ impl App {
         frame: &mut Frame,
         area: Rect,
         theme: &Theme,
-    ) -> (
-        Rect,
-        Option<Rect>,
-        Vec<crate::lean::tui::view::ProgressEntry>,
-        Option<Rect>,
-    ) {
+    ) -> (Rect, Option<Rect>) {
         let mut frame_inner = self.draw_graph_frame(frame, area, theme);
         let inspector = if (self.graph_inspector_visible && self.terminal_area.width >= 120
             || self.navigation.compact_secondary)
@@ -393,19 +379,10 @@ impl App {
         } else {
             None
         };
-        let progress = self.view.now_click_rows(1);
-        let graph_area = frame_inner;
-        let now_area = None;
-        let inner = Rect::new(
-            graph_area.x,
-            graph_area.y,
-            graph_area.width,
-            if graph_area.height > 1 {
-                graph_area.height - 1
-            } else {
-                graph_area.height
-            },
-        );
+        let mut inner = frame_inner;
+        if inner.height > 1 {
+            inner.height -= 1;
+        }
         if let Some(viewport) = self
             .graph_viewport
             .filter(|viewport| *viewport != (inner.width, inner.height))
@@ -414,7 +391,7 @@ impl App {
         }
         self.graph_viewport = Some((inner.width, inner.height));
         self.graph_area = Some(inner);
-        (inner, now_area, progress, inspector)
+        (inner, inspector)
     }
 
     fn draw_graph_inspector(
@@ -424,8 +401,6 @@ impl App {
         graph: &Graph,
         theme: &Theme,
     ) {
-        use crate::lean::tui::work_units::InspectorAction;
-        use crate::lean::{task_role, tasks::status::NEEDS_USER};
         frame.render_widget(Block::default().style(theme.card()), area);
         let Some(unit) = graph.work.for_stage(&self.selected) else {
             return;
@@ -446,167 +421,10 @@ impl App {
         }
         let width = usize::from(content.width);
         let available = usize::from(content.height);
-        let mut lines = Vec::new();
-        let mut hits = Vec::new();
-        let active_task = task_role(&selected).and_then(|(id, _)| self.view.task_by_id(id));
-        let task =
-            active_task.or_else(|| unit.task.as_deref().and_then(|id| self.view.task_by_id(id)));
-        for stage in &unit.stages {
-            let health = graph::health(&self.view, &stage.id.0);
-            let stage_task = task_role(&stage.id.0).and_then(|(id, _)| self.view.task_by_id(id));
-            let needs_decision = health == graph::Health::Problem
-                && (stage_task.is_some_and(|t| t.status == NEEDS_USER)
-                    || unit
-                        .approvals_awaiting_user(&self.view)
-                        .any(|a| self.view.agent_key(&a.role) == stage.id.0));
-            let (glyph, state) = if self.view.paused && health == graph::Health::Working {
-                (theme.glyphs().paused.into(), "paused")
-            } else if needs_decision {
-                ("!".into(), "needs decision")
-            } else {
-                let glyph = graph::stage_glyph(&self.view, &stage.id.0, theme);
-                (glyph, health.name())
-            };
-            let quiet = self.view.quiet_minutes(&stage.id.0);
-            let quiet = quiet.filter(|_| health == graph::Health::Working);
-            let state = quiet.map_or_else(
-                || state.to_owned(),
-                |minutes| format!("quiet for {minutes} min"),
-            );
-            let style = if stage.id.0 == selected {
-                theme.selected()
-            } else {
-                theme.dim()
-            };
-            hits.push((lines.len(), InspectorAction::Stage(stage.id.0.clone())));
-            lines.push(Line::styled(
-                format!("{glyph} {} {} {state}", stage.label, theme.glyphs().dot),
-                style,
-            ));
-        }
-        if let Some(task) = task {
-            let waiting = match self.view.task_bottleneck_count(&task.id) {
-                0 => None,
-                1 => Some("1 task waits for this".to_owned()),
-                more => Some(format!("{more} tasks wait for this")),
-            };
-            lines.extend(waiting.map(|waiting| Line::styled(waiting, theme.dim())));
-            if let Some(reason) = &task.reason {
-                lines.extend(
-                    wrap(reason, width)
-                        .into_iter()
-                        .take(3)
-                        .map(|line| Line::styled(line, theme.error())),
-                );
-            }
-        }
-        let decisions = unit.decisions(&self.view);
-        let has_diff = task.is_some_and(|task| task.change_kind.has_delivery());
-        let has_recovery = task.is_some_and(|task| {
-            matches!(
-                task.status.as_str(),
-                "failed" | "needs_user" | "coordinating"
-            )
-        });
-        for member in &unit.stages {
-            if let Some((id, _)) = task_role(&member.id.0)
-                && let Some(member_task) = self.view.task_by_id(id)
-                && task.is_none_or(|selected| selected.id != member_task.id)
-                && let Some(reason) = &member_task.reason
-            {
-                for line in wrap(&format!("{}: {}", member.label, view::clean(reason)), width) {
-                    lines.push(Line::styled(line, theme.error()));
-                }
-            }
-        }
-        // Keep exact internal relation endpoints in stage details.
-        for ((from, to), link) in &self.view.links {
-            if (from == &selected || to == &selected)
-                && graph
-                    .work
-                    .for_stage(from)
-                    .is_some_and(|other| other.id == unit.id)
-                && graph
-                    .work
-                    .for_stage(to)
-                    .is_some_and(|other| other.id == unit.id)
-            {
-                for line in wrap(&format!("{from} → {to} · {} messages", link.count), width) {
-                    lines.push(Line::styled(line, theme.dim()));
-                }
-            }
-        }
-        let action_start = lines.len();
-        hits.push((lines.len(), InspectorAction::Pty(selected.clone())));
-        lines.push(Line::styled(theme.chrome("PTY · t"), theme.accent()));
-        if has_diff {
-            hits.push((lines.len(), InspectorAction::Diff(selected.clone())));
-            // The room of the office says how much they are.
-            let much = task
-                .filter(|_| !theme.office_cards())
-                .and_then(|task| self.view.change_stat(task))
-                .map_or_else(String::new, |stat| {
-                    format!(" · {}", view::change_words(stat).join(" "))
-                });
-            lines.push(Line::styled(
-                theme.chrome(&format!("Changes · v{much}")),
-                theme.accent(),
-            ));
-        }
-        if has_recovery {
-            hits.push((lines.len(), InspectorAction::Recovery(selected.clone())));
-            lines.push(Line::styled(
-                theme.chrome("Recovery actions · u"),
-                theme.decision(),
-            ));
-        }
-        lines.push(Line::styled(
-            theme.chrome("m menu · Enter Workbench · Tab stage"),
-            theme.dim(),
-        ));
-        if decisions > 0 {
-            lines.push(Line::raw(""));
-            lines.push(Line::styled(
-                theme.chrome("◇ YOUR DECISION"),
-                theme.decision(),
-            ));
-            // The example is one of the decisions the count just counted, so it
-            // comes out of the same query the count used rather than repeating
-            // its filter: a dialog still held by the orchestrator, or one that
-            // belongs to another card's stages, is in neither set.
-            if let Some(approval) = unit.approvals_awaiting_user(&self.view).next() {
-                for line in wrap(&view::clean(&approval.summary), width)
-                    .into_iter()
-                    .take(3)
-                {
-                    lines.push(Line::styled(line, theme.text()));
-                }
-            }
-            // The count stays; the key it used to name does not. A queued
-            // decision is answered from the chat dock, where its options are
-            // drawn, so this row informs and claims no click.
-            lines.push(Line::styled(
-                theme.chrome(&format!("{decisions} pending decision(s) · answer below")),
-                theme.decision(),
-            ));
-        }
-        if let Some(integration) = task.and_then(|task| task.integration.as_ref()) {
-            let commit = integration["detail"]
-                .as_str()
-                .and_then(|detail| detail.strip_prefix("committed as "))
-                .or_else(|| {
-                    (integration["outcome"] == "committed")
-                        .then(|| integration["commit"].as_str())
-                        .flatten()
-                });
-            if let Some(commit) = commit {
-                lines.extend(
-                    wrap(&format!("committed as {commit}"), width)
-                        .into_iter()
-                        .map(|line| Line::styled(line, theme.dim())),
-                );
-            }
-        }
+        let task = self
+            .view
+            .task_for_role(&selected)
+            .or_else(|| unit.task.as_deref().and_then(|id| self.view.task_by_id(id)));
         let title = task.map_or(unit.title.as_str(), |task| task.title.as_str());
         // The room in the picture beside it bears the same name.
         let on_screen = self
@@ -623,19 +441,16 @@ impl App {
         .map(Line::raw)
         .collect();
         let footer_budget = available.saturating_sub(body.len());
-        if lines.len() > footer_budget {
-            let actions = lines.split_off(action_start);
-            let keep = footer_budget.saturating_sub(actions.len());
-            lines.truncate(keep);
-            hits.retain(|(row, _)| *row < keep || *row >= action_start);
-            for (row, _) in &mut hits {
-                if *row >= action_start {
-                    *row = keep + *row - action_start;
-                }
-            }
-            lines.extend(actions.into_iter().take(footer_budget));
-        }
-        let preview_height = footer_budget.saturating_sub(lines.len());
+        let rows = inspector::footer(
+            &self.view,
+            graph,
+            unit,
+            &selected,
+            task,
+            theme,
+            (width, footer_budget),
+        );
+        let preview_height = footer_budget.saturating_sub(rows.len());
         let message_row = body.len();
         let messages = matches!(
             selected.as_str(),
@@ -644,61 +459,45 @@ impl App {
         if messages {
             body.resize(body.len() + preview_height, Line::default());
         } else {
-            let offset = self.inspector_preview_offset;
-            let (mut preview, mut more, top) = inspector::role_window(
-                &self.view,
-                &selected,
-                task,
-                width,
-                preview_height,
-                theme,
-                offset,
-            );
-            if top < offset {
-                self.inspector_preview_offset = top;
-                (preview, more, _) = inspector::role_window(
+            let window = |offset| {
+                inspector::role_window(
                     &self.view,
                     &selected,
                     task,
                     width,
                     preview_height,
                     theme,
-                    top,
-                );
+                    offset,
+                )
+            };
+            let offset = self.inspector_preview_offset;
+            let (mut preview, mut more, top) = window(offset);
+            if top < offset {
+                self.inspector_preview_offset = top;
+                (preview, more, _) = window(top);
             }
             self.inspector_preview_more = more;
             let gap = !preview.is_empty() && preview.len() < preview_height;
             body.extend(preview);
             body.extend(gap.then(Line::default));
         }
-        let footer_row = body.len();
-        self.inspector_hits.extend(
-            hits.into_iter()
-                .filter(|(row, _)| footer_row + *row < available)
-                .map(|(row, action)| {
-                    (
-                        Rect::new(
-                            content.x,
-                            content.y + (footer_row + row) as u16,
-                            content.width,
-                            1,
-                        ),
-                        action,
-                    )
-                }),
-        );
-        body.extend(lines);
+        for (line, action) in rows.into_iter().take(available.saturating_sub(body.len())) {
+            if let Some(action) = action {
+                let area = Rect::new(content.x, content.y + body.len() as u16, content.width, 1);
+                self.inspector_hits.push((area, action));
+            }
+            body.push(line);
+        }
         frame.render_widget(Paragraph::new(body).style(theme.text()), content);
         if messages {
             let conversation = self.active_conversation_key();
-            let height = preview_height.min(available.saturating_sub(message_row));
             self.inspector_messages.draw(
                 frame,
                 Rect::new(
                     content.x,
                     content.y + message_row as u16,
                     content.width,
-                    height as u16,
+                    preview_height as u16,
                 ),
                 &self.view,
                 &conversation,
@@ -881,35 +680,6 @@ impl App {
         let rows = rows - menu.map_or(0, |menu| menu.rows_over(rows));
         let (y, height) = graph.shown_around(&self.view, node, rows);
         reveal_tall_axis(top, y, height, rows);
-    }
-
-    fn draw_progress(
-        &self,
-        frame: &mut Frame,
-        area: Option<Rect>,
-        progress: &[crate::lean::tui::view::ProgressEntry],
-        theme: &Theme,
-    ) {
-        let Some(area) = area else {
-            return;
-        };
-        let width = usize::from(area.width.saturating_sub(4));
-        let lines = progress
-            .iter()
-            .take(usize::from(area.height.saturating_sub(2)))
-            .map(|entry| Line::raw(truncate(&entry.text, width)))
-            .collect::<Vec<_>>();
-        frame.render_widget(
-            Paragraph::new(lines).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(theme.separator(false))
-                    .border_set(theme.borders())
-                    .title(" now ")
-                    .padding(ratatui::widgets::Padding::horizontal(1)),
-            ),
-            area,
-        );
     }
 }
 

@@ -90,24 +90,16 @@ impl App {
     }
 
     fn click_now(&mut self, col: u16, row: u16) -> bool {
-        let Some(area) = self
+        if !self
             .now_area
-            .filter(|area| area.contains((col, row).into()))
-        else {
+            .is_some_and(|area| area.contains((col, row).into()))
+        {
             return false;
-        };
-        if area.height > 1 && (row <= area.y || row >= area.bottom().saturating_sub(1)) {
-            return true;
         }
-        let line = if area.height == 1 {
-            0
-        } else {
-            row.saturating_sub(area.y).saturating_sub(1) as usize
-        };
-        let Some((agent, visible)) = self.now_click_targets.get(line).and_then(Clone::clone) else {
+        let Some((agent, visible)) = &self.now_click_target else {
             return true;
         };
-        let selected = graph::card_key(&self.view, &agent);
+        let selected = graph::card_key(&self.view, agent);
         self.selected = selected.clone();
         if !visible {
             self.graph_visibility_exception = Some(selected);

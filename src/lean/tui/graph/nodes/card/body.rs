@@ -42,11 +42,7 @@ impl Card<'_> {
     fn paint_expanded(&mut self, tab: usize) {
         self.paint_tabs(tab);
         let mut rows = Vec::new();
-        let agent = self.view.agents.get(&self.node.key).or_else(|| {
-            card_members(self.view, &self.node.key)
-                .into_iter()
-                .find_map(|key| self.view.agents.get(key))
-        });
+        let agent = self.view.agents.get(&self.node.key);
         match tab {
             0 => {
                 if let Some(agent) = agent {

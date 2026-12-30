@@ -70,42 +70,15 @@ pub(super) fn expanded_tab_names(view: &View, key: &str) -> &'static [&'static s
     }
 }
 
-/// The members of the agent a card stands for: the card's own key for most
-/// agents, every round present for the requirements agent.
-fn card_members<'a>(_view: &'a View, key: &'a str) -> Vec<&'a str> {
-    vec![key]
-}
-
-/// The round the requirements agent is in: the last one running, else the
-/// last one that reported anything.
-fn current_round<'a>(view: &View, members: &[&'a str]) -> Option<&'a str> {
-    members
-        .iter()
-        .rev()
-        .find(|key| view.agents.get(**key).is_some_and(|agent| agent.running))
-        .or_else(|| {
-            members.iter().rev().find(|key| {
-                view.agents
-                    .get(**key)
-                    .is_some_and(|agent| !agent.activity.is_empty())
-            })
-        })
-        .copied()
-}
-
 /// What an open card's title row names when the card has no task: the
 /// card's name and its current state.
 pub(in crate::lean::tui) fn agent_heading(view: &View, key: &str, theme: &Theme) -> String {
     format!(
         "{} {} {}",
-        node_name(key),
+        agent_name(key),
         theme.chrome("·"),
         health::describe(view, key, theme)
     )
-}
-
-fn node_name(key: &str) -> String {
-    agent_name(key)
 }
 
 /// Workflow order, independent of agent creation time or alphabetical order.
@@ -314,7 +287,6 @@ mod office;
 mod routing;
 
 pub use canvas::Canvas;
-pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
 pub(super) use office::{
     Attention, RECEPTIONIST, Resident, Tale, attention, draws_fine_pixels, names, receptionist,

@@ -22,122 +22,36 @@ struct Geometry {
     height: u16,
 }
 
+impl Geometry {
+    const fn new(id: &'static str, width: u16, height: u16) -> Self {
+        Self { id, width, height }
+    }
+}
+
 const GEOMETRIES: &[Geometry] = &[
-    Geometry {
-        id: "minimum-12x5",
-        width: 12,
-        height: 5,
-    },
-    Geometry {
-        id: "compact-40x12",
-        width: 40,
-        height: 12,
-    },
-    Geometry {
-        id: "standard-80x24",
-        width: 80,
-        height: 24,
-    },
-    Geometry {
-        id: "wide-100x30",
-        width: 120,
-        height: 30,
-    },
-    Geometry {
-        id: "large-120x40",
-        width: 120,
-        height: 40,
-    },
-    Geometry {
-        id: "large-160x50",
-        width: 160,
-        height: 50,
-    },
-    Geometry {
-        id: "inspector-below-width",
-        width: 119,
-        height: 16,
-    },
-    Geometry {
-        id: "inspector-at-width",
-        width: 120,
-        height: 16,
-    },
-    Geometry {
-        id: "inspector-above-width",
-        width: 121,
-        height: 16,
-    },
-    Geometry {
-        id: "inspector-below-height",
-        width: 120,
-        height: 15,
-    },
-    Geometry {
-        id: "inspector-above-height",
-        width: 120,
-        height: 17,
-    },
-    Geometry {
-        id: "list-below-width",
-        width: 119,
-        height: 30,
-    },
-    Geometry {
-        id: "list-at-width",
-        width: 120,
-        height: 30,
-    },
-    Geometry {
-        id: "list-above-width",
-        width: 121,
-        height: 30,
-    },
-    Geometry {
-        id: "list-below-height",
-        width: 120,
-        height: 29,
-    },
-    Geometry {
-        id: "list-above-height",
-        width: 120,
-        height: 31,
-    },
-    Geometry {
-        id: "split-below-height",
-        width: 80,
-        height: 29,
-    },
-    Geometry {
-        id: "split-at-height",
-        width: 80,
-        height: 30,
-    },
-    Geometry {
-        id: "split-above-height",
-        width: 80,
-        height: 31,
-    },
-    Geometry {
-        id: "diff-below-width",
-        width: 95,
-        height: 30,
-    },
-    Geometry {
-        id: "diff-at-width",
-        width: 96,
-        height: 30,
-    },
-    Geometry {
-        id: "diff-above-width",
-        width: 97,
-        height: 30,
-    },
-    Geometry {
-        id: "below-minimal-11x4",
-        width: 11,
-        height: 4,
-    },
+    Geometry::new("minimum-12x5", 12, 5),
+    Geometry::new("compact-40x12", 40, 12),
+    Geometry::new("standard-80x24", 80, 24),
+    Geometry::new("wide-100x30", 120, 30),
+    Geometry::new("large-120x40", 120, 40),
+    Geometry::new("large-160x50", 160, 50),
+    Geometry::new("inspector-below-width", 119, 16),
+    Geometry::new("inspector-at-width", 120, 16),
+    Geometry::new("inspector-above-width", 121, 16),
+    Geometry::new("inspector-below-height", 120, 15),
+    Geometry::new("inspector-above-height", 120, 17),
+    Geometry::new("list-below-width", 119, 30),
+    Geometry::new("list-at-width", 120, 30),
+    Geometry::new("list-above-width", 121, 30),
+    Geometry::new("list-below-height", 120, 29),
+    Geometry::new("list-above-height", 120, 31),
+    Geometry::new("split-below-height", 80, 29),
+    Geometry::new("split-at-height", 80, 30),
+    Geometry::new("split-above-height", 80, 31),
+    Geometry::new("diff-below-width", 95, 30),
+    Geometry::new("diff-at-width", 96, 30),
+    Geometry::new("diff-above-width", 97, 30),
+    Geometry::new("below-minimal-11x4", 11, 4),
 ];
 
 const BASE_GEOMETRY_COUNT: usize = 6;
@@ -2599,11 +2513,7 @@ fn office_frames(fixture: Fixture, geometry: Geometry) -> Vec<OfficeFrame> {
                 (40, 12) => (12, 5),
                 _ => (40, 12),
             };
-            let shrink = Geometry {
-                id: "shrink",
-                width,
-                height,
-            };
+            let shrink = Geometry::new("shrink", width, height);
             vec![
                 frame(1, geometry, OFFICE_TICK, "initial"),
                 frame(2, shrink, OFFICE_TICK, "shrunk"),

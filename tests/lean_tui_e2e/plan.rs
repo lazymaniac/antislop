@@ -82,26 +82,13 @@ fn seed_proposed_plan(
     document: &str,
     specs: &[Value],
 ) -> String {
-    let run = store
-        .create_scope(conversation, "Plan fixture scope")
-        .unwrap();
-    let tasks = store.add_plan(conversation, specs).unwrap();
-    let plan = tasks[0].plan_id.clone();
-    store.bind_plan_scope(conversation, &plan, &run.id).unwrap();
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(&plan),
-            "plan_proposed",
-            &json!({
-                "plan": plan,
-                "document": document,
-                "tasks": specs,
-                "review": {"approved": true},
-            }),
-        )
-        .unwrap();
+    let (plan, _) = crate::support::helpers::seed_reviewed_plan(
+        store,
+        conversation,
+        "Plan fixture scope",
+        document,
+        specs,
+    );
     plan
 }
 
@@ -582,13 +569,8 @@ else:
 "##;
 
     let mut initial_plan = String::new();
-    let codex_only = include_str!("../../examples/antislop.toml")
-        .replace("provider = \"agy\"", "provider = \"codex\"");
     let mut fixture = Fixture::with_options(
-        crate::support::FixtureOptions {
-            git: true,
-            custom_config_toml: Some(codex_only),
-        },
+        crate::support::FixtureOptions::codex_only(),
         |root, _| {
             providers::install_workflow_provider(root, workflow_script);
         },

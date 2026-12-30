@@ -224,8 +224,8 @@ impl Drop for DaemonGuard {
     }
 }
 
-#[test]
-fn test_conversations_structured_summary() {
+/// Keep the test directory alive until the daemon has stopped.
+fn daemon_fixture() -> (common::TestDir, PathBuf, DaemonGuard) {
     let dir = common::tempdir();
     let dir_path = dir.path().canonicalize().unwrap();
     let project = dir_path.join("project");
@@ -237,6 +237,12 @@ fn test_conversations_structured_summary() {
     let state = dir_path.join("state");
 
     let daemon = DaemonGuard::start(&project, &config, &state);
+    (dir, project, daemon)
+}
+
+#[test]
+fn test_conversations_structured_summary() {
+    let (_dir, project, daemon) = daemon_fixture();
 
     // Initially no conversations
     let convs = daemon.call_raw(&json!({"op": "conversations"})).unwrap();
@@ -264,17 +270,7 @@ fn test_conversations_structured_summary() {
 
 #[test]
 fn test_history_and_events_pagination_and_unavailable_flag() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, _, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
 
@@ -365,17 +361,7 @@ fn test_history_and_events_pagination_and_unavailable_flag() {
 
 #[test]
 fn test_message_addressing_validation_and_mail_queue() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, _, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
 
@@ -479,17 +465,7 @@ fn test_message_addressing_validation_and_mail_queue() {
 
 #[test]
 fn test_sessions_structured_data() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, project, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
 
@@ -554,17 +530,7 @@ fn test_sessions_structured_data() {
 
 #[test]
 fn test_revision_token_review_and_stale_revision_rejection() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, _, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
 
@@ -654,16 +620,7 @@ fn grouped_requests_reach_each_daemon_dispatch_domain() {
         ControlRequest, ConversationRequest, HistoryRequest, SessionRequest, TerminalRequest,
     };
 
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, project, daemon) = daemon_fixture();
 
     let identity = daemon
         .client
@@ -738,17 +695,7 @@ fn grouped_requests_reach_each_daemon_dispatch_domain() {
 
 #[test]
 fn test_wire_request_deny_unknown_fields_and_defaults() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, _, daemon) = daemon_fixture();
 
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
@@ -777,17 +724,7 @@ fn test_wire_request_deny_unknown_fields_and_defaults() {
 
 #[test]
 fn test_stale_revision_forced_change_between_read_and_execution_has_no_side_effects() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let state = dir_path.join("state");
-
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let (_dir, _, daemon) = daemon_fixture();
 
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
@@ -974,15 +911,8 @@ fn test_task_scoped_query_includes_freshness_token() {
 
 #[test]
 fn recovery_requests_cross_the_wire_and_only_apply_to_stopped_tasks() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let daemon = DaemonGuard::start(&project, &config, &dir_path.join("state"));
+    let (_dir, project, daemon) = daemon_fixture();
+    let dir_path = project.parent().unwrap();
 
     let conv = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv = conv["id"].as_str().unwrap();
@@ -1489,15 +1419,7 @@ fn removed_fixture_endpoint_is_rejected() {
 
 #[test]
 fn retried_operations_act_once_and_return_their_first_result() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let daemon = DaemonGuard::start(&project, &config, &dir_path.join("state"));
+    let (_dir, _, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv = started["id"].as_str().unwrap();
     let operation = "6f1d7c1e-3c55-4c1a-9a43-0d1f0b6f7a10";
@@ -1531,15 +1453,7 @@ fn retried_operations_act_once_and_return_their_first_result() {
 
 #[test]
 fn one_named_frontend_steers_a_conversation_and_the_others_watch_until_they_take_control() {
-    let dir = common::tempdir();
-    let dir_path = dir.path().canonicalize().unwrap();
-    let project = dir_path.join("project");
-    std::fs::create_dir(&project).unwrap();
-    common::initialize_git_project(&project);
-    let codex = fake_codex(&dir_path);
-    let agy = fake_agy(&dir_path);
-    let config = write_config(&dir_path, &codex, &agy);
-    let daemon = DaemonGuard::start(&project, &config, &dir_path.join("state"));
+    let (_dir, _, daemon) = daemon_fixture();
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv = started["id"].as_str().unwrap();
     let pause = |paused: bool| json!({"op":"pause","conversation":conv,"paused":paused});

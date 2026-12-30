@@ -20,7 +20,7 @@ pub(in crate::lean::tui::graph) fn card_lines(
     max: usize,
 ) -> Vec<String> {
     let Some(text) = card_text(view, key) else {
-        let name = clean(&node_name(key))
+        let name = clean(&agent_name(key))
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");

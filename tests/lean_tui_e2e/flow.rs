@@ -56,26 +56,13 @@ fn task_spec(id: &str, title: &str, goal: &str, depends_on: &[&str], criterion: 
 /// Seed an accepted (paused) plan with editable tasks so both Immediate and AI
 /// plan review flow revisions are valid without background workers racing.
 fn seed_active_plan(store: &Store, conversation: &str, specs: &[Value]) -> String {
-    let run = store
-        .create_scope(conversation, "Flow fixture scope")
-        .unwrap();
-    let tasks = store.add_plan(conversation, specs).unwrap();
-    let plan = tasks[0].plan_id.clone();
-    store.bind_plan_scope(conversation, &plan, &run.id).unwrap();
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(&plan),
-            "plan_proposed",
-            &json!({
-                "plan": plan,
-                "document": "# Active Flow Plan",
-                "tasks": specs,
-                "review": {"approved": true},
-            }),
-        )
-        .unwrap();
+    let (plan, tasks) = crate::support::helpers::seed_reviewed_plan(
+        store,
+        conversation,
+        "Flow fixture scope",
+        "# Active Flow Plan",
+        specs,
+    );
     store.queue_plan(conversation, &plan).unwrap();
     for (task, spec) in tasks.iter().zip(specs) {
         store
@@ -163,13 +150,8 @@ else:
 "#;
 
     let mut plan_id = String::new();
-    let codex_only = include_str!("../../examples/antislop.toml")
-        .replace("provider = \"agy\"", "provider = \"codex\"");
     let mut fixture = Fixture::with_options(
-        crate::support::FixtureOptions {
-            git: true,
-            custom_config_toml: Some(codex_only),
-        },
+        crate::support::FixtureOptions::codex_only(),
         |root, _| {
             providers::install_workflow_provider(root, review_provider);
         },

@@ -8,7 +8,7 @@ use crate::support::helpers::{
     leave_autofocused_composer, settle,
 };
 use crate::support::providers::{DiscoveryMode, install_discovery_provider};
-use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, MultiProjectFixture, cases};
+use crate::support::{Fixture, Foreground, Keyboard, MultiProjectFixture, cases};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -87,14 +87,7 @@ reviewer = "default"
 "#;
 
 fn custom_fixture() -> Fixture {
-    Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(CUSTOM_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    )
+    Fixture::with_config(CUSTOM_TOML)
 }
 
 /// Wait until the config file on disk contains every needle.
@@ -404,14 +397,7 @@ reviewer = "beta"
 "#;
 
 fn ui_cf_003() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     // Route every provider launch through the deterministic discovery
     // provider, which answers `models`/`--list-models` and logs each call.
     let root: PathBuf = fixture.project.parent().unwrap().to_path_buf();
@@ -903,14 +889,7 @@ fn set_executable(path: &Path) {
 }
 
 fn ui_cf_005() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let root: PathBuf = fixture.project.parent().unwrap().to_path_buf();
     install_discovery_provider(
         &root,
@@ -991,14 +970,7 @@ fn ui_cf_005() {
 }
 
 fn compact_actions_phase() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
     leave_autofocused_composer(&mut fg);
     fg.assert_active();
@@ -1071,14 +1043,7 @@ fn compact_actions_phase() {
 /// values must change visibly, help and detail pages must be scrollable, and
 /// the model overlay must leave the typed draft untouched on Escape.
 fn compact_tiny_phase() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let root: PathBuf = fixture.project.parent().unwrap().to_path_buf();
     install_discovery_provider(
         &root,
@@ -1201,14 +1166,7 @@ fn compact_add_delete_phase(columns: u16, rows: u16) {
             "[profiles.beta]\nprovider = \"agy\"",
             "[profiles.beta]\nprovider = \"gemini\"",
         );
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(config),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(config);
     let mut fg = fixture.foreground(columns, rows, Keyboard::Degraded);
     leave_autofocused_composer(&mut fg);
     fg.assert_active();
@@ -1270,14 +1228,7 @@ fn compact_add_delete_phase(columns: u16, rows: u16) {
 /// value must be discarded only by a successful explicit reload, while a
 /// malformed reload reply leaves that value and the external file intact.
 fn compact_edit_reload_phase() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
     leave_autofocused_composer(&mut fg);
     fg.assert_active();
@@ -1358,14 +1309,7 @@ fn compact_edit_reload_phase() {
 /// A long validation diagnostic must remain reachable independently of the
 /// tiny cursor viewport, including after a live resize and modal page open.
 fn compact_error_phase() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
     leave_autofocused_composer(&mut fg);
     fg.assert_active();
@@ -1406,14 +1350,7 @@ fn compact_error_phase() {
 /// Launch with the documented theme/ASCII environment and verify that
 /// grapheme-containing draft text survives modals, resizing, and a real save.
 fn unicode_theme_phase() {
-    let mut fixture = Fixture::with_options(
-        FixtureOptions {
-            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
-            ..FixtureOptions::default()
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut fixture = Fixture::with_config(DISCOVERY_TOML);
     let mut fg = fixture.foreground_with(39, 12, Keyboard::Degraded, |command| {
         command.env("NO_COLOR", "1");
         command.env("ANTISLOP_ASCII", "1");

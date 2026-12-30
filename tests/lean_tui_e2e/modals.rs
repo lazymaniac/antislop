@@ -122,19 +122,7 @@ fn seed_plan(store: &antislop::lean::store::Store, conversation: &str, change_ki
         "id": "modal-fixture", "title": "Modal fixture task",
         "goal": "Check the modal surfaces", "kind": "analysis", "change_kind": change_kind,
     });
-    let tasks = store
-        .add_plan(conversation, std::slice::from_ref(&spec))
-        .unwrap();
-    let plan = &tasks[0].plan_id;
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(plan),
-            "plan_proposed",
-            &json!({"plan": plan, "document": "# Modal plan witness", "tasks": [spec]}),
-        )
-        .unwrap();
+    crate::support::helpers::propose_task(store, conversation, "# Modal plan witness", spec);
 }
 
 fn seed_question(store: &antislop::lean::store::Store, conversation: &str, id: &str) {

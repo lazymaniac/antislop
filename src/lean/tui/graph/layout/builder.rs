@@ -200,7 +200,7 @@ fn query_matches(view: &View, query: Option<&str>, key: &str) -> bool {
     };
     let query = query.to_lowercase();
     key.to_lowercase().contains(&query)
-        || node_name(key).to_lowercase().contains(&query)
+        || agent_name(key).to_lowercase().contains(&query)
         || task_matches(view, key, &query)
 }
 

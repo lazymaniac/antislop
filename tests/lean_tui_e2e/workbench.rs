@@ -96,40 +96,19 @@ const ALT_RIGHT: &[u8] = b"\x1b[1;3C";
 const ALT_LEFT: &[u8] = b"\x1b[1;3D";
 const END: &[u8] = b"\x1b[F";
 
-fn codex_only_options() -> FixtureOptions {
-    FixtureOptions {
-        custom_config_toml: Some(
-            include_str!("../../examples/antislop.toml")
-                .replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-        ..FixtureOptions::default()
-    }
-}
-
 fn seed_accepted_plan_with_scope(
     store: &Store,
     conversation: &str,
     scope_title: &str,
     specs: &[Value],
 ) -> (String, Vec<antislop::lean::store::Task>) {
-    let run = store.create_scope(conversation, scope_title).unwrap();
-    let tasks = store.add_plan(conversation, specs).unwrap();
-    let plan = tasks[0].plan_id.clone();
-    store.bind_plan_scope(conversation, &plan, &run.id).unwrap();
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(&plan),
-            "plan_proposed",
-            &json!({
-                "plan": plan,
-                "document": "# Workbench fixture plan",
-                "tasks": specs,
-                "review": {"approved": true}
-            }),
-        )
-        .unwrap();
+    let (plan, tasks) = crate::support::helpers::seed_reviewed_plan(
+        store,
+        conversation,
+        scope_title,
+        "# Workbench fixture plan",
+        specs,
+    );
     store.queue_plan(conversation, &plan).unwrap();
     store
         .append_event(
@@ -727,7 +706,7 @@ fn summary_worker_reviewer_and_dashboard_folding() {
 fn live_pty_key_isolation_pin_and_zoom() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
-        codex_only_options(),
+        FixtureOptions::codex_only(),
         |root, _| {
             install_interactive_pty_provider(root);
             *root_dir.borrow_mut() = root.to_path_buf();
@@ -1288,7 +1267,7 @@ fn historical_rounds_readonly_and_pty_guards() {
 fn native_input_rejected_recovery_and_retry() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
-        codex_only_options(),
+        FixtureOptions::codex_only(),
         |root, _| {
             install_interactive_pty_provider(root);
             *root_dir.borrow_mut() = root.to_path_buf();

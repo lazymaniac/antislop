@@ -2,8 +2,6 @@
 #![allow(dead_code)]
 
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
 #[path = "../support/resources.rs"]
 mod resources;
 pub mod tui;
@@ -13,16 +11,14 @@ pub use resources::{
     git_output, retain_resources, tempdir,
 };
 
+#[track_caller]
 pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
-    wait_until_or(done, || what.to_owned());
+    resources::wait_for(what, 20, done);
 }
 
-pub fn wait_until_or(mut done: impl FnMut() -> bool, failure: impl Fn() -> String) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "{}", failure());
-        thread::sleep(Duration::from_millis(20));
-    }
+#[track_caller]
+pub fn wait_until_or(done: impl FnMut() -> bool, failure: impl Fn() -> String) {
+    resources::wait_for_or(20, done, failure);
 }
 
 pub struct ReleaseOnDrop(pub std::path::PathBuf);

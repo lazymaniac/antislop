@@ -720,7 +720,8 @@ fn now_click_mapping_contains_only_the_rows_shown_in_the_bar() {
     let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let now = app.now_area.expect("activity status rendered");
-    assert_eq!(app.now_click_targets.len(), 1);
+    assert_eq!(now.height, 1);
+    assert_eq!(app.now_click_target, Some(("worker:t0".into(), true)));
 
     app.mouse(left_press(now.x + 1, now.y));
     assert_eq!(app.selected, "worker:t0");
@@ -750,7 +751,7 @@ fn clicking_now_keeps_an_already_visible_agent_in_view() {
     assert_eq!(app.view.layout_revision, initial_revision);
     assert_eq!(app.graph_scope_with_exception(), initial_scope);
     assert_eq!(
-        app.now_click_targets[0],
+        app.now_click_target,
         Some(("worker:t1".into(), true)),
         "the row mapping retains the cached layout visibility"
     );

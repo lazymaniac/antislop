@@ -1,7 +1,11 @@
+use super::wrap;
+use crate::lean::tasks::status::NEEDS_USER;
+use crate::lean::tui::graph::{self, Graph};
 use crate::lean::tui::theme::Theme;
 use crate::lean::tui::view::{
     self, AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, RoundEnd, Story, TaskRow, View,
 };
+use crate::lean::tui::work_units::{InspectorAction, WorkUnit};
 use ratatui::{style::Style, text::Line};
 
 mod review_work;
@@ -21,6 +25,172 @@ fn role_content(
     theme: &Theme,
 ) -> Vec<Line<'static>> {
     role_window(view, key, task, width, height, theme, 0).0
+}
+
+/// Keep each click target attached to its line as the footer is clipped.
+/// Action rows take priority when there is no room for all stage details.
+pub(super) fn footer(
+    view: &View,
+    graph: &Graph,
+    unit: &WorkUnit,
+    selected: &str,
+    task: Option<&TaskRow>,
+    theme: &Theme,
+    (width, budget): (usize, usize),
+) -> Vec<(Line<'static>, Option<InspectorAction>)> {
+    let mut rows = Vec::new();
+    let wrapped = |text: &str, style: Style| {
+        wrap(text, width)
+            .into_iter()
+            .map(move |line| (Line::styled(line, style), None))
+    };
+    for stage in &unit.stages {
+        let health = graph::health(view, &stage.id.0);
+        let stage_task = view.task_for_role(&stage.id.0);
+        let needs_decision = health == graph::Health::Problem
+            && (stage_task.is_some_and(|t| t.status == NEEDS_USER)
+                || unit
+                    .approvals_awaiting_user(view)
+                    .any(|a| view.agent_key(&a.role) == stage.id.0));
+        let (glyph, state) = if view.paused && health == graph::Health::Working {
+            (theme.glyphs().paused.into(), "paused")
+        } else if needs_decision {
+            ("!".into(), "needs decision")
+        } else {
+            let glyph = health.stage_glyph(view, &stage.id.0, theme);
+            (glyph, health.name())
+        };
+        let quiet = view.quiet_minutes(&stage.id.0);
+        let quiet = quiet.filter(|_| health == graph::Health::Working);
+        let state = quiet.map_or_else(
+            || state.to_owned(),
+            |minutes| format!("quiet for {minutes} min"),
+        );
+        let style = if stage.id.0 == selected {
+            theme.selected()
+        } else {
+            theme.dim()
+        };
+        rows.push((
+            Line::styled(
+                format!("{glyph} {} {} {state}", stage.label, theme.glyphs().dot),
+                style,
+            ),
+            Some(InspectorAction::Stage(stage.id.0.clone())),
+        ));
+    }
+    if let Some(task) = task {
+        let waiting = match view.task_bottleneck_count(&task.id) {
+            0 => None,
+            1 => Some("1 task waits for this".to_owned()),
+            more => Some(format!("{more} tasks wait for this")),
+        };
+        rows.extend(waiting.map(|waiting| (Line::styled(waiting, theme.dim()), None)));
+        if let Some(reason) = &task.reason {
+            rows.extend(wrapped(reason, theme.error()).take(3));
+        }
+    }
+    for member in &unit.stages {
+        if let Some(other) = view.task_for_role(&member.id.0)
+            && task.is_none_or(|selected| selected.id != other.id)
+            && let Some(reason) = &other.reason
+        {
+            rows.extend(wrapped(
+                &format!("{}: {}", member.label, view::clean(reason)),
+                theme.error(),
+            ));
+        }
+    }
+    // Keep exact internal relation endpoints in stage details.
+    let internal = |key: &str| {
+        graph
+            .work
+            .for_stage(key)
+            .is_some_and(|other| other.id == unit.id)
+    };
+    for ((from, to), link) in &view.links {
+        if (from == selected || to == selected) && internal(from) && internal(to) {
+            rows.extend(wrapped(
+                &format!("{from} → {to} · {} messages", link.count),
+                theme.dim(),
+            ));
+        }
+    }
+    let actions = rows.len();
+    let mut action = |text: &str, style, kind: fn(String) -> InspectorAction| {
+        rows.push((
+            Line::styled(theme.chrome(text), style),
+            Some(kind(selected.to_owned())),
+        ));
+    };
+    action("PTY · t", theme.accent(), InspectorAction::Pty);
+    if let Some(task) = task.filter(|t| t.change_kind.has_delivery()) {
+        // The office room already shows the size of the change.
+        let much = if theme.office_cards() {
+            String::new()
+        } else {
+            view.change_stat(task).map_or_else(String::new, |stat| {
+                format!(" · {}", view::change_words(stat).join(" "))
+            })
+        };
+        action(
+            &format!("Changes · v{much}"),
+            theme.accent(),
+            InspectorAction::Diff,
+        );
+    }
+    if task.is_some_and(|task| {
+        matches!(
+            task.status.as_str(),
+            "failed" | "needs_user" | "coordinating"
+        )
+    }) {
+        action(
+            "Recovery actions · u",
+            theme.decision(),
+            InspectorAction::Recovery,
+        );
+    }
+    rows.push((
+        Line::styled(
+            theme.chrome("m menu · Enter Workbench · Tab stage"),
+            theme.dim(),
+        ),
+        None,
+    ));
+    let decisions = unit.decisions(view);
+    if decisions > 0 {
+        rows.push((Line::raw(""), None));
+        rows.push((
+            Line::styled(theme.chrome("◇ YOUR DECISION"), theme.decision()),
+            None,
+        ));
+        // Use the same scoped approvals as the count. The dock owns the answer.
+        if let Some(approval) = unit.approvals_awaiting_user(view).next() {
+            rows.extend(wrapped(&view::clean(&approval.summary), theme.text()).take(3));
+        }
+        let hint = theme.chrome(&format!("{decisions} pending decision(s) · answer below"));
+        rows.push((Line::styled(hint, theme.decision()), None));
+    }
+    if let Some(integration) = task.and_then(|task| task.integration.as_ref()) {
+        let commit = integration["detail"]
+            .as_str()
+            .and_then(|d| d.strip_prefix("committed as "))
+            .or_else(|| {
+                (integration["outcome"] == "committed")
+                    .then(|| integration["commit"].as_str())
+                    .flatten()
+            });
+        if let Some(commit) = commit {
+            rows.extend(wrapped(&format!("committed as {commit}"), theme.dim()));
+        }
+    }
+    if rows.len() > budget {
+        let first = actions.saturating_sub(rows.len() - budget);
+        rows.drain(first..actions);
+        rows.truncate(budget);
+    }
+    rows
 }
 
 pub(super) fn role_window(

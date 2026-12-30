@@ -389,12 +389,6 @@ pub enum CheckStep {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::lean::tui) struct ProgressEntry {
-    pub(in crate::lean::tui) text: String,
-    pub(in crate::lean::tui) agent: Option<String>,
-}
-
 /// The daemon's open offer to have the whole project reviewed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReviewOffer {
@@ -964,9 +958,13 @@ impl View {
             .find(|task| task.id == id || task.uuid.as_deref() == Some(id))
     }
 
-    pub(super) fn task_row_round(&self, key: &str) -> Option<u64> {
+    pub(super) fn task_for_role(&self, key: &str) -> Option<&TaskRow> {
         let (id, _) = crate::lean::task_role(key)?;
-        Some(self.task_by_id(id)?.round)
+        self.task_by_id(id)
+    }
+
+    pub(super) fn task_row_round(&self, key: &str) -> Option<u64> {
+        self.task_for_role(key).map(|task| task.round)
     }
 
     pub(in crate::lean::tui) fn latest_agent_round(&self, key: &str) -> u64 {

@@ -397,6 +397,13 @@ fn record(lines: Vec<(Style, String)>, separator: &str) -> Rc<DetailRecord> {
     })
 }
 
+fn label(text: &str) -> (Style, String) {
+    (
+        Style::default().add_modifier(Modifier::BOLD),
+        text.to_owned(),
+    )
+}
+
 fn plain(text: String) -> (Style, String) {
     (Style::default(), text)
 }

@@ -62,12 +62,9 @@ impl Drop for Daemon {
     }
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+#[track_caller]
+fn wait_until(what: &str, done: impl FnMut() -> bool) {
+    common::wait_until_or(done, || format!("timed out waiting for {what}"));
 }
 
 fn setup(team: Team, root: &Path) -> (String, Daemon, PathBuf, PathBuf, PathBuf) {

@@ -118,22 +118,17 @@ pub(super) fn reviewer_text(view: &View, key: &str, theme: &Theme) -> Option<Str
 }
 
 fn branch(view: &View, key: &str) -> Option<String> {
-    let agent = match task_card(view, key) {
-        Some((task, Role::Pair)) => format!(
-            "{}:{}",
-            if task.status == "reviewing" {
-                "reviewer"
-            } else {
-                "worker"
-            },
-            task.id
-        ),
-        Some(_) => key.to_owned(),
-        None => current_round(view, &card_members(view, key))
-            .unwrap_or(key)
-            .to_owned(),
+    let paired;
+    let key = if let Some((task, Role::Pair)) = task_card(view, key) {
+        let role = if task.status == "reviewing" {
+            "reviewer"
+        } else {
+            "worker"
+        };
+        paired = format!("{role}:{}", task.id);
+        &paired
+    } else {
+        key
     };
-    view.agents
-        .get(&agent)
-        .and_then(|agent| agent.branch.clone())
+    view.agents.get(key).and_then(|agent| agent.branch.clone())
 }

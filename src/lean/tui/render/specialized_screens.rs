@@ -389,7 +389,7 @@ fn draw_workbench_list(
             let marker = if current { theme.glyphs().to } else { " " };
             let left = format!(
                 "{marker} {} {}",
-                crate::lean::tui::graph::stage_glyph(view, &row.key, theme),
+                health.stage_glyph(view, &row.key, theme),
                 row.label.trim_start()
             );
             let gap = usize::from(area.width.saturating_sub(1)).saturating_sub(

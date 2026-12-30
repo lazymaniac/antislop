@@ -112,26 +112,6 @@ pub(super) fn position_record_scroll(
     *follow = overview && !show_info && *scroll >= bottom;
 }
 
-pub(super) fn draw_document_scrollbar(
-    frame: &mut Frame,
-    area: Rect,
-    total: usize,
-    scroll: usize,
-    theme: &Theme,
-) {
-    draw_scrollbar(frame, area, total, scroll, theme);
-}
-
-pub(super) fn draw_record_scrollbar(
-    frame: &mut Frame,
-    area: Rect,
-    total: usize,
-    scroll: usize,
-    theme: &Theme,
-) {
-    draw_scrollbar(frame, area, total, scroll, theme);
-}
-
 pub(super) fn draw_scrollbar(
     frame: &mut Frame,
     area: Rect,

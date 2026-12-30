@@ -34,6 +34,15 @@ impl Default for FixtureOptions {
     }
 }
 
+impl FixtureOptions {
+    pub fn codex_only() -> Self {
+        Self {
+            custom_config_toml: Some(CONFIG.replace("provider = \"agy\"", "provider = \"codex\"")),
+            ..Self::default()
+        }
+    }
+}
+
 pub struct Fixture {
     daemon: Option<common::ChildGuard>,
     client: Client,
@@ -48,6 +57,17 @@ impl Fixture {
     /// Seed only the initial condition, before the daemon opens the database.
     pub fn new(seed: impl FnOnce(&Store, &str)) -> Self {
         Self::with_options(FixtureOptions::default(), |_, _| {}, seed)
+    }
+
+    pub fn with_config(config: impl Into<String>) -> Self {
+        Self::with_options(
+            FixtureOptions {
+                custom_config_toml: Some(config.into()),
+                ..FixtureOptions::default()
+            },
+            |_, _| {},
+            |_, _| {},
+        )
     }
 
     /// Customize the owned fixture root and project before seeding and launch.

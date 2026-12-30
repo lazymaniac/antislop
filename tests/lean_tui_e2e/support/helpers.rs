@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
 use super::{Fixture, Foreground};
+use antislop::lean::store::{Store, Task};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -28,6 +30,45 @@ pub const CTRL_ENTER: &[u8] = b"\x1b[13;5u";
 pub const ALT_ENTER: &[u8] = b"\x1b\r";
 pub const ALT_BACKSPACE: &[u8] = b"\x1b\x7f";
 pub const QUIT: &[u8] = CTRL_C;
+
+pub fn propose_task(store: &Store, conversation: &str, document: &str, spec: Value) {
+    let tasks = store
+        .add_plan(conversation, std::slice::from_ref(&spec))
+        .unwrap();
+    let plan = &tasks[0].plan_id;
+    store
+        .append_event(
+            conversation,
+            None,
+            Some(plan),
+            "plan_proposed",
+            &json!({"plan":plan,"document":document,"tasks":[spec]}),
+        )
+        .unwrap();
+}
+
+pub fn seed_reviewed_plan(
+    store: &Store,
+    conversation: &str,
+    scope: &str,
+    document: &str,
+    specs: &[Value],
+) -> (String, Vec<Task>) {
+    let run = store.create_scope(conversation, scope).unwrap();
+    let tasks = store.add_plan(conversation, specs).unwrap();
+    let plan = tasks[0].plan_id.clone();
+    store.bind_plan_scope(conversation, &plan, &run.id).unwrap();
+    store
+        .append_event(
+            conversation,
+            None,
+            Some(&plan),
+            "plan_proposed",
+            &json!({"plan":plan,"document":document,"tasks":specs,"review":{"approved":true}}),
+        )
+        .unwrap();
+    (plan, tasks)
+}
 
 /// Drain the PTY until the decoded frame stops changing for a quiet window.
 /// The window stays shorter than the frontend's one-second elapsed-clock

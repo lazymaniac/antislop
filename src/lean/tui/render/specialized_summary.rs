@@ -55,13 +55,7 @@ pub(super) fn draw(
         .saturating_add(usize::from(inner.height))
         .min(lines.len());
     frame.render_widget(Paragraph::new(lines[*scroll..end].to_vec()), inner);
-    super::specialized_details_layout::draw_record_scrollbar(
-        frame,
-        inner,
-        lines.len(),
-        *scroll,
-        theme,
-    );
+    super::specialized_details_layout::draw_scrollbar(frame, inner, lines.len(), *scroll, theme);
     true
 }
 

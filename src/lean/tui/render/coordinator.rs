@@ -59,7 +59,7 @@ impl App {
 
     fn draw_surfaces(&mut self, frame: &mut Frame, theme: &Theme) {
         self.composer_opener = None;
-        self.now_click_targets.clear();
+        self.now_click_target = None;
         self.inspector_hits.clear();
         self.inspector_area = Rect::default();
         self.inspector_messages.area = Rect::default();
@@ -490,13 +490,12 @@ mod tests {
             }
         }
 
-        app.now_click_targets
-            .push(Some(("stale-agent".into(), true)));
+        app.now_click_target = Some(("stale-agent".into(), true));
         let mut tiny = Terminal::new(TestBackend::new(11, 4)).unwrap();
         tiny.draw(|frame| app.draw(frame)).unwrap();
         assert!(app.graph_area.is_none());
         assert!(app.text_area.is_none());
-        assert!(app.now_click_targets.is_empty());
+        assert!(app.now_click_target.is_none());
         let rendered = (0..4)
             .map(|row| {
                 (0..11)

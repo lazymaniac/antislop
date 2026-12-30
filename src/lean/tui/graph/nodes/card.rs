@@ -104,16 +104,9 @@ impl Card<'_> {
             Health::Done | Health::Problem => true,
             Health::Idle => match self.task {
                 Some(task) => matches!(task.status.as_str(), "skipped" | "cancelled" | "revised"),
-                None => {
-                    let members = card_members(self.view, &self.node.key);
-                    current_round(self.view, &members).is_some()
-                        || members.iter().any(|key| {
-                            self.view
-                                .agents
-                                .get(*key)
-                                .is_some_and(|agent| agent.turns > 0)
-                        })
-                }
+                None => self.view.agents.get(&self.node.key).is_some_and(|agent| {
+                    agent.running || !agent.activity.is_empty() || agent.turns > 0
+                }),
             },
             _ => false,
         };

@@ -1,7 +1,7 @@
 mod common;
 mod support;
 
-use crate::common::git_output as git;
+use crate::common::{git_output as git, tui::key_press as key, wait_until};
 use antislop::{
     config::Config,
     lean::{
@@ -1273,18 +1273,6 @@ fn latest_statuses(state: &Path, conversation: &str) -> Vec<String> {
         .into_iter()
         .map(|task| task.status)
         .collect()
-}
-
-fn wait_until(message: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{message}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
 }
 
 fn draw(app: &mut App) -> String {

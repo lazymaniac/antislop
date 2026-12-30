@@ -314,9 +314,10 @@ impl<'a> Brief<'a> {
             _ if self.parked().is_some() => (paused, "parked"),
             _ if status == status::WAITING => (paused, "waiting"),
             State::Waiting if view.paused => (paused, "paused"),
-            _ if view.queued_position(self.stage).is_some() => {
-                (health::stage_glyph(view, self.stage, theme), "in line")
-            }
+            _ if view.queued_position(self.stage).is_some() => (
+                Health::Waiting.stage_glyph(view, self.stage, theme),
+                "in line",
+            ),
             State::Working | State::Reviewing => {
                 let doing = view.doing.get(self.stage).map(|doing| doing_label(*doing));
                 // Checking somebody's work is not doing it.

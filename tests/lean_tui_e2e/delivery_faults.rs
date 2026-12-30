@@ -402,19 +402,7 @@ fn seed_plan(store: &antislop::lean::store::Store, conversation: &str) {
         "id": "restart-fixture", "title": PLAN_TITLE,
         "goal": "Check the daemon restart", "kind": "analysis", "change_kind": "none",
     });
-    let tasks = store
-        .add_plan(conversation, std::slice::from_ref(&spec))
-        .unwrap();
-    let plan = &tasks[0].plan_id;
-    store
-        .append_event(
-            conversation,
-            None,
-            Some(plan),
-            "plan_proposed",
-            &json!({"plan": plan, "document": PLAN_DOCUMENT, "tasks": [spec]}),
-        )
-        .unwrap();
+    crate::support::helpers::propose_task(store, conversation, PLAN_DOCUMENT, spec);
 }
 
 /// Open the conversation picker, narrow it to one session with a query the

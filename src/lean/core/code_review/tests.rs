@@ -15,8 +15,7 @@ use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
 use std::fs;
 use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const EXAMPLE: &str = crate::config::EXAMPLE_TOML;
@@ -90,12 +89,9 @@ pub(super) fn commit_everything(project: &Path, message: &str) {
     git::ok(project, &[&identity[..], &commit].concat()).unwrap();
 }
 
-pub(super) fn wait_until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "the review did not get there");
-        thread::sleep(Duration::from_millis(5));
-    }
+#[track_caller]
+pub(super) fn wait_until(done: impl FnMut() -> bool) {
+    crate::test_resources::wait_for("the review did not get there", 5, done);
 }
 
 pub(super) fn passed(part: &ReviewPart) -> PartDone {

@@ -35,20 +35,10 @@ cases! {
     force_stop_space_resumes_automatic_final_audit => ("UI-RC-006", "force-stop-space-resumes-automatic-final-audit", run_force_stop_space_resumes_automatic_final_audit);
 }
 
-const EXAMPLE_CONFIG: &str = include_str!("../../examples/antislop.toml");
 const UNBLOCK_TITLE: &str = "Task actions";
 const EDITOR_HINT: &str = "Enter send · Alt+Enter newline · Esc cancel";
 const CONSENT_STEP1: &str = "Recovery integration consent";
 const CONSENT_STEP2: &str = "Confirm recovery integration";
-
-fn codex_only_config() -> FixtureOptions {
-    FixtureOptions {
-        git: true,
-        custom_config_toml: Some(
-            EXAMPLE_CONFIG.replace("provider = \"agy\"", "provider = \"codex\""),
-        ),
-    }
-}
 
 fn git_cmd(project: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -502,7 +492,7 @@ fn hint_editor_cancel_and_submit() {
     let root_seed = root_ref.clone();
 
     let mut fixture = Fixture::with_options(
-        codex_only_config(),
+        FixtureOptions::codex_only(),
         move |root, project| {
             *root_setup.borrow_mut() = root.to_path_buf();
             commit_project_config(project);
@@ -733,7 +723,7 @@ fn manual_snapshot_review_and_cascade() {
     let root_seed = root_ref.clone();
 
     let mut fixture = Fixture::with_options(
-        codex_only_config(),
+        FixtureOptions::codex_only(),
         move |root, project| {
             *root_setup.borrow_mut() = root.to_path_buf();
             commit_project_config(project);
@@ -1318,7 +1308,7 @@ fn run_force_stop_space_resumes_automatic_final_audit() {
     let root_seed = root_ref.clone();
 
     let mut fixture = Fixture::with_options(
-        codex_only_config(),
+        FixtureOptions::codex_only(),
         move |root, project| {
             *root_setup.borrow_mut() = root.to_path_buf();
             commit_project_config(project);

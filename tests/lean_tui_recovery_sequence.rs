@@ -9,7 +9,8 @@ use antislop::{
         tui::{App, Command, InputBuffer, UpdateReceiver},
     },
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use common::tui::{key_ctrl, key_press};
+use crossterm::event::KeyCode;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::{
@@ -191,6 +192,21 @@ impl Fixture {
         app.conversation.clone()
     }
 
+    fn task(
+        &self,
+        conversation: &str,
+        plan: &str,
+        id: &str,
+    ) -> antislop::Result<serde_json::Value> {
+        self.client.call(&Request::Conversation(
+            antislop::lean::daemon::ConversationRequest::Task {
+                conversation: Some(conversation.into()),
+                plan: plan.into(),
+                id: id.into(),
+            },
+        ))
+    }
+
     fn project(&self) -> PathBuf {
         self.run.join("project")
     }
@@ -301,9 +317,9 @@ fn click_workflow_control(app: &mut App, label: &str) {
     if cancel {
         assert!(app.picker.is_some());
         for ch in "Cancel current work".chars() {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char(ch)));
         }
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Enter));
     }
 }
 
@@ -347,17 +363,12 @@ elif 'Task: Manual recovery fixture' in prompt:
             result.write('structured worker result before manual recovery\n')
         open(os.path.join(here, 'fail-manual-review'), 'w').close()
         answer = json.dumps({'type':'completed','summary':'The worker created worker-result.txt before review stopped.','report':'Created worker-result.txt as the first reviewed attempt.','commit_message':'feat: add the first recovery result'})
-    elif os.environ.get('FIXTURE_HOLD_WORKER') == '1':
-        import time
-        open(os.path.join(here, 'worker-started'), 'w').close()
-        while not os.path.exists(os.path.join(here, 'release-worker')):
-            time.sleep(0.02)
-        print('fixture raw worker failure: deterministic stop before result', file=sys.stderr)
-        sys.exit(17)
-    elif not dag_plan:
-        print('fixture raw worker failure: deterministic stop before result', file=sys.stderr)
-        sys.exit(17)
     else:
+        if os.environ.get('FIXTURE_HOLD_WORKER') == '1':
+            import time
+            open(os.path.join(here, 'worker-started'), 'w').close()
+            while not os.path.exists(os.path.join(here, 'release-worker')):
+                time.sleep(0.02)
         print('fixture raw worker failure: deterministic stop before result', file=sys.stderr)
         sys.exit(17)
 elif 'Task: Dependent follow-up' in prompt:
@@ -377,16 +388,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     let conversation = fixture.new_conversation(&mut app, &updates);
     let plan = app.view.plan.clone().unwrap();
     let task_id = app.view.tasks.first().unwrap().id.clone();
-    let stale = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap()["freshness_token"]
+    let stale = fixture.task(&conversation, &plan, &task_id).unwrap()["freshness_token"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -400,7 +402,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     });
     // Close the independent rigor recommendation so the next key reaches
     // task recovery.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
 
     let task = app
         .view
@@ -441,41 +443,25 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     // Retry through the recovery modal. The deterministic provider fails again;
     // the task must retain the raw cause and must never be projected as success.
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
-    let before_retry = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    app.key(key_press(KeyCode::Char('u')));
+    let before_retry = fixture.task(&conversation, &plan, &task_id).unwrap();
     let before_retry_round = before_retry["round"].as_u64().unwrap_or_default();
     assert_eq!(
         before_retry_round, 1,
         "the first natural worker failure is round one"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert!(
         app.editor.is_some(),
         "retry opens its scoped guidance draft"
     );
     for ch in "retry after raw failure".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     wait_for("retry to fail naturally", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: plan.clone(),
-                    id: task_id.clone(),
-                },
-            ))
+            .task(&conversation, &plan, &task_id)
             .is_ok_and(|task| {
                 task["status"] == "failed"
                     && task["round"].as_u64().unwrap_or_default() >= 2
@@ -485,16 +471,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
                         .contains("fixture raw worker failure")
             })
     });
-    let retried = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let retried = fixture.task(&conversation, &plan, &task_id).unwrap();
     assert_eq!(retried["status"], "failed");
     assert!(
         retried["feedback"]["current_reason"]
@@ -527,7 +504,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
 
     // `u` opens the actual recovery overlay for the naturally failed writer.
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
     let screen = capture(&mut app);
     assert!(
         screen.contains("Task actions"),
@@ -549,25 +526,16 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     // Select the real ReviewManualSnapshot action through the modal, then
     // wait for the daemon's independent reviewer to approve that snapshot.
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(&mut app, &updates, "manual snapshot review", |app| {
         app.view
             .tasks
             .iter()
             .any(|task| task.id == task_id && task.status == "needs_user")
     });
-    let reviewed = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let reviewed = fixture.task(&conversation, &plan, &task_id).unwrap();
     let reviewed_snapshot = reviewed["result"]
         .as_str()
         .expect("reviewed snapshot id")
@@ -592,9 +560,9 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     );
 
     // Open the consent form through `u` and choose only the reviewed manual fix.
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
+    app.key(key_press(KeyCode::Down));
+    app.key(key_press(KeyCode::Enter));
     let consent_screen = pump_screen_until(
         &mut app,
         &updates,
@@ -636,10 +604,10 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         .position(|path| path == "manual.txt")
         .unwrap();
     for _ in 0..manual_index {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(' ')));
+    app.key(key_press(KeyCode::Enter));
     let confirmation = capture(&mut app);
     assert!(
         confirmation.contains("Confirm recovery integration"),
@@ -662,34 +630,18 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
             .contains("user-notes.txt"),
         "unselected user file must not be authorized: {confirmation}"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
 
     wait_for("first consented file integration", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: plan.clone(),
-                    id: task_id.clone(),
-                },
-            ))
+            .task(&conversation, &plan, &task_id)
             .is_ok_and(|task| {
                 task["feedback"]["manual_snapshot"]["integrated_files"]
                     .as_array()
                     .is_some_and(|files| files.iter().any(|file| file == "manual.txt"))
             })
     });
-    let partial = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let partial = fixture.task(&conversation, &plan, &task_id).unwrap();
     assert_eq!(partial["status"], "needs_user");
     assert_eq!(
         partial["feedback"]["manual_snapshot"]["integrated_files"],
@@ -727,9 +679,9 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
 
     // Explicitly authorize the remaining reviewed file in a second consent
     // round; only then may the task and its dependent completion settle.
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
+    app.key(key_press(KeyCode::Down));
+    app.key(key_press(KeyCode::Enter));
     let second_consent_screen = pump_screen_until(
         &mut app,
         &updates,
@@ -761,34 +713,18 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         .position(|path| path == "user-notes.txt")
         .expect("remaining reviewed user file is available for explicit consent");
     for _ in 0..notes_index {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(' ')));
+    app.key(key_press(KeyCode::Enter));
+    app.key(key_press(KeyCode::Enter));
 
     wait_for("consented recovery completion", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: plan.clone(),
-                    id: task_id.clone(),
-                },
-            ))
+            .task(&conversation, &plan, &task_id)
             .is_ok_and(|task| task["status"] == "approved")
     });
-    let integrated = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let integrated = fixture.task(&conversation, &plan, &task_id).unwrap();
     assert_eq!(integrated["status"], "approved");
     assert_eq!(
         integrated["feedback"]["manual_snapshot"]["integrated_files"],
@@ -809,13 +745,13 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         })
     });
     // The finished session asks what to do next; Esc releases the keys first.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     app.selected = "conversation".into();
     app.set_focus(antislop::lean::tui::Focus::Graph);
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     // The reference split keeps the PTY visible. Expand content to inspect the
     // complete completion result, including the text below its action list.
-    app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('z')));
     let final_panel = capture(&mut app);
     assert!(final_panel.contains("Session completion"), "{final_panel}");
     assert!(final_panel.contains("Final branch:"), "{final_panel}");
@@ -945,18 +881,18 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
                 .any(|task| task.id == task_id && task.status == "failed")
         },
     );
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     fs::write(
         fixture.project().join("manual.txt"),
         "recovery decision remains\n",
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(
         &mut app,
         &updates,
@@ -968,27 +904,18 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
                 .any(|task| task.id == task_id && task.status == "needs_user")
         },
     );
-    let reviewed = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let reviewed = fixture.task(&conversation, &plan, &task_id).unwrap();
     let reviewed_snapshot = reviewed["result"].as_str().unwrap().to_owned();
     assert_eq!(reviewed["verdict"]["approved"], true);
     let head_before_controls = git(&fixture.project(), &["rev-parse", "HEAD"]);
 
     // Use the command palette while the task is in needs_user recovery. Both
     // toggles must preserve the reviewed snapshot and its manual decision.
-    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(':')));
     for ch in "pause".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(&mut app, &updates, "recovery session paused", |app| {
         app.view.paused
     });
@@ -1001,21 +928,21 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
             .status,
         "needs_user"
     );
-    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(':')));
     for ch in "pause".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(&mut app, &updates, "recovery session continued", |app| {
         !app.view.paused
     });
 
     // Hold an unrelated orchestration turn so Cancel remains actionable while
     // the reviewed manual decision stays visible in recovery.
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = InputBuffer::with_text("hold-for-cancel");
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_ctrl('s'));
+    app.key(key_press(KeyCode::Esc));
     wait_for("recovery scenario orchestrator hold", || {
         fixture.run.join("bin/orchestrator-started").exists()
     });
@@ -1025,7 +952,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
     // Cancel through the visible toolbar in the same recovery state. This
     // isolated fixture cannot address a user's active session.
     click_workflow_control(&mut app, "Cancel");
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('y')));
     wait_for("recovery cancellation event", || {
         fixture
             .client
@@ -1038,16 +965,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
             ))
             .is_ok_and(|events| events.to_string().contains("cancelled"))
     });
-    let after_cancel = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let after_cancel = fixture.task(&conversation, &plan, &task_id).unwrap();
     assert_eq!(after_cancel["status"], "needs_user");
     assert_eq!(after_cancel["result"], reviewed_snapshot);
     assert_eq!(after_cancel["verdict"]["approved"], true);
@@ -1111,35 +1029,28 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
             .iter()
             .any(|task| task.id == task_id && task.status == "failed")
     });
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     fs::write(
         fixture.run.join("bin/retry-manual"),
         "retry with structured result\n",
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
+    app.key(key_press(KeyCode::Enter));
     assert!(
         app.editor.is_some(),
         "retry opens its scoped guidance draft"
     );
     for ch in "retry with a structured result before reviewer stop".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     wait_for(
         "structured worker result followed by reviewer failure",
         || {
             fixture
-                .client
-                .call(&Request::Conversation(
-                    antislop::lean::daemon::ConversationRequest::Task {
-                        conversation: Some(conversation.clone()),
-                        plan: plan.clone(),
-                        id: task_id.clone(),
-                    },
-                ))
+                .task(&conversation, &plan, &task_id)
                 .is_ok_and(|task| {
                     task["status"] == "failed"
                         && task["round"].as_u64().unwrap_or_default() >= 2
@@ -1150,46 +1061,28 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
                 })
         },
     );
-    let stopped = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let stopped = fixture.task(&conversation, &plan, &task_id).unwrap();
     assert!(
         stopped["result"].as_str().is_some(),
         "the worker result precedes the reviewer failure: {stopped}"
     );
     assert_eq!(stopped["status"], "failed");
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    let dependent_before_consent = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: dependent_id.clone(),
-            },
-        ))
-        .unwrap();
+    app.key(key_press(KeyCode::Esc));
+    let dependent_before_consent = fixture.task(&conversation, &plan, &dependent_id).unwrap();
     assert_eq!(dependent_before_consent["status"], "queued");
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     fs::write(
         fixture.project().join("manual.txt"),
         "DAG recovery result\n",
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(
         &mut app,
         &updates,
@@ -1201,21 +1094,12 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
                 .any(|task| task.id == task_id && task.status == "needs_user")
         },
     );
-    let reviewed = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: task_id.clone(),
-            },
-        ))
-        .unwrap();
+    let reviewed = fixture.task(&conversation, &plan, &task_id).unwrap();
     let snapshot = reviewed["result"].as_str().unwrap().to_owned();
     let before_consent_head = git(&fixture.project(), &["rev-parse", "HEAD"]);
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('u')));
+    app.key(key_press(KeyCode::Down));
+    app.key(key_press(KeyCode::Enter));
     let consent = pump_screen_until(
         &mut app,
         &updates,
@@ -1223,21 +1107,14 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
         "Recovery integration consent",
     );
     assert!(consent.contains("manual.txt"), "{consent}");
-    app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(' ')));
+    app.key(key_press(KeyCode::Enter));
     assert!(capture(&mut app).contains("Confirm recovery integration"));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
 
     wait_for("manual task consent integration", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: plan.clone(),
-                    id: task_id.clone(),
-                },
-            ))
+            .task(&conversation, &plan, &task_id)
             .is_ok_and(|task| task["status"] == "approved")
     });
     let integrated_head = git(&fixture.project(), &["rev-parse", "HEAD"]);
@@ -1248,26 +1125,10 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
     );
     wait_for("dependent DAG task to be reviewed after consent", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: plan.clone(),
-                    id: dependent_id.clone(),
-                },
-            ))
+            .task(&conversation, &plan, &dependent_id)
             .is_ok_and(|task| task["status"] == "approved")
     });
-    let dependent = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: plan.clone(),
-                id: dependent_id.clone(),
-            },
-        ))
-        .unwrap();
+    let dependent = fixture.task(&conversation, &plan, &dependent_id).unwrap();
     assert_eq!(
         dependent["status"], "approved",
         "dependent cascade result: {dependent}"
@@ -1291,10 +1152,10 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
         })
     });
     // The finished session asks what to do next; Esc releases the keys first.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     app.selected = "conversation".into();
     app.set_focus(antislop::lean::tui::Focus::Graph);
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let final_panel = capture(&mut app);
     assert!(final_panel.contains("Session completion"), "{final_panel}");
     assert!(final_panel.contains("Final branch:"), "{final_panel}");
@@ -1354,14 +1215,14 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         .as_str()
         .expect("terminal handle")
         .to_owned();
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
 
     // Keep a real orchestration turn active alongside the held task worker so
     // the session toolbar exposes its pause/cancel controls.
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = InputBuffer::with_text("hold-for-cancel");
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_ctrl('s'));
+    app.key(key_press(KeyCode::Esc));
     wait_for("fake orchestrator hold point", || {
         fixture.run.join("bin/orchestrator-started").exists()
     });
@@ -1377,19 +1238,19 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
     pump_until(&mut app, &updates, "paused session state", |app| {
         app.view.paused
     });
-    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(':')));
     for ch in "pause".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(&mut app, &updates, "continued session state", |app| {
         !app.view.paused
     });
-    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(':')));
     for ch in "pause".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(
         &mut app,
         &updates,
@@ -1405,7 +1266,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
 
     // Click the visible header cancel button while the fake worker is held.
     click_workflow_control(&mut app, "Cancel");
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('y')));
     wait_for("cancel event in isolated daemon", || {
         let Ok(events) = fixture.client.call(&Request::History(
             antislop::lean::daemon::HistoryRequest::Events {
@@ -1432,25 +1293,11 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
     fs::write(fixture.run.join("bin/release-worker"), "release\n").unwrap();
     wait_for("cancelled held task state", || {
         fixture
-            .client
-            .call(&Request::Conversation(
-                antislop::lean::daemon::ConversationRequest::Task {
-                    conversation: Some(conversation.clone()),
-                    plan: app.view.plan.clone().unwrap(),
-                    id: "manual".into(),
-                },
-            ))
+            .task(&conversation, app.view.plan.as_deref().unwrap(), "manual")
             .is_ok_and(|task| task["status"] != "working")
     });
     let task = fixture
-        .client
-        .call(&Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Task {
-                conversation: Some(conversation.clone()),
-                plan: app.view.plan.clone().unwrap(),
-                id: "manual".into(),
-            },
-        ))
+        .task(&conversation, app.view.plan.as_deref().unwrap(), "manual")
         .unwrap();
     let task_status = task["status"].as_str().unwrap_or_default().to_owned();
     assert_eq!(
@@ -1481,7 +1328,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         cancellation_reason.contains("cancelled"),
         "the cancelled worker's actual result must remain recorded: {task}"
     );
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     let summary = capture(&mut app);
     assert!(
         summary.contains("draft survives pause"),

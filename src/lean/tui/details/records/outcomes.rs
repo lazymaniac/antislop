@@ -112,10 +112,3 @@ fn finding_line(finding: &Value) -> (Style, String) {
         .unwrap_or_default();
     plain(format!("• [{severity}] {issue}{location}"))
 }
-
-fn label(text: &str) -> (Style, String) {
-    (
-        Style::default().add_modifier(Modifier::BOLD),
-        text.to_owned(),
-    )
-}

@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::task_role;
+use crate::lean::tui::view::Agent;
 
 mod cards;
 pub(super) use cards::{activity_line, card_lines, effect_lines};
@@ -33,139 +34,65 @@ impl Health {
             Self::Done => "done",
         }
     }
+
+    pub(in crate::lean::tui) fn stage_glyph(self, view: &View, key: &str, theme: &Theme) -> String {
+        if self == Self::Waiting
+            && let Some(position) = view.queued_position(key)
+        {
+            return format!("{position} {}", if theme.ascii { "||" } else { "⏸" });
+        }
+        theme.status_glyph(self.name()).into()
+    }
 }
 
-pub(in crate::lean::tui) fn stage_glyph(view: &View, key: &str, theme: &Theme) -> String {
-    view.queued_position(key).map_or_else(
-        || theme.status_glyph(health(view, key).name()).into(),
-        |position| format!("{position} {}", if theme.ascii { "||" } else { "⏸" }),
-    )
+fn activity_problem(agent: &Agent) -> bool {
+    agent.activity.starts_with(['✗', '⚠'])
 }
 
 pub fn health(view: &View, key: &str) -> Health {
-    if view.queued_position(key).is_some() || parked(view, key) {
+    let agent = view.agents.get(key);
+    if view.queued_position(key).is_some() || agent.is_some_and(|a| a.parked.is_some()) {
         return Health::Waiting;
     }
-    match task_card(view, key) {
-        Some((task, Role::Worker)) => worker_health(view, task),
-        Some((task, Role::Reviewer)) => reviewer_health(view, task),
-        Some((task, Role::Pair)) => task_health(view, task),
-        None => admin_health(view, key),
-    }
-}
-
-fn parked(view: &View, key: &str) -> bool {
-    let parked = |key: &str| view.agents.get(key).is_some_and(|a| a.parked.is_some());
-    match task_card(view, key) {
-        Some((task, Role::Worker)) => parked(&format!("worker:{}", task.id)),
-        Some((task, Role::Reviewer)) => parked(&format!("reviewer:{}", task.id)),
-        Some((task, Role::Pair)) => ["worker", "reviewer"]
-            .iter()
-            .any(|role| parked(&format!("{role}:{}", task.id))),
-        None => parked(key),
-    }
-}
-
-/// Whether the agent runs a turn, and whether its last one went wrong.
-fn agent_flags(view: &View, key: &str) -> (bool, bool) {
-    view.agents.get(key).map_or((false, false), |agent| {
-        (
-            agent.running,
-            agent.activity.starts_with('✗') || agent.activity.starts_with('⚠'),
-        )
-    })
-}
-
-/// The worker is done once its round is handed to the reviewer.
-fn worker_health(view: &View, task: &TaskRow) -> Health {
-    let (running, problem) = agent_flags(view, &format!("worker:{}", task.id));
-    if problem
-        || matches!(
-            task.status.as_str(),
-            "failed" | "coordinating" | "needs_user"
-        )
-    {
-        return Health::Problem;
-    }
-    if running {
-        return Health::Working;
-    }
-    match task.status.as_str() {
-        "waiting" => Health::Waiting,
-        "working" => Health::Working,
-        "approved" | "reviewing" => Health::Done,
-        _ => Health::Idle,
-    }
-}
-
-/// The reviewer waits for the worker until a round reaches it.
-fn reviewer_health(view: &View, task: &TaskRow) -> Health {
-    let (running, problem) = agent_flags(view, &format!("reviewer:{}", task.id));
-    if problem || matches!(task.status.as_str(), "failed" | "needs_user") {
-        return Health::Problem;
-    }
-    if running {
-        return Health::Working;
-    }
-    match task.status.as_str() {
-        "reviewing" => Health::Working,
-        "approved" => Health::Done,
-        _ => Health::Idle,
-    }
-}
-
-fn task_health(view: &View, task: &TaskRow) -> Health {
-    let id = task.id.as_str();
-    if task_problem(view, task, id) {
-        return Health::Problem;
-    }
-    if task_running(view, id) {
-        return Health::Working;
-    }
-    match task.status.as_str() {
-        "waiting" => Health::Waiting,
-        "approved" => Health::Done,
-        "working" | "reviewing" => Health::Working,
-        _ => Health::Idle,
-    }
-}
-
-fn task_problem(view: &View, task: &TaskRow, id: &str) -> bool {
-    matches!(
-        task.status.as_str(),
-        "failed" | "coordinating" | "needs_user"
-    ) || ["worker", "reviewer"].iter().any(|role| {
-        view.agents
-            .get(&format!("{role}:{id}"))
-            .is_some_and(|agent| agent.activity.starts_with('✗') || agent.activity.starts_with('⚠'))
-    })
-}
-
-fn task_running(view: &View, id: &str) -> bool {
-    ["worker", "reviewer"].iter().any(|role| {
-        view.agents
-            .get(&format!("{role}:{id}"))
-            .is_some_and(|agent| agent.running)
-    })
-}
-
-fn admin_health(view: &View, key: &str) -> Health {
-    let members = card_members(view, key);
-    let agents: Vec<_> = members
-        .iter()
-        .filter_map(|member| view.agents.get(*member))
-        .collect();
-    if agents.iter().any(|agent| agent.running) {
-        Health::Working
-    } else if current_round(view, &members)
-        .and_then(|round| view.agents.get(round))
-        .is_some_and(|agent| agent.activity.starts_with('✗') || agent.activity.starts_with('⚠'))
-    {
-        Health::Problem
-    } else if agents.iter().any(|agent| agent.turns > 0) {
-        Health::Done
+    let Some((task, role)) = task_card(view, key) else {
+        return match agent {
+            Some(a) if a.running => Health::Working,
+            Some(a) if activity_problem(a) => Health::Problem,
+            Some(a) if a.turns > 0 => Health::Done,
+            _ => Health::Idle,
+        };
+    };
+    // A shared options card reflects both agents, whichever stage is selected.
+    let peer = if role == Role::Pair {
+        let other = if key.starts_with("worker:") {
+            "reviewer"
+        } else {
+            "worker"
+        };
+        view.agents.get(&format!("{other}:{}", task.id))
     } else {
-        Health::Idle
+        None
+    };
+    if peer.is_some_and(|a| a.parked.is_some()) {
+        return Health::Waiting;
+    }
+    let mut agents = agent.into_iter().chain(peer);
+    let status = task.status.as_str();
+    if agents.clone().any(activity_problem)
+        || matches!(status, "failed" | "needs_user")
+        || (status == "coordinating" && role != Role::Reviewer)
+    {
+        return Health::Problem;
+    }
+    if agents.any(|a| a.running) {
+        return Health::Working;
+    }
+    // The worker is done when it hands a round to the reviewer.
+    match (role, status) {
+        (_, "approved") | (Role::Worker, "reviewing") => Health::Done,
+        (_, "reviewing") | (Role::Worker | Role::Pair, "working") => Health::Working,
+        (Role::Worker | Role::Pair, "waiting") => Health::Waiting,
+        _ => Health::Idle,
     }
 }
 
@@ -179,21 +106,18 @@ pub(super) fn provider_of<'a>(view: &'a View, key: &str) -> Option<&'a str> {
             .filter(|provider| !provider.is_empty())
     };
     match task_card(view, key) {
-        Some((_, Role::Worker | Role::Reviewer)) => return provider(key),
-        None if task_role(key).is_some() => return None,
-        _ => {}
+        Some((task, Role::Pair)) => {
+            let id = &task.id;
+            let (first, second) = if task.status == "reviewing" {
+                ("reviewer", "worker")
+            } else {
+                ("worker", "reviewer")
+            };
+            provider(&format!("{first}:{id}")).or_else(|| provider(&format!("{second}:{id}")))
+        }
+        None if task_role(key).is_some() => None,
+        _ => provider(key),
     }
-    if let Some((id, _)) = task_role(key) {
-        let task = view.task_by_id(id)?;
-        let (first, second) = if task.status == "reviewing" {
-            ("reviewer", "worker")
-        } else {
-            ("worker", "reviewer")
-        };
-        return provider(&format!("{first}:{id}")).or_else(|| provider(&format!("{second}:{id}")));
-    }
-    let members = card_members(view, key);
-    provider(current_round(view, &members).unwrap_or(key))
 }
 
 /// Every provider a card's agents run on: both of a shared options card.
@@ -233,11 +157,9 @@ pub(super) fn describe(view: &View, key: &str, theme: &Theme) -> String {
 }
 
 fn describe_agent(view: &View, key: &str, theme: &Theme) -> String {
-    let members = card_members(view, key);
-    let round = current_round(view, &members);
-    let agent = round.or(Some(key)).and_then(|round| view.agents.get(round));
+    let agent = view.agents.get(key);
     let working = health(view, key) == Health::Working;
-    let doing = taskinfo::doing(view, round.unwrap_or(key));
+    let doing = taskinfo::doing(view, key);
     let text = activity_label(agent, working);
     match doing {
         Some(doing) => format!("{text} {} {doing}", theme.chrome("·")),
@@ -245,7 +167,7 @@ fn describe_agent(view: &View, key: &str, theme: &Theme) -> String {
     }
 }
 
-fn activity_label(agent: Option<&super::super::view::Agent>, working: bool) -> String {
+fn activity_label(agent: Option<&Agent>, working: bool) -> String {
     if working {
         return "working".to_owned();
     }

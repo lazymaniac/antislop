@@ -893,15 +893,9 @@ mod operation_tests {
         (dir, core, config, binary)
     }
 
-    fn wait_for(mut condition: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while !condition() {
-            assert!(
-                Instant::now() < deadline,
-                "activation worker did not progress"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+    #[track_caller]
+    fn wait_for(condition: impl FnMut() -> bool) {
+        crate::test_resources::wait_for("activation worker did not progress", 10, condition);
     }
 
     #[test]

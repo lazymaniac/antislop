@@ -51,21 +51,12 @@ fn composer_q() {
 fn plan_view_q() {
     let mut fixture = Fixture::new(|store, conversation| {
         let spec = json!({"id": "shell-fixture", "title": "Shell fixture task", "goal": "Check the shell", "kind":"analysis", "change_kind":"none"});
-        let tasks = store
-            .add_plan(conversation, std::slice::from_ref(&spec))
-            .unwrap();
-        let plan = &tasks[0].plan_id;
-        store
-            .append_event(
-                conversation,
-                None,
-                Some(plan),
-                "plan_proposed",
-                &json!({
-                    "plan": plan, "document": "# Foreground plan witness", "tasks": [spec]
-                }),
-            )
-            .unwrap();
+        crate::support::helpers::propose_task(
+            store,
+            conversation,
+            "# Foreground plan witness",
+            spec,
+        );
     });
     let mut tui = fixture.foreground(110, 30, Keyboard::Enhanced);
     tui.wait_text("Shell fixture task");
@@ -509,14 +500,7 @@ fn responsive_breakpoints() {
     let pty_root = tempfile::tempdir().unwrap();
     let pty_bin = providers::install_interactive_pty_provider(pty_root.path());
     let config_toml = interactive_config(&pty_bin);
-    let mut pty_fixture = Fixture::with_options(
-        FixtureOptions {
-            git: true,
-            custom_config_toml: Some(config_toml),
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut pty_fixture = Fixture::with_config(config_toml);
     let mut pty_tui = pty_fixture.foreground(120, 30, Keyboard::Enhanced);
     leave_autofocused_composer(&mut pty_tui);
     pty_tui.wait_text("i type");
@@ -551,19 +535,7 @@ fn no_color_monochrome() {
             "kind": "analysis",
             "change_kind": "none"
         });
-        let tasks = store
-            .add_plan(conversation, std::slice::from_ref(&spec))
-            .unwrap();
-        let plan = &tasks[0].plan_id;
-        store
-            .append_event(
-                conversation,
-                None,
-                Some(plan),
-                "plan_proposed",
-                &json!({"plan": plan, "document": "# Plan", "tasks": [spec]}),
-            )
-            .unwrap();
+        crate::support::helpers::propose_task(store, conversation, "# Plan", spec);
     });
     let mut tui = fixture.foreground_with(100, 26, Keyboard::Enhanced, |cmd| {
         cmd.env("NO_COLOR", "1");
@@ -587,14 +559,7 @@ fn no_color_monochrome() {
     let pty_root = tempfile::tempdir().unwrap();
     let pty_bin = providers::install_interactive_pty_provider(pty_root.path());
     let config_toml = interactive_config(&pty_bin);
-    let mut pty_fixture = Fixture::with_options(
-        FixtureOptions {
-            git: true,
-            custom_config_toml: Some(config_toml),
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut pty_fixture = Fixture::with_config(config_toml);
     let mut pty_tui = pty_fixture.foreground_with(100, 26, Keyboard::Enhanced, |cmd| {
         cmd.env("NO_COLOR", "1");
         cmd.env("COLORTERM", "truecolor");
@@ -657,19 +622,7 @@ fn ascii_chrome_unicode_content() {
             "kind": "analysis",
             "change_kind": "none"
         });
-        let tasks = store
-            .add_plan(conversation, std::slice::from_ref(&spec))
-            .unwrap();
-        let plan = &tasks[0].plan_id;
-        store
-            .append_event(
-                conversation,
-                None,
-                Some(plan),
-                "plan_proposed",
-                &json!({"plan": plan, "document": "# Unicode plan", "tasks": [spec]}),
-            )
-            .unwrap();
+        crate::support::helpers::propose_task(store, conversation, "# Unicode plan", spec);
     });
     // Only user-authored content may leave 7-bit ASCII; every other grapheme
     // on screen must be plain ASCII chrome.
@@ -710,19 +663,7 @@ fn truecolor_vs_256() {
             "kind": "analysis",
             "change_kind": "none"
         });
-        let tasks = store
-            .add_plan(conversation, std::slice::from_ref(&spec))
-            .unwrap();
-        let plan = &tasks[0].plan_id;
-        store
-            .append_event(
-                conversation,
-                None,
-                Some(plan),
-                "plan_proposed",
-                &json!({"plan": plan, "document": "# Plan", "tasks": [spec]}),
-            )
-            .unwrap();
+        crate::support::helpers::propose_task(store, conversation, "# Plan", spec);
     });
 
     let mut tc_tui = fixture.foreground_with(100, 26, Keyboard::Enhanced, |cmd| {
@@ -823,14 +764,7 @@ fn keybar_chords_and_click() {
     let pty_root = tempfile::tempdir().unwrap();
     let pty_bin = providers::install_interactive_pty_provider(pty_root.path());
     let config_toml = interactive_config(&pty_bin);
-    let mut pty_fixture = Fixture::with_options(
-        FixtureOptions {
-            git: true,
-            custom_config_toml: Some(config_toml),
-        },
-        |_, _| {},
-        |_, _| {},
-    );
+    let mut pty_fixture = Fixture::with_config(config_toml);
     let mut pty_tui = pty_fixture.foreground(120, 30, Keyboard::Enhanced);
     leave_autofocused_composer(&mut pty_tui);
     pty_tui.wait_text("i type");

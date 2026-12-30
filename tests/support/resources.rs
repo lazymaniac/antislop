@@ -24,6 +24,22 @@ pub fn git_output(project: &Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
+/// Poll an observable condition, with a deadline for a stuck test.
+#[track_caller]
+pub fn wait_for(what: &str, interval_ms: u64, done: impl FnMut() -> bool) {
+    wait_for_or(interval_ms, done, || what.to_owned());
+}
+
+#[track_caller]
+pub fn wait_for_or(interval_ms: u64, mut done: impl FnMut() -> bool, failure: impl Fn() -> String) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !done() {
+        assert!(Instant::now() < deadline, "{}", failure());
+        std::thread::sleep(Duration::from_millis(interval_ms));
+    }
+}
+
 pub struct TestDir {
     directory: Option<tempfile::TempDir>,
     diagnostic: PathBuf,
