@@ -138,6 +138,8 @@ suggests are already chosen, each with its reason; without a suggestion all but
 the UI design are. `Enter` confirms the scope together with the choice, and `Esc`
 goes back to the scope without confirming it.
 
+![Choosing the agents](docs/images/tui-agents.png)
+
 | Agent | What it does |
 |---|---|
 | Impact analysis | Maps what the change touches before the plan is written. |

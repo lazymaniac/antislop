@@ -707,6 +707,22 @@ fn an_exit_is_reported_only_once_its_last_output_was_read() {
 }
 
 #[test]
+fn a_shutdown_ends_a_cli_that_another_thread_still_reads() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = dir.path().join("working");
+    std::fs::write(&binary, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
+    let spec = claude_spec(&core, dir.path(), binary);
+    let session = core
+        .native
+        .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+        .unwrap();
+    core.native.shutdown().unwrap();
+    assert!(session.terminal.lock().unwrap().exited().is_some());
+}
+
+#[test]
 fn a_silent_live_cli_is_not_failed_by_an_idle_budget() {
     let dir = test_tempdir();
     let core = core(dir.path());

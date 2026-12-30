@@ -193,6 +193,9 @@ one kind of work, and a project can replace them.
   refuses to resume.
 - `antislop stop` also stops a daemon that is still starting. Before, it said
   "daemon is not running" and the daemon stayed.
+- A daemon that stops ends every agent it started, also one it is reading at that
+  moment. An agent that ends with an error reports its last output on a busy
+  machine too.
 - One list shows what needs you in every session of the open projects: decisions,
   questions, and stopped agents and tasks. The header counts them as
   `[F9 Attention: n]`. `J`, or `F9` while you write, opens the list, and `Enter`
