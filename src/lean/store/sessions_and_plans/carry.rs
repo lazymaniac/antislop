@@ -48,6 +48,7 @@ pub(super) struct Capture {
 
 /// Capture only demanded producers and the plan-local dependencies they read.
 /// Reselecting the same inputs detects newly eligible producers as well as edits.
+/// A fix of review findings takes nothing over from what the session did before.
 pub(super) fn capture(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
@@ -64,9 +65,10 @@ pub(super) fn capture(
         [conversation],
         |r| r.get(0),
     )?;
+    let since = fix_started_ms(tx, conversation)?;
     let mut captured = Capture {
         project,
-        source_scope: source_plan(tx, conversation, plan)?.map(|(_, same)| same),
+        source_scope: source_plan(tx, conversation, plan, since)?.map(|(_, same)| same),
         targets,
         sources: BTreeMap::new(),
         tokens: BTreeMap::new(),
@@ -94,13 +96,15 @@ pub(super) fn capture(
                 .as_ref()
                 .and_then(|f| f["kept_approval"]["source"].as_str());
             let sql = format!(
-                "SELECT id,spec,feedback FROM tasks WHERE conversation_id=?1 AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?2 AND plan_id<>?3 AND {ELIGIBLE} AND (?4 IS NULL OR id=?4) ORDER BY created_ms DESC,rowid DESC LIMIT 1"
+                "SELECT id,spec,feedback FROM tasks WHERE conversation_id=?1 AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?2 AND plan_id<>?3 AND {ELIGIBLE} AND (?4 IS NULL OR id=?4) AND created_ms>=?5 ORDER BY created_ms DESC,rowid DESC LIMIT 1"
             );
-            let source: Option<(String, String, Option<String>)> =
-                one(tx, &sql, params![conversation, name, plan, pinned], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
-                .optional()?;
+            let source: Option<(String, String, Option<String>)> = one(
+                tx,
+                &sql,
+                params![conversation, name, plan, pinned, since],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
             if let Some(row) = source {
                 captured.sources.insert(name.to_owned(), decode_row(row)?);
             }
@@ -608,12 +612,15 @@ fn source_plan(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     plan_id: &str,
+    since: i64,
 ) -> Result<Option<(String, bool)>> {
     let sql = format!(
-        "SELECT plan_id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2 AND {ELIGIBLE} ORDER BY created_ms DESC,rowid DESC LIMIT 1"
+        "SELECT plan_id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2 AND created_ms>=?3 AND {ELIGIBLE} ORDER BY created_ms DESC,rowid DESC LIMIT 1"
     );
-    let source: Option<String> =
-        one(tx, &sql, params![conversation, plan_id], |r| r.get(0)).optional()?;
+    let source: Option<String> = one(tx, &sql, params![conversation, plan_id, since], |r| {
+        r.get(0)
+    })
+    .optional()?;
     source
         .map(|source| {
             let a = scope(tx, &source)?;

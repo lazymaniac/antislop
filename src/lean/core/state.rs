@@ -96,6 +96,13 @@ pub(in crate::lean) struct RevisionState {
     pub(in crate::lean::core) views: Mutex<HashMap<String, Option<(String, i64)>>>,
 }
 
+impl RevisionState {
+    /// Whether a revision of the plan in `conversation` is being reviewed.
+    pub(in crate::lean) fn running(&self, conversation: &str) -> bool {
+        has(&self.jobs, conversation)
+    }
+}
+
 /// Task worktrees in use and those waiting to be cleaned up.
 #[derive(Default)]
 pub(in crate::lean) struct WorktreeState {
@@ -328,6 +335,11 @@ impl Activity {
     /// Whether a plan is running in `conversation`.
     pub(in crate::lean) fn plan_running(&self, conversation: &str) -> bool {
         has(&self.plans, conversation)
+    }
+
+    /// Whether the orchestrator or the planner has a turn in `conversation`.
+    pub(in crate::lean) fn agent_answering(&self, conversation: &str) -> bool {
+        has(&self.running, conversation)
     }
 
     /// Whether a code review the user asked for runs in `conversation`.

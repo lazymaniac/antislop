@@ -17,6 +17,7 @@ mod fix_batches;
 mod fix_confirm;
 mod fix_drawn;
 mod fix_rows;
+mod fix_session;
 mod over;
 mod rendering;
 mod requested;

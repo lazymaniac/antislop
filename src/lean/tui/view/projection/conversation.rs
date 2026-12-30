@@ -321,10 +321,15 @@ fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
             text.starts_with(&format!("Interview answer ({})\n", question.id))
         })
     {
-        view.interview_question = None;
-        view.user_decision = false;
-        view.scope_confirmation_summary = None;
+        close_question(view);
     }
+}
+
+/// No question waits for the user any more.
+pub(super) fn close_question(view: &mut View) {
+    view.interview_question = None;
+    view.user_decision = false;
+    view.scope_confirmation_summary = None;
 }
 
 fn append_message(view: &mut View, message: MessageEntry, color: ratatui::style::Color) {

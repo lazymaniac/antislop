@@ -35,6 +35,7 @@ pub(super) fn apply(
             conversation::on_scope_confirmation_requested(view, payload)
         }
         "interview_question" => conversation::on_interview_question(view, payload),
+        "code_review_fix_started" => conversation::close_question(view),
         "interview_reframing" => conversation::on_interview_reframing(view, payload),
         "session_started" => conversation::on_session_started(view, payload),
         "session_completed" => conversation::on_session_completed(view, event, payload),

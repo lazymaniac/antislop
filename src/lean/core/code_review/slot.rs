@@ -326,7 +326,7 @@ impl Core {
         Ok(slot)
     }
 
-    fn require_no_other_work(
+    pub(super) fn require_no_other_work(
         &self,
         conversation: &str,
         plans: &HashMap<String, Arc<AtomicBool>>,

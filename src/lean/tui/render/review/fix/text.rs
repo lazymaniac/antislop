@@ -1,6 +1,6 @@
 //! The lines of the Fix tab that are no finding.
 
-use super::super::super::super::review::{Confirm, Counts, FixButton, FixLine, Fresh};
+use super::super::super::super::review::{Confirm, Counts, FixButton, FixLine, FixShown, Fresh};
 use super::super::super::super::review::{ReviewScreen, Totals};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
@@ -13,8 +13,8 @@ const LARGE: u64 = 50;
 const APPROVE: &str = "You approve the plan before any agent changes code.";
 const SMALLER: &str =
     "50 findings or more make a large plan; smaller batches are easier to review.";
-const NONE_ON_MAIN: &str =
-    "None of the marked findings is on `main`, so there is nothing to fix yet.";
+const RUNNING: &str = "A fix is in progress. The next one can start when it is done.";
+const REPLACES: &str = "Its plan replaces the unfinished plan of this session.";
 
 pub(super) type Texts = Vec<(String, Style)>;
 
@@ -26,7 +26,9 @@ pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &
         FixLine::NothingMarked => one("Nothing marked", theme.dim()),
         FixLine::Summary(counts) => summary(screen, counts, narrow, theme),
         FixLine::Rigor => one(&rigor(screen, narrow), theme.text()),
-        FixLine::Heading(group, found) => one(&heading(group, found, narrow), theme.dim()),
+        FixLine::Heading(group, found) => {
+            one(&heading(screen, (group, found), narrow), theme.dim())
+        }
         FixLine::Refused => refused(screen, theme),
         FixLine::Button => button(screen, width, theme),
         FixLine::Blank => one("", theme.text()),
@@ -53,18 +55,29 @@ fn summary(screen: &ReviewScreen, counts: Counts, narrow: bool, theme: &Theme) -
         let checking = screen.fix_button() == FixButton::Checking;
         let text = match (checking, narrow) {
             (true, true) => "checking…".into(),
-            (true, false) => format!("{marked}: checking against main…"),
+            (true, false) => format!("{marked}: checking the code…"),
             (false, _) => marked,
         };
         return vec![(text, theme.title())];
     };
-    let away = if narrow { "not main" } else { "not on main" };
+    let away = away(screen, narrow);
     let parts = [
         (ready, "ready"),
         (outdated, "outdated"),
-        (not_on_main, away),
+        (not_on_main, away.as_str()),
     ];
     listed(&parts, &format!("{marked}: "), narrow, theme)
+}
+
+/// The words for code that is not where the fix starts: on `main`, or on the
+/// session's branch, whose name is too long for a count.
+fn away(screen: &ReviewScreen, narrow: bool) -> String {
+    let start = match screen.fix_start() {
+        Some(start) if start != "main" => "this branch",
+        _ => "main",
+    };
+    let not = if narrow { "not" } else { "not on" };
+    format!("{not} {start}")
 }
 
 /// The non-zero counts in one row behind `head`, or in a narrow terminal each
@@ -110,14 +123,15 @@ fn rigor(screen: &ReviewScreen, narrow: bool) -> String {
     format!("Rigor   {}{advised}   t change", team.name())
 }
 
-fn heading(group: Fresh, found: u64, narrow: bool) -> String {
+fn heading(screen: &ReviewScreen, (group, found): (Fresh, u64), narrow: bool) -> String {
+    let start = screen.fix_start().unwrap_or("main");
     let name = match (group, narrow) {
-        (Fresh::NotOnMain, false) => "Not on main, cannot be fixed yet",
-        (Fresh::NotOnMain, true) => "not main",
-        (Fresh::Outdated, false) => "Outdated, code changed since the review",
-        (Fresh::Outdated, true) => "outdated",
-        (Fresh::Ready, false) => "Ready",
-        (Fresh::Ready, true) => "ready",
+        (Fresh::NotOnMain, false) => format!("Not on {start}, cannot be fixed yet"),
+        (Fresh::NotOnMain, true) => away(screen, narrow),
+        (Fresh::Outdated, false) => "Outdated, code changed since the review".into(),
+        (Fresh::Outdated, true) => "outdated".into(),
+        (Fresh::Ready, false) => "Ready".into(),
+        (Fresh::Ready, true) => "ready".into(),
     };
     format!("  {name} ({})", grouped(found))
 }
@@ -133,10 +147,11 @@ fn button(screen: &ReviewScreen, width: usize, theme: &Theme) -> Texts {
     let one = |text: String, style: Style| vec![(text, style)];
     match screen.fix_button() {
         FixButton::Checking => Vec::new(),
-        FixButton::Offer(shown) => offer(shown.fixes, width, theme),
+        FixButton::Offer(shown) => offer(shown, width, theme),
         FixButton::Sending => one("Creating the fix plan…".into(), theme.dim()),
         FixButton::Started => one("The fix started.".into(), theme.dim()),
-        FixButton::NoneOnMain => one(NONE_ON_MAIN.into(), theme.warning()),
+        FixButton::Running => one(RUNNING.into(), theme.dim()),
+        FixButton::NoneOn(start) => one(none_on(start), theme.warning()),
         FixButton::Blocked(reason) => one(theme.clean(reason), theme.warning()),
         FixButton::Failed(reason) => one(
             format!("✗ {}\nr asks again.", theme.clean(reason)),
@@ -145,7 +160,12 @@ fn button(screen: &ReviewScreen, width: usize, theme: &Theme) -> Texts {
     }
 }
 
-fn offer(fixes: u64, width: usize, theme: &Theme) -> Texts {
+fn none_on(start: &str) -> String {
+    format!("None of the marked findings is on `{start}`, so there is nothing to fix yet.")
+}
+
+fn offer(shown: &FixShown, width: usize, theme: &Theme) -> Texts {
+    let fixes = shown.fixes;
     let long = format!("[ Create fix plan for {} ]", count(fixes, "finding"));
     // A wrapped button would take a click on its first row only. The cursor
     // has a column of its own.
@@ -155,6 +175,9 @@ fn offer(fixes: u64, width: usize, theme: &Theme) -> Texts {
         format!("[Fix {}]", grouped(fixes))
     };
     let mut texts = vec![(button, theme.button())];
+    if shown.replaces_plan {
+        texts.push((REPLACES.into(), theme.warning()));
+    }
     if width >= NARROW {
         texts.push((APPROVE.into(), theme.dim()));
         if fixes >= LARGE {

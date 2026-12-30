@@ -1,15 +1,18 @@
-//! Turns the previewed findings into a session of their own that plans their fix.
+//! Lets the session of a review plan the fix of the previewed findings.
 
 use super::job::announce_progress;
+use crate::lean::code_review::{AGENT_ANSWERING, FIX_OPEN};
 use crate::lean::code_review::{FixPreview, FixScope, Freshness, PREVIEW_AGAIN};
 use crate::lean::code_review::{confirmed_fix, fix_token};
+use crate::lean::core::session_branch::PlanStart;
 use crate::lean::store::{FindingDetail, NewFix};
 use crate::lean::tasks::Team;
 use crate::lean::*;
 
 impl Core {
-    /// Starts the fix of the findings the user was shown under `token` in a new
-    /// session, whose planner drafts a normal plan, and returns that session.
+    /// Starts the fix of the findings the user was shown under `token` in the
+    /// session of the review, whose planner drafts a normal plan. The review may
+    /// still run. Returns that session.
     pub fn fix_findings(
         self: &Arc<Self>,
         conversation: &str,
@@ -20,44 +23,48 @@ impl Core {
         require(team.allows_fix(), &refusal)?;
         let _operation = self.operation(conversation)?;
         let review = self.stored_code_review(conversation)?;
-        let project = self.store.conversation(conversation)?.project;
-        let (preview, main) = self.previewed_fix(&review.id, Path::new(&project), token)?;
+        let project = PathBuf::from(self.store.conversation(conversation)?.project);
+        let start = self.next_plan_start(conversation, &project)?;
+        let preview = self.previewed_fix(&review.id, &start, token)?;
         let (scope, taken) = self.scope_of_fix(&review.id, &preview)?;
         let findings: Vec<&str> = taken.iter().map(String::as_str).collect();
-        let session = self.create_fix_session(&NewFix {
+        let fix = NewFix {
             review: &review.id,
-            project: &project,
+            conversation,
             team,
             findings: &findings,
             scope: &scope,
-            base: &main,
-        })?;
+            base: &start.commit,
+        };
+        self.begin_fix(&fix, &project, &start)?;
         // The fix has started, so a failure to say so must not refuse it.
         if let Err(error) = announce_progress(self, &review.id) {
             self.show_review_failure(conversation, &error);
         }
-        self.wake(&session);
-        Ok(session)
+        self.wake(conversation);
+        Ok(conversation.to_owned())
     }
 
-    /// The preview of `token` and the commit of `main`, while the marks and
-    /// `main` are as it shows them.
+    /// The preview of `token`, while the marks and the start of the fix are as
+    /// it shows them.
     fn previewed_fix(
         &self,
         review: &str,
-        project: &Path,
+        start: &PlanStart,
         token: &str,
-    ) -> Result<(Arc<FixPreview>, String)> {
+    ) -> Result<Arc<FixPreview>> {
         let marked = self.store.fix_candidates(review)?;
         require(!marked.is_empty(), "no finding is marked")?;
         let preview = self.previews.fix_for(review, token)?;
-        let main = Self::validate_session_project(project)?;
-        require(fix_token(&marked, &main) == token, PREVIEW_AGAIN)?;
+        require(fix_token(&marked, &start.commit) == token, PREVIEW_AGAIN)?;
         require(
             preview.fixes > 0,
-            "no marked finding can be fixed: none of them is on `main`",
+            &format!(
+                "no marked finding can be fixed: none of them is on `{}`",
+                start.branch
+            ),
         )?;
-        Ok((preview, main))
+        Ok(preview)
     }
 
     /// The scope of the fix and the ids of the findings it takes.
@@ -71,12 +78,55 @@ impl Core {
         let taken = preview.findings.iter();
         let taken = taken.filter(|found| found.freshness.fixable());
         let taken = taken.map(|found| found.id.clone()).collect();
-        Ok((confirmed_fix(&details), taken))
+        Ok((confirmed_fix(&details, &preview.start), taken))
     }
 
-    fn create_fix_session(&self, fix: &NewFix<'_>) -> Result<String> {
-        let _lifecycle = self.locks.lifecycle();
-        self.require_accepting()?;
-        self.store.begin_fix_session(fix)
+    fn begin_fix(&self, fix: &NewFix<'_>, project: &Path, start: &PlanStart) -> Result<()> {
+        let conversation = fix.conversation;
+        {
+            // A plan that starts publishes itself under this lock.
+            let _integration = self.locks.integration();
+            let plans = self.activity.plans.lock().expect("plans mutex");
+            self.require_free_for_fix(conversation, &plans)?;
+            drop(plans);
+            self.catch_up_with_main(conversation, project, start)?;
+        }
+        let before = self.store.latest_plan(conversation)?;
+        {
+            let plans = self.activity.plans.lock().expect("plans mutex");
+            let _lifecycle = self.locks.lifecycle();
+            self.require_accepting()?;
+            self.require_free_for_fix(conversation, &plans)?;
+            self.store.begin_fix(fix)?;
+        }
+        self.withdraw_proposal(conversation, &before);
+        Ok(())
+    }
+
+    /// The code review itself may go on next to the fix; nothing else may.
+    fn require_free_for_fix(
+        &self,
+        conversation: &str,
+        plans: &HashMap<String, Arc<AtomicBool>>,
+    ) -> Result<()> {
+        require(!self.store.fix_open(conversation)?, FIX_OPEN)?;
+        self.require_no_other_work(conversation, plans)?;
+        require(
+            !self.activity.agent_answering(conversation) && !self.revisions.running(conversation),
+            AGENT_ANSWERING,
+        )
+    }
+
+    /// The fix has begun, so a proposal the user did not accept can no longer
+    /// be accepted.
+    fn withdraw_proposal(&self, conversation: &str, tasks: &[Task]) {
+        let Some(task) = tasks.first() else {
+            return;
+        };
+        let reason = prompts::REPLACED_BY_FIX;
+        let withdrawn = self.withdraw_proposed_plan(conversation, &task.plan_id, reason);
+        if let Err(error) = withdrawn {
+            self.show_review_failure(conversation, &error);
+        }
     }
 }

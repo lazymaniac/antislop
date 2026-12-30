@@ -201,8 +201,9 @@ impl Store {
 
     /// The one open question, projected from its events by the same rules as
     /// the dock: the newest question holds the slot until its answer is sent
-    /// or, for an interview question, the workflow leaves the interview. Free
-    /// text answers nothing.
+    /// or, for an interview question, the workflow leaves the interview. A fix
+    /// of review findings gives the session another goal, which ends any
+    /// question. Free text answers nothing.
     fn attention_question(&self, scope: &Scope<'_>, items: &mut Vec<AttentionItem>) -> Result<()> {
         let asked: Option<i64> = scope.db.query_row(
             "SELECT MAX(seq) FROM events WHERE conversation_id=?1
@@ -217,7 +218,8 @@ impl Store {
             "SELECT seq,kind,payload,created_ms FROM events
              WHERE conversation_id=?1 AND seq>=?2
                AND (kind IN ('user_decision_requested','interview_question',
-                             'scope_confirmation_requested','workflow')
+                             'scope_confirmation_requested','workflow',
+                             'code_review_fix_started')
                  OR (kind='message' AND json_extract(payload,'$.author')='user'
                      AND COALESCE(json_type(payload,'$.internal'),'null')<>'true'))
              ORDER BY seq",
@@ -251,6 +253,7 @@ impl Store {
                         *kind = AttentionKind::ScopeConfirmation;
                     }
                 }
+                "code_review_fix_started" => open = None,
                 "workflow" => {
                     if payload["phase"] != "interview" {
                         open.take_if(|(kind, ..)| *kind == AttentionKind::InterviewQuestion);

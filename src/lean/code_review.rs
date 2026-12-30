@@ -31,7 +31,7 @@ pub(in crate::lean) use fix::{
 pub(in crate::lean) use freshness::{
     File, Version, Versions, closest_size_line, fix_preview, fix_token,
 };
-pub use freshness::{FixCheck, FixPreview, Freshness, PreviewedFinding};
+pub use freshness::{FixCheck, FixPreview, FixStart, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, check_title, inventory};
 pub use model::*;
 pub(in crate::lean) use offer::{ProjectSize, tally_whole_project};

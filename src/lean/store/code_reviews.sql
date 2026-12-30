@@ -80,7 +80,9 @@ CREATE INDEX IF NOT EXISTS code_review_findings_by_revision
     ON code_review_findings(review, revision, number);
 CREATE INDEX IF NOT EXISTS code_review_findings_by_part
     ON code_review_findings(review, part);
--- Which session fixes a finding; the newest row of a finding names its fix.
+-- Which session fixes a finding; the newest row of a finding names its fix. A
+-- session can run several fixes, one after another; `started` is the event that
+-- began this one.
 CREATE TABLE IF NOT EXISTS code_review_fixes(
     review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
     finding TEXT NOT NULL REFERENCES code_review_findings(id) ON DELETE CASCADE,

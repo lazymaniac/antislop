@@ -318,38 +318,44 @@ session, to run what is missing.
 
 ### Fixing what you marked
 
-The Fix tab compares each marked finding with the local `main`:
+The Fix tab compares each marked finding with where a fix starts. That is the
+local `main`, or the branch of the session while it holds work that is not on
+`main` yet:
 
-- **Ready** — the code is on `main` (its lines may have moved).
+- **Ready** — the code is there (its lines may have moved).
 - **Outdated** — the code changed since the review. The finding is still taken,
   and the planner is told to check first whether the problem still exists.
 - **Not on main** — the code is only in uncommitted changes or on another branch.
   The fix leaves it out; commit it and merge it into `main` first.
 
-"Create fix plan" starts a new session from `main`. antislop recommends a rigor
-(`t` changes it), the planner drafts a plan in which every finding is an
-acceptance criterion, and you accept it like any other plan. `p` opens that
-session.
+"Create fix plan" starts the fix in the session of the review, also while the
+review still runs. antislop recommends a rigor (`t` changes it), the planner
+drafts a plan in which every finding is an acceptance criterion, and you accept
+it like any other plan. `p` hides the review and shows that plan. The fix becomes
+what the session works on: a question that is still open is closed, and an
+unfinished plan of other work is replaced, which the tab says before you confirm.
 
-You can fix in several batches: mark more findings and create another plan, also
-while one is running. Each fix is a session with its own branch, started from
-`main` as it is then. Two fixes that change the same file can conflict when you
-merge them.
+You can fix in several batches, one after another: when the findings of a fix
+are checked, mark more and create the next plan. It goes on from what the last
+fix left, on the same branch, or from `main` once you merged that. While a plan
+or an agent of the session works, no fix can start. `Ctrl+R` cannot continue a
+stopped review while the plan of a fix runs.
 
-When a fix session ends, each of its findings is checked again on its branch, by
-the check that found it: sizes are measured again, the command runs again, and an
-agent's finding goes to a new confirming agent.
+When a fix ends, each of its findings is checked again on the branch of the
+session, by the check that found it: sizes are measured again, the command runs
+again, and an agent's finding goes to a new confirming agent.
 
 | Outcome | Meaning |
 |---|---|
-| waiting, in fix | A fix session holds it, or it is being checked again. |
+| waiting, in fix | A fix holds it, or it is being checked again. |
 | fixed | The check no longer reports it on the fix branch. It leaves the findings list. `main` has the fix only after you merge that branch. |
 | still failing | The check still reports it on the fix branch. It can be marked again. |
-| left | It was not fixed or not checked, for example because the fix session was cancelled or deleted, the plan had no task for it, or the check was stopped. It can be marked again. |
+| left | It was not fixed or not checked, for example because the fix was cancelled, the plan had no task for it, or the check was stopped. It can be marked again. |
 
 `Ctrl+R` repeats a check that was stopped or gave no answer. A fix plan that
-stops before it is done keeps its findings "in fix"; cancel or delete that
-session to release them.
+stops before it is done keeps its findings "in fix"; cancel the work of the
+session to release them, which also stops a running review. Fixes that an earlier
+version started in sessions of their own go on there.
 
 ### Projects without Git
 

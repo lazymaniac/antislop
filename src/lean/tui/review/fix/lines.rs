@@ -65,7 +65,10 @@ pub enum FixButton<'a> {
     Offer(&'a FixShown),
     Sending,
     Started,
-    NoneOnMain,
+    /// An earlier fix in the session is not finished.
+    Running,
+    /// No marked finding is on this branch, where the fix would start.
+    NoneOn(&'a str),
     /// Why no fix can start in the repository.
     Blocked(&'a str),
     /// Why the preview could not be read.
@@ -80,6 +83,11 @@ impl ReviewScreen {
         }
     }
 
+    /// The branch the fix would start from, once a preview named it.
+    pub fn fix_start(&self) -> Option<&str> {
+        Some(&self.shown_preview()?.start)
+    }
+
     pub fn advice(&self) -> Option<&Advice> {
         self.shown_preview()?.recommendation.as_ref()
     }
@@ -89,13 +97,14 @@ impl ReviewScreen {
         match &self.fix.confirm {
             Confirm::Sending(_) => return FixButton::Sending,
             Confirm::Started(sent) if *sent == marked => return FixButton::Started,
+            _ if self.fix_running() => return FixButton::Running,
             _ => {}
         }
         match self.fix.preview.current(&marked) {
             None => FixButton::Checking,
             Some(Err(reason)) => FixButton::Failed(reason),
             Some(Ok(FixCheck::Blocked { blocked })) => FixButton::Blocked(blocked),
-            Some(Ok(FixCheck::Shown(shown))) if shown.fixes == 0 => FixButton::NoneOnMain,
+            Some(Ok(FixCheck::Shown(shown))) if shown.fixes == 0 => FixButton::NoneOn(&shown.start),
             Some(Ok(FixCheck::Shown(shown))) => FixButton::Offer(shown),
         }
     }

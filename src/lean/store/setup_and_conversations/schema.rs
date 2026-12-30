@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::code_review::DEFAULT_REVIEWERS;
+use crate::lean::prompts;
 
 const BASE_TABLE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversations(
                id TEXT PRIMARY KEY, project TEXT NOT NULL, created_ms INTEGER NOT NULL);
@@ -122,22 +123,45 @@ pub(super) fn add_review_choices(connection: &Connection) -> Result<()> {
     add_missing_column(connection, "code_reviews", "trifles", trifles)
 }
 
+/// Adds which event began a fix. One from before had a session of its own, so
+/// that session records the only one, and its findings name the session.
+pub(super) fn add_fix_starts(connection: &Connection) -> Result<()> {
+    if has_column(connection, "code_review_fixes", "started")? {
+        return Ok(());
+    }
+    connection.execute_batch(
+        "ALTER TABLE code_review_fixes ADD COLUMN started INTEGER;
+         UPDATE code_review_fixes SET started=(SELECT MAX(seq) FROM events e
+           WHERE e.conversation_id=code_review_fixes.conversation_id
+             AND e.kind='code_review_fix_started');",
+    )?;
+    connection.execute(
+        "UPDATE code_review_findings SET outcome_note=?1
+         WHERE outcome='left' AND outcome_note='the fix session was cancelled'",
+        [prompts::FIX_CANCELLED],
+    )?;
+    Ok(())
+}
+
 fn add_missing_column(
     connection: &Connection,
     table: &str,
     column: &str,
     definition: &str,
 ) -> Result<()> {
-    let present: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-        [table, column],
-        |row| row.get(0),
-    )?;
-    if !present {
+    if !has_column(connection, table, column)? {
         let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {definition}");
         connection.execute(&alter, [])?;
     }
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+        [table, column],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn widen_approval_modes(migration: &rusqlite::Transaction<'_>) -> Result<()> {

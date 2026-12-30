@@ -132,7 +132,7 @@ fn fix_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
         keys.push("t rigor");
     }
     if rows.iter().any(|row| row.fix.is_some()) {
-        keys.push("p fix session");
+        keys.push("p show the fix");
     }
     let failed = screen.findings.listing.failed.is_some();
     if failed || matches!(screen.fix_button(), FixButton::Failed(_)) {

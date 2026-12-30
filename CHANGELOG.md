@@ -47,8 +47,8 @@ one kind of work, and a project can replace them.
   files, the hygiene checks and the quality gates, and a second agent confirms
   what they report. Every check says whether it failed, passed, is not
   applicable, was not reached or is switched off. Mark the findings you want
-  fixed and antislop plans the fix from `main`, in as many batches as you like,
-  then checks each finding again. A review can be stopped and continued, also
+  fixed and antislop plans the fix in the session of the review, in as many
+  batches as you like, then checks each finding again. A review can be stopped and continued, also
   after a daemon restart, and a review of a change ends with a written summary.
   Agent findings can be wrong or incomplete, and a full review of a large project
   starts many agent turns and can take long. See "Code review" in the README.

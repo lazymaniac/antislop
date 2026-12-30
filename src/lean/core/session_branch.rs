@@ -4,8 +4,10 @@ use rusqlite::OptionalExtension;
 mod delete;
 mod finish;
 mod naming;
+mod next_plan;
 mod record;
 use naming::{is_expected_worktree_branch, sanitize_branch_slug, unique_branch_name};
+pub(super) use next_plan::PlanStart;
 pub(super) use record::{
     MERGES, RECORDS, SessionBranch, WORKTREES, append_session_started, has_session_resources,
     is_legacy_session_branch, latest_session_started, read_record, session_name,

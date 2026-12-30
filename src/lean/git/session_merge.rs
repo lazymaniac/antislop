@@ -342,6 +342,21 @@ fn update_around(
     })
 }
 
+/// Moves `branch` from `tip` to a later `commit`, together with its checkout if
+/// it has one.
+pub(in crate::lean) fn advance_branch(
+    project: &Path,
+    branch: &str,
+    tip: &str,
+    commit: &str,
+) -> Result<()> {
+    let reference = format!("refs/heads/{branch}");
+    match checked_out_branches(project)?.remove(&reference) {
+        Some(worktree) => fast_forward(&worktree, commit)?.map_err(Error::Invalid),
+        None => ok(project, &["update-ref", &reference, commit, tip]).map(|_| ()),
+    }
+}
+
 fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(), String>> {
     // A clean status does not show ignored files, which Git would overwrite.
     let arguments = [
@@ -583,7 +598,11 @@ fn resolve_ref(project: &Path, reference: &str) -> Result<Option<String>> {
     )))
 }
 
-fn is_ancestor(project: &Path, ancestor: &str, descendant: &str) -> Result<bool> {
+pub(in crate::lean) fn is_ancestor(
+    project: &Path,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<bool> {
     let output = git(
         project,
         &["merge-base", "--is-ancestor", ancestor, descendant],

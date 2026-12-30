@@ -234,7 +234,9 @@ impl Core {
         }
     }
 
-    fn pending_session_completion(
+    /// The plan whose result completes the session once it is idle, and the key
+    /// of that completion.
+    pub(in crate::lean::core) fn pending_session_completion(
         &self,
         conversation: &Conversation,
     ) -> Result<Option<(String, String)>> {

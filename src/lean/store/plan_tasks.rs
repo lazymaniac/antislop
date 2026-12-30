@@ -78,13 +78,15 @@ impl Store {
         plan_id.map_or_else(|| Ok(Vec::new()), |plan_id| self.plan(&plan_id))
     }
 
-    /// Latest approved result per authored id across this conversation's runs.
+    /// Latest approved result per authored id across this conversation's runs,
+    /// for a fix of review findings across its own.
     pub(in crate::lean) fn approved_task_history(&self, conversation: &str) -> Result<Vec<Task>> {
         let ids = {
             let db = self.db();
-            let mut query = db.prepare("SELECT id FROM (SELECT id,created_ms,position,row_number() OVER(PARTITION BY json_extract(spec,'$.id') ORDER BY created_ms DESC,rowid DESC) AS rank FROM tasks WHERE conversation_id=?1 AND (status='approved' OR (status='stale' AND report IS NOT NULL))) WHERE rank=1 ORDER BY created_ms DESC,position")?;
+            let since = fix_started_ms(&db, conversation)?;
+            let mut query = db.prepare("SELECT id FROM (SELECT id,created_ms,position,row_number() OVER(PARTITION BY json_extract(spec,'$.id') ORDER BY created_ms DESC,rowid DESC) AS rank FROM tasks WHERE conversation_id=?1 AND created_ms>=?2 AND (status='approved' OR (status='stale' AND report IS NOT NULL))) WHERE rank=1 ORDER BY created_ms DESC,position")?;
             query
-                .query_map([conversation], |r| r.get::<_, String>(0))?
+                .query_map(params![conversation, since], |r| r.get::<_, String>(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
         ids.iter()

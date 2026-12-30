@@ -29,7 +29,7 @@ fn session_count(screen: &Screen) -> usize {
 }
 
 #[test]
-fn a_repeated_fix_returns_the_session_whose_rigor_can_still_change() {
+fn a_repeated_fix_stays_in_the_session_whose_rigor_can_still_change() {
     let screen = Screen::held();
     let conversation = screen.session();
     marked_review(&screen, &conversation);
@@ -41,9 +41,11 @@ fn a_repeated_fix_returns_the_session_whose_rigor_can_still_change() {
     let first = screen.ok(request.clone());
     assert_eq!(screen.ok(request), first);
 
-    assert_eq!(session_count(&screen), before + 1);
-    let session = first["conversation"].as_str().unwrap();
-    screen.ok(json!({"op":"select_team","conversation":session,"team":"refactoring"}));
-    assert_eq!(rigors(&screen, session), ["small-change", "refactoring"]);
-    assert!(rigors(&screen, &conversation).is_empty());
+    assert_eq!(first["conversation"], conversation);
+    assert_eq!(session_count(&screen), before);
+    screen.ok(json!({"op":"select_team","conversation":conversation,"team":"refactoring"}));
+    assert_eq!(
+        rigors(&screen, &conversation),
+        ["small-change", "refactoring"]
+    );
 }

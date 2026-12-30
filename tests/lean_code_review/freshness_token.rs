@@ -35,11 +35,11 @@ fn outcome(project: &Project, review: &str, finding: &ReviewFinding) -> Option<O
     found.finding.outcome
 }
 
-/// Deletes a fix session, which leaves its findings unfixed.
-fn delete(project: &Project, session: &str) {
+/// Cancels a fix, which leaves its findings unfixed.
+fn cancel(project: &Project, session: &str) {
     let core = &project.core;
-    common::wait_until("the fix session is idle", || core.is_idle(session));
-    core.delete_session(session, false).unwrap();
+    core.cancel(session);
+    common::wait_until("the session is idle", || core.is_idle(session));
 }
 
 /// Another part of the review finishes with a finding of its own.
@@ -84,7 +84,7 @@ fn the_token_covers_the_marked_findings_and_main_alone() {
 
     finish_another_part(&project, &review);
     assert_eq!(token(), shown);
-    delete(&project, &session);
+    cancel(&project, &session);
     assert_eq!(outcome(&project, &review, &second), Some(Outcome::Left));
     assert_eq!(token(), shown);
 
@@ -104,7 +104,7 @@ fn a_finding_marked_again_after_a_fix_needs_a_new_preview() {
     let (project, review, [first, _]) = two_findings();
     let before = preview(&project).token.clone();
     let session = fix(&project, &before).unwrap();
-    delete(&project, &session);
+    cancel(&project, &session);
     set_mark(&project, &review, &first, true);
 
     let refused = fix(&project, &before).unwrap_err().to_string();

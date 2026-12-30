@@ -802,10 +802,13 @@ pub(crate) const RECHECK_UNPLANNED: &str = "the plan finished without a task for
 pub(crate) const RECHECK_STOPPED: &str = "recheck stopped by you";
 
 // store/code_reviews/outcomes.rs
-pub(crate) const FIX_CANCELLED: &str = "the fix session was cancelled";
+pub(crate) const FIX_CANCELLED: &str = "the fix was cancelled";
 pub(crate) const FIX_DELETED: &str = "the fix session was deleted";
 pub(crate) const FIX_STOPPED: &str =
-    "the plan stopped before it was done; cancel or delete the fix session to release the finding";
+    "the plan stopped before it was done; cancel the work of its session to release the finding";
+
+// core/code_review/fix.rs
+pub(crate) const REPLACED_BY_FIX: &str = "replaced by a fix of review findings";
 
 // code_review/size.rs
 pub(crate) const SIZE_NO_SOURCE: &str = "No file of the scope is source code.";
@@ -1104,7 +1107,7 @@ macro_rules! template {
     (FIX_SCOPE) => { "{request}\n\nThe findings to fix, each under its id:\n\n{findings}\n\nChange nothing beyond what these findings require." };
     (FIX_OUTDATED) => { "{label} is Outdated: {reason}. First check whether the problem still exists.\n{block}" };
     (FIX_NOT_CONFIRMED) => { "The review could not test {label}. First check whether the problem exists.\n{block}" };
-    (FIX_NOT_INCLUDED) => { "\n\nNot included, because their code is not on `main`: {findings}." };
+    (FIX_NOT_INCLUDED) => { "\n\nNot included, because their code is not on `{start}`: {findings}." };
     (FIX_PLANNING_RULES) => { "\nThis session fixes code review findings. Every plan and revision is refused unless:\n- each finding to fix ({findings}) is the id of an acceptance criterion in at least one task;\n- no criterion id of the form F<number> names another finding.\n{code}Generated options, quality gates and the integration task are exempt.\n" };
     (FIX_PLAN_REFUSED) => { "this session fixes the findings {findings}:\n{problems}" };
     (FIX_FINDING_MISSING) => { "- {id} is not the id of an acceptance criterion in any task" };

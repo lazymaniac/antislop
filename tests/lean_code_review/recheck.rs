@@ -1,4 +1,4 @@
-//! Checking the findings of a fix session again after it ended.
+//! Checking the findings of a fix again after it ended.
 
 #[path = "recheck/fixture.rs"]
 pub mod fixture;
@@ -11,9 +11,11 @@ use fixture::{FILES, Fixture, moved, solved};
 use rusqlite::Connection;
 use std::fs;
 
-const CANCELLED: &str = "the fix session was cancelled";
+const CANCELLED: &str = "the fix was cancelled";
 const STOPPED: &str = "the plan stopped before it was done; \
-                       cancel or delete the fix session to release the finding";
+                       cancel the work of its session to release the finding";
+/// The place of the judged finding among [`Fixture::findings`].
+const JUDGED: usize = 2;
 
 /// Runs the fix to the end and returns its session.
 pub fn fixed(fixture: &Fixture, team: Team) -> String {
@@ -232,38 +234,16 @@ fn a_shutdown_that_cancels_every_session_releases_no_finding() {
 }
 
 #[test]
-fn a_deleted_fix_session_leaves_its_findings() {
+fn a_session_deleted_during_a_fix_takes_its_review_with_it() {
     let fixture = Fixture::new(solved());
     let session = fixture.planned(Team::SmallChange);
-    assert!(fixture.all(Outcome::Waiting));
-
-    fixture
-        .project
-        .core
-        .delete_session(&session, false)
-        .unwrap();
-
-    assert_all(&fixture, Outcome::Left, "the fix session was deleted");
-}
-
-#[test]
-fn a_deleted_fix_session_lists_its_settled_findings_again() {
-    let fixture = Fixture::new(solved());
-    let session = fixed(&fixture, Team::SmallChange);
     let core = &fixture.project.core;
-    let listed = fixture.project.findings(&fixture.review).into_iter();
-    let last = listed.map(|row| (row.revision, row.number)).max().unwrap();
 
     core.delete_session(&session, false).unwrap();
 
-    let again = core.store.code_review_findings(&fixture.review, last, 100);
-    let again = again.unwrap();
-    let ids: Vec<&str> = again.iter().map(|row| row.id.as_str()).collect();
-    for finding in &fixture.findings {
-        assert!(ids.contains(&finding.id.as_str()), "{again:?}");
-    }
-    assert!(again.iter().all(|row| row.fix.is_none()), "{again:?}");
-    assert!(fixture.all(Outcome::Fixed));
+    assert!(core.store.conversations().unwrap().is_empty());
+    assert!(core.store.code_review(&session).unwrap().is_none());
+    user_files_are_unchanged(&fixture);
 }
 
 #[test]
@@ -311,36 +291,78 @@ fn a_failing_recheck_leaves_its_finding_with_the_raw_error() {
     assert_eq!(command.0, Some(Outcome::Fixed));
 }
 
-#[test]
-fn a_resumed_session_takes_back_the_findings_no_newer_fix_took() {
+/// Cancels a fix while its writer waits.
+fn cancelled_fix() -> (Fixture, String) {
     let fixture = Fixture::new(solved());
     fixture.set(".hold-fix", "");
-    let older = fixture.planned(Team::SmallChange);
-    fixture.start(&older);
+    let session = fixture.planned(Team::SmallChange);
+    fixture.start(&session);
     fixture.wait_for_all(Outcome::Fixing);
-    let core = fixture.project.core.clone();
-    core.cancel(&older);
+    let core = &fixture.project.core;
+    core.cancel(&session);
     assert_all(&fixture, Outcome::Left, CANCELLED);
-    common::wait_until("the cancelled plan ends", || core.is_idle(&older));
-
-    // The judged finding goes to a newer fix, whose plan is not accepted.
-    let taken = [fixture.findings[2].id.clone()];
-    core.mark_review_findings(&fixture.review, &taken, true)
-        .unwrap();
-    fixture.planned(Team::SmallChange);
-    let newer = fixture.outcomes()[2].clone();
-    assert_eq!(newer, (Some(Outcome::Waiting), String::new()));
-
-    fixture.start(&older);
-    let [size, command, judged] = fixture.outcomes();
-    assert_eq!([size.0, command.0], [Some(Outcome::Fixing); 2]);
-    assert_eq!(judged, newer);
+    common::wait_until("the cancelled plan ends", || core.is_idle(&session));
     fixture.unset(".hold-fix");
-    common::wait_until("the older session's findings are fixed", || {
-        let found = fixture.outcomes();
-        found[..2]
-            .iter()
-            .all(|found| found.0 == Some(Outcome::Fixed))
-    });
-    assert_eq!(fixture.outcomes()[2], newer);
+    (fixture, session)
+}
+
+fn mark_judged(fixture: &Fixture) {
+    let judged = [fixture.findings[JUDGED].id.clone()];
+    let core = &fixture.project.core;
+    core.mark_review_findings(&fixture.review, &judged, true)
+        .unwrap();
+}
+
+#[test]
+fn a_cancelled_fix_takes_its_findings_back_when_its_plan_is_resumed() {
+    let (fixture, session) = cancelled_fix();
+
+    fixture.start(&session);
+
+    fixture.settled();
+    assert!(fixture.all(Outcome::Fixed), "{:?}", fixture.outcomes());
+}
+
+#[test]
+fn a_fix_after_a_cancelled_one_takes_only_what_is_marked() {
+    let (fixture, session) = cancelled_fix();
+    mark_judged(&fixture);
+    let left = fixture.outcomes()[0].clone();
+
+    assert_eq!(fixed(&fixture, Team::SmallChange), session);
+
+    let [size, command, judged] = fixture.outcomes();
+    assert_eq!(judged.0, Some(Outcome::Fixed), "{judged:?}");
+    assert_eq!([size, command], [left.clone(), left]);
+}
+
+/// The second fix has a task of the same name as the first, which must do its
+/// own work and not take over what that one did.
+#[test]
+fn a_second_fix_in_the_session_starts_from_the_first_and_is_checked_by_itself() {
+    let mut writes = solved();
+    writes["src/judged.rs"] = moved()["src/judged.rs"].clone();
+    let fixture = Fixture::new(writes);
+    let session = fixed(&fixture, Team::SmallChange);
+    let first = fixture.event(&session, "session_completed").unwrap();
+    let after_first = fixture.outcomes();
+    assert_eq!(after_first[JUDGED].0, Some(Outcome::Failing));
+
+    mark_judged(&fixture);
+    fixture.set(".fix", r#"{"src/judged.rs": "// fine\n"}"#);
+    assert_eq!(fixed(&fixture, Team::SmallChange), session);
+
+    let second = fixture.event(&session, "session_completed").unwrap();
+    assert_eq!(second["branch"], first["branch"]);
+    let commits = [&first, &second].map(|completed| completed["commit"].as_str().unwrap());
+    let root = &fixture.project.root;
+    run(
+        root,
+        &["merge-base", "--is-ancestor", commits[0], commits[1]],
+    );
+    let changed = run(root, &["diff", "--name-only", commits[0], commits[1]]);
+    assert_eq!(changed.trim(), "src/judged.rs");
+    let outcomes = fixture.outcomes();
+    assert_eq!(outcomes[..JUDGED], after_first[..JUDGED]);
+    assert_eq!(outcomes[JUDGED].0, Some(Outcome::Fixed));
 }

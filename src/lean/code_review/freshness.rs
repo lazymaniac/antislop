@@ -1,5 +1,5 @@
 //! Whether the code of a marked finding is still where a fix starts, the local
-//! `main`: there, only in the working tree, or nowhere.
+//! `main` or the session's branch: there, only in the working tree, or nowhere.
 
 use super::{Check, NewFinding, Origin, Recommendation, recommend};
 use crate::hash;
@@ -17,11 +17,12 @@ const CHANGED: &str = "the code changed since the review";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "group", rename_all = "snake_case")]
 pub enum Freshness {
-    /// On `main`, where the line may have moved.
+    /// Where the fix starts, though the line may have moved.
     Ready {
         line: Option<usize>,
     },
     /// Only in uncommitted changes or on another branch; a fix leaves it out.
+    /// Named after `main`, where a fix starts in most sessions.
     NotOnMain,
     Outdated {
         reason: &'static str,
@@ -50,8 +51,19 @@ pub struct FixPreview {
     /// How many of the findings go into the fix.
     pub fixes: usize,
     pub recommendation: Option<Recommendation>,
-    /// Changes when a mark, a marked finding or `main` does.
+    /// The branch the fix starts from.
+    pub start: String,
+    /// Whether the plan of the fix takes the place of an unfinished one.
+    pub replaces_plan: bool,
+    /// Changes when a mark, a marked finding or the start does.
     pub token: String,
+}
+
+/// Where a fix starts and what it finds in its session.
+pub struct FixStart<'a> {
+    pub branch: &'a str,
+    pub commit: &'a str,
+    pub replaces_plan: bool,
 }
 
 /// The answer to a request for a preview.
@@ -78,10 +90,10 @@ pub struct Version {
     pub sizes: Vec<NewFinding>,
 }
 
-/// The reviewed snapshot, the local `main` and the working tree.
+/// The reviewed snapshot, the commit a fix starts from and the working tree.
 pub struct Versions {
     pub reviewed: Version,
-    pub main: Version,
+    pub start: Version,
     pub work: Version,
 }
 
@@ -93,12 +105,12 @@ enum Found {
     Nowhere,
 }
 
-/// Judges the marked findings of a review against `commit`, the one of `main`.
+/// Judges the marked findings of a review against where their fix starts.
 pub fn fix_preview(
     marked: &[ReviewFinding],
     inventory: &[Check],
     versions: &Versions,
-    commit: &str,
+    start: &FixStart<'_>,
 ) -> FixPreview {
     let judge = |finding: &ReviewFinding| PreviewedFinding {
         id: finding.id.clone(),
@@ -112,7 +124,9 @@ pub fn fix_preview(
         fixes,
         findings,
         recommendation: recommendation(marked, inventory),
-        token: fix_token(marked, commit),
+        start: start.branch.to_owned(),
+        replaces_plan: start.replaces_plan,
+        token: fix_token(marked, start.commit),
     }
 }
 
@@ -138,16 +152,16 @@ impl Versions {
         let Some(path) = finding.path.as_deref() else {
             return Freshness::Ready { line: None };
         };
-        let main = self.find(&self.main, finding, path);
-        if let Found::At(line) = main {
+        let start = self.find(&self.start, finding, path);
+        if let Found::At(line) = start {
             return Freshness::Ready { line };
         }
         let work = self.find(&self.work, finding, path);
-        if main != Found::Repeated && matches!(work, Found::At(_)) {
+        if start != Found::Repeated && matches!(work, Found::At(_)) {
             return Freshness::NotOnMain;
         }
-        let gone = !self.main.files.contains_key(path) && !self.work.files.contains_key(path);
-        let reason = match [main, work].contains(&Found::Repeated) {
+        let gone = !self.start.files.contains_key(path) && !self.work.files.contains_key(path);
+        let reason = match [start, work].contains(&Found::Repeated) {
             true => REPEATED,
             false if gone => DELETED,
             false => CHANGED,

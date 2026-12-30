@@ -3,7 +3,7 @@
 
 use super::super::input_owner::Mode;
 use super::super::keymap;
-use super::super::review::{Act, FixReply, Held, Reply, ReviewScreen, Started, daemon};
+use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crate::lean::code_review::Choices;
 use crossterm::event::{KeyEvent, MouseEvent};
@@ -261,9 +261,6 @@ impl App {
     pub(in crate::lean::tui) fn apply_review(&mut self, origin: ConversationKey, reply: Reply) {
         if let Reply::Started(Ok(started)) = reply {
             return self.review_started(origin, started);
-        }
-        if let Reply::Fix(FixReply::Started(Ok(session))) = &reply {
-            self.list_fix_session(&origin, session);
         }
         let Some(review) = self.review_of(&origin) else {
             return;

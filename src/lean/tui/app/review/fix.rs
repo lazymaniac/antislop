@@ -21,11 +21,18 @@ impl App {
         }
     }
 
-    /// Hides the review screen and shows the session of a fix, which is of the
-    /// same project.
+    /// Hides the review screen and shows the session of a fix, with the plan if
+    /// that waits for the user. The session is the one of the review, or for a
+    /// fix of an earlier version one of the same project.
     pub(super) fn open_fix_session(&mut self, session: String) {
         if let Some(screen) = self.review.as_mut() {
             screen.visible = false;
+        }
+        if session == self.active_conversation_key().conversation {
+            if self.view.plan_proposed() {
+                self.run_workflow(Command::Plan);
+            }
+            return;
         }
         match self.conversation_owner(&self.active_conversation_key()) {
             Some(project) => self.open_created(&project, session),
@@ -33,19 +40,13 @@ impl App {
         }
     }
 
-    /// Lists the session of a started fix before the next poll does.
-    pub(super) fn list_fix_session(&mut self, origin: &ConversationKey, session: &str) {
-        if let Some(project) = self.conversation_owner(origin) {
-            let key = ConversationKey::new(&origin.daemon, session);
-            self.add_to_project_list(&project, key);
-        }
-    }
-
     /// Tells the screen which fix sessions wait for the user.
     pub(in crate::lean::tui) fn note_waiting_fixes(&mut self) {
         let waiting = self.sessions_waiting();
+        let session = self.active_conversation_key().conversation;
         if let Some(screen) = self.review.as_mut() {
             screen.fix.waiting = waiting;
+            screen.fix.session = session;
         }
     }
 
@@ -68,6 +69,10 @@ impl App {
                 && record.item.kind != AttentionKind::SessionCompletion
         });
         waiting.extend(asked.map(|record| record.key.conversation.conversation));
+        // The list calls this session working while its review runs.
+        if self.view.plan_proposed() {
+            waiting.insert(self.active_conversation_key().conversation);
+        }
         waiting
     }
 }

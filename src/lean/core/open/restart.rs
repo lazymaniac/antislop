@@ -60,9 +60,9 @@ fn restore_records(core: &Arc<Core>) -> Result<()> {
 /// No plan runner outlives the process, so a fix that had not reached its goal
 /// says that it stopped. A plan that runs again clears this.
 fn note_cut_off_fixes(core: &Arc<Core>) -> Result<()> {
-    for (session, _) in core.store.fixes_awaiting_outcome()? {
-        if let Some(plan) = core.store.accepted_plan(&session)? {
-            core.note_stopped_fix(&session, &plan);
+    for fix in core.store.fixes_awaiting_outcome()? {
+        if let Some(plan) = core.store.accepted_plan(&fix.session)? {
+            core.note_stopped_fix(&fix.session, &plan);
         }
     }
     Ok(())
