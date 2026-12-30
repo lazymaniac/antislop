@@ -47,7 +47,7 @@ impl ReviewScreen {
         match result {
             Ok(_) => {
                 self.fix.confirm = Confirm::Started(sent);
-                self.fix.team = None;
+                self.fix.agents = None;
                 Act::Read
             }
             Err(failure) => {

@@ -1941,7 +1941,7 @@ fn diff_plan_dock_pointer_matrix() {
     tui.wait_text("Diff and plan primary task");
 
     // -----------------------------------------------------------------------
-    // 1. Plan View: split pane clicks (Description, Tasks, Bottom button/Regime) & wheel
+    // 1. Plan View: split pane clicks (Description, Tasks, Bottom button) & wheel
     // -----------------------------------------------------------------------
     if tui.display.find(PLAN_MARKER).is_none() {
         tui.key(b"p");

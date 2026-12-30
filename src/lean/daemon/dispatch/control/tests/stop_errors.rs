@@ -20,7 +20,7 @@ fn stubborn_cli(fixture: &Fixture) -> ShellGroup {
 
 #[test]
 fn an_error_while_cancelling_leaves_no_recorded_process_running() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let mut cli = stubborn_cli(&fixture);
     fixture
         .core

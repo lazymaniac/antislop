@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 
 /// A missing or unreadable current revision is stale as well.
 pub(super) fn check_revision(
@@ -25,20 +25,11 @@ pub(super) fn check_plan(
     validate_conversation_plan(core, conversation, plan)
 }
 
-pub(super) fn select_team(
+pub(super) fn choose_agents(
     core: &Arc<Core>,
     conversation: &str,
-    team: &str,
-    reason: String,
+    agents: AgentSet,
 ) -> Result<Value> {
-    let parsed = Team::parse(team)?;
-    let reason = if reason.trim().is_empty() {
-        format!("User selected `{}` rigor mode in UI", parsed.name())
-    } else {
-        reason
-    };
-    if core.select_rigor(conversation, parsed, &reason)? {
-        core.wake(conversation);
-    }
-    Ok(json!({"team": parsed.name(), "reason": reason}))
+    core.choose_agents(conversation, agents)?;
+    Ok(json!({"agents": agents}))
 }

@@ -1,3 +1,4 @@
+mod agents;
 pub(in crate::lean) mod answer;
 mod fix_rules;
 pub(in crate::lean) mod helpers;

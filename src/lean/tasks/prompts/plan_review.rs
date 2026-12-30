@@ -53,7 +53,7 @@ fn render_plan_review(
             plan = contracts,
             // Generated-node rules were explained on the first review; a
             // re-review does not repeat them.
-            generated_nodes = String::new(),
+            generated_nodes = "",
             extra_rules = extra_review_rules(plan),
             review_format = prompts::PLAN_REVIEW_FORMAT,
         )
@@ -74,36 +74,23 @@ fn plan_checks(plan: &[TaskContract]) -> String {
 }
 
 /// Generated-node rules, shown only when the plan actually contains
-/// runtime-generated nodes; code-review plans have none, so the section is
-/// skipped for them.
-fn generated_nodes_section(plan: &[TaskContract]) -> String {
-    if !plan
-        .iter()
-        .any(|task| task.options_for.is_some() || task.quality_gate || task.integration_batch)
-    {
-        return String::new();
+/// runtime-generated nodes.
+fn generated_nodes_section(plan: &[TaskContract]) -> &'static str {
+    let is_generated = |task: &TaskContract| task.options_for.is_some() || task.quality_gate;
+    if plan.iter().any(is_generated) {
+        prompts::GENERATED_NODES
+    } else {
+        ""
     }
-    let mut section = String::from(prompts::GENERATED_NODES);
-    if plan.iter().any(|task| task.integration_batch) {
-        section.push_str(prompts::NO_QUALITY_GATES_NODE_NOTE);
-    }
-    section
 }
 
-/// Conditional rules active for this plan: reading rules only when the plan
-/// cites planning reports, review-graph safeguards only for code-review plans.
-fn extra_review_rules(plan: &[TaskContract]) -> String {
-    let mut rules = String::new();
+/// Reading rules, shown only when the plan cites planning reports.
+fn extra_review_rules(plan: &[TaskContract]) -> &'static str {
     if plan.iter().any(|task| !task.planning_inputs.is_empty()) {
-        rules.push_str(prompts::PREPARATION_REVIEW_RULES);
+        prompts::PREPARATION_REVIEW_RULES
+    } else {
+        ""
     }
-    if plan
-        .iter()
-        .any(crate::lean::tasks::is_report_only_review_task)
-    {
-        rules.push_str(prompts::CODE_REVIEW_PLAN_RULES);
-    }
-    rules
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -252,18 +239,6 @@ fn plan_text(plan: &[TaskContract], inputs: &mut TurnInputs) -> String {
 }
 
 fn plan_entry(task: &TaskContract) -> Value {
-    if task.integration_batch {
-        return serde_json::json!({
-            "id": task.id,
-            "title": task.title,
-            "kind": task.kind,
-            "change_kind": task.change_kind(),
-            "depends_on": task.depends_on,
-            "integration_batch": true,
-            "deferred": task.deferred,
-            "added_by_runtime": true,
-        });
-    }
     if task.options_for.is_none() && !task.quality_gate {
         return serde_json::to_value(task).unwrap_or_default();
     }
@@ -397,7 +372,7 @@ fn render_revision_prompt(
         generated_nodes = if initial {
             generated_nodes_section(plan)
         } else {
-            String::new()
+            ""
         },
         extra_rules = extra_review_rules(plan),
         revision_rules = prompts::PLAN_REVISION_REVIEW_RULES,
@@ -450,28 +425,6 @@ pub(crate) fn render_no_plan_audit(
         prompts::template!(AUDIT_NO_PLAN_PROMPT),
         project = project,
         request = request,
-    )
-}
-
-pub(in crate::lean) fn final_scope_audit_prompt(
-    project: &str,
-    request: &str,
-    results: &str,
-    previous_audit: &str,
-    inputs: &mut TurnInputs,
-) -> String {
-    let request = inputs.block(prompts::REVIEW_SCOPE_LABEL, request, ReadFor::Review);
-    let results = inputs.block(
-        prompts::CANDIDATE_RESULT_INDEX_LABEL,
-        results,
-        ReadFor::Review,
-    );
-    format!(
-        prompts::template!(FINAL_SCOPE_AUDIT_PROMPT),
-        project = project,
-        request = request,
-        results = results,
-        previous = previous_audit,
     )
 }
 

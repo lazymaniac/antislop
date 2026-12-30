@@ -27,7 +27,7 @@ fn explicit_ignored_reports_are_valid_without_code_gates() {
     ] {
         let mut tasks = submitted(plan(output, Some("untracked"))).unwrap();
         for _ in 0..3 {
-            tasks = with_options(with_required_agents(tasks));
+            tasks = with_options(default_gates(tasks));
             assert_eq!(tasks.len(), 1);
             validate(&tasks).unwrap();
         }

@@ -119,24 +119,14 @@ impl Unblock {
     }
 
     pub fn auditor_stop(plan: &str, status: &str, reason: &str) -> Self {
-        Self {
-            plan: plan.into(),
-            task: super::view::AUDITOR.into(),
-            title: "End-to-End & Final Audit".into(),
-            status: stop_status(status),
-            reason: reason.into(),
-            choices: vec![choice(
-                RecoveryAction::RestartAgent,
-                "Retry the final audit; keep approved task results",
-                false,
-            )],
-            selected: 0,
-            rects: Vec::new(),
-            reason_scroll: 0,
-            reason_page: 1,
-            enter_held: false,
-            held: false,
-        }
+        Self::restart_only(
+            plan,
+            super::view::AUDITOR,
+            "End-to-End & Final Audit",
+            status,
+            reason,
+            "Retry the final audit; keep approved task results",
+        )
     }
 
     pub fn orchestrator() -> Self {
@@ -154,54 +144,76 @@ impl Unblock {
             COMMENT_ORCHESTRATOR => "Comment Orchestrator",
             other => other,
         };
-        let mut modal = Self::new(
+        Self::restart_only(
             "",
-            &TaskRow {
-                id: ORCHESTRATOR.into(),
-                title: title.into(),
-                status: stop_status(status),
-                reason: Some(reason.into()),
-                ..TaskRow::default()
-            },
-        );
-        modal.choices = vec![choice(
-            RecoveryAction::RestartAgent,
+            ORCHESTRATOR,
+            title,
+            status,
+            reason,
             "Restart the orchestrator in a fresh session",
-            false,
-        )];
-        modal
+        )
     }
 
     pub fn review_agent(role: &str, title: &str, status: &str, reason: &str) -> Self {
-        let mut modal = Self::new(
+        Self::restart_only(
             "",
-            &TaskRow {
-                id: role.into(),
-                title: title.into(),
-                status: stop_status(status),
-                reason: Some(reason.into()),
-                ..TaskRow::default()
-            },
-        );
-        modal.choices = vec![choice(
-            RecoveryAction::RestartAgent,
+            role,
+            title,
+            status,
+            reason,
             "Restart this code review agent in a fresh session",
-            false,
-        )];
-        modal
+        )
+    }
+
+    fn restart_only(
+        plan: &str,
+        task: &str,
+        title: &str,
+        status: &str,
+        reason: &str,
+        label: &'static str,
+    ) -> Self {
+        let status = if status.trim().is_empty() {
+            "stopped"
+        } else {
+            status
+        };
+        Self::with_choices(
+            plan,
+            task,
+            title,
+            status,
+            reason,
+            vec![choice(RecoveryAction::RestartAgent, label, false)],
+        )
     }
 
     pub fn new(plan: &str, task: &TaskRow) -> Self {
+        Self::with_choices(
+            plan,
+            &task.id,
+            &task.title,
+            &task.status,
+            task.reason.as_deref().unwrap_or("no reason was recorded"),
+            choices_for(task),
+        )
+    }
+
+    fn with_choices(
+        plan: &str,
+        task: &str,
+        title: &str,
+        status: &str,
+        reason: &str,
+        choices: Vec<Choice>,
+    ) -> Self {
         Self {
-            plan: plan.to_owned(),
-            task: task.id.clone(),
-            title: task.title.clone(),
-            status: task.status.clone(),
-            reason: task
-                .reason
-                .clone()
-                .unwrap_or_else(|| "no reason was recorded".into()),
-            choices: choices_for(task),
+            plan: plan.into(),
+            task: task.into(),
+            title: title.into(),
+            status: status.into(),
+            reason: reason.into(),
+            choices,
             selected: 0,
             rects: Vec::new(),
             reason_scroll: 0,
@@ -357,26 +369,13 @@ fn held_hint(shown: Option<&str>, width: usize) -> String {
     }
 }
 
-fn stop_status(status: &str) -> String {
-    if status.trim().is_empty() {
-        "stopped".into()
-    } else {
-        status.into()
-    }
-}
-
 fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(4).clamp(12, 78)
 }
 
 fn centered_box(area: Rect, width: u16, choices: usize, reason_rows: usize) -> Rect {
     let height = (choices + reason_rows + 7).min(usize::from(area.height)) as u16;
-    Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    )
+    super::layout::centered_rect(area, width, height)
 }
 
 fn title_lines(title: &str, reason: &[String], width: usize) -> Vec<Line<'static>> {

@@ -7,9 +7,6 @@ use crate::lean::tui::render::clear_of_mode_badge;
 use crate::lean::tui::theme::Theme;
 use ratatui::layout::Position;
 
-const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
-    "planner alone; options when enabled; static analysis + tests";
-
 fn command_items() -> Vec<(String, Action)> {
     COMMANDS
         .iter()
@@ -21,10 +18,8 @@ fn keyed(label: &str, command: Command) -> String {
     keymap::key_of(command).map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"))
 }
 
-fn extended_command_items(view: &View) -> Vec<(String, Action)> {
-    use crate::lean::tasks::Team;
+fn extended_command_items() -> Vec<(String, Action)> {
     let mut items = command_items();
-    let current = view.rigor_label();
     items.extend([
         (
             keyed("Pause / continue execution", Command::PauseOrContinue),
@@ -39,40 +34,11 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::DirectExecute),
         ),
         (
-            format!("Rigor / ceremony level (current: {current}) · /rigor"),
-            Action::Run(Command::OpenRigorPicker),
-        ),
-        (
-            format!("Rigor: small-change · {SMALL_CHANGE_OPTIONS_SUMMARY}"),
-            Action::Run(Command::SelectTeam(Team::SmallChange)),
-        ),
-        (
-            "Rigor: feature · specialists + Options + full quality pipeline".into(),
-            Action::Run(Command::SelectTeam(Team::Feature)),
-        ),
-        (
-            "Rigor: refactoring · behavior-preserving change (plan review + audit)".into(),
-            Action::Run(Command::SelectTeam(Team::Refactoring)),
-        ),
-        (
-            "Rigor: security-fix · code quality + security & performance audit".into(),
-            Action::Run(Command::SelectTeam(Team::SecurityFix)),
-        ),
-        (
-            "Rigor: code-review · code review without generated quality gates".into(),
-            Action::Run(Command::SelectTeam(Team::CodeReview)),
-        ),
-        (
-            "Rigor: no-quality-gates · requested work + final integration only".into(),
-            Action::Run(Command::SelectTeam(Team::NoQualityGates)),
-        ),
-        (
-            "Rigor: research · investigation & evidence (final audit)".into(),
-            Action::Run(Command::SelectTeam(Team::Research)),
-        ),
-        (
-            "Rigor: document · documentation & writing".into(),
-            Action::Run(Command::SelectTeam(Team::Document)),
+            keyed(
+                "Agents: choose who works on this goal",
+                Command::ChooseAgents,
+            ),
+            Action::Run(Command::ChooseAgents),
         ),
         (
             "Flow editor: edit selected task contract in-place (e on graph)".into(),
@@ -124,87 +90,6 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
         ),
     ]);
     items
-}
-
-fn rigor_items(view: &View) -> Vec<(String, Action)> {
-    use crate::lean::tasks::Team;
-    let current = view.team;
-    let contracts = if view.plan.is_some()
-        && view
-            .tasks
-            .iter()
-            .any(|task| super::super::flow_editor::is_unfinished_task(&task.status))
-    {
-        view.tasks
-            .iter()
-            .map(|task| super::super::flow_editor::contract_from_view(view, task))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    let entries = [
-        (Team::SmallChange, "small-change", "light ceremony"),
-        (
-            Team::Feature,
-            "feature",
-            "full ceremony · plan review + quality gates + end-to-end & final audit",
-        ),
-        (
-            Team::Refactoring,
-            "refactoring",
-            "behavior-preserving · plan review + code quality & static analysis + test + audit",
-        ),
-        (
-            Team::SecurityFix,
-            "security-fix",
-            "security ceremony · code quality + test + security & performance audit",
-        ),
-        (
-            Team::CodeReview,
-            "code-review",
-            "review code changes · no generated quality gates",
-        ),
-        (
-            Team::NoQualityGates,
-            "no-quality-gates",
-            "requested work · ordinary acceptance + final integration only",
-        ),
-        (
-            Team::Research,
-            "research",
-            "investigation · evidence gathering + final audit",
-        ),
-        (
-            Team::Document,
-            "document",
-            "documentation · writing + review, no code gates",
-        ),
-    ];
-    entries
-        .into_iter()
-        .filter(|(team, _, _)| {
-            current == Some(*team)
-                || (team.misfit(&contracts).is_none()
-                    && (*team != Team::CodeReview
-                        || crate::lean::core::plan::proposal::validate_code_review_plan(
-                            &contracts,
-                        )
-                        .is_ok()))
-        })
-        .map(|(team, name, desc)| {
-            let mark = if current == Some(team) {
-                " (current)"
-            } else {
-                ""
-            };
-            let label = if team == Team::SmallChange {
-                format!("{name}{mark} · {desc} · {SMALL_CHANGE_OPTIONS_SUMMARY}")
-            } else {
-                format!("{name}{mark} · {desc}")
-            };
-            (label, Action::Run(Command::SelectTeam(team)))
-        })
-        .collect()
 }
 
 fn agent_items(view: &View, dot: &str) -> Vec<(String, Action)> {
@@ -326,7 +211,6 @@ impl Picker {
             confirm_delete: false,
             discard_work: false,
             delete_target: None,
-            recommendation: None,
             drawn: None,
         }
     }
@@ -366,7 +250,7 @@ impl Picker {
         let drawn = self.drawn.as_ref()?;
         if !drawn.rows.contains(position)
             || drawn.query != self.query
-            || drawn.headers != self.header_state()
+            || drawn.status != self.status.is_some()
         {
             return None;
         }
@@ -376,10 +260,6 @@ impl Picker {
         (items.len() == drawn.count
             && drawn.actions.get(offset) == items.get(index).map(|(_, action)| action))
         .then_some(index)
-    }
-
-    fn header_state(&self) -> (bool, bool) {
-        (self.status.is_some(), self.recommendation.is_some())
     }
 
     /// Clamp a selection into `count` entries: zero when empty, otherwise
@@ -430,21 +310,6 @@ impl Picker {
         };
     }
 
-    pub fn rigor(view: &View) -> Self {
-        let mut picker = Self::new(Kind::Rigor);
-        picker.selected = picker
-            .items(view)
-            .iter()
-            .position(|(_, action)| {
-                *action == Action::Run(Command::SelectTeam(view.active_rigor()))
-            })
-            .unwrap_or_default();
-        if view.team_recommended {
-            picker.recommendation = Some((view.active_rigor(), view.team_reason.clone()));
-        }
-        picker
-    }
-
     /// The entries matching what was typed, each word anywhere in the label.
     pub fn items(&self, view: &View) -> Vec<(String, Action)> {
         let all = self.unfiltered_items(view, "·");
@@ -457,7 +322,7 @@ impl Picker {
                 if self.query.trim().is_empty() {
                     command_items()
                 } else {
-                    extended_command_items(view)
+                    extended_command_items()
                 }
             }
             Kind::Agents => agent_items(view, dot),
@@ -465,7 +330,6 @@ impl Picker {
             Kind::Conversations => conversation_items(&self.conversations),
             Kind::Projects => project_items(&self.projects),
             Kind::Recipients => recipient_items(view, dot),
-            Kind::Rigor => rigor_items(view),
         }
     }
 
@@ -529,7 +393,6 @@ impl Picker {
             self.selected,
             HeaderSpec {
                 status: self.status.is_some(),
-                recommendation_rows: usize::from(self.recommendation.is_some()) * 2,
                 query: true,
             },
         ) else {
@@ -561,8 +424,6 @@ impl Picker {
                     )
                 },
             )
-        } else if self.recommendation.is_some() {
-            theme.chrome(" Recommended rigor · Enter confirm · Esc close ")
         } else {
             theme.chrome(picker_title(self.kind, layout.width))
         };
@@ -573,7 +434,7 @@ impl Picker {
             start: layout.start,
             count: items.len(),
             query: self.query.clone(),
-            headers: self.header_state(),
+            status: self.status.is_some(),
             actions: items
                 .iter()
                 .skip(layout.start)
@@ -601,26 +462,6 @@ impl Picker {
                 truncate(status, layout.inner),
                 theme.metadata(),
             ));
-        }
-        if layout.recommendation_rows >= 1
-            && let Some((team, reason)) = &self.recommendation
-        {
-            lines.push(Line::raw(truncate(
-                &format!("Orchestrator recommends: {}", team.name()),
-                layout.inner,
-            )));
-            if layout.recommendation_rows >= 2 {
-                let reason = if reason.trim().is_empty() {
-                    "Default rigor for this plan."
-                } else {
-                    reason
-                };
-                let reason = truncate(reason, layout.inner);
-                lines.push(Line::styled(
-                    truncate(&format!("Reason: {reason}"), layout.inner),
-                    theme.dim(),
-                ));
-            }
         }
         if layout.show_query {
             lines.push(Line::raw(truncate(
@@ -679,7 +520,7 @@ impl Picker {
         layout: PickerLayout,
         theme: &Theme,
     ) {
-        let chrome = matches!(self.kind, Kind::Commands | Kind::Rigor);
+        let chrome = self.kind == Kind::Commands;
         for (index, (label, action)) in items
             .iter()
             .enumerate()
@@ -722,7 +563,6 @@ fn empty_message(kind: Kind, query_empty: bool) -> &'static str {
         Kind::Conversations => "No other conversations in this project.",
         Kind::Recipients => "No recipients matching query.",
         Kind::Projects => "No other projects yet: type a directory path (/…, ~/…).",
-        Kind::Rigor => "No rigor levels matching query.",
     }
 }
 
@@ -746,9 +586,6 @@ fn picker_title(kind: Kind, width: u16) -> &'static str {
         Kind::Projects if width >= 50 => " projects · Enter open · type a path · Esc close ",
         Kind::Projects if width >= 20 => " projects · Esc ",
         Kind::Projects => " projects ",
-        Kind::Rigor if width >= 45 => " workflow rigor · Enter select · Esc close ",
-        Kind::Rigor if width >= 20 => " rigor · Esc ",
-        Kind::Rigor => " rigor ",
     }
 }
 

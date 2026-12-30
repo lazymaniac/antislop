@@ -692,6 +692,7 @@ impl App {
             InputOwner::Recovery => self.click_unblock(mouse, highlight_only),
             InputOwner::Help | InputOwner::Interview => self.wheel_over_modal(mouse.kind),
             InputOwner::Picker => self.picker_mouse(mouse),
+            InputOwner::AgentChoice => self.agent_choice_mouse(mouse),
             InputOwner::Review => self.review_mouse(mouse),
             InputOwner::Confirm
             | InputOwner::History
@@ -723,29 +724,9 @@ impl App {
     }
 
     fn click_graph_filters(&mut self, mouse: event::MouseEvent) {
-        if self.select_held_filter(mouse) {
-            return;
-        }
-        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
-            return;
-        }
-        let providers = graph::providers(&self.view);
-        let Some(menu) = self.graph_filters.as_mut() else {
-            return;
-        };
-        let previous_scope = self.graph_scope.clone();
-        let outcome = menu.click(
-            mouse.column,
-            mouse.row,
-            &providers,
-            &mut self.relations,
-            &mut self.graph_scope,
-        );
-        if self.graph_scope != previous_scope {
-            self.graph_visibility_exception = None;
-        }
-        if outcome == graph_filters::Outcome::Close {
-            self.graph_filters = None;
+        if !self.select_held_filter(mouse) && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        {
+            self.route_graph_filters(event::Event::Mouse(mouse));
         }
     }
 

@@ -123,18 +123,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn task_generation(&self, task: &str) -> Result<i64> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT generation FROM task_inputs WHERE task_id=?1",
-                [task],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or(0))
-    }
-
     pub fn assert_task_inputs(&self, task: &store::Task) -> Result<()> {
         require_task_inputs(&self.db(), task)
     }

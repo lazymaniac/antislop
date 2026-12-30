@@ -79,107 +79,8 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
 }
 
 #[test]
-fn small_change_picker_labels_share_the_options_summary() {
+fn typed_commands_are_selectable_from_the_palette() {
     let view = View::default();
-    let expected = "planner alone; options when enabled; static analysis + tests";
-
-    let mut commands = Picker::new(Kind::Commands);
-    commands.query = "small-change".into();
-    assert_eq!(
-        commands.items(&view)[0].0,
-        format!("Rigor: small-change · {expected}")
-    );
-
-    let rigor = Picker::new(Kind::Rigor);
-    assert!(
-        rigor.items(&view).iter().any(|(label, _)| {
-            label == &format!("small-change · light ceremony · {expected}")
-        })
-    );
-}
-
-#[test]
-fn code_review_is_visible_and_selected_in_every_rigor_surface() {
-    use crate::lean::tasks::Team;
-    let mut view = View::default();
-    let action = Action::Run(Command::SelectTeam(Team::CodeReview));
-
-    let rigor = Picker::new(Kind::Rigor).items(&view);
-    assert!(rigor.iter().any(|(label, item)| {
-        label == "code-review · review code changes · no generated quality gates" && *item == action
-    }));
-
-    let mut commands = Picker::new(Kind::Commands);
-    commands.query = "code-review".into();
-    assert!(commands.items(&view).iter().any(|(label, item)| {
-        label == "Rigor: code-review · code review without generated quality gates"
-            && *item == action
-    }));
-
-    view.apply(
-        &serde_json::json!({"seq": 1, "kind": "team_selected", "payload": {
-            "team": "code-review", "reason": "Review-only run", "origin": "user"
-        }}),
-    );
-    assert_eq!(view.rigor_label(), "code-review");
-    let rigor = Picker::new(Kind::Rigor).items(&view);
-    assert!(rigor.iter().any(|(label, item)| {
-        label == "code-review (current) · review code changes · no generated quality gates"
-            && *item == action
-    }));
-}
-
-#[test]
-fn no_quality_gates_is_visible_and_selected_in_every_rigor_surface() {
-    use crate::lean::tasks::Team;
-    let mut view = View::default();
-    let action = Action::Run(Command::SelectTeam(Team::NoQualityGates));
-    assert!(Picker::new(Kind::Rigor).items(&view).iter().any(|(label, item)| {
-        label == "no-quality-gates · requested work · ordinary acceptance + final integration only"
-            && *item == action
-    }));
-    let mut commands = Picker::new(Kind::Commands);
-    commands.query = "no-quality-gates".into();
-    assert!(commands.items(&view).iter().any(|(label, item)| {
-        label == "Rigor: no-quality-gates · requested work + final integration only"
-            && *item == action
-    }));
-    view.apply(
-        &serde_json::json!({"seq": 1, "kind": "team_selected", "payload": {
-            "team":"no-quality-gates", "reason":"No gates", "origin":"user"
-        }}),
-    );
-    assert_eq!(view.rigor_label(), "no-quality-gates");
-}
-
-#[test]
-fn direct_rigors_and_former_slash_commands_are_selectable_from_the_palette() {
-    use crate::lean::tasks::Team;
-
-    let view = View::default();
-    let rigors = [
-        ("small-change", Team::SmallChange),
-        ("feature", Team::Feature),
-        ("refactoring", Team::Refactoring),
-        ("security-fix", Team::SecurityFix),
-        ("code-review", Team::CodeReview),
-        ("no-quality-gates", Team::NoQualityGates),
-        ("research", Team::Research),
-        ("document", Team::Document),
-    ];
-    for (name, team) in rigors {
-        let action = Action::Run(Command::SelectTeam(team));
-        let mut picker = Picker::new(Kind::Commands);
-        picker.query = name.into();
-        assert!(
-            picker
-                .items(&view)
-                .iter()
-                .any(|(_, candidate)| *candidate == action),
-            "{name} is available from the palette"
-        );
-    }
-
     let direct = Action::Run(Command::DirectExecute);
     let mut palette = Picker::new(Kind::Commands);
     palette.query = "direct".into();
@@ -191,7 +92,7 @@ fn direct_rigors_and_former_slash_commands_are_selectable_from_the_palette() {
     );
 
     for (query, command) in [
-        ("rigor", Command::OpenRigorPicker),
+        ("who works", Command::ChooseAgents),
         ("edit", Command::EditTask),
         ("add dependent", Command::AddDependentTask),
         ("split", Command::SplitTask),
@@ -215,42 +116,6 @@ fn direct_rigors_and_former_slash_commands_are_selectable_from_the_palette() {
             "{command:?} is not reachable by typing {query}"
         );
     }
-}
-
-#[test]
-fn rigor_picker_offers_only_compatible_choices_for_an_unfinished_plan() {
-    use crate::lean::tasks::{ChangeKind, Team};
-
-    let mut view = View::default();
-    view.plan = Some("plan".into());
-    view.tasks.push(crate::lean::tui::view::TaskRow {
-        id: "writer".into(),
-        kind: "implementation".into(),
-        change_kind: ChangeKind::Code,
-        status: "proposed".into(),
-        ..Default::default()
-    });
-    let picker = Picker::new(Kind::Rigor);
-    let actions = |view: &View| {
-        picker
-            .items(view)
-            .into_iter()
-            .map(|(_, action)| action)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        actions(&view),
-        [
-            Team::SmallChange,
-            Team::Feature,
-            Team::Refactoring,
-            Team::SecurityFix,
-            Team::NoQualityGates
-        ]
-        .map(|team| Action::Run(Command::SelectTeam(team)))
-    );
-    view.tasks[0].status = "approved".into();
-    assert_eq!(actions(&view).len(), Team::ALL.len());
 }
 
 #[test]
@@ -482,7 +347,6 @@ fn picker_layout_fits_short_lists_and_shrinks_after_filtering() {
     use super::picker_layout::HeaderSpec;
     let query_only = HeaderSpec {
         status: false,
-        recommendation_rows: 0,
         query: true,
     };
     let tall = ratatui::layout::Rect::new(0, 0, 160, 50);
@@ -564,12 +428,10 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    // 12x5 with status and a two-line recommendation: the reason line is
-    // dropped, the first recommendation line, status and query remain,
-    // and the single item row is the selected item.
+    // 12x5 with a status: title, status, query, the selected item and the
+    // footer exactly fill the frame.
     let spec = HeaderSpec {
         status: true,
-        recommendation_rows: 2,
         query: true,
     };
     let layout = super::picker_layout::PickerLayout::new_with_headers(
@@ -579,18 +441,16 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
         spec,
     )
     .unwrap();
-    assert_eq!(layout.header_rows, 3);
+    assert_eq!(layout.header_rows, 2);
     assert!(layout.show_status);
-    assert_eq!(layout.recommendation_rows, 1);
-    assert!(layout.show_query && layout.show_title && !layout.show_footer);
+    assert!(layout.show_query && layout.show_title && layout.show_footer);
     assert_eq!(layout.visible_rows, 1);
     assert_eq!(layout.box_area, ratatui::layout::Rect::new(0, 0, 12, 5));
 
     for color in [true, false] {
         let theme = crate::lean::tui::theme::Theme::new(color, false);
-        let mut picker = Picker::new(Kind::Rigor);
+        let mut picker = Picker::new(Kind::Commands);
         picker.status = Some("STATUS-MARKER".into());
-        picker.recommendation = Some((crate::lean::tasks::Team::Feature, "Reason text".into()));
         picker.selected = 0;
         let mut terminal = Terminal::new(TestBackend::new(12, 5)).unwrap();
         terminal
@@ -599,25 +459,23 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
         let buffer = terminal.backend().buffer();
         let rows = buffer_rows(buffer);
         assert!(rows[1].contains("STATUS"), "status row: {rows:?}");
-        assert!(rows[2].contains("Orch"), "recommendation row: {rows:?}");
-        assert!(rows[3].contains(">"), "query row: {rows:?}");
-        assert!(rows[4].contains("small"), "selected row: {rows:?}");
+        assert!(rows[2].contains(">"), "query row: {rows:?}");
+        assert!(rows[3].contains("Appro"), "selected row: {rows:?}");
         assert!(
             (0..12).any(|x| {
-                let cell = &buffer[(x, 4)];
+                let cell = &buffer[(x, 3)];
                 cell.bg == crate::lean::tui::theme::ayu::SELECTION
                     || cell.modifier.contains(Modifier::REVERSED)
             }),
             "selected 12x5 row has no selection style: {rows:?}"
         );
         let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
-        assert_eq!((cursor_x, cursor_y), (3, 3));
+        assert_eq!((cursor_x, cursor_y), (3, 2));
     }
 
     // 10x4: title, query, selected item and footer exactly fill the frame.
     let query_only = HeaderSpec {
         status: false,
-        recommendation_rows: 0,
         query: true,
     };
     let layout = super::picker_layout::PickerLayout::new_with_headers(

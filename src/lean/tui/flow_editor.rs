@@ -6,6 +6,7 @@
 
 use super::app::jump_guard::move_hint;
 use super::editor::InputBuffer;
+use super::layout::centered_rect;
 use super::theme::Theme;
 use super::view::{TaskMeta, TaskRow, View, clean, truncate};
 use crate::config::WorkKind;
@@ -14,7 +15,7 @@ use crate::lean::tasks::{ChangeKind, Dependents, ReviewerSpec, TaskContract};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
@@ -259,12 +260,19 @@ impl FlowEditor {
         }
     }
 
+    fn slots(&self) -> &'static [Slot] {
+        match self.mode {
+            FlowEditMode::Edit { .. } => &TASK_SLOTS[1..],
+            FlowEditMode::AddDependent { .. } => &TASK_SLOTS,
+            FlowEditMode::Split { .. } => &SPLIT_SLOTS,
+            FlowEditMode::Retire { .. } => &[Slot::Review],
+        }
+    }
+
     fn slot(&self) -> Option<Slot> {
         match self.mode {
-            FlowEditMode::Edit { .. } => TASK_SLOTS.get(self.field + 1).copied(),
-            FlowEditMode::AddDependent { .. } => TASK_SLOTS.get(self.field).copied(),
-            FlowEditMode::Split { .. } => SPLIT_SLOTS.get(self.field).copied(),
             FlowEditMode::Retire { .. } => Some(Slot::Review),
+            _ => self.slots().get(self.field).copied(),
         }
     }
 
@@ -309,15 +317,6 @@ impl FlowEditor {
         self.status_scroll.set(0);
     }
 
-    fn field_count(&self) -> usize {
-        match self.mode {
-            FlowEditMode::Edit { .. } => 9,
-            FlowEditMode::AddDependent { .. } => 10,
-            FlowEditMode::Split { .. } => 5,
-            FlowEditMode::Retire { .. } => 1,
-        }
-    }
-
     pub fn key(&mut self, key: KeyEvent, view: &View) -> FlowEditorOutcome {
         if self.error.is_some() && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
             let offset = self.status_scroll.get();
@@ -343,12 +342,12 @@ impl FlowEditor {
             KeyCode::Char('s') if control => return self.submit(view),
             KeyCode::Enter if !alt => return self.submit(view),
             KeyCode::Tab | KeyCode::Down => {
-                let count = self.field_count();
+                let count = self.slots().len();
                 self.field = (self.field + 1) % count;
                 return FlowEditorOutcome::None;
             }
             KeyCode::BackTab | KeyCode::Up => {
-                let count = self.field_count();
+                let count = self.slots().len();
                 self.field = (self.field + count - 1) % count;
                 return FlowEditorOutcome::None;
             }
@@ -524,16 +523,12 @@ impl FlowEditor {
         meta.deferred = self.deferred;
         meta.outputs = outputs;
         meta.acceptance_criteria = acceptance_criteria;
-        let kind = WORK_KINDS
-            .get(self.kind_index)
-            .copied()
-            .unwrap_or(WorkKind::Implementation);
         Ok(contract_from_meta(
             meta,
             id,
             title,
             self.goal_input.text.trim(),
-            kind,
+            self.work_kind(),
             self.change_kind,
             depends_on,
         ))
@@ -553,57 +548,58 @@ impl FlowEditor {
         }
         let (area, _) = super::render::direction::reserve_head_row(screen, keep_head_row);
 
-        match &self.mode {
-            FlowEditMode::Edit { original_id } => {
-                self.draw_contract_form(
-                    frame,
-                    area,
-                    &format!(" Flow Editor {separator} edit task {original_id} "),
-                    false,
-                    theme,
-                );
-            }
+        let (max_width, max_height, action) = match &self.mode {
+            FlowEditMode::Edit { original_id } => (82, 16, format!("edit task {original_id}")),
             FlowEditMode::AddDependent { after_id } => {
-                self.draw_contract_form(
-                    frame,
-                    area,
-                    &format!(" Flow Editor {separator} add task after {after_id} "),
-                    true,
-                    theme,
-                );
+                (82, 16, format!("add task after {after_id}"))
             }
             FlowEditMode::Split { original_id } => {
-                self.draw_split_form(frame, area, original_id, theme);
+                (78, 14, format!("split task {original_id} into two steps"))
             }
+            FlowEditMode::Retire { task_id, .. } => (72, 10, format!("retire task {task_id}")),
+        };
+        let width = area.width.saturating_sub(4).clamp(12, max_width);
+        let boxed = centered_rect(area, width, area.height.min(max_height));
+        let title = format!(" Flow Editor {separator} {action} ");
+        let title = match self.mode {
+            FlowEditMode::Edit { .. } | FlowEditMode::AddDependent { .. } => {
+                truncate(&title, usize::from(width.saturating_sub(2)))
+            }
+            _ => title,
+        };
+        let border = if matches!(self.mode, FlowEditMode::Retire { .. }) {
+            theme.warning()
+        } else {
+            theme.separator(true)
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_set(theme.borders())
+            .border_style(border)
+            .title(title);
+        let inner = block.inner(boxed);
+        frame.render_widget(Clear, boxed);
+        frame.render_widget(block, boxed);
+        match &self.mode {
+            FlowEditMode::Edit { .. } | FlowEditMode::AddDependent { .. } => {
+                self.draw_contract_form(frame, inner, theme)
+            }
+            FlowEditMode::Split { .. } => self.draw_split_form(frame, inner, theme),
             FlowEditMode::Retire {
                 task_id,
                 task_title,
-            } => {
-                self.draw_retire_confirm(frame, area, task_id, task_title, theme);
-            }
+            } => self.draw_retire_confirm(frame, inner, task_id, task_title, theme),
         }
     }
 
     fn draw_retire_confirm(
         &self,
         frame: &mut Frame,
-        area: Rect,
+        inner: Rect,
         task_id: &str,
         task_title: &str,
         theme: &Theme,
     ) {
-        let separator = theme.chrome("·");
-        let width = area.width.saturating_sub(4).clamp(12, 72);
-        let height = 10.min(area.height);
-        let boxed = centered_rect(area, width, height);
-        frame.render_widget(Clear, boxed);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_set(theme.borders())
-            .border_style(theme.warning())
-            .title(format!(" Flow Editor {separator} retire task {task_id} "));
-        let inner = block.inner(boxed);
-        frame.render_widget(block, boxed);
         let text_w = usize::from(inner.width.saturating_sub(2)).max(1);
         let mode_label = if self.request_ai_review {
             "AI plan review"
@@ -639,14 +635,6 @@ impl FlowEditor {
                 ),
             ]),
         ];
-        if let Some(error) = &self.error {
-            lines.push(Line::from(Span::styled(
-                truncate(&format!("✗ {error}"), text_w),
-                theme.error(),
-            )));
-        } else {
-            lines.push(Line::raw(""));
-        }
         self.append_footer(
             &mut lines,
             "Enter confirm · Space immediate/AI review · Esc cancel",
@@ -666,6 +654,10 @@ impl FlowEditor {
         theme: &Theme,
     ) {
         let width = usize::from(inner.width.saturating_sub(2)).max(1);
+        lines.push(match &self.error {
+            Some(error) => Line::styled(truncate(&format!("✗ {error}"), width), theme.error()),
+            None => Line::raw(""),
+        });
         let hint = if self.held {
             lines.truncate(usize::from(inner.height.saturating_sub(1)));
             move_hint(theme, usize::from(inner.width), false)
@@ -675,36 +667,75 @@ impl FlowEditor {
         lines.push(Line::from(Span::styled(hint, theme.dim())));
     }
 
-    fn draw_split_form(&self, frame: &mut Frame, area: Rect, original_id: &str, theme: &Theme) {
-        let separator = theme.chrome("·");
-        let width = area.width.saturating_sub(4).clamp(12, 78);
-        let height = 14.min(area.height);
-        let boxed = centered_rect(area, width, height);
-        frame.render_widget(Clear, boxed);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_set(theme.borders())
-            .border_style(theme.separator(true))
-            .title(format!(
-                " Flow Editor {separator} split task {original_id} into two steps "
-            ));
-        let inner = block.inner(boxed);
-        frame.render_widget(block, boxed);
+    fn work_kind(&self) -> WorkKind {
+        WORK_KINDS
+            .get(self.kind_index)
+            .copied()
+            .unwrap_or(WorkKind::Implementation)
+    }
+
+    /// Keep the displayed fields in the same order as keyboard navigation.
+    fn field_text(&self, slot: Slot, compact: bool) -> (&'static str, &str) {
+        let label = |long, short| if compact { short } else { long };
+        match slot {
+            Slot::Id => (label("Task ID", "ID"), &self.id_input.text),
+            Slot::Title => ("Title", &self.title_input.text),
+            Slot::Goal => ("Goal", &self.goal_input.text),
+            Slot::Kind => (
+                label("Kind (←/→)", "Kind"),
+                work_kind_name(self.work_kind()),
+            ),
+            Slot::Change => (
+                label("Delivery (←/→)", "Delivery"),
+                change_kind_label(self.change_kind),
+            ),
+            Slot::Depends => (label("Dependencies", "Deps"), &self.depends_input.text),
+            Slot::Outputs => (label("Output paths", "Paths"), &self.outputs_input.text),
+            Slot::Criteria => (
+                label("Criteria (C1: text)", "Criteria"),
+                &self.criteria_input.text,
+            ),
+            Slot::Deferred => {
+                let name = if self.held {
+                    "Status"
+                } else {
+                    "Status (Space)"
+                };
+                let state = if self.deferred {
+                    "Paused (held / deferred)"
+                } else {
+                    "Active (schedulable)"
+                };
+                (label(name, "State"), state)
+            }
+            Slot::Review if matches!(self.mode, FlowEditMode::Split { .. }) => (
+                "5. Save mode   ",
+                if self.request_ai_review {
+                    "AI Plan Review"
+                } else {
+                    "Apply immediately"
+                },
+            ),
+            Slot::Review => (
+                label("Save mode", "Mode"),
+                if self.request_ai_review {
+                    "AI plan review"
+                } else {
+                    "Apply immediately without replanning"
+                },
+            ),
+            Slot::TitleA => ("1. Step A title", &self.split_title_a.text),
+            Slot::GoalA => ("2. Step A goal ", &self.split_goal_a.text),
+            Slot::TitleB => ("3. Step B title", &self.split_title_b.text),
+            Slot::GoalB => ("4. Step B goal ", &self.split_goal_b.text),
+        }
+    }
+
+    fn draw_split_form(&self, frame: &mut Frame, inner: Rect, theme: &Theme) {
         let text_w = usize::from(inner.width.saturating_sub(2)).max(1);
-        let mode_label = if self.request_ai_review {
-            "AI Plan Review"
-        } else {
-            "Apply immediately"
-        };
-        let fields = [
-            ("1. Step A title", self.split_title_a.text.as_str()),
-            ("2. Step A goal ", self.split_goal_a.text.as_str()),
-            ("3. Step B title", self.split_title_b.text.as_str()),
-            ("4. Step B goal ", self.split_goal_b.text.as_str()),
-            ("5. Save mode   ", mode_label),
-        ];
         let mut lines = Vec::new();
-        for (idx, (label, val)) in fields.iter().enumerate() {
+        for (idx, &slot) in self.slots().iter().enumerate() {
+            let (label, val) = self.field_text(slot, false);
             let selected = self.field == idx;
             let prefix = if selected { "▸ " } else { "  " };
             let style = if selected {
@@ -720,14 +751,6 @@ impl FlowEditor {
                 ),
             ]));
         }
-        if let Some(error) = &self.error {
-            lines.push(Line::from(Span::styled(
-                truncate(&format!("✗ {error}"), text_w),
-                theme.error(),
-            )));
-        } else {
-            lines.push(Line::raw(""));
-        }
         self.append_footer(
             &mut lines,
             "Tab/↑/↓ field · Enter/Ctrl+S save · Esc close",
@@ -737,99 +760,30 @@ impl FlowEditor {
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    fn draw_contract_form(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        title: &str,
-        has_id_field: bool,
-        theme: &Theme,
-    ) {
-        let width = area.width.saturating_sub(4).clamp(12, 82);
-        let height = 16.min(area.height);
-        let boxed = centered_rect(area, width, height);
-        frame.render_widget(Clear, boxed);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_set(theme.borders())
-            .border_style(theme.separator(true))
-            .title(truncate(title, usize::from(width.saturating_sub(2))));
-        let inner = block.inner(boxed);
-        frame.render_widget(block, boxed);
-
-        let kind_str = work_kind_name(
-            WORK_KINDS
-                .get(self.kind_index)
-                .copied()
-                .unwrap_or(WorkKind::Implementation),
-        );
-        let change_str = change_kind_label(self.change_kind);
-        let hold_str = if self.deferred {
-            "Paused (held / deferred)"
-        } else {
-            "Active (schedulable)"
-        };
-        let mode_str = if self.request_ai_review {
-            "AI plan review"
-        } else {
-            "Apply immediately without replanning"
-        };
-
-        let mut rows: Vec<(&str, String)> = Vec::new();
-        if has_id_field {
-            rows.push(("Task ID         ", self.id_input.text.clone()));
-        }
-        rows.push(("Title           ", self.title_input.text.clone()));
-        rows.push(("Goal            ", self.goal_input.text.clone()));
-        rows.push(("Kind (←/→)      ", kind_str.to_owned()));
-        rows.push(("Delivery (←/→)  ", change_str.to_owned()));
-        rows.push(("Dependencies    ", self.depends_input.text.clone()));
-        rows.push(("Output paths    ", self.outputs_input.text.clone()));
-        rows.push(("Criteria (C1: text) ", self.criteria_input.text.clone()));
-        let status = if self.held {
-            "Status  "
-        } else {
-            "Status (Space)  "
-        };
-        rows.push((status, hold_str.to_owned()));
-        rows.push(("Save mode       ", mode_str.to_owned()));
-
+    fn draw_contract_form(&self, frame: &mut Frame, inner: Rect, theme: &Theme) {
+        let rows = self.slots();
         let compact = inner.height < rows.len() as u16 + 3 || inner.width < 40;
         let status_height = if self.error.is_some() { 2 } else { 1 };
         let fields_height = inner.height.saturating_sub(status_height + 1).max(1);
         let first = if compact { self.field } else { 0 };
         let mut lines = Vec::new();
-        for (idx, (label, value)) in rows
+        for (idx, &slot) in rows
             .iter()
             .enumerate()
             .skip(first)
             .take(usize::from(fields_height))
         {
             let selected = self.field == idx;
-            let label = if compact {
-                [
-                    "ID", "Title", "Goal", "Kind", "Delivery", "Deps", "Paths", "Criteria",
-                    "State", "Mode",
-                ][idx + usize::from(!has_id_field)]
-            } else {
-                label.trim()
-            };
+            let (label, value) = self.field_text(slot, compact);
             let prefix = format!("{label}: ");
+            let width = usize::from(inner.width).saturating_sub(prefix.width());
+            let mut style = theme.text();
+            if selected {
+                style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
+            }
             lines.push(Line::from(vec![
-                Span::styled(prefix.clone(), theme.dim()),
-                Span::styled(
-                    truncate(
-                        value,
-                        usize::from(inner.width).saturating_sub(prefix.width()),
-                    ),
-                    if selected {
-                        theme
-                            .text()
-                            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
-                    } else {
-                        theme.text()
-                    },
-                ),
+                Span::styled(prefix, theme.dim()),
+                Span::styled(truncate(value, width), style),
             ]));
         }
         frame.render_widget(
@@ -923,7 +877,6 @@ fn contract_from_meta(
 ) -> TaskContract {
     TaskContract {
         quality_gate: meta.quality_gate,
-        integration_batch: meta.integration_batch,
         options_for: meta.options_for,
         open_decisions: meta.open_decisions,
         planning_inputs: meta.planning_inputs,
@@ -1198,20 +1151,9 @@ fn split_csv(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
-    let _ = Layout::vertical([Constraint::Min(0)]);
-    Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::tasks::Team;
     use crate::lean::tui::tests::left_press;
     use crate::lean::tui::tests::terminal_text;
     use crate::lean::tui::{App, Command, Focus, NavigationFocus};
@@ -1249,24 +1191,6 @@ mod tests {
             }
         }));
         view
-    }
-
-    #[test]
-    fn effective_team_uses_runtime_default_until_orchestrator_selects_one() {
-        let mut view = View::default();
-        assert_eq!(view.active_rigor(), Team::Feature);
-        assert_eq!(view.rigor_label(), "orchestrator deciding");
-        view.apply(&json!({
-            "seq": 1,
-            "kind": "team_selected",
-            "payload": {
-                "team": "feature",
-                "reason": "Full ceremony requested"
-            }
-        }));
-        assert_eq!(view.active_rigor(), Team::Feature);
-        assert_eq!(view.rigor_label(), "feature");
-        assert_eq!(view.team_reason, "Full ceremony requested");
     }
 
     #[test]

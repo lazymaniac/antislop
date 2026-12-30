@@ -34,7 +34,6 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return false;
         }
-        self.sync_rigor_recommendation();
         self.text_selection
             .invalidate_context(&self.selection_context());
         let owner = self.input_owner(InputKind::Key);
@@ -42,6 +41,10 @@ impl App {
             InputOwner::Confirm => return self.confirm_key(key),
             InputOwner::Help => return self.help_key(key),
             InputOwner::Picker => return self.picker_key(key),
+            InputOwner::AgentChoice => {
+                self.agent_choice_key(key);
+                return true;
+            }
             InputOwner::Attention => {
                 if keymap::plain_char(key) == Some('?') {
                     self.show_help(self.help_here());
@@ -57,7 +60,7 @@ impl App {
                 return true;
             }
             InputOwner::Filters => {
-                self.route_graph_filters(key);
+                self.route_graph_filters(event::Event::Key(key));
                 return true;
             }
             InputOwner::AgentMenu => {
@@ -690,21 +693,6 @@ impl App {
             } => {
                 self.send_flow_revision(*revision, request_ai_review, task_id, task_title);
             }
-        }
-    }
-
-    fn route_graph_filters(&mut self, key: KeyEvent) {
-        let Some(menu) = self.graph_filters.as_mut() else {
-            return;
-        };
-        let providers = graph::providers(&self.view);
-        let previous_scope = self.graph_scope.clone();
-        let outcome = menu.key(key, &providers, &mut self.relations, &mut self.graph_scope);
-        if self.graph_scope != previous_scope {
-            self.graph_visibility_exception = None;
-        }
-        if outcome == graph_filters::Outcome::Close {
-            self.graph_filters = None;
         }
     }
 

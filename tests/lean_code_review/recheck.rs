@@ -5,8 +5,9 @@ pub mod fixture;
 
 use crate::common;
 use crate::project::{commit, run};
+use crate::support::contained_change;
 use antislop::lean::code_review::Outcome;
-use antislop::lean::tasks::Team;
+use antislop::lean::tasks::AgentSet;
 use fixture::{FILES, Fixture, moved, solved};
 use rusqlite::Connection;
 use std::fs;
@@ -18,8 +19,8 @@ const STOPPED: &str = "the plan stopped before it was done; \
 const JUDGED: usize = 2;
 
 /// Runs the fix to the end and returns its session.
-pub fn fixed(fixture: &Fixture, team: Team) -> String {
-    let session = fixture.planned(team);
+pub fn fixed(fixture: &Fixture, agents: AgentSet) -> String {
+    let session = fixture.planned(agents);
     fixture.start(&session);
     fixture.settled();
     session
@@ -43,7 +44,7 @@ fn user_files_are_unchanged(fixture: &Fixture) {
 fn findings_whose_problem_is_gone_end_as_fixed() {
     let fixture = Fixture::new(solved());
 
-    let session = fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, contained_change());
 
     let completed = fixture.event(&session, "session_completed").unwrap();
     let branch = completed["branch"].as_str().unwrap();
@@ -63,7 +64,7 @@ fn findings_whose_problem_is_gone_end_as_fixed() {
 fn findings_whose_problem_stays_end_as_failing_and_can_be_marked_again() {
     let fixture = Fixture::new(moved());
 
-    let session = fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, contained_change());
 
     let completed = fixture.event(&session, "session_completed").unwrap();
     let branch = completed["branch"].as_str().unwrap();
@@ -104,7 +105,7 @@ fn command_outcomes(fixture: &Fixture) -> Vec<(Option<Outcome>, String)> {
 fn a_problem_still_reported_with_dots_in_its_path_keeps_its_finding_failing() {
     let fixture = Fixture::with_dotted_places(moved());
 
-    let session = fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, contained_change());
 
     let completed = fixture.event(&session, "session_completed").unwrap();
     let branch = completed["branch"].as_str().unwrap();
@@ -119,7 +120,7 @@ fn a_problem_still_reported_with_dots_in_its_path_keeps_its_finding_failing() {
 fn a_problem_gone_from_a_path_with_dots_ends_its_finding_as_fixed() {
     let fixture = Fixture::with_dotted_places(solved());
 
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
 
     let outcomes = command_outcomes(&fixture).into_iter();
     let outcomes: Vec<_> = outcomes.map(|found| found.0).collect();
@@ -133,7 +134,7 @@ fn a_session_without_final_audit_is_checked_after_its_report_and_a_restart() {
     let mut writes = solved();
     writes["src/cmd.rs"] = moved()["src/cmd.rs"].clone();
     let fixture = Fixture::new(writes);
-    let session = fixed(&fixture, Team::NoQualityGates);
+    let session = fixed(&fixture, AgentSet::NONE);
     assert!(!fixture.has_event(&session, "session_completed"));
     let after_fix = fixture.outcomes();
     let outcomes = after_fix.each_ref().map(|found| found.0);
@@ -155,10 +156,10 @@ fn a_session_without_final_audit_is_checked_after_its_report_and_a_restart() {
 
 /// Runs a fix that `control` keeps from its goal and waits for its findings to
 /// say so.
-fn stopped(control: &str, team: Team) -> (Fixture, String) {
+fn stopped(control: &str, agents: AgentSet) -> (Fixture, String) {
     let fixture = Fixture::new(solved());
     fixture.set(control, "");
-    let session = fixture.planned(team);
+    let session = fixture.planned(agents);
     fixture.start(&session);
     common::wait_until("the plan stops", || {
         let found = fixture.outcomes();
@@ -168,8 +169,8 @@ fn stopped(control: &str, team: Team) -> (Fixture, String) {
     (fixture, session)
 }
 
-fn stops_and_is_cancelled(control: &str, team: Team) {
-    let (fixture, session) = stopped(control, team);
+fn stops_and_is_cancelled(control: &str, agents: AgentSet) {
+    let (fixture, session) = stopped(control, agents);
 
     fixture.project.core.cancel(&session);
 
@@ -178,17 +179,17 @@ fn stops_and_is_cancelled(control: &str, team: Team) {
 
 #[test]
 fn a_stopped_plan_keeps_its_findings_until_the_session_is_cancelled() {
-    stops_and_is_cancelled(".fail", Team::NoQualityGates);
+    stops_and_is_cancelled(".fail", AgentSet::NONE);
 }
 
 #[test]
 fn a_rejected_final_audit_says_how_to_release_the_findings() {
-    stops_and_is_cancelled(".reject", Team::SmallChange);
+    stops_and_is_cancelled(".reject", contained_change());
 }
 
 #[test]
 fn a_restart_during_the_final_audit_says_how_to_release_the_findings() {
-    let (fixture, session) = stopped(".reject", Team::SmallChange);
+    let (fixture, session) = stopped(".reject", contained_change());
     common::wait_until("the fix session is idle", || {
         fixture.project.core.is_idle(&session)
     });
@@ -216,7 +217,7 @@ fn another_diagnostic_left_in_the_file_does_not_keep_a_finding_failing() {
     writes["src/cmd.rs"] = "// fine\n// fine\n// BROKEN two\n".into();
     let fixture = Fixture::new(writes);
 
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
 
     assert!(fixture.all(Outcome::Fixed), "{:?}", fixture.outcomes());
 }
@@ -224,7 +225,7 @@ fn another_diagnostic_left_in_the_file_does_not_keep_a_finding_failing() {
 #[test]
 fn a_shutdown_that_cancels_every_session_releases_no_finding() {
     let fixture = Fixture::new(solved());
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     let state = fixture.project.directory.path().join("state");
     fs::write(state.join("stopped"), []).unwrap();
 
@@ -236,7 +237,7 @@ fn a_shutdown_that_cancels_every_session_releases_no_finding() {
 #[test]
 fn a_session_deleted_during_a_fix_takes_its_review_with_it() {
     let fixture = Fixture::new(solved());
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     let core = &fixture.project.core;
 
     core.delete_session(&session, false).unwrap();
@@ -252,7 +253,7 @@ fn a_file_that_was_gone_before_the_fix_leaves_its_finding() {
     run(&fixture.project.root, &["rm", "-q", "src/judged.rs"]);
     commit(&fixture.project.root, "gone");
 
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
 
     let [size, command, judged] = fixture.outcomes();
     let reason = "the file was already gone before the fix";
@@ -277,7 +278,7 @@ fn a_failing_recheck_leaves_its_finding_with_the_raw_error() {
     let fixture = Fixture::new(solved());
     fixture.set(".fail-recheck", "");
 
-    let session = fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, contained_change());
 
     assert_listed_as_unchecked(&fixture, &session);
     let [size, command, judged] = fixture.outcomes();
@@ -295,7 +296,7 @@ fn a_failing_recheck_leaves_its_finding_with_the_raw_error() {
 fn cancelled_fix() -> (Fixture, String) {
     let fixture = Fixture::new(solved());
     fixture.set(".hold-fix", "");
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     fixture.start(&session);
     fixture.wait_for_all(Outcome::Fixing);
     let core = &fixture.project.core;
@@ -329,7 +330,7 @@ fn a_fix_after_a_cancelled_one_takes_only_what_is_marked() {
     mark_judged(&fixture);
     let left = fixture.outcomes()[0].clone();
 
-    assert_eq!(fixed(&fixture, Team::SmallChange), session);
+    assert_eq!(fixed(&fixture, contained_change()), session);
 
     let [size, command, judged] = fixture.outcomes();
     assert_eq!(judged.0, Some(Outcome::Fixed), "{judged:?}");
@@ -343,14 +344,14 @@ fn a_second_fix_in_the_session_starts_from_the_first_and_is_checked_by_itself() 
     let mut writes = solved();
     writes["src/judged.rs"] = moved()["src/judged.rs"].clone();
     let fixture = Fixture::new(writes);
-    let session = fixed(&fixture, Team::SmallChange);
+    let session = fixed(&fixture, contained_change());
     let first = fixture.event(&session, "session_completed").unwrap();
     let after_first = fixture.outcomes();
     assert_eq!(after_first[JUDGED].0, Some(Outcome::Failing));
 
     mark_judged(&fixture);
     fixture.set(".fix", r#"{"src/judged.rs": "// fine\n"}"#);
-    assert_eq!(fixed(&fixture, Team::SmallChange), session);
+    assert_eq!(fixed(&fixture, contained_change()), session);
 
     let second = fixture.event(&session, "session_completed").unwrap();
     assert_eq!(second["branch"], first["branch"]);

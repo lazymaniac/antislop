@@ -22,11 +22,11 @@ fn payloads(fixture: &Fixture, kind: &str) -> Vec<(bool, bool)> {
 }
 
 fn held_worker() -> Fixture {
-    held_tasks(Team::NoQualityGates, &[spec("t1", "Inspect")], 1).0
+    held_tasks(AgentSet::NONE, &[spec("t1", "Inspect")], 1).0
 }
 
 fn held_queued_review() -> Fixture {
-    stop_in_review(fixture(Team::NoQualityGates), |fixture| {
+    stop_in_review(fixture(AgentSet::NONE), |fixture| {
         request_review(fixture, PLAN_REVIEWER, "Check the approach");
         fixture
             .core
@@ -58,7 +58,7 @@ fn confirm_answered_interview(fixture: &Fixture) {
 }
 
 fn held_automatic_audit() -> Fixture {
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     confirm_answered_interview(&fixture);
     let plan = audited_plan(&fixture);
     for sql in [
@@ -126,8 +126,7 @@ fn conflicting_change(fixture: &Fixture) -> Task {
 }
 
 fn held_repair() -> Fixture {
-    // With no quality gates the change would land only in a final integration.
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     resolve_conflicts_in_replies(&fixture);
     confirm_answered_interview(&fixture);
     let task = conflicting_change(&fixture);
@@ -182,7 +181,7 @@ fn kinds_whose_payload_is_read_keep_it_across_a_forced_stop() {
 
 #[test]
 fn a_finished_plan_stores_no_payload_for_its_task_and_audit_turns() {
-    let (fixture, tasks) = held_tasks(Team::SmallChange, &[spec("t1", "Inspect")], 1);
+    let (fixture, tasks) = held_tasks(audited(), &[spec("t1", "Inspect")], 1);
     finish(&fixture, &tasks[0].plan_id);
     let stored: Vec<(String, bool)> = fixture
         .core

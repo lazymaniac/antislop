@@ -3,7 +3,7 @@
 use super::movement::is_chord;
 use super::{Asked, Held, Hit, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::{Choices, Scope, Topic};
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::mem;
 use std::time::{Duration, Instant};
@@ -65,8 +65,10 @@ pub enum Act {
     },
     Fix {
         token: String,
-        team: Team,
+        agents: AgentSet,
     },
+    /// Who works on the fix.
+    ChooseFixAgents,
     /// Shows the session of a fix in place of the screen.
     OpenFix(String),
 }

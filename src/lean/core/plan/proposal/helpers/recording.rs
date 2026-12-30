@@ -25,7 +25,6 @@ pub(super) fn plan_event_payload(
 ) -> Result<serde_json::Value> {
     Ok(json!({
         "plan": plan.id,
-        "team_version": tasks::TEAM_VERSION,
         "document": tasks::render_plan_document(text, specs),
         "parallel": tasks::parallel_peers(specs),
         "tasks": plan.tasks.iter().map(|task| task.spec.clone()).collect::<Vec<_>>(),

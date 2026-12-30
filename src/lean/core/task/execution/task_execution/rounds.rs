@@ -35,9 +35,6 @@ enum Verification {
 
 impl Execution<'_> {
     pub(super) fn recover(mut self, round: u32, answer: String, reviewer: bool) -> Result<()> {
-        if self.spec.integration_batch {
-            return self.run_batch_integration();
-        }
         let approved = self
             .task
             .verdict
@@ -544,23 +541,6 @@ impl Execution<'_> {
     pub(super) fn approve_round(&mut self) -> Result<()> {
         if self.task.status == status::APPROVED {
             return Ok(());
-        }
-        if self.spec.changes_code()
-            && !self.spec.integration_batch
-            && self.core.store.team(self.conversation)? == tasks::Team::NoQualityGates
-        {
-            const NOTICE: &str =
-                "Accepted; final branch integration is queued after all code producers finish.";
-            if let Some(report) = &mut self.task.report
-                && !report.contains(NOTICE)
-            {
-                report.push_str("\n\n");
-                report.push_str(NOTICE);
-            }
-            self.core.store.update_task(self.task)?;
-            return self
-                .core
-                .set_status(self.conversation, self.task, status::APPROVED);
         }
         if let Some(path) = &self.worktree {
             return self.core.integrate(

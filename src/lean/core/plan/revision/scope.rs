@@ -471,7 +471,7 @@ mod tests {
             .create_scope(&conversation, "Build tool")
             .unwrap();
         core.store
-            .select_team(&conversation, tasks::Team::NoQualityGates, "test")
+            .choose_agents(&conversation, tasks::AgentSet::NONE)
             .unwrap();
         let baseline = core
             .store

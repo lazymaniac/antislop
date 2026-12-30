@@ -32,7 +32,7 @@ impl Core {
             && tasks
                 .iter()
                 .all(|task| task.status == status::APPROVED && task.spec["deferred"] != true)
-            && self.store.team(conversation)? != tasks::Team::NoQualityGates
+            && self.audits_delivery(conversation)?
             && !self.final_audit_current(conversation, plan_id)?;
         if retry_audit {
             require(

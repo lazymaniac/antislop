@@ -235,25 +235,31 @@ if _lr.search(r'^Task: Options for ', prompt, _lr.M):
     .unwrap();
 }
 
-/// Seed a persisted user rigor choice for integration tests exercising Core directly.
+/// Stores the agents the user chose, for tests that drive Core directly.
 #[allow(dead_code)]
-pub fn select_fixture_team(
+pub fn choose_fixture_agents(
     state: &std::path::Path,
     conversation: &str,
-    team: antislop::lean::tasks::Team,
+    agents: antislop::lean::tasks::AgentSet,
 ) {
     rusqlite::Connection::open(state.join("core.db"))
         .unwrap()
         .execute(
-            "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
-            rusqlite::params![
-                conversation,
-                team.name(),
-                "Selected in integration fixture",
-                antislop::lean::tasks::TEAM_VERSION
-            ],
+            "INSERT INTO session_agents(conversation_id,chosen) VALUES(?1,?2)
+             ON CONFLICT(conversation_id) DO UPDATE SET chosen=excluded.chosen",
+            rusqlite::params![conversation, serde_json::to_string(&agents).unwrap()],
         )
         .unwrap();
+}
+
+/// What a contained change needs: nothing prepares its plan or audits its
+/// security.
+#[allow(dead_code)]
+pub fn contained_change() -> antislop::lean::tasks::AgentSet {
+    use antislop::lean::tasks::OptionalAgent::*;
+    [Options, StaticChecks, Testing, FinalAudit]
+        .into_iter()
+        .collect()
 }
 
 /// Canonical branch identity from the task's retained checkout contract.

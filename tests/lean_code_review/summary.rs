@@ -6,10 +6,10 @@ use crate::judged::fixture::{Agents, Mark};
 use crate::project::{commit, run, write};
 use crate::recheck::fixed;
 use crate::recheck::fixture::{Fixture, solved};
+use crate::support::contained_change;
 use antislop::config::Config;
 use antislop::lean::code_review::{CheckStatus, Outcome, Scope};
 use antislop::lean::store::{CodeReview, PartKind, PartState, ReviewPart, ReviewState};
-use antislop::lean::tasks::Team;
 use serde_json::Value;
 use std::fs;
 
@@ -236,7 +236,7 @@ fn a_stopped_review_gets_its_summary_once_continued() {
 fn continue_runs_a_failed_summary_and_a_failed_recheck_together() {
     let fixture = Fixture::of_commit(solved(), ".fail-summary");
     fixture.set(".fail-recheck", "");
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
     let store = &fixture.project.core.store;
     let read = || {
         let review = store.code_review(&fixture.project.conversation);

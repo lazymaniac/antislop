@@ -164,7 +164,7 @@ fn record_running_session(fixture: &Fixture) -> String {
 }
 
 fn held_proposal() -> Fixture {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let cancel = Arc::new(AtomicBool::new(false));
     let fixture = stop_in_review(fixture, |fixture| {
         Some(start(fixture, Workflow::Proposal, &cancel))
@@ -298,7 +298,7 @@ fn stop_after_verdict(
 
 #[test]
 fn a_recorded_proposal_verdict_is_published_without_another_review() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let store = &fixture.core.store;
     let task = store
         .add_plan(&fixture.conversation, &[contract("Inspect")])
@@ -365,7 +365,7 @@ pub(super) fn confirm_interview(fixture: &Fixture) {
 }
 
 fn held_revision() -> (Fixture, String, String) {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     confirm_interview(&fixture);
     let cancel = Arc::new(AtomicBool::new(false));
     let mut ids = None;
@@ -484,7 +484,7 @@ fn written_change(fixture: &Fixture) -> Task {
 }
 
 fn held_code_review() -> (Fixture, Task, String) {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let task = written_change(&fixture);
     let mut approval = String::new();
     let fixture = stop_in_review(fixture, |fixture| {
@@ -677,7 +677,7 @@ fn requests(fixture: &Fixture, role: &str) -> Vec<Value> {
 #[test]
 fn a_held_queued_review_consumes_its_request_once() {
     for superseded in [false, true] {
-        let fixture = fixture(Team::NoQualityGates);
+        let fixture = fixture(AgentSet::NONE);
         let fixture = stop_in_review(fixture, |fixture| {
             request_review(fixture, PLAN_REVIEWER, "Check the approach");
             fixture
@@ -737,7 +737,7 @@ fn recorded_audit() -> (Fixture, String) {
 }
 
 fn recorded_audit_answering(asked: &[&str]) -> (Fixture, String) {
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     let plan = audited_plan(&fixture);
     for text in asked {
         request_review(&fixture, AUDITOR, text);
@@ -757,18 +757,26 @@ fn recorded_audit_answering(asked: &[&str]) -> (Fixture, String) {
     (fixture, plan)
 }
 
+/// The user asked for the audit, so it counts also when they leave out the one
+/// that every finished plan gets.
 #[test]
 fn a_recorded_requested_audit_is_published_without_another_review() {
-    let (fixture, _) = recorded_audit();
-    for _ in 0..2 {
-        continue_session(&fixture);
-        settled(&fixture);
+    for agents in [audited(), AgentSet::NONE] {
+        let (fixture, _) = recorded_audit();
+        fixture
+            .core
+            .choose_agents(&fixture.conversation, agents)
+            .unwrap();
+        for _ in 0..2 {
+            continue_session(&fixture);
+            settled(&fixture);
+        }
+        let audits = events(&fixture, "audit");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["approved"], true);
+        assert_eq!(turns_run(&fixture, AUDITOR), 0);
+        assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
     }
-    let audits = events(&fixture, "audit");
-    assert_eq!(audits.len(), 1, "{audits:?}");
-    assert_eq!(audits[0]["approved"], true);
-    assert_eq!(turns_run(&fixture, AUDITOR), 0);
-    assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
 }
 
 #[test]
@@ -790,22 +798,8 @@ fn a_published_audit_whose_claim_was_left_pending_is_not_published_again() {
     assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
 }
 
-#[test]
-fn a_recorded_audit_that_cannot_be_published_is_retired() {
-    let (fixture, _) = recorded_audit();
-    fixture
-        .core
-        .select_rigor(&fixture.conversation, Team::NoQualityGates, "no audit")
-        .unwrap();
-    continue_session(&fixture);
-    settled(&fixture);
-    assert!(events(&fixture, "audit").is_empty());
-    assert_eq!(notices(&fixture, "runs no quality gates"), 1);
-    assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
-}
-
 fn held_audit() -> (Fixture, String) {
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     let plan = audited_plan(&fixture);
     let fixture = stop_in_review(fixture, |fixture| {
         request_review(fixture, AUDITOR, "Audit the result");
@@ -912,7 +906,7 @@ fn an_interrupted_audit_starts_over_for_a_newer_request() {
 
 #[test]
 fn a_recorded_requested_plan_review_is_not_run_again() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     request_review(&fixture, PLAN_REVIEWER, "Check the approach");
     let conversation = fixture.conversation.clone();
     let assignment = WorkflowAssignment {
@@ -948,7 +942,7 @@ fn manual_review_request(fixture: &Fixture, task: &Task) -> TaskRecoveryRequest 
 }
 
 fn held_manual_review() -> (Fixture, Task, String) {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let task = written_change(&fixture);
     let project = root(&fixture).join("project");
     let head = git::head(&project).unwrap();
@@ -1007,7 +1001,7 @@ fn an_interrupted_manual_review_stays_the_users_and_waits_for_consent() {
 
 #[test]
 fn a_recorded_manual_review_is_applied_without_another_review() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let task = written_change(&fixture);
     let request = manual_review_request(&fixture, &task);
     let fixture = {

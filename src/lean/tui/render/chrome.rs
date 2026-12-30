@@ -159,8 +159,8 @@ pub(super) fn brand(
     });
     let mut left_width = right.map_or(area.width, |right| right.x.saturating_sub(area.x + 2));
     let session = theme.clean(&app.session_subject(theme.glyphs().dot));
-    let rigor = theme.chrome(app.view.rigor_label());
-    let labels_width = rigor.width() + session.width() + 2;
+    let agents = theme.chrome(&app.view.agents_label());
+    let labels_width = agents.width() + session.width() + 2;
     let inline_width = usize::from(left_width.saturating_sub(48));
     let labels_area = if area.height > 2 {
         let reserved = if app.decisions_waiting() > 0 && area.width >= 60 {
@@ -185,20 +185,20 @@ pub(super) fn brand(
     };
     if let Some(labels_area) = labels_area.filter(|area| area.width >= 5) {
         let available = usize::from(labels_area.width - 2);
-        let rigor_width = rigor
+        let agents_width = agents
             .width()
             .min(available - session.width().min(available / 2));
-        let rigor = theme.fit(&rigor, rigor_width);
-        let session = theme.fit(&session, available.saturating_sub(rigor.width()));
-        let rigor_area = Rect::new(labels_area.x, labels_area.y, rigor.width() as u16, 1);
+        let agents = theme.fit(&agents, agents_width);
+        let session = theme.fit(&session, available.saturating_sub(agents.width()));
+        let agents_area = Rect::new(labels_area.x, labels_area.y, agents.width() as u16, 1);
         let session_area = Rect::new(
-            rigor_area.right() + 2,
+            agents_area.right() + 2,
             labels_area.y,
             session.width() as u16,
             1,
         );
         for (label, hit, command) in [
-            (rigor, rigor_area, Command::OpenRigorPicker),
+            (agents, agents_area, Command::ChooseAgents),
             (session, session_area, Command::SwitchConversation),
         ] {
             frame.render_widget(

@@ -98,7 +98,7 @@ impl PlanView {
                 PlanAction::Unavailable("there are no draft comments to send")
             }
             KeyCode::Char('V' | '4') => self.activate(BottomButton::Review, state),
-            KeyCode::Char('M' | '5') => PlanAction::OpenRegimePicker,
+            KeyCode::Char('M' | '5') => PlanAction::ChooseAgents,
             KeyCode::Char('D') | KeyCode::Backspace => self.remove_selected_task(view, lines),
             KeyCode::Char('c') if self.graph_focused => self
                 .selected_line_number(view)
@@ -223,7 +223,7 @@ impl PlanView {
             BottomButton::Reject if state.decidable => PlanAction::Reject,
             BottomButton::Reject => PlanAction::None,
             BottomButton::CommentWholePlan => PlanAction::CommentWholePlan,
-            BottomButton::Regime => PlanAction::OpenRegimePicker,
+            BottomButton::Agents => PlanAction::ChooseAgents,
         }
     }
 }

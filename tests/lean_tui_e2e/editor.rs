@@ -1,4 +1,4 @@
-//! Direction dock, composer editing, literal slash text, rigor selection,
+//! Direction dock, composer editing, literal slash text, the choice of agents,
 //! paste, history recall and clipboard scenarios (UI-ED-001, 002, 003, 004,
 //! 005, 007).
 
@@ -38,7 +38,7 @@ cases! {
         "live-pty-steer-interrupt",
         live_pty_steer_interrupt
     );
-    ui_ed_003_slash_rigor_direct => ("UI-ED-003", "slash-rigor-direct", slash_rigor_direct);
+    ui_ed_003_slash_agents_direct => ("UI-ED-003", "slash-agents-direct", slash_agents_direct);
     ui_ed_004_paste_images => ("UI-ED-004", "paste-sanitize-images", paste_images);
     ui_ed_005_history_recall => ("UI-ED-005", "history-recall-restart", history_recall_restart);
     ui_ed_007_selection_copy => ("UI-ED-007", "selection-copy", selection_copy);
@@ -77,30 +77,6 @@ fn wait_durable(
         assert!(
             std::time::Instant::now() < deadline,
             "{what}; screen:\n{}",
-            tui.display.text()
-        );
-    }
-}
-
-/// Dismiss the transient "workflow rigor updated" notice so the composer
-/// header shows the active rigor. The notice is delivered asynchronously
-/// from the request thread (`App::request`), so under load it can land
-/// *after* the first Right key already dismissed it and cover the header
-/// again; a single Right then waits out the full deadline on a notice that
-/// is already gone from the app's perspective. Retry the dismissal (Right
-/// is inert in the empty composer) until the header is really rendered.
-fn rigor_header(tui: &mut Foreground, rigor: &str) {
-    let want = format!("To: orchestrator · queue · {rigor}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    loop {
-        tui.key(RIGHT);
-        tui.pump_for(std::time::Duration::from_millis(200));
-        if tui.display.find(&want).is_some() {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "composer header for {rigor} never rendered; screen:\n{}",
             tui.display.text()
         );
     }
@@ -599,19 +575,17 @@ fn steered_mail_count(fixture: &Fixture, text: &str) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// UI-ED-003: Rigor / Direct Execution Selection
+// UI-ED-003: Choice of Agents / Direct Execution
 
-fn latest_team_selected(fixture: &Fixture) -> Option<String> {
-    let db = fixture.db();
-    let payload: String = db
+fn chosen_agents(fixture: &Fixture) -> Option<String> {
+    fixture
+        .db()
         .query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='team_selected' ORDER BY seq DESC LIMIT 1",
+            "SELECT chosen FROM session_agents WHERE conversation_id=?1",
             [&fixture.conversation],
             |row| row.get(0),
         )
-        .ok()?;
-    let value: serde_json::Value = serde_json::from_str(&payload).ok()?;
-    value["team"].as_str().map(str::to_owned)
+        .ok()
 }
 
 fn task_exists(fixture: &Fixture, task_id: &str) -> bool {
@@ -626,22 +600,8 @@ fn task_exists(fixture: &Fixture, task_id: &str) -> bool {
     count > 0
 }
 
-fn slash_rigor_direct() {
-    let mut fixture = Fixture::new(|store, conversation| {
-        store
-            .append_event(
-                conversation,
-                None,
-                None,
-                "team_selected",
-                &json!({
-                    "team": "security-fix",
-                    "origin": "planner",
-                    "reason": "touches auth boundary"
-                }),
-            )
-            .unwrap();
-    });
+fn slash_agents_direct() {
+    let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
     leave_autofocused_composer(&mut tui);
     tui.assert_active();
@@ -660,56 +620,35 @@ fn slash_rigor_direct() {
     });
     helpers::escape(&mut tui);
 
-    // `M` opens the rigor picker with the orchestrator recommendation banner.
+    // `M` opens the choice of agents, which `0` empties and Enter applies.
     tui.key(b"M");
-    tui.wait_text("Recommended rigor");
-    tui.wait_text("Orchestrator recommends: security-fix");
-    tui.wait_text("Reason: touches auth boundary");
-
-    // Select the first rigor (`small-change`) from the rigor picker.
-    tui.key(b"small-change");
+    tui.wait_text("Who works on this goal");
+    tui.wait_text("[x] Code quality");
+    tui.key(b"0");
+    tui.wait_text("[ ] Code quality");
     tui.key(helpers::ENTER);
     wait_durable(
-        "small-change persisted via the rigor picker",
+        "the empty choice persisted",
         &fixture,
         &mut tui,
-        |fixture| latest_team_selected(fixture).as_deref() == Some("small-change"),
+        |fixture| chosen_agents(fixture).as_deref() == Some("[]"),
     );
-    // Clear the transient status notice so the composer header shows the active rigor.
-    focus_composer(&mut tui);
-    rigor_header(&mut tui, "small-change");
-    helpers::escape(&mut tui);
+    // The popup starts from what the daemon last reported.
+    tui.wait_text("agents 0/8");
+    // Code quality has two forms: the first press chooses static checks only.
+    tui.key(b"M");
+    tui.key(b"jjjj ");
+    tui.wait_text("[~] Code quality");
+    tui.key(helpers::ENTER);
+    wait_durable("static checks persisted", &fixture, &mut tui, |fixture| {
+        chosen_agents(fixture).as_deref() == Some(r#"["static_checks"]"#)
+    });
 
-    // Cycle and select the remaining 7 rigors via M (all 8 rigors covered).
-    for rigor in [
-        "feature",
-        "refactoring",
-        "security-fix",
-        "code-review",
-        "no-quality-gates",
-        "research",
-        "document",
-    ] {
-        tui.key(b"M");
-        tui.wait_text("workflow rigor");
-        tui.key(rigor.as_bytes());
-        tui.key(helpers::ENTER);
-        wait_durable(
-            &format!("{rigor} persisted via M"),
-            &fixture,
-            &mut tui,
-            |fixture| latest_team_selected(fixture).as_deref() == Some(rigor),
-        );
-        focus_composer(&mut tui);
-        rigor_header(&mut tui, rigor);
-        helpers::escape(&mut tui);
-    }
-
-    // Type `/direct`, verify the `Direct execution · document` header and
-    // submit a direct request.
+    // Type `/direct`, verify the `Direct execution` header and submit a
+    // direct request.
     focus_composer(&mut tui);
     tui.key(b"/direct patch readme");
-    tui.wait_text("Direct execution · document");
+    tui.wait_text("Direct execution");
     tui.key(CTRL_ENTER);
     wait_durable(
         "direct execution created durable direct-1 task",

@@ -71,8 +71,6 @@ fn an_action_without_a_surface_leaves_the_screen_up() {
     for filter in [
         "Pause / continue",
         "Cancel current",
-        "ceremony level",
-        "Rigor: small-change",
         "accept proposed",
         "hold / release",
     ] {

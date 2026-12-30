@@ -1,0 +1,89 @@
+//! Opens the popup of optional agents and hands on what the user chose there.
+
+use super::super::agent_choice::{AgentChoice, Outcome, Purpose};
+use super::super::*;
+use crate::lean::daemon::ConversationRequest;
+use crate::lean::store::AGENTS_ANSWER;
+use crate::lean::tasks::AgentSet;
+
+#[cfg(test)]
+mod tests;
+
+impl App {
+    /// The agents of the goal this session works on.
+    pub(super) fn open_goal_agents(&mut self) {
+        self.agent_choice = Some(AgentChoice::of_goal(Purpose::Goal, &self.view));
+    }
+
+    /// The scope is confirmed together with the agents, so that no work starts
+    /// before both are known.
+    pub(in crate::lean::tui) fn open_scope_agents(&mut self, answer: String) {
+        self.agent_choice = Some(AgentChoice::of_goal(Purpose::Scope(answer), &self.view));
+    }
+
+    pub(super) fn open_fix_agents(&mut self) {
+        let agents = self.review.as_ref().and_then(|screen| screen.fix_agents());
+        self.agent_choice = agents.map(AgentChoice::of_fix);
+    }
+
+    pub(in crate::lean::tui) fn agent_choice_key(&mut self, key: event::KeyEvent) {
+        let Some(choice) = self.agent_choice.as_mut() else {
+            return;
+        };
+        match choice.key(key) {
+            Outcome::Stay => {}
+            Outcome::Close => self.agent_choice = None,
+            Outcome::Confirm => self.confirm_agents(),
+        }
+    }
+
+    pub(super) fn agent_choice_mouse(&mut self, mouse: event::MouseEvent) {
+        let Some(choice) = self.agent_choice.as_mut() else {
+            return;
+        };
+        match mouse.kind {
+            MouseEventKind::ScrollUp => choice.step(false),
+            MouseEventKind::ScrollDown => choice.step(true),
+            MouseEventKind::Down(MouseButton::Left) => {
+                choice.click((mouse.column, mouse.row).into());
+            }
+            _ => {}
+        }
+    }
+
+    fn confirm_agents(&mut self) {
+        let Some(AgentChoice {
+            purpose, agents, ..
+        }) = self.agent_choice.take()
+        else {
+            return;
+        };
+        match purpose {
+            Purpose::Scope(answer) if self.scope_awaits(&answer) => {
+                self.submit_interview_answer(format!("{answer}\n{AGENTS_ANSWER}{agents}"));
+            }
+            // It was answered elsewhere, or the orchestrator changed it.
+            Purpose::Scope(_) => {
+                self.notice = Some("That scope no longer waits for an answer.".into());
+            }
+            Purpose::Goal => self.change_goal_agents(agents),
+            Purpose::Fix => {
+                if let Some(screen) = self.review.as_mut() {
+                    screen.choose_fix_agents(agents);
+                }
+            }
+        }
+    }
+
+    fn change_goal_agents(&mut self, agents: AgentSet) {
+        if agents == self.view.goal_agents() {
+            return;
+        }
+        self.send_command(Some("agents of this goal changed"), move |conversation| {
+            Request::Conversation(ConversationRequest::ChooseAgents {
+                conversation,
+                agents,
+            })
+        });
+    }
+}

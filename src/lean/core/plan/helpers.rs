@@ -4,6 +4,7 @@ use crate::lean::names::is_sha256_hex;
 use crate::lean::paths::present;
 use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Namespace};
 use crate::lean::*;
+use std::collections::BTreeSet;
 
 /// Combine scratch checkout for one plan and spec (`worktrees/base-<digest>`).
 /// The length-framed identity keeps untrusted IDs out of paths and stops one
@@ -71,27 +72,17 @@ fn scratch_checkout(
     Ok(worktrees.join(name))
 }
 
-/// Apply the selected rigor's generated tasks; configuration has no overrides.
-#[cfg(test)]
-pub(in crate::lean) fn finalize_plan(specs: Vec<TaskContract>) -> Vec<TaskContract> {
-    finalize_team_plan(specs, tasks::Team::Feature)
-}
-
-pub(in crate::lean) fn finalize_team_plan(
+/// The plan with the options and gate tasks of the chosen agents. Options that
+/// serve `preserved` work stay in any case.
+pub(in crate::lean) fn finalize_plan(
     specs: Vec<TaskContract>,
-    team: tasks::Team,
+    agents: tasks::AgentSet,
+    preserved: &BTreeSet<String>,
 ) -> Vec<TaskContract> {
-    if team == tasks::Team::NoQualityGates {
-        return tasks::finalize_no_quality_gates(specs);
-    }
-    let specs = if team == tasks::Team::Feature {
-        tasks::with_feature_gates(specs)
-    } else {
-        tasks::with_team_gates(specs, team)
-    };
-    if team.options() {
+    let specs = tasks::with_gates(specs, agents);
+    if agents.has(tasks::OptionalAgent::Options) {
         tasks::with_options(specs)
     } else {
-        tasks::without_options(specs)
+        tasks::without_options(specs, preserved)
     }
 }

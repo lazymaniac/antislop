@@ -49,9 +49,7 @@ fn render_reviewer_prompt(
 }
 
 fn reviewer_binding(task: &TaskContract) -> &'static str {
-    if is_report_only_review_task(task) {
-        CODE_REVIEW_REVIEW
-    } else if task.changes_code() && task.quality_gate {
+    if task.changes_code() && task.quality_gate {
         GATE_REVIEW
     } else if task.changes_code() && super::worker::has_options_prerequisite(task) {
         OPTIONS_REVIEW
@@ -73,8 +71,6 @@ fn task_review_rules(task: &TaskContract) -> &'static str {
         prompts::REPORT_REVIEW_RULES
     }
 }
-
-const CODE_REVIEW_REVIEW: &str = prompts::CODE_REVIEW_REVIEW;
 
 fn change_note(changes: Option<&str>) -> String {
     changes

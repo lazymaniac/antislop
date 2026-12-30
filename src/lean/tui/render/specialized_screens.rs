@@ -70,7 +70,10 @@ fn draw_workbench(
     let presentation = app.navigation.presentation();
     let terminal_owner = app.workbench_terminal_owner();
     let terminal_view_role = app.workbench_terminal_view_role();
-    let historical_terminal = historical_workbench_terminal(app.details.as_ref(), &terminal_owner);
+    let historical_terminal = app
+        .details
+        .as_ref()
+        .is_some_and(|details| details.historical_terminal(&terminal_owner));
     let historical_diff = app.historical_diff_selected();
     let areas = super::super::workbench::areas_with_footer(
         frame.area(),
@@ -284,23 +287,6 @@ fn draw_workbench_dock(
         ],
         theme,
     );
-}
-
-fn historical_workbench_terminal(details: Option<&super::super::Details>, owner: &str) -> bool {
-    details.is_some_and(|details| {
-        details.selected_round.is_some()
-            && !details.resume_round
-            && details_match_terminal_owner(details, owner)
-    })
-}
-
-fn details_match_terminal_owner(details: &super::super::Details, owner: &str) -> bool {
-    details.composer_recipient(&details.key) == owner
-        || details.task_uuid.as_deref().is_some_and(|task| {
-            owner
-                .split_once(':')
-                .is_some_and(|(_, owner_task)| owner_task == task)
-        })
 }
 
 fn agent_runs(view: &View, role: &str) -> bool {

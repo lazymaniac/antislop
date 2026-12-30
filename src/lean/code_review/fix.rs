@@ -131,7 +131,7 @@ pub fn fix_plan_refusal(
 }
 
 fn authored(task: &TaskContract) -> bool {
-    !task.quality_gate && task.options_for.is_none() && !task.integration_batch
+    !task.quality_gate && task.options_for.is_none()
 }
 
 fn criterion_ids(task: &TaskContract) -> impl Iterator<Item = &str> {
@@ -207,11 +207,9 @@ mod tests {
         let mut generated = [
             task("gate", "code", &["F7"]),
             task("options", "code", &["C1"]),
-            task("integration", "code", &["C1"]),
         ];
         generated[0].quality_gate = true;
         generated[1].options_for = Some("a".into());
-        generated[2].integration_batch = true;
         let mut plan = vec![task("a", "code", &["F1"]), task("docs", "none", &["C1"])];
         plan.extend(generated);
         assert_eq!(fix_plan_refusal(&plan, &[1], true), None);

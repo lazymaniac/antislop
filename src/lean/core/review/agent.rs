@@ -162,13 +162,13 @@ fn review_plan(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let specs = task_contracts(tasks)?;
-    // A manual review receives the same scope and team context as the
+    // A manual review receives the same scope and agents as the
     // automatic review of a proposed plan.
     let scope_context = match plan {
         Some(plan) => Some(core.plan_scope_context(conversation, plan)?),
         None => None,
     };
-    let team_guidance = core.store.team_guidance(conversation)?;
+    let agents = core.store.agents(conversation)?;
     let assignment = queued_assignment(core, conversation, role, plan, &specs)?;
     let recovery = queued_recovery(core, conversation, role, &assignment)?;
     core.review_with_assignment(
@@ -191,10 +191,7 @@ fn review_plan(
                 initial,
                 inputs,
             );
-            super::super::plan::proposal::helpers::review::append_team_guidance(
-                &mut prompt,
-                team_guidance.as_ref(),
-            );
+            prompt.push_str(&agents.plan_note());
             Ok(prompt)
         },
     )?

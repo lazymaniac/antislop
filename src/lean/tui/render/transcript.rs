@@ -159,9 +159,9 @@ impl App {
             return;
         }
         let body = if self.mode() == Mode::Text {
-            "Type a message below, or use /direct <task> for zero-ceremony execution. Press Esc before : to open the palette or M to pick rigor."
+            "Type a message below, or use /direct <task> for zero-ceremony execution. Press Esc before : to open the palette or M to choose agents."
         } else {
-            "Press i to write a message, use /direct <task> for zero-ceremony execution, M to pick rigor, or : to open the palette and its commands."
+            "Press i to write a message, use /direct <task> for zero-ceremony execution, M to choose agents, or : to open the palette and its commands."
         };
         cards.extend(card(
             theme,

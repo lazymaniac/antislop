@@ -417,6 +417,7 @@ fn maybe_restart_workflow(
         return Ok(());
     }
     if restart_completed_workflow(tx, conversation)? > 0 {
+        super::session_agents::forget_agents(tx, conversation)?;
         append_run_event(
             tx,
             conversation,
@@ -511,7 +512,7 @@ const DELETE_SESSION: &[&str] = &[
     "DELETE FROM comments WHERE conversation_id=?1",
     "DELETE FROM approvals WHERE conversation_id=?1",
     "DELETE FROM approval_modes WHERE conversation_id=?1",
-    "DELETE FROM teams WHERE conversation_id=?1",
+    "DELETE FROM session_agents WHERE conversation_id=?1",
     "DELETE FROM request_operations WHERE conversation_id=?1",
     "DELETE FROM artifact_deliveries WHERE conversation_id=?1",
     "DELETE FROM replan_blockers WHERE conversation_id=?1",

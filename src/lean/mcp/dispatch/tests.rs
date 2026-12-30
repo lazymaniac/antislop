@@ -155,7 +155,7 @@ fn audit_and_plan_review_can_recover_a_mistyped_turn_and_record_their_findings()
         }
         let mut review = json!({"name":"review","arguments":{
             "turn":mistyped,"report":"One high finding remains open.",
-            "findings":[{"severity":"high","issue":"Quality tasks contradict the selected rigor.","where":"plan"}]
+            "findings":[{"severity":"high","issue":"Quality tasks contradict the chosen agents.","where":"plan"}]
         }});
         let refused = call(&shared, &review);
         assert_eq!(refused["isError"], true);

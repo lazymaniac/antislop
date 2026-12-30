@@ -3,6 +3,7 @@
 use super::Fixture;
 use crate::lean::code_review::{CheckStatus, Choices, Scope, Topic};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
+use crate::lean::tasks::{AgentSet, OptionalAgent};
 use serde_json::{Value, json};
 
 pub(in super::super) fn fixtures() -> Vec<Fixture> {
@@ -237,9 +238,9 @@ fn fix_findings() -> Fixture {
             conversation: "c".into(),
             operation_id: Some("o".into()),
             token: "t".into(),
-            team: "feature".into(),
+            agents: AgentSet::NONE.with(OptionalAgent::Testing),
         },
-        json!({"op":"fix_findings","conversation":"c","operation_id":"o","token":"t","team":"feature"}),
+        json!({"op":"fix_findings","conversation":"c","operation_id":"o","token":"t","agents":["testing"]}),
     )
 }
 

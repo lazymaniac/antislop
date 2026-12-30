@@ -55,10 +55,9 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
         hygiene.remove("H001"),
         "imports are judged in a change only"
     );
-    let gates = tasks::PREDEFINED_AGENT_POOL
+    let gates = tasks::GATES
         .iter()
-        .filter(|agent| tasks::GATE_KINDS.contains(&agent.kind))
-        .map(|agent| format!("gate:{}", agent.id))
+        .map(|gate| format!("gate:{}", gate.id))
         .collect::<BTreeSet<_>>();
     let risks = ids(&checks, |s| matches!(s, Source::Risk(_)));
 
@@ -169,9 +168,8 @@ fn gates_are_told_to_judge_and_not_to_change() {
         let Source::Gate(kind) = check.source else {
             continue;
         };
-        let mut agents = PREDEFINED_AGENT_POOL.iter();
-        let agent = agents.find(|agent| agent.kind == kind).unwrap();
-        assert_ne!(check.text, agent.focus, "{}", check.id);
+        let gate = tasks::GATES.iter().find(|gate| gate.kind == kind).unwrap();
+        assert_ne!(check.text, gate.focus, "{}", check.id);
     }
 }
 

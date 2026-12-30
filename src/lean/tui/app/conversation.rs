@@ -189,13 +189,10 @@ impl App {
     fn reset_history_recall(&mut self) {
         self.input_shown = 0;
         self.picker = None;
+        self.agent_choice = None;
         self.help = None;
         self.help_scroll = 0;
-        self.history_index = None;
-        self.history_draft.clear();
-        self.history_draft_cursor = 0;
-        self.history_draft_preferred_col = None;
-        self.history_item_cursors.clear();
+        self.clear_history_recall();
     }
 
     fn start_poller(&mut self) {

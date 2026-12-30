@@ -11,7 +11,7 @@ impl App {
             PlanAction::CommentLine { line, .. } => self.open_plan_comment(Some(line)),
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),
-            PlanAction::OpenRegimePicker => self.run_workflow(Command::OpenRigorPicker),
+            PlanAction::ChooseAgents => self.run_workflow(Command::ChooseAgents),
             PlanAction::RemoveTask(task_id) => self.open_flow_retire_task(&task_id),
             PlanAction::ToggleResolveComment { id, next_status } => {
                 self.set_comment(id, &next_status)
@@ -62,11 +62,12 @@ impl App {
     }
 
     /// The layers whose opening or closing counts as navigation too.
-    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, [bool; 7]) {
+    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, [bool; 8]) {
         (
             self.help,
             [
                 self.picker.is_some(),
+                self.agent_choice.is_some(),
                 self.plan_view.is_some(),
                 self.plan_history.is_some(),
                 self.editor.is_some(),

@@ -408,7 +408,7 @@ sys.exit(0)
     harness
         .core
         .store
-        .select_team(&harness.conversation, tasks::Team::SmallChange, "test")
+        .choose_agents(&harness.conversation, tasks::AgentSet::NONE)
         .unwrap();
     let request = harness
         .core
@@ -1337,7 +1337,7 @@ fn parked_role_recovery_unsubmitted_startup_late_identity_and_unbound_hold() {
 
 /// A writer task whose integration repair was asked for, as the repair records
 /// it.
-fn conflicted(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task) {
+fn conflicted(harness: &mut Harness) -> (PathBuf, store::Task) {
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
@@ -1353,16 +1353,8 @@ fn conflicted(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task) {
         })
     };
     let mut closing = contract("closing");
-    closing["depends_on"] = json!(if batch {
-        &["producer", "later"][..]
-    } else {
-        &["producer"][..]
-    });
-    closing["integration_batch"] = json!(batch);
-    let mut contracts = vec![contract("producer"), closing];
-    if batch {
-        contracts.push(contract("later"));
-    }
+    closing["depends_on"] = json!(["producer"]);
+    let contracts = [contract("producer"), closing];
     let mut tasks = harness
         .core
         .store
@@ -1381,16 +1373,6 @@ fn conflicted(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task) {
     producer.result = Some(change.clone());
     producer.status = status::APPROVED.into();
     harness.core.store.update_task(&producer).unwrap();
-    if let Some(mut later) = tasks.pop() {
-        git::ok(&worktree, &["reset", "--hard", &base]).unwrap();
-        std::fs::write(worktree.join("later.txt"), "later producer\n").unwrap();
-        later.base = Some(base.clone());
-        later.result = Some(git::commit_all(&worktree, git::CommitPurpose::TaskResult).unwrap());
-        later.status = status::APPROVED.into();
-        harness.core.store.update_task(&later).unwrap();
-        git::ok(&worktree, &["reset", "--hard", &change]).unwrap();
-    }
-
     task.base = Some(base.clone());
     task.result = Some(change.clone());
     task.round = 1;
@@ -1412,8 +1394,8 @@ fn conflicted(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task) {
 }
 
 /// The same task, with the turn that was asked to repair it and its answer.
-fn repairable(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task, String, String) {
-    let (project, task) = conflicted(harness, batch);
+fn repairable(harness: &mut Harness) -> (PathBuf, store::Task, String, String) {
+    let (project, task) = conflicted(harness);
     let turn = harness
         .core
         .store
@@ -1439,7 +1421,7 @@ fn repairable(harness: &mut Harness, batch: bool) -> (PathBuf, store::Task, Stri
 #[test]
 fn parked_role_recovery_integration_repair_applies_result_and_queues_one_review() {
     let mut harness = Harness::new(ProviderKind::Claude);
-    let (_, mut task, turn, answer) = repairable(&mut harness, false);
+    let (_, mut task, turn, answer) = repairable(&mut harness);
     let conversation = harness.conversation.clone();
     let reviewer = format!("reviewer:{}", task.id);
     for _ in 0..2 {
@@ -1481,7 +1463,7 @@ print(json.dumps({"type": "text", "part": {"text": answer}}))
 sys.exit(0)
 "#,
     );
-    let (project, task) = conflicted(&mut harness, false);
+    let (project, task) = conflicted(&mut harness);
     // The review that follows reads the producer's stored result.
     let store = &harness.core.store;
     let producer = store
@@ -1576,273 +1558,6 @@ sys.exit(0)
     thread::sleep(Duration::from_millis(600));
     assert_landed_once(&harness);
     assert_eq!(current(&harness).status, status::APPROVED);
-    stop(&harness);
-}
-
-/// A recovered repair of a final landing integrates from the repair's target, so
-/// the moved session branch needs no second repair.
-#[test]
-fn parked_role_recovery_batch_repair_lands_on_the_moved_session() {
-    let mut harness = Harness::new(ProviderKind::Claude);
-    let (project, mut task, turn, answer) = repairable(&mut harness, true);
-    let conversation = harness.conversation.clone();
-    let session = harness
-        .core
-        .session_worktree(&conversation, &project)
-        .unwrap();
-    std::fs::write(session.join("base.txt"), "session\n").unwrap();
-    let onto = git::commit_all(&session, git::CommitPurpose::TestFixture).unwrap();
-    let worktree = worktree_path(&harness.core.state, &task).unwrap();
-    let base = task.base.clone().unwrap();
-    // Another subject than the producer's own commit: two equal commits of the
-    // same second would share one hash.
-    let change = git::squash(&worktree, &base, git::CommitPurpose::WorkspaceSnapshot).unwrap();
-    std::fs::write(worktree.join("base.txt"), "session and repaired\n").unwrap();
-    let later = harness
-        .core
-        .store
-        .task_in_plan_by_id(&task.plan_id, "later")
-        .unwrap()
-        .unwrap();
-    harness
-        .core
-        .store
-        .db()
-        .execute(
-            "UPDATE tasks SET spec=json_set(spec,'$.change_kind','none') WHERE id=?1",
-            [&later.id],
-        )
-        .unwrap();
-    task.result = Some(change.clone());
-    let feedback = task.feedback.as_mut().unwrap();
-    // Assembly records code producers only, so the other one stays unbatched.
-    feedback["batch_completed"] = json!(["producer"]);
-    feedback["repair_context"]["onto"] = json!(onto);
-    feedback["repair_context"]["change"] = json!(change);
-    harness.core.store.update_task(&task).unwrap();
-
-    harness
-        .core
-        .recover_integration_repair(
-            &conversation,
-            &mut task,
-            &turn,
-            Some(answer),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-
-    assert_eq!(task.status, status::APPROVED, "{:?}", task.feedback);
-    assert_eq!(task.feedback.as_ref().unwrap()["integration_repairs"], 1);
-    let report = task.report.as_deref().unwrap();
-    assert!(report.starts_with("Resolved conflict cleanly"), "{report}");
-    let worker = format!("worker:{}", task.id);
-    assert_eq!(count_turns(&harness.core, &conversation, &worker), 1);
-    assert_eq!(
-        task.feedback.as_ref().unwrap()["batch_completed"],
-        json!(["producer"])
-    );
-    assert_eq!(
-        std::fs::read_to_string(session.join("base.txt")).unwrap(),
-        "session and repaired\n"
-    );
-    stop(&harness);
-}
-
-/// A recovered repair of a producer's change goes back to the plan anchor and
-/// assembles the producers after it, also when it is applied again after a stop
-/// that followed marking the repaired one.
-#[test]
-fn parked_role_recovery_batch_repair_keeps_every_producer_after_a_stop() {
-    let mut harness = Harness::new(ProviderKind::Claude);
-    let (project, mut task, turn, answer) = repairable(&mut harness, true);
-    let conversation = harness.conversation.clone();
-    let worktree = worktree_path(&harness.core.state, &task).unwrap();
-    git::ok(
-        &worktree,
-        &["reset", "--hard", task.base.as_deref().unwrap()],
-    )
-    .unwrap();
-    std::fs::write(worktree.join("earlier.txt"), "earlier producer\n").unwrap();
-    let onto = git::commit_all(&worktree, git::CommitPurpose::TestFixture).unwrap();
-    std::fs::write(worktree.join("base.txt"), "repaired content\n").unwrap();
-    task.feedback.as_mut().unwrap()["repair_context"]["onto"] = json!(onto);
-    harness.core.store.update_task(&task).unwrap();
-    let recover = |task: &mut store::Task, cancelled: bool| {
-        harness.core.recover_integration_repair(
-            &conversation,
-            task,
-            &turn,
-            Some(answer.clone()),
-            &AtomicBool::new(cancelled),
-        )
-    };
-
-    recover(&mut task, true).unwrap_err();
-    let mut task = harness.core.store.task_by_id(&task.id).unwrap().unwrap();
-    assert_eq!(
-        task.feedback.as_ref().unwrap()["batch_completed"],
-        json!(["producer"])
-    );
-    recover(&mut task, false).unwrap();
-
-    assert_eq!(task.status, status::APPROVED, "{:?}", task.feedback);
-    assert_eq!(
-        task.feedback.as_ref().unwrap()["batch_completed"],
-        json!(["later", "producer"])
-    );
-    let session = harness
-        .core
-        .session_worktree(&conversation, &project)
-        .unwrap();
-    for (file, content) in [
-        ("base.txt", "repaired content\n"),
-        ("earlier.txt", "earlier producer\n"),
-        ("later.txt", "later producer\n"),
-    ] {
-        assert_eq!(
-            std::fs::read_to_string(session.join(file)).unwrap(),
-            content,
-            "{file}"
-        );
-    }
-    stop(&harness);
-}
-
-/// A recovered repair of the last producer's change describes the finished batch,
-/// as assembly does without a stop.
-#[test]
-fn parked_role_recovery_batch_repair_of_the_last_producer_describes_the_batch() {
-    let mut harness = Harness::new(ProviderKind::Claude);
-    let (_, mut task, turn, answer) = repairable(&mut harness, true);
-    let conversation = harness.conversation.clone();
-    let later = harness
-        .core
-        .store
-        .task_in_plan_by_id(&task.plan_id, "later")
-        .unwrap()
-        .unwrap();
-    let worktree = worktree_path(&harness.core.state, &task).unwrap();
-    std::fs::write(worktree.join("later.txt"), "later producer\n").unwrap();
-    let feedback = task.feedback.as_mut().unwrap();
-    feedback["batch_completed"] = json!(["producer"]);
-    feedback["repair_context"]["change"] = json!(later.result);
-    harness.core.store.update_task(&task).unwrap();
-
-    harness
-        .core
-        .recover_integration_repair(
-            &conversation,
-            &mut task,
-            &turn,
-            Some(answer),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-
-    assert_eq!(task.status, status::APPROVED, "{:?}", task.feedback);
-    let report = task.report.as_deref().unwrap();
-    assert!(
-        report.starts_with(
-            "Integrated all accepted code task results after their producers completed."
-        ),
-        "{report}"
-    );
-    stop(&harness);
-}
-
-/// A stop between asking for a second repair and starting its turn leaves the
-/// first answer owed: applying it again must not count as that second repair.
-#[test]
-fn parked_role_recovery_batch_repair_answer_never_repairs_a_later_conflict() {
-    let mut harness = Harness::with(
-        ProviderKind::Claude,
-        false,
-        r#"
-if "Integration conflict repair" in sys.argv[-1]:
-    for name, text in [("base.txt", "both producers\n"), ("later.txt", "later producer\n")]:
-        with open(os.path.join(os.getcwd(), name), "w") as f:
-            f.write(text)
-    print(json.dumps({"type": "text", "part": {"text": json.dumps({
-        "type": "completed",
-        "report": "Reconciled the later producer",
-        "summary": "Reconciled the later producer",
-        "commit_message": "fix: reconcile the later producer"
-    })}}))
-    sys.exit(0)
-"#,
-    );
-    let (project, mut task, turn, answer) = repairable(&mut harness, true);
-    let conversation = harness.conversation.clone();
-    let worker = format!("worker:{}", task.id);
-    let mut later = harness
-        .core
-        .store
-        .task_in_plan_by_id(&task.plan_id, "later")
-        .unwrap()
-        .unwrap();
-    let worktree = worktree_path(&harness.core.state, &task).unwrap();
-    git::ok(
-        &worktree,
-        &["reset", "--hard", task.base.as_deref().unwrap()],
-    )
-    .unwrap();
-    std::fs::write(worktree.join("base.txt"), "later producer\n").unwrap();
-    std::fs::write(worktree.join("later.txt"), "later producer\n").unwrap();
-    later.result = Some(git::commit_all(&worktree, git::CommitPurpose::TaskResult).unwrap());
-    harness.core.store.update_task(&later).unwrap();
-    git::ok(
-        &worktree,
-        &["reset", "--hard", task.result.as_deref().unwrap()],
-    )
-    .unwrap();
-    let recover = |task: &mut store::Task| {
-        harness.core.recover_integration_repair(
-            &conversation,
-            task,
-            &turn,
-            Some(answer.clone()),
-            &AtomicBool::new(false),
-        )
-    };
-
-    harness
-        .core
-        .store
-        .db()
-        .execute_batch(
-            "CREATE TRIGGER stop_turns BEFORE INSERT ON turns
-             BEGIN SELECT RAISE(ABORT,'stopped'); END;",
-        )
-        .unwrap();
-    recover(&mut task).unwrap_err();
-    harness
-        .core
-        .store
-        .db()
-        .execute_batch("DROP TRIGGER stop_turns;")
-        .unwrap();
-    let mut task = harness.core.store.task_by_id(&task.id).unwrap().unwrap();
-    assert_eq!(
-        task.feedback.as_ref().unwrap()["batch_completed"],
-        json!(["producer"])
-    );
-    recover(&mut task).unwrap();
-
-    assert_eq!(task.status, status::APPROVED, "{:?}", task.feedback);
-    assert_eq!(count_turns(&harness.core, &conversation, &worker), 2);
-    assert_eq!(
-        task.feedback.as_ref().unwrap()["batch_completed"],
-        json!(["later", "producer"])
-    );
-    let session = harness
-        .core
-        .session_worktree(&conversation, &project)
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(session.join("base.txt")).unwrap(),
-        "both producers\n"
-    );
     stop(&harness);
 }
 

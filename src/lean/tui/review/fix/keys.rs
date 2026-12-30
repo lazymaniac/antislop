@@ -1,19 +1,10 @@
 //! What a key means on the Fix tab.
 
 use super::{Confirm, FixButton, FixLine, ReviewScreen};
-use crate::lean::tasks::Team;
 use crate::lean::tui::review::Act;
 use crate::lean::tui::review::movement::{is_chord, travel};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 
-/// The rigors `t` goes through.
-const RIGORS: [Team; 5] = [
-    Team::SmallChange,
-    Team::Refactoring,
-    Team::SecurityFix,
-    Team::Feature,
-    Team::NoQualityGates,
-];
 const OBSERVER: &str = "An observer cannot create a fix plan.";
 const NO_FIX: &str = "No fix was started yet.";
 const SESSION_GONE: &str = "The session of this fix was deleted.";
@@ -31,7 +22,7 @@ impl ReviewScreen {
             KeyCode::Char(' ') => self.fix_space(),
             KeyCode::Enter if key.kind == KeyEventKind::Press => self.fix_enter(),
             KeyCode::Enter => Act::None,
-            KeyCode::Char('t') => self.turn_rigor(),
+            KeyCode::Char('t') => Act::ChooseFixAgents,
             KeyCode::Char('p') => self.open_fix_session(),
             KeyCode::Char('r') => return self.fix_retry(),
             code => {
@@ -121,19 +112,9 @@ impl ReviewScreen {
             self.hint = Some(OBSERVER.into());
             return Act::None;
         }
-        let team = self.rigor().unwrap_or_default();
+        let agents = self.fix_agents().unwrap_or_default();
         self.fix.confirm = Confirm::Sending(self.marked_ids());
-        Act::Fix { token, team }
-    }
-
-    /// Only the value sent with the confirmation changes.
-    fn turn_rigor(&mut self) -> Act {
-        if let Some(team) = self.rigor() {
-            let held = RIGORS.iter().position(|rigor| *rigor == team);
-            let next = held.map_or(0, |held| (held + 1) % RIGORS.len());
-            self.fix.team = Some(RIGORS[next]);
-        }
-        Act::None
+        Act::Fix { token, agents }
     }
 
     /// The session of the fix under the cursor, or the newest one from the new

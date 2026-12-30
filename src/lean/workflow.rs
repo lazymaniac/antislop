@@ -1,7 +1,9 @@
 //! Durable interview checkpoint. Every conversation starts in its interview.
+use super::session_agents::{answered_agents, choose_agents, suggest_agents, suggested_agents};
 use super::setup_and_conversations::insert_message;
-use super::{Store, now_ms};
+use super::{Store, now_ms, suggested_set};
 use crate::lean::PLANNER_DECISION_PREFIX;
+use crate::lean::tasks::SuggestedAgent;
 use crate::{Result, require};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -20,6 +22,14 @@ pub struct Workflow {
     pub phase: String,
     pub summary: String,
     pub upto_message: u64,
+}
+
+/// What an interview found out.
+pub(in crate::lean) struct Requirements<'a> {
+    pub summary: &'a str,
+    /// Empty when the summary has to give one.
+    pub title: &'a str,
+    pub agents: &'a [SuggestedAgent],
 }
 
 impl Workflow {
@@ -226,16 +236,25 @@ impl Store {
     }
 
     pub fn interview_summary(&self, conversation: &str, summary: &str, upto: u64) -> Result<()> {
-        self.interview_summary_with_title(conversation, summary, "", upto)
+        let requirements = Requirements {
+            summary,
+            title: "",
+            agents: &[],
+        };
+        self.record_requirements(conversation, &requirements, upto)
     }
 
-    pub(in crate::lean) fn interview_summary_with_title(
+    pub(in crate::lean) fn record_requirements(
         &self,
         conversation: &str,
-        summary: &str,
-        title: &str,
+        requirements: &Requirements<'_>,
         upto: u64,
     ) -> Result<()> {
+        let Requirements {
+            summary,
+            title,
+            agents,
+        } = *requirements;
         require(!summary.trim().is_empty(), "requirements summary is empty")?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -258,6 +277,7 @@ impl Store {
         require(changed == 1, "session is not in interview")?;
         tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'workflow',?2,?3)",
             params![conversation,serde_json::json!({"phase":"interview","summary":summary,"upto_message":upto}).to_string(),now_ms()])?;
+        suggest_agents(&tx, conversation, agents)?;
         retire_claimed_reframing(&tx, conversation)?;
         tx.commit()?;
         Ok(())
@@ -338,7 +358,7 @@ impl Store {
         {
             if let Some((answer_seq, answer_text)) = latest_user
                 && answer_seq > upto_message
-                && is_scope_confirmation_text(&answer_text, &question.id)
+                && confirms_scope(&answer_text, &question.id)
                 && is_latest_user_decision(&tx, conversation, &question.id)?
                 && !self.decision_answered_before(
                     &tx,
@@ -357,6 +377,7 @@ impl Store {
                     answer_seq,
                 )?
             {
+                choose_answered_agents(&tx, conversation, &answer_text)?;
                 tx.commit()?;
                 return Ok(true);
             }
@@ -386,7 +407,7 @@ impl Store {
         else {
             return Ok(());
         };
-        if !is_scope_confirmation_text(text, &question.id) {
+        if !confirms_scope(text, &question.id) {
             return Ok(());
         }
         let current = current_interview(tx, conversation)?;
@@ -398,7 +419,7 @@ impl Store {
         {
             return Ok(());
         }
-        confirm_and_promote_interview(
+        if confirm_and_promote_interview(
             tx,
             conversation,
             &question.id,
@@ -406,7 +427,9 @@ impl Store {
             &summary,
             upto_message,
             seq,
-        )?;
+        )? {
+            choose_answered_agents(tx, conversation, text)?;
+        }
         Ok(())
     }
 
@@ -435,7 +458,8 @@ impl Store {
     }
 }
 
-fn is_scope_confirmation_text(text: &str, question_id: &str) -> bool {
+/// Whether the text of an answer confirms the scope that `question_id` asks about.
+pub(in crate::lean) fn confirms_scope(text: &str, question_id: &str) -> bool {
     let answer_prefix = format!("Interview answer ({question_id})\n");
     text.strip_prefix(&answer_prefix)
         .and_then(|answer| {
@@ -444,6 +468,16 @@ fn is_scope_confirmation_text(text: &str, question_id: &str) -> bool {
                 .find_map(|line| line.strip_prefix("Answer: "))
         })
         .is_some_and(|selection| selection.trim().eq_ignore_ascii_case("Confirm scope"))
+}
+
+/// The user confirms a scope and its agents in one answer. An answer without
+/// agents leaves the suggested ones.
+fn choose_answered_agents(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    answer: &str,
+) -> Result<()> {
+    answered_agents(answer)?.map_or(Ok(()), |agents| choose_agents(tx, conversation, agents))
 }
 
 fn is_latest_user_decision(
@@ -609,10 +643,12 @@ fn request_scope_confirmation(
     upto_message: u64,
 ) -> Result<()> {
     let title = scope_title(tx, conversation)?;
+    let agents = suggested_agents(tx, conversation)?;
+    let titles = suggested_set(&agents).titles();
     let question = crate::lean::interview::Question {
         id: format!("scope-confirmation-{}", crate::id()),
         context: format!(
-            "Title: {title}\nPlanning must use the scope and acceptance criteria in this summary."
+            "Title: {title}\nAgents: {titles}\nPlanning must use the scope and acceptance criteria in this summary."
         ),
         question: "Do you confirm this scope so planning can begin?".into(),
         options: vec![
@@ -629,7 +665,7 @@ fn request_scope_confirmation(
     Store::write_user_decision(tx, conversation, &question)?;
     tx.execute(
         "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'scope_confirmation_requested',?2,?3)",
-        params![conversation,serde_json::json!({"question":question,"title":title,"summary":summary,"upto_message":upto_message}).to_string(),now_ms()],
+        params![conversation,serde_json::json!({"question":question,"title":title,"summary":summary,"upto_message":upto_message,"agents":agents}).to_string(),now_ms()],
     )?;
     Ok(())
 }

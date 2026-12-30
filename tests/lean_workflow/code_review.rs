@@ -21,10 +21,8 @@ if 'Then call submit_reframing' in prompt:
     answer = '```reframing\n' + json.dumps({k: 'none' for k in ['expert_contrast', 'rawest_material', 'methods_and_tools', 'independent_evidence', 'reframed_request']}) + '\n```'
 elif 'open_code_review was refused' in prompt:
     answer = review({'commit': 'HEAD'})
-elif 'SESSION RIGOR: code-review' in prompt:
-    answer = review({'paths': ['nowhere.rs']})
 else:
-    answer = 'Nothing to prepare.'
+    answer = review({'paths': ['nowhere.rs']})
 # Every new CLI process has its own thread, as the real one does.
 thread = sys.argv[-2] if 'resume' in sys.argv else 'review-%d' % os.getppid()
 print(json.dumps({'type': 'thread.started', 'thread_id': thread}))
@@ -139,26 +137,6 @@ fn of_kind<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// The tools of each CLI started since `before` launches.
-fn tools_since(root: &Path, before: usize) -> Vec<String> {
-    let launches = shim_records(root, ".launches");
-    launches[before..]
-        .iter()
-        .map(|launch| launch["tools"].to_string())
-        .collect()
-}
-
-fn assert_not_offered(daemon: &Daemon, root: &Path, conversation: &str) {
-    let tools = tools_since(root, 0);
-    assert!(
-        tools
-            .iter()
-            .all(|tools| !tools.contains("open_code_review")),
-        "{tools:?}"
-    );
-    assert!(of_kind(&daemon.events(conversation), "code_review_requested").is_empty());
-}
-
 /// The refused scope went back to the agent within the turn that then
 /// recorded the request.
 fn assert_recorded_after_a_refusal(daemon: &Daemon, root: &Path, conversation: &str) {
@@ -202,20 +180,9 @@ fn a_review_asked_for_in_chat_prepares_the_screen_and_starts_no_review() {
     let conversation = session["id"].as_str().unwrap();
 
     daemon.send(conversation, "Review the last commit");
-    assert_not_offered(&daemon, &root, conversation);
-
-    let ordinary = shim_records(&root, ".launches").len();
-    daemon.ask(ConversationRequest::SelectTeam {
-        conversation: conversation.into(),
-        team: "code-review".into(),
-        reason: String::new(),
-    });
-    daemon.send(conversation, "Review the last commit again");
-    let tools = tools_since(&root, ordinary);
-    assert!(
-        tools.iter().any(|tools| tools.contains("open_code_review")),
-        "{tools:?}"
-    );
+    let launches = shim_records(&root, ".launches");
+    let offered = |launch: &Value| launch["tools"].to_string().contains("open_code_review");
+    assert!(launches.iter().any(offered), "{launches:?}");
     assert_recorded_after_a_refusal(&daemon, &root, conversation);
     assert_no_review_started(&daemon, conversation);
 }

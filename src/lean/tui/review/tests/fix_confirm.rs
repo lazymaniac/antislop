@@ -1,4 +1,4 @@
-//! Confirming a fix: the token, the rigor and who may.
+//! Confirming a fix: the token, the agents and who may.
 
 use super::coverage_drawn::{app, drawn};
 use super::findings::{letter, listing, page, press};
@@ -6,18 +6,26 @@ use super::fix::{SCREEN, answer, assert_in_order, go_to, previewed, ready, row, 
 use super::rendering::lines;
 use super::*;
 use crate::lean::code_review::Outcome;
-use crate::lean::tasks::Team;
+use crate::lean::tasks::{AgentSet, OptionalAgent};
 use crate::lean::tui::review::{Confirm, Failure, FixCheck, FixReply};
 use crate::lean::tui::tests::{key_press, send_mouse};
 use crossterm::event::{MouseButton, MouseEventKind};
 use unicode_width::UnicodeWidthStr;
 
+/// What [`previewed`] recommends.
+fn advised() -> AgentSet {
+    AgentSet::NONE.with(OptionalAgent::Testing)
+}
+
 #[test]
 fn enter_confirms_once_and_a_refused_token_loads_the_preview_again() {
     let mut screen = ready(2);
     let token = "t1".to_string();
-    let team = Team::SmallChange;
-    assert_eq!(press(&mut screen, KeyCode::Enter), Act::Fix { token, team });
+    let agents = advised();
+    assert_eq!(
+        press(&mut screen, KeyCode::Enter),
+        Act::Fix { token, agents }
+    );
     assert_eq!(press(&mut screen, KeyCode::Enter), Act::None);
     let reason = "the findings changed; preview again".to_string();
     let refused = Reply::Fix(FixReply::Started(Err(Failure::refused(reason))));
@@ -32,7 +40,10 @@ fn enter_confirms_once_and_a_refused_token_loads_the_preview_again() {
         &["✗ the findings changed; preview again", "[ Create fix"],
     );
     let token = "t2".to_string();
-    assert_eq!(press(&mut screen, KeyCode::Enter), Act::Fix { token, team });
+    assert_eq!(
+        press(&mut screen, KeyCode::Enter),
+        Act::Fix { token, agents }
+    );
 }
 
 #[test]
@@ -81,25 +92,28 @@ fn an_observer_cannot_confirm() {
 }
 
 #[test]
-fn t_turns_only_the_rigor_that_is_sent_with_the_confirmation() {
-    let mut screen = ready(1);
-    let turns = [
-        Team::Refactoring,
-        Team::SecurityFix,
-        Team::Feature,
-        Team::NoQualityGates,
-        Team::SmallChange,
-        Team::Refactoring,
-    ];
-    for team in turns {
-        assert_eq!(letter(&mut screen, 't'), Act::None);
-        assert_eq!(screen.rigor(), Some(team));
-    }
-    let text = drawn(&mut app(screen.clone()), SCREEN);
-    assert!(text.contains("recommended small-change: 3 files"), "{text}");
+fn t_changes_only_the_agents_that_are_sent_with_the_confirmation() {
+    let mut app = app(ready(1));
+    let of_goal = app.view.goal_agents();
+    app.key(key_press(KeyCode::Char('t')));
+    app.key(key_press(KeyCode::Char('0')));
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(screen(&mut app).fix_agents(), Some(advised()));
+
+    app.key(key_press(KeyCode::Char('t')));
+    app.key(key_press(KeyCode::Char('0')));
+    app.key(key_press(KeyCode::Enter));
+    assert!(app.agent_choice.is_none() && app.review_visible());
+    assert_eq!(app.view.goal_agents(), of_goal);
+    let text = drawn(&mut app, SCREEN);
+    assert!(
+        text.contains("Agents   none   t change   your choice; recommendation: 3 files"),
+        "{text}"
+    );
     let token = "t1".to_string();
-    let team = Team::Refactoring;
-    assert_eq!(press(&mut screen, KeyCode::Enter), Act::Fix { token, team });
+    let agents = AgentSet::NONE;
+    let act = press(screen(&mut app), KeyCode::Enter);
+    assert_eq!(act, Act::Fix { token, agents });
 }
 
 #[test]
@@ -117,20 +131,11 @@ fn from_fifty_findings_smaller_batches_are_suggested_and_still_allowed() {
 }
 
 #[test]
-fn the_rigor_of_the_session_stays_as_it_was() {
-    let mut app = app(ready(1));
-    let before = app.view.active_rigor();
-    app.key(key_press(KeyCode::Char('t')));
-    assert_eq!(app.view.active_rigor(), before);
-    assert_eq!(screen(&mut app).rigor(), Some(Team::Refactoring));
-}
-
-#[test]
-fn a_long_selection_keeps_its_counts_and_rigor_above_the_button() {
+fn a_long_selection_keeps_its_counts_and_agents_above_the_button() {
     let text = drawn(&mut app(ready(40)), (80, 24));
     assert_in_order(
         &text,
-        &["40 marked", "Rigor", "[ Create fix plan for 40 findings ]"],
+        &["40 marked", "Agents", "[ Create fix plan for 40 findings ]"],
     );
 }
 

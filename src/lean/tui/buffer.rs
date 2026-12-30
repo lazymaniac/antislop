@@ -95,12 +95,7 @@ impl InputBuffer {
     }
 
     pub(super) fn clamp_cursor(&mut self) {
-        if self.cursor > self.text.len() {
-            self.cursor = self.text.len();
-        }
-        while self.cursor > 0 && !self.text.is_char_boundary(self.cursor) {
-            self.cursor -= 1;
-        }
+        self.cursor = self.text.floor_char_boundary(self.cursor);
         if self.cursor < self.text.len() {
             self.cursor = self
                 .text
@@ -111,7 +106,12 @@ impl InputBuffer {
         }
     }
 
-    // Core editing actions
+    /// Editing and horizontal movement both leave vertical column tracking.
+    pub(super) fn edit_cursor(&mut self) -> usize {
+        self.preferred_col = None;
+        self.clamp_cursor();
+        self.cursor
+    }
 
     pub fn insert_char(&mut self, ch: char) {
         let mut buf = [0u8; 4];
@@ -119,97 +119,48 @@ impl InputBuffer {
     }
 
     pub fn insert_str(&mut self, s: &str) {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        self.text.insert_str(self.cursor, s);
+        let at = self.edit_cursor();
+        self.text.insert_str(at, s);
         self.cursor += s.len();
-        self.cursor = self
-            .text
-            .grapheme_indices(true)
-            .map(|(i, _)| i)
-            .find(|i| *i >= self.cursor)
-            .unwrap_or(self.text.len());
+        // Inserted text may join a grapheme that follows it.
+        self.clamp_cursor();
+    }
+
+    fn erase_to(&mut self, other: usize) -> bool {
+        let start = other.min(self.cursor);
+        let end = other.max(self.cursor);
+        self.text.drain(start..end);
+        self.cursor = start;
+        start != end
     }
 
     pub fn backspace(&mut self) -> bool {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        if self.cursor == 0 {
-            return false;
-        }
-        let previous = self.text[..self.cursor]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        self.text.drain(previous..self.cursor);
-        self.cursor = previous;
-        true
+        let previous = self.previous_grapheme();
+        self.erase_to(previous)
     }
 
     pub fn delete(&mut self) -> bool {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        if self.cursor >= self.text.len() {
-            return false;
-        }
-        let next = self.text[self.cursor..]
-            .graphemes(true)
-            .next()
-            .map_or(self.cursor, |g| self.cursor + g.len());
-        self.text.drain(self.cursor..next);
-        true
+        let next = self.next_grapheme();
+        self.erase_to(next)
     }
 
     pub fn delete_word_back(&mut self) {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        if self.cursor == 0 {
-            return;
-        }
-        let before = &self.text[..self.cursor];
-        let mut graphemes: Vec<(usize, &str)> = before.grapheme_indices(true).collect();
-        // Skip spaces immediately before cursor
-        while let Some((_, g)) = graphemes.last() {
-            if g.chars().all(char::is_whitespace) {
-                graphemes.pop();
-            } else {
-                break;
-            }
-        }
-        // Skip non-spaces
-        while let Some((_, g)) = graphemes.last() {
-            if !g.chars().all(char::is_whitespace) {
-                graphemes.pop();
-            } else {
-                break;
-            }
-        }
-        let new_cursor = graphemes.last().map(|(idx, g)| idx + g.len()).unwrap_or(0);
-        self.text.drain(new_cursor..self.cursor);
-        self.cursor = new_cursor;
+        let start = self.trailing_word_start();
+        self.erase_to(start);
     }
 
     pub fn delete_to_start(&mut self) {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        let before = &self.text[..self.cursor];
-        let start = before.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
-        self.text.drain(start..self.cursor);
-        self.cursor = start;
+        let start = self.line_start();
+        self.erase_to(start);
     }
 
     pub fn delete_to_end(&mut self) {
-        self.preferred_col = None;
-        self.clamp_cursor();
-        if self.cursor >= self.text.len() {
-            return;
-        }
-        let after = &self.text[self.cursor..];
-        let end = match after.find('\n') {
-            Some(0) => self.cursor + 1,
-            Some(idx) => self.cursor + idx,
-            None => self.text.len(),
-        };
-        self.text.drain(self.cursor..end);
+        let end = self.line_end();
+        // At the end of a line, remove the newline itself.
+        self.erase_to(if end == self.cursor && end < self.text.len() {
+            end + 1
+        } else {
+            end
+        });
     }
 }

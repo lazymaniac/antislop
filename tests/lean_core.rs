@@ -1,9 +1,10 @@
 mod common;
 #[path = "lean_core/park_restart.rs"]
 mod park_restart;
+mod support;
 use antislop::{
     config::Config,
-    lean::{Core, Startup, store::TurnStatus},
+    lean::{Core, Startup, store::TurnStatus, tasks::AgentSet},
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Map, Value, json};
@@ -3197,13 +3198,8 @@ else:
             [&conv_plan],
         )
         .unwrap();
-        db.execute(
-            "INSERT OR REPLACE INTO teams(conversation_id,team,reason,origin,version,updated_ms)
-             VALUES(?1,'small-change','direct planner test','user',1,1)",
-            [&conv_plan],
-        )
-        .unwrap();
         drop(db);
+        support::choose_fixture_agents(state, &conv_plan, support::contained_change());
         let tasks = store
             .add_plan(
                 &conv_plan,
@@ -3444,13 +3440,8 @@ else:
             [&conversation],
         )
         .unwrap();
-        db.execute(
-            "INSERT OR REPLACE INTO teams(conversation_id,team,reason,origin,version,updated_ms)
-             VALUES(?1,'no-quality-gates','direct planner test','user',1,1)",
-            [&conversation],
-        )
-        .unwrap();
     }
+    support::choose_fixture_agents(state, &conversation, AgentSet::NONE);
     store
         .add_message(&conversation, REPLAN, "Plan the inspection")
         .unwrap();

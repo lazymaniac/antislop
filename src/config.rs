@@ -195,10 +195,9 @@ impl Config {
             "planner role requires planning work",
         )?;
         let mut route = self.routing.get(&work_kind);
-        // Advisory kinds (e.g. ui_design) may have no routing table: an
-        // on-demand consult falls back to the research or analysis route's
-        // profiles so no config churn is required. See ADVISORY_PLANNING_KINDS.
-        if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) {
+        // Such a kind takes the profiles of the research or analysis route, so
+        // that existing configurations stay valid.
+        if crate::lean::tasks::OPTIONAL_ROUTES.contains(&work_kind) {
             let others = [WorkKind::Research, WorkKind::Analysis].into_iter();
             route = route.or_else(|| others.into_iter().find_map(|kind| self.routing.get(&kind)));
         }

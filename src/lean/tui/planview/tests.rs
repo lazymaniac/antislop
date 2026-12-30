@@ -456,7 +456,7 @@ fn a_phone_screen_stacks_the_panes_and_keeps_every_label_whole() {
         "x reject",
         "W comment",
         "V no drafts",
-        "M regime",
+        "M agents",
     ] {
         assert!(buttons.contains(label), "{buttons}");
     }
@@ -513,37 +513,34 @@ fn compact_plan_switches_readable_panes_without_losing_document_position() {
 }
 
 #[test]
-fn regime_picker_opens_from_keys_button_and_header_in_plan_review() {
+fn the_agents_open_from_keys_button_and_header_in_plan_review() {
     let mut view = proposed("# Plan\nbody");
-    view.team = Some(crate::lean::tasks::Team::SmallChange);
+    view.chosen_agents = Some(crate::lean::tasks::AgentSet::NONE);
     let theme = Theme::new(true, false);
     let mut plan = PlanView::new("p1".into());
     for code in [KeyCode::Char('M'), KeyCode::Char('5')] {
-        assert_eq!(press(&mut plan, &view, code), PlanAction::OpenRegimePicker);
+        assert_eq!(press(&mut plan, &view, code), PlanAction::ChooseAgents);
     }
-    plan.button = BottomButton::Regime;
+    plan.button = BottomButton::Agents;
     assert_eq!(
         press(&mut plan, &view, KeyCode::Enter),
-        PlanAction::OpenRegimePicker
+        PlanAction::ChooseAgents
     );
 
     let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
     term.draw(|frame| plan.draw(frame, frame.area(), &view, &theme))
         .unwrap();
     let header_row = &screen(&term)[1];
-    assert!(
-        header_row.contains("regime: small-change [M]"),
-        "{header_row}"
-    );
-    assert!(plan.regime_rect.width > 0);
+    assert!(header_row.contains("agents 0/8 [M]"), "{header_row}");
+    assert!(plan.agents_rect.width > 0);
     assert_eq!(
-        plan.mouse_click(plan.regime_rect.x, plan.regime_rect.y, &view),
-        PlanAction::OpenRegimePicker
+        plan.mouse_click(plan.agents_rect.x, plan.agents_rect.y, &view),
+        PlanAction::ChooseAgents
     );
-    let regime_btn = plan.button_rects[4];
+    let agents_button = plan.button_rects[4];
     assert_eq!(
-        plan.mouse_click(regime_btn.x, regime_btn.y, &view),
-        PlanAction::OpenRegimePicker
+        plan.mouse_click(agents_button.x, agents_button.y, &view),
+        PlanAction::ChooseAgents
     );
 }
 

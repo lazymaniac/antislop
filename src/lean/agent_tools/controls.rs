@@ -188,42 +188,8 @@ impl Core {
         }
         let _graph = self.locks.graph();
         self.ensure_replacement_plan_allowed(conversation)?;
-        let selected_by_user = self.store.user_selected_team(conversation)?;
-        let saved_origin = self.store.team_origin(conversation)?;
-        let (submitted_team, explicit_team) = match args["team"].as_str() {
-            Some(name) => (Some(crate::lean::tasks::Team::parse(name)?), true),
-            None => (None, false),
-        };
-        if let (Some(selected), Some(submitted)) = (selected_by_user, submitted_team) {
-            require(
-                selected == submitted,
-                &format!(
-                    "the user selected rigor `{}`; keep that team in submit_plan or ask the user to change it",
-                    selected.name()
-                ),
-            )?;
-        }
-        // A recommendation is selected once per conversation. Redrafting a
-        // plan cannot silently turn it into a different rigor team.
-        let team = if saved_origin.is_some() {
-            self.store.team(conversation)?
-        } else {
-            submitted_team.unwrap_or_default()
-        };
-        let reason = args["team_reason"].as_str().unwrap_or_default().trim();
-        if explicit_team && saved_origin.is_none() {
-            require(
-                team == crate::lean::tasks::Team::default() || !reason.is_empty(),
-                "team_reason is required with a team other than `feature`: say why this work needs no more gates",
-            )?;
-        }
-        self.check_submitted_plan(conversation, tasks, &keep, team)?;
-        if team.planning_consultations() {
-            self.require_planning_inputs(conversation, turn)?;
-        }
-        if saved_origin.is_none() {
-            self.store.select_planned_team(conversation, team, reason)?;
-        }
+        self.check_submitted_plan(conversation, tasks, &keep)?;
+        self.require_planning_inputs(conversation, turn)?;
         self.record_result(turn, result)
     }
 

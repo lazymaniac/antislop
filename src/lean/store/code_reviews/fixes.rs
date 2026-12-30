@@ -4,17 +4,16 @@
 use super::outcomes::NEWEST;
 use super::*;
 use crate::lean::code_review::{FixScope, Outcome, PREVIEW_AGAIN};
-use crate::lean::prompts;
-use crate::lean::store::TeamOrigin;
+use crate::lean::store::session_agents::{choose_agents, forget_agents};
 use crate::lean::store::workflow::begin_planning;
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use serde_json::json;
 
 /// A fix to start in the session of its review.
 pub(in crate::lean) struct NewFix<'a> {
     pub review: &'a str,
     pub conversation: &'a str,
-    pub team: Team,
+    pub agents: AgentSet,
     /// The ids of the findings it takes, each of them marked.
     pub findings: &'a [&'a str],
     pub scope: &'a FixScope,
@@ -59,9 +58,8 @@ impl Store {
         self.transaction(|tx| {
             begin_planning(tx, fix.conversation, &fix.scope.summary, &request)?;
             let started = record_start(tx, fix)?;
-            let team = fix.team.name();
-            let reason = format!(prompts::template!(FIX_RIGOR_REASON), team = team);
-            Self::save_team_tx(tx, fix.conversation, fix.team, &reason, TeamOrigin::User)?;
+            forget_agents(tx, fix.conversation)?;
+            choose_agents(tx, fix.conversation, fix.agents)?;
             take_findings(tx, fix, started)
         })
     }

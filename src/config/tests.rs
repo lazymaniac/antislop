@@ -338,7 +338,7 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
     assert!(counts.providers < config.providers.len(), "{counts:?}");
     assert_eq!(counts.profiles, 0, "{counts:?}");
     assert_eq!(counts.routing, 0, "{counts:?}");
-    assert_eq!(counts.gate_routes, 0, "{counts:?}");
+    assert_eq!(counts.agent_routes, 0, "{counts:?}");
     // The compatibility wrapper returns the same first error.
     assert_eq!(config.validate().unwrap_err().to_string(), first[0].message);
 
@@ -349,7 +349,7 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
     assert_eq!(full_counts.providers, config.providers.len());
     assert_eq!(full_counts.profiles, config.profiles.len());
     assert_eq!(full_counts.routing, config.routing.len());
-    assert!(full_counts.gate_routes > 0);
+    assert!(full_counts.agent_routes > 0);
     assert_eq!(all, config.validation_issues());
 }
 
@@ -495,7 +495,7 @@ fn obsolete_configuration_is_rejected_without_echoing_values() {
 }
 
 #[test]
-fn required_rigor_routes_are_always_validated() {
+fn the_routes_of_optional_agents_are_always_validated() {
     let source = EXAMPLE_TOML;
     for kind in [
         WorkKind::Options,
@@ -528,9 +528,9 @@ fn ui_design_round_trips_through_serde_and_work_kind_names() {
 }
 
 #[test]
-fn advisory_ui_design_requires_no_routing_entry() {
+fn ui_design_requires_no_routing_entry() {
     // Example-shaped configurations never carried [routing.ui_design]; the
-    // advisory exemption keeps them valid across the upgrade.
+    // exemption keeps them valid across the upgrade.
     let mut config = Config::example();
     config.routing.remove(&WorkKind::UiDesign);
     assert!(!config.routing.contains_key(&WorkKind::UiDesign));

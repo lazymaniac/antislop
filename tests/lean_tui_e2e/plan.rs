@@ -224,19 +224,19 @@ fn pl_001_responsive_layout_and_navigation() {
     tui.key(b"b");
     helpers::settle(&mut tui);
 
-    // 3. Cycle bottom action buttons (Tab) and open Regime picker via header badge click & `M`.
+    // 3. Cycle bottom action buttons (Tab) and open the choice of agents by a
+    // click on the header badge and by `M`.
     tui.key(TAB);
     helpers::settle(&mut tui);
-    let (reg_x, reg_y) = tui.wait_text("regime:");
-    tui.click(reg_x, reg_y);
-    tui.wait_text("code-review");
+    let (badge_x, badge_y) = tui.wait_text("agents 7/8");
+    tui.click(badge_x, badge_y);
+    tui.wait_text("Who works on this goal");
     helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "code-review");
-    // Also verify hotkey `M` opens Rigor picker.
+    helpers::gone(&mut tui, "Who works on this goal");
     tui.key(b"M");
-    tui.wait_text("code-review");
+    tui.wait_text("Who works on this goal");
     helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "code-review");
+    helpers::gone(&mut tui, "Who works on this goal");
 
     // 4. Responsive breakpoints:
     // 80x24: width >= 60 && height < 30 => STILL side-by-side!
@@ -529,7 +529,6 @@ fn pl_003_review_revision_and_accept() {
 import re
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 revised_plan = {
-    "team": "small-change",
     "tasks": [
         {
             "id": "t1",
@@ -598,17 +597,6 @@ else:
         )
         .unwrap();
     }
-    fixture
-        .client()
-        .call(&antislop::lean::daemon::Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::SelectTeam {
-                conversation: fixture.conversation.clone(),
-                team: "small-change".into(),
-                reason: "E2E fixture rigor".into(),
-            },
-        ))
-        .unwrap();
-
     let mut tui = fixture.foreground(140, 36, Keyboard::Enhanced);
     tui.wait_text("Initial Plan");
     tui.assert_active();

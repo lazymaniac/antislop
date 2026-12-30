@@ -14,8 +14,8 @@ src
   catalog +catalog_models
   diagnostics +toml_error
   discovery/rows
-  discovery.rs DiscoveryControl,DiscoveryRun(C)
-  model CodeReviewUse(E) ProviderConfig(C)
+  discovery.rs DiscoveryControl,DiscoveryRun(C) +discover_models
+  model CodeReviewUse(E) Profile,ProviderConfig(C)
   resolution +resolve_command
   review_risks +account_selection,shipped
   risk_tests
@@ -62,6 +62,7 @@ src
    choices Choices(C)
    filter +mentions
    fix FixScope(C) +confirmed_fix
+   fix_agents +recommend
    freshness File,Version(C)
    inventory +check_title,inventory
    manifests +ecosystem_of,manifest_groups
@@ -73,7 +74,6 @@ src
    preview Previews(C)
    refusal +another_session_can
    reviewed Reviewed(C)
-   rigor +recommend
    scope
     pending +pending
     pin Pin(C)
@@ -217,9 +217,9 @@ src
     proposal
      helpers
       recording +plan_event_payload,record_plan_review_start
-      review +append_team_guidance
+      review
      helpers.rs +record_addressed_comments
-    proposal.rs +{checked_team,validate_code_review}_plan
+    proposal.rs +checked_plan
     repeat
     report/audit_run
     report.rs
@@ -323,7 +323,7 @@ src
     conversation +route
     history +route,session
     mod Context(C) +handle
-    planning/mod +check_plan,select_team
+    planning/mod +check_plan,choose_agents
     terminal +route
    lease +scope
    lifecycle/completion_actions
@@ -549,15 +549,15 @@ src
   store.rs Store(C) +now_ms
   task_failure +append_integration_report_entry
   tasks
-   agents/gates GatePlan(C)
-   agents.rs +with_{options,required_agents}
+   agents/gates Gate(C) +with_gates
+   agents.rs +{refresh_existing,with}_options
    artifact_outputs +validate_artifact_output
    bounds +bound,bound_cut
    effect +effect,report_effect
-   feature +feature_fixture,validate_feature_pipeline
    feedback +coverage,resets_card
    graph Dependents(C) +work_kind_name
    messages
+   order +prepared_fixture,validate_order
    plan +{order,planned}_graph
    prompts
     instructions +planner_instructions
@@ -565,7 +565,6 @@ src
     requirements +findings_{key,text}
     review +reviewer_{followup,prompt}
     worker +has_options_prerequisite,worker_turn_prompt
-   templates Team(E) +is_report_only_review_task
    validation/hygiene +hygiene_obligations,is_hygiene_obligation_id
    validation.rs +obligations_for,risks_note
   tasks.rs ChangeKind(E) TaskContract(C)
@@ -768,6 +767,7 @@ src
    layout
     cursor
     lines +{compute_visual,visual_text}_lines
+    mod +centered_rect
    message_inspector/format +body
    message_inspector.rs +formatted_card
    mod +in_ascii,without_color
@@ -924,7 +924,7 @@ src
      agents +on_{agent_final,turn_parked}
      approvals +on_approval_{escalated,resolved}
      check_tests
-     conversation +close_question,on_workflow
+     conversation +forget_agents,on_workflow
      graph +on_graph_{task,updated}
      mail +on_{comment,mail}
      mod +apply,arrival_seq
@@ -944,18 +944,18 @@ src
    findings/decisions +confirm_tool,require_decisions
    findings.rs +report_tool
    review +task_tool_result
-   tool_results +required_text
-   types TurnResult(E)
+   tool_results +required_text,tool_result
+   types Selection(C) TurnResult(E)
    validation +validate_session_branch_name
   workflow/reframing +retire_claimed_reframing
-  workflow.rs Workflow(C)
- lib +require
+  workflow.rs Workflow(C) +begin_interview
+ lib +invalid,require
  main
  transport
   frame
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 397,348 LOC · input 3,669,778 · output 5,985 tokens · state 305a7202fc52 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 391,697 LOC · input 3,613,759 · output 5,986 tokens · state ff0909f13f97 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

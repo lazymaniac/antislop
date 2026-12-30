@@ -57,7 +57,7 @@ pub(super) fn pending(fixture: &Fixture) -> Vec<(String, Option<String>)> {
 #[test]
 fn a_committed_orchestration_receipt_is_applied_once_without_rerunning_its_agent() {
     for role in [ORCHESTRATOR, PLANNER] {
-        let fixture = fixture(Team::NoQualityGates);
+        let fixture = fixture(AgentSet::NONE);
         let core = &fixture.core;
         let conversation = &fixture.conversation;
         let message = core
@@ -95,7 +95,7 @@ fn a_committed_orchestration_receipt_is_applied_once_without_rerunning_its_agent
 
 #[test]
 fn a_committed_reply_that_cannot_be_applied_names_its_turn() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let core = &fixture.core;
     let conversation = &fixture.conversation;
     let asked = turn(&fixture, PLANNER, 0, None, "");
@@ -124,7 +124,7 @@ fn a_committed_reply_that_cannot_be_applied_names_its_turn() {
 #[test]
 fn rejecting_the_plan_or_cancelling_the_task_leaves_nothing_to_recover() {
     {
-        let fixture = fixture(Team::NoQualityGates);
+        let fixture = fixture(AgentSet::NONE);
         let core = &fixture.core;
         let (plan_id, _) = plan(&fixture);
         turn(&fixture, PLAN_REVIEWER, 0, Some(&plan_id), "proposal");
@@ -137,7 +137,7 @@ fn rejecting_the_plan_or_cancelling_the_task_leaves_nothing_to_recover() {
         wait_for("orchestrator did not settle", || !core.busy());
     }
 
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let core = &fixture.core;
     let (plan_id, task) = plan(&fixture);
     turn(&fixture, &format!("worker:{task}"), 0, Some(&plan_id), "");
@@ -149,7 +149,7 @@ fn rejecting_the_plan_or_cancelling_the_task_leaves_nothing_to_recover() {
 
 #[test]
 fn a_finished_repair_is_not_interrupted_work_whatever_became_of_its_task() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let core = &fixture.core;
     let (plan_id, task) = plan(&fixture);
     for status in ["failed", "skipped", "needs_user"] {
@@ -188,7 +188,7 @@ fn a_finished_repair_is_not_interrupted_work_whatever_became_of_its_task() {
 
 #[test]
 fn an_earlier_audit_does_not_settle_a_later_one() {
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     let core = &fixture.core;
     let (plan_id, _) = plan(&fixture);
     core.store
@@ -215,7 +215,7 @@ fn an_earlier_audit_does_not_settle_a_later_one() {
 
 #[test]
 fn a_committed_task_review_is_reused_by_the_held_task() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let core = &fixture.core;
     let (plan_id, task) = plan(&fixture);
     let reviewed = turn(&fixture, &format!("reviewer:{task}"), 0, Some(&plan_id), "");
@@ -251,7 +251,7 @@ fn a_committed_task_review_is_reused_by_the_held_task() {
 
 #[test]
 fn a_queued_review_is_kept_apart_from_the_proposal() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let core = &fixture.core;
     let (plan_id, _) = plan(&fixture);
     turn(&fixture, PLAN_REVIEWER, 0, Some(&plan_id), "queued_review");

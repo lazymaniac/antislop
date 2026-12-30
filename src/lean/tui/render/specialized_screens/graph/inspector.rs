@@ -323,13 +323,7 @@ impl Preview<'_> {
             return;
         }
         // Newest first: the latest exchange stays visible on short terminals.
-        let messages: Vec<_> = view
-            .messages
-            .iter()
-            .rev()
-            .filter(|message| view.message_involves(message, key))
-            .take(3)
-            .collect();
+        let messages = view.recent_messages(key);
         if messages.is_empty() {
             self.text("No messages yet.", self.theme.dim(), self.remaining());
             return;

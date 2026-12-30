@@ -1,9 +1,10 @@
 //! Where the code of each marked finding is when a fix is previewed.
 
 use crate::project::{LONG, Project, commit, commit_index, run, write};
+use crate::support::contained_change;
 use antislop::lean::code_review::{FixCheck, FixPreview, Freshness, Scope};
 use antislop::lean::store::ReviewFinding;
-use antislop::lean::tasks::Team;
+use antislop::lean::tasks::AgentSet;
 use std::collections::BTreeMap;
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::PermissionsExt;
@@ -141,7 +142,7 @@ fn lines_are_found_on_main_in_the_working_tree_or_nowhere() {
     assert_eq!(judged(&project, &review), expected);
     let preview = preview(&project);
     assert_eq!(preview.fixes, 6);
-    assert_eq!(preview.recommendation.unwrap().team, Team::Feature);
+    assert_eq!(preview.recommendation.unwrap().agents, AgentSet::default());
 }
 
 #[test]
@@ -175,8 +176,8 @@ fn size_findings_are_matched_by_measuring_again() {
         (later, Freshness::NotOnMain),
     ]);
     assert_eq!(judged(&project, &review), before);
-    let team = preview(&project).recommendation.unwrap().team;
-    assert_eq!(team, Team::SmallChange);
+    let agents = preview(&project).recommendation.unwrap().agents;
+    assert_eq!(agents, contained_change());
 
     write(&project.root, "src/long.rs", &format!("// moved\n\n{LONG}"));
     write(&project.root, "src/spaces.rs", "fn spaces() {}\n");

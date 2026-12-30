@@ -80,7 +80,6 @@ impl Core {
         };
         let spec = TaskContract {
             quality_gate: false,
-            integration_batch: false,
             options_for: None,
             open_decisions: None,
             planning_inputs: Vec::new(),

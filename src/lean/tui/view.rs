@@ -2,7 +2,7 @@
 //! frontend that attaches later rebuilds the same state.
 
 use super::super::tasks::{
-    ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, UNKNOWN_ID_BYTES, bound, feedback_is_current,
+    AgentSet, ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, UNKNOWN_ID_BYTES, bound, feedback_is_current,
     recovery_outcome, resets_card, status,
 };
 use super::review::Requested;
@@ -436,7 +436,6 @@ pub struct TaskMeta {
     /// Approved historical result displayed while the replacement plan awaits consent.
     pub retained: bool,
     pub deferred: bool,
-    pub integration_batch: bool,
     pub outputs: Vec<String>,
     pub acceptance_criteria: Vec<crate::lean::tasks::AcceptanceCriterion>,
     pub result_inputs: Vec<crate::lean::tasks::ResultInput>,
@@ -451,9 +450,9 @@ pub struct TaskMeta {
 /// `plan-reviewer`, `auditor`, `worker:t1`, `reviewer:t1`.
 #[derive(Debug, Default)]
 pub struct View {
-    pub team: Option<crate::lean::tasks::Team>,
-    pub team_reason: String,
-    pub team_recommended: bool,
+    /// What the orchestrator suggested for the goal, until the user chose.
+    pub suggested_agents: Vec<crate::lean::tasks::SuggestedAgent>,
+    pub chosen_agents: Option<AgentSet>,
     pub plan_head_revision: i64,
     pub task_meta: HashMap<String, TaskMeta>,
     pub workflow_phase: Option<String>,
@@ -792,16 +791,17 @@ impl View {
         projection::apply(self, event, action_origin)
     }
 
-    /// Returns the active rigor/team template, defaulting to the runtime's `Feature` team.
-    pub fn active_rigor(&self) -> crate::lean::tasks::Team {
-        self.team.unwrap_or_default()
+    /// The optional agents of the goal, as the daemon would answer now.
+    pub fn goal_agents(&self) -> AgentSet {
+        let suggested = || crate::lean::store::suggested_set(&self.suggested_agents);
+        self.chosen_agents.unwrap_or_else(suggested)
     }
 
-    /// The rigor choice shown to the user before plan execution begins.
-    pub fn rigor_label(&self) -> &'static str {
-        self.team
-            .map(crate::lean::tasks::Team::name)
-            .unwrap_or("orchestrator deciding")
+    /// How many of the optional agents work on the goal.
+    pub fn agents_label(&self) -> String {
+        let count = |agents: AgentSet| agents.iter().count();
+        let chosen = count(self.goal_agents());
+        format!("agents {chosen}/{}", count(AgentSet::all()))
     }
 
     /// How much the writer of `task` changed so far; nothing is not worth a
@@ -1012,11 +1012,35 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn rigor_label_shows_pending_orchestrator_choice_then_selected_team() {
+    fn a_goal_has_its_suggested_agents_until_the_user_chooses() {
+        use crate::lean::tasks::OptionalAgent::{FinalAudit, Testing};
         let mut view = View::default();
-        assert_eq!(view.rigor_label(), "orchestrator deciding");
-        view.team = Some(crate::lean::tasks::Team::SecurityFix);
-        assert_eq!(view.rigor_label(), "security-fix");
+        assert_eq!(view.goal_agents(), AgentSet::default());
+        assert_eq!(view.agents_label(), "agents 7/8");
+        let suggested = json!([{"agent": "testing", "reason": "Touches retries"}]);
+        view.apply(&event(
+            1,
+            None,
+            "scope_confirmation_requested",
+            json!({"agents": suggested}),
+        ));
+        assert_eq!(view.goal_agents(), AgentSet::NONE.with(Testing));
+        assert_eq!(view.suggested_agents[0].reason, "Touches retries");
+        let chosen = json!({"agents": ["final_audit"]});
+        view.apply(&event(1, None, "agents_chosen", chosen.clone()));
+        assert_eq!(view.goal_agents(), AgentSet::NONE.with(FinalAudit));
+
+        view.apply(&event(1, None, "workflow", json!({"phase": "planning"})));
+        assert_eq!(view.goal_agents(), AgentSet::NONE.with(FinalAudit));
+        let next_goal = json!({"phase": "interview", "interview_entry": true});
+        for start in [
+            ("workflow", next_goal),
+            ("code_review_fix_started", json!({})),
+        ] {
+            view.apply(&event(1, None, "agents_chosen", chosen.clone()));
+            view.apply(&event(1, None, start.0, start.1));
+            assert_eq!(view.goal_agents(), AgentSet::default());
+        }
     }
 
     #[test]

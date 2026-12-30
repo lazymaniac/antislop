@@ -4,31 +4,21 @@ use unicode_segmentation::UnicodeSegmentation;
 
 impl InputBuffer {
     pub fn move_up(&mut self, width: usize) {
-        self.clamp_cursor();
-        let (current_col, current_row) = self.visual_cursor(width);
-        if current_row == 0 {
-            return;
-        }
-        let target_col = self.preferred_col.unwrap_or(current_col);
-        self.preferred_col = Some(target_col);
-        let lines = compute_visual_lines(&self.text, width);
-        let target_row = current_row - 1;
-        let target_line = &lines[target_row];
-        self.cursor = Self::find_byte_for_col(target_line, target_col, &self.text);
+        self.move_vertical(width, -1);
     }
 
     pub fn move_down(&mut self, width: usize) {
+        self.move_vertical(width, 1);
+    }
+
+    fn move_vertical(&mut self, width: usize, delta: isize) {
         self.clamp_cursor();
-        let (current_col, current_row) = self.visual_cursor(width);
         let lines = compute_visual_lines(&self.text, width);
-        if current_row + 1 >= lines.len() {
-            return;
+        let (column, row) = self.visual_cursor_from_lines(&lines);
+        if let Some(line) = row.checked_add_signed(delta).and_then(|i| lines.get(i)) {
+            let target = *self.preferred_col.get_or_insert(column);
+            self.cursor = Self::find_byte_for_col(line, target, &self.text);
         }
-        let target_col = self.preferred_col.unwrap_or(current_col);
-        self.preferred_col = Some(target_col);
-        let target_row = current_row + 1;
-        let target_line = &lines[target_row];
-        self.cursor = Self::find_byte_for_col(target_line, target_col, &self.text);
     }
 
     fn find_byte_for_col(line: &VisualLineInfo, target_col: u16, text: &str) -> usize {
@@ -122,8 +112,7 @@ impl InputBuffer {
     }
 
     pub fn on_last_row(&self, width: usize) -> bool {
-        let (_, row) = self.visual_cursor(width);
-        let lines = self.visual_line_count(width);
-        row + 1 >= lines
+        let lines = compute_visual_lines(&self.text, width);
+        self.visual_cursor_from_lines(&lines).1 + 1 >= lines.len()
     }
 }

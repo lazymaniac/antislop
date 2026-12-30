@@ -91,7 +91,6 @@ impl App {
             return;
         }
         self.sync_native_views();
-        self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
             super::chrome::compact_attention_badge(frame, self, theme);
             super::overlays::draw_foreground(self, frame, theme);
@@ -730,7 +729,6 @@ mod tests {
     fn header_links_open_pickers_and_current_session_stays_underlined() {
         let mut app = App::test_app();
         app.conversation = "active".into();
-        app.view.team = Some(crate::lean::tasks::Team::SmallChange);
         app.projects.push(workspace::ProjectConn {
             path: "test".into(),
             name: "Project 👩‍💻é".into(),
@@ -746,7 +744,6 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         for (command, kind, label) in [
             (Command::Projects, Kind::Projects, "Project 👩‍💻é"),
-            (Command::OpenRigorPicker, Kind::Rigor, "small-change"),
             (
                 Command::SwitchConversation,
                 Kind::Conversations,

@@ -1,7 +1,7 @@
 use super::*;
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, FIXES_DESK};
 use crate::lean::code_review::{PART_ROLES, PROJECT_DESK, SUMMARY_ROLE};
-use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
+use crate::lean::tasks::{OptionalAgent, work_kind_name};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
 
@@ -63,11 +63,15 @@ fn compound_target_name(rest: &str, label: &str, fallback: &str) -> String {
     }
 }
 
-fn family_specialist(family: &str) -> Option<&'static PredefinedAgent> {
-    let kind = family.strip_prefix("planning-")?;
-    FEATURE_SPECIALISTS
-        .iter()
-        .find(|specialist| work_kind_name(specialist.kind) == kind)
+fn family_specialist(family: &str) -> Option<OptionalAgent> {
+    let name = family.strip_prefix("planning-")?;
+    let mut agents = OptionalAgent::ALL.into_iter();
+    agents.find(|agent| {
+        agent.prepares_plan()
+            && agent
+                .kind()
+                .is_some_and(|kind| work_kind_name(kind) == name)
+    })
 }
 
 pub(in crate::lean::tui) fn planning_family(role: &str) -> Option<&str> {
@@ -79,7 +83,7 @@ pub(in crate::lean::tui) fn is_planning_family(key: &str) -> bool {
     family_specialist(key).is_some()
 }
 
-pub(in crate::lean::tui) fn planning_specialist(key: &str) -> Option<&'static PredefinedAgent> {
+pub(in crate::lean::tui) fn planning_specialist(key: &str) -> Option<OptionalAgent> {
     family_specialist(planning_family(key).unwrap_or(key))
 }
 
@@ -121,7 +125,7 @@ pub(in crate::lean::tui) fn capitalized(text: &str) -> String {
 /// A human name for an agent key.
 pub fn agent_name(key: &str) -> String {
     if let Some(specialist) = planning_specialist(key) {
-        return specialist.title.into();
+        return specialist.title().into();
     }
     if let Some((desk, looks)) = review_desk(key) {
         return review_agent_name(desk, looks);

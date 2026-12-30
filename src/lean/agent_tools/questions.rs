@@ -268,9 +268,6 @@ impl Core {
         let orchestrator = matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR);
         let allowed = match tool {
             "ask_user" => (role == PLANNER && !interviewing) || orchestrator,
-            "open_code_review" => {
-                orchestrator && interviewing && self.offers_review_screen(conversation)?
-            }
             _ => orchestrator && interviewing,
         };
         require(allowed, "the tool is unavailable for this role or phase")?;

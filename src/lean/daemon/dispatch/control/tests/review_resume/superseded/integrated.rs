@@ -27,19 +27,12 @@ echo '{{"type":"turn.completed"}}'
     interactive(&cli);
 }
 
-fn batch_specs() -> Vec<Value> {
-    let mut last = writer_spec("integration");
-    last["integration_batch"] = json!(true);
-    last["depends_on"] = json!(["t1", "t2"]);
-    vec![writer_spec("t1"), writer_spec("t2"), last]
-}
-
-/// Holds the final integration task whose conflict repair a forced stop cut off.
-fn held_batch_repair() -> (Fixture, String) {
-    let fixture = fixture(Team::NoQualityGates);
+/// Holds the task whose conflict repair a forced stop cut off.
+fn held_repair() -> (Fixture, String) {
+    let fixture = fixture(AgentSet::NONE);
     commit_source(&fixture);
     conflicting_writers(&fixture);
-    let plan = start_planned(&fixture, &batch_specs())[0].plan_id.clone();
+    let plan = start_planned(&fixture, &two_writers())[0].plan_id.clone();
     wait_for("the conflict repair did not start", || {
         root(&fixture).join("repairing").exists()
     });
@@ -57,19 +50,22 @@ fn delivered(fixture: &Fixture) {
 
 #[test]
 fn a_repair_cut_off_by_a_forced_stop_runs_again_and_leaves_no_claim() {
-    let (fixture, plan) = held_batch_repair();
+    let (fixture, plan) = held_repair();
     assert_eq!(claims(&fixture), ["turn", "repair"]);
 
     release(&fixture);
     continue_session(&fixture);
     delivered(&fixture);
 
-    let integration = fixture.core.task(&plan, "integration").unwrap();
-    assert_eq!(integration.status, "approved");
+    for id in ["t1", "t2"] {
+        assert_eq!(fixture.core.task(&plan, id).unwrap().status, "approved");
+    }
     let project = root(&fixture).join("project");
-    let source = format!("{}:source.txt", integration.result.unwrap());
-    let landed = git::git(&project, &["show", &source]).unwrap().stdout;
-    assert_eq!(landed, b"resolved\n", "a producer was dropped unrepaired");
+    let session = fixture
+        .core
+        .session_worktree(&fixture.conversation, &project);
+    let landed = std::fs::read(session.unwrap().join("source.txt")).unwrap();
+    assert_eq!(landed, b"resolved\n", "a writer was dropped unrepaired");
     assert!(claims(&fixture).is_empty(), "{:?}", claims(&fixture));
     assert_quiet_restart(fixture);
 }

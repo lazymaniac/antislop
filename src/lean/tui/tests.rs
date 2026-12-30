@@ -2225,42 +2225,36 @@ fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
 }
 
 #[test]
-fn rigor_key_opens_the_workflow_rigor_picker_from_chat_and_graph() {
+fn m_opens_the_agents_of_the_goal_from_chat_and_graph() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("draft stays here");
     assert!(app.key(key_press(KeyCode::Char('M'))));
-    assert!(matches!(
-        app.picker.as_ref().map(|picker| picker.kind),
-        Some(Kind::Rigor)
-    ));
+    assert!(app.agent_choice.is_some());
     assert_eq!(app.input.text, "draft stays here");
 
-    app.picker = None;
+    app.agent_choice = None;
     app.set_focus(Focus::Graph);
     assert!(app.key(key_press(KeyCode::Char('M'))));
-    assert!(matches!(
-        app.picker.as_ref().map(|picker| picker.kind),
-        Some(Kind::Rigor)
-    ));
+    assert!(app.agent_choice.is_some());
     assert!(app.graph_expanded.is_none());
 }
 
 #[test]
-fn ctrl_enter_sends_chat_and_m_opens_the_workflow_rigor_picker() {
+fn ctrl_enter_sends_chat_and_m_opens_the_agents() {
     // Enter and Ctrl+Enter both belong to chat or a waiting decision, so neither
-    // may open the rigor picker; `M` does.
+    // may open the optional agents; `M` does.
     let mut app = test_app();
     app.set_focus(Focus::Graph);
     let enter = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
 
     assert!(app.key(enter));
-    assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
+    assert!(app.agent_choice.is_none(), "Ctrl+Enter opened the agents");
 
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("send this, do not open a picker");
     assert!(app.key(enter));
-    assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
+    assert!(app.agent_choice.is_none(), "Ctrl+Enter opened the agents");
     assert_eq!(
         app.pending_send.as_deref(),
         Some("send this, do not open a picker")
@@ -2269,10 +2263,7 @@ fn ctrl_enter_sends_chat_and_m_opens_the_workflow_rigor_picker() {
 
     app.navigation.focus = NavigationFocus::Navigation;
     assert!(app.key(key_press(KeyCode::Char('M'))));
-    assert!(matches!(
-        app.picker.as_ref().map(|picker| picker.kind),
-        Some(Kind::Rigor)
-    ));
+    assert!(app.agent_choice.is_some());
 }
 
 #[test]
@@ -3044,13 +3035,13 @@ fn app_draw_transcript_empty_state() {
         if focus == NavigationFocus::Composer {
             assert!(!text.contains("Press i"), "{text}");
             assert!(
-                text.contains("Press Esc before : to open the palette or M to pick rigor"),
+                text.contains("Press Esc before : to open the palette or M to choose agents"),
                 "{text}"
             );
         } else {
             assert!(
                 text.contains("Press i to write a message")
-                    && text.contains("M to pick rigor, or : to open the palette"),
+                    && text.contains("M to choose agents, or : to open the palette"),
                 "{text}"
             );
         }

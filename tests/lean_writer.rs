@@ -1,6 +1,9 @@
 mod common;
 mod support;
-use antislop::{config::Config, lean::Core};
+use antislop::{
+    config::Config,
+    lean::{Core, tasks::AgentSet},
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -193,7 +196,7 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": session, "s
     (codex, agy)
 }
 
-/// Provider configuration for writer lifecycle fixtures. Rigor selects the pipeline.
+/// Provider configuration for writer lifecycle fixtures.
 fn config_with(codex: &Path, agy: &Path, change: impl Fn(String) -> String) -> Config {
     let text = common::fixture_config_toml(codex, Some(agy))
         .replace("local_commits = true", "local_commits = false");
@@ -225,7 +228,7 @@ fn project(dir: &Path) -> std::path::PathBuf {
 }
 
 fn run_plan(core: &std::sync::Arc<Core>, project: &Path) -> String {
-    run_plan_with_team(core, project, antislop::lean::tasks::Team::SmallChange)
+    run_plan_with_agents(core, project, support::contained_change())
 }
 
 /// Runs the plan and returns the session's checkout too. It and the task
@@ -240,18 +243,14 @@ fn run_plan_keeping_checkout(
     (conversation, session)
 }
 
-fn run_plan_with_team(
-    core: &std::sync::Arc<Core>,
-    project: &Path,
-    team: antislop::lean::tasks::Team,
-) -> String {
+fn run_plan_with_agents(core: &std::sync::Arc<Core>, project: &Path, agents: AgentSet) -> String {
     let conversation = support::fixture_conversation_with_requirements(
         core,
         project,
         "Add a greeting by creating hello.txt.",
     )
     .unwrap();
-    support::select_fixture_team(&project.join(".antislop"), &conversation.id, team);
+    support::choose_fixture_agents(&project.join(".antislop"), &conversation.id, agents);
     core.send(&conversation.id, "add a greeting").unwrap();
     let deadline = Instant::now() + Duration::from_secs(120);
     let plan = loop {
@@ -640,7 +639,7 @@ fn the_default_pipeline_finishes_every_task_of_a_session() {
     std::fs::write(&agy, script.replace("\"git diff\" in prompt", "True")).unwrap();
     let config = config_with(&codex, &agy, |text| text);
     let core = Core::open(&project.join(".antislop"), config).unwrap();
-    let conversation = run_plan_with_team(&core, &project, antislop::lean::tasks::Team::Feature);
+    let conversation = run_plan_with_agents(&core, &project, AgentSet::default());
 
     let plan = core.store.latest_plan(&conversation).unwrap();
     assert!(plan.len() >= 5, "options and gates join the plan");
@@ -730,10 +729,10 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         .unwrap();
         let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
         let conversation = support::fixture_conversation(&core, &project).unwrap();
-        support::select_fixture_team(
+        support::choose_fixture_agents(
             &project.join(".antislop"),
             &conversation.id,
-            antislop::lean::tasks::Team::NoQualityGates,
+            AgentSet::NONE,
         );
         core.send(&conversation.id, "add a greeting").unwrap();
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -955,11 +954,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
 
     let core = Core::open(&project.join(".antislop"), config).unwrap();
     let conversation = support::fixture_conversation(&core, &project).unwrap();
-    support::select_fixture_team(
-        &project.join(".antislop"),
-        &conversation.id,
-        antislop::lean::tasks::Team::NoQualityGates,
-    );
+    support::choose_fixture_agents(&project.join(".antislop"), &conversation.id, AgentSet::NONE);
     core.send(&conversation.id, "add a greeting").unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -990,10 +985,9 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
     let dependents: Vec<_> = held
         .iter()
         .filter(|task| {
-            task.spec["integration_batch"] != true
-                && task.spec["depends_on"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().any(|id| id == "t1"))
+            task.spec["depends_on"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == "t1"))
         })
         .collect();
     let checkout = std::fs::read_to_string(dir.path().join("calls.jsonl"))
@@ -1968,8 +1962,7 @@ fn a_long_function_goes_back_to_the_writer_in_the_same_turn() {
     );
     std::fs::write(&agy, script.replace(writes, &long_until_told)).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation =
-        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::NoQualityGates);
+    let conversation = run_plan_with_agents(&core, &project, AgentSet::NONE);
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!((task.status.as_str(), task.round), ("approved", 1));
@@ -2005,8 +1998,7 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation =
-        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::NoQualityGates);
+    let conversation = run_plan_with_agents(&core, &project, AgentSet::NONE);
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!(task.status, "approved", "{:?}", task.report);

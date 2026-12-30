@@ -6,7 +6,7 @@ use antislop::{
     lean::{
         Core, RecoveryAction, Startup, TaskRecoveryRequest,
         store::{AgentMessage, Mail, Task, Turn},
-        tasks::{self, TaskContract},
+        tasks::{self, AgentSet, OptionalAgent, TaskContract},
     },
 };
 use rusqlite::{Connection, params};
@@ -28,17 +28,17 @@ fn writer(id: &str) -> Value {
 
 fn run(
     plan: Value,
-    team: tasks::Team,
+    agents: AgentSet,
     report: &str,
     implementation: &str,
     claim: &str,
 ) -> (Vec<antislop::lean::store::Task>, Vec<Value>, Vec<Value>) {
-    run_with_requirement(plan, team, report, implementation, claim, "A")
+    run_with_requirement(plan, agents, report, implementation, claim, "A")
 }
 
 fn run_with_requirement(
     plan: Value,
-    team: tasks::Team,
+    agents: AgentSet,
     report: &str,
     implementation: &str,
     claim: &str,
@@ -46,7 +46,7 @@ fn run_with_requirement(
 ) -> (Vec<antislop::lean::store::Task>, Vec<Value>, Vec<Value>) {
     run_scenario(
         plan,
-        team,
+        agents,
         report,
         implementation,
         claim,
@@ -57,27 +57,7 @@ fn run_with_requirement(
 
 fn run_scenario(
     plan: Value,
-    team: tasks::Team,
-    report: &str,
-    implementation: &str,
-    claim: &str,
-    required_format: &str,
-    scenario: &str,
-) -> (Vec<antislop::lean::store::Task>, Vec<Value>, Vec<Value>) {
-    run_scenario_with_team(
-        plan,
-        team,
-        report,
-        implementation,
-        claim,
-        required_format,
-        scenario,
-    )
-}
-
-fn run_scenario_with_team(
-    plan: Value,
-    team: tasks::Team,
+    agents: AgentSet,
     report: &str,
     implementation: &str,
     claim: &str,
@@ -137,17 +117,7 @@ fn run_scenario_with_team(
     )
     .unwrap();
     let conversation = support::fixture_conversation(&core, &project).unwrap();
-    {
-        // Integration tests exercise the Core scheduler directly, so seed the
-        // same persisted user choice that the daemon's select_team action writes.
-        Connection::open(project.join(".antislop/core.db"))
-            .unwrap()
-            .execute(
-                "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
-                params![conversation.id, team.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
-            )
-            .unwrap();
-    }
+    support::choose_fixture_agents(&project.join(".antislop"), &conversation.id, agents);
     let mut accepted_plans = HashSet::new();
     let mut idle = || {
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -304,20 +274,31 @@ fn run_scenario_with_team(
     (tasks, calls, events)
 }
 
+/// A contained change, with either form of the code quality check.
+fn either_quality_check() -> [AgentSet; 2] {
+    let short = support::contained_change();
+    [short, short.with(OptionalAgent::CodeQuality)]
+}
+
 const REPORT: &str = "A: direct; B: index. Criteria: correctness, complexity. B adds needless state. Selected evidence: direct covers required format.\nSelected: A";
 
 #[test]
 fn orchestrator_plan_is_completed_before_each_writer_runs() {
-    for team in [tasks::Team::SmallChange, tasks::Team::Refactoring] {
-        let (stored, calls, events) =
-            run(json!({"tasks":[writer("w")]}), team, REPORT, "selected", "");
+    for agents in either_quality_check() {
+        let (stored, calls, events) = run(
+            json!({"tasks":[writer("w")]}),
+            agents,
+            REPORT,
+            "selected",
+            "",
+        );
         let specs: Vec<TaskContract> = stored
             .iter()
             .map(|t| serde_json::from_value(t.spec.clone()).unwrap())
             .collect();
         assert_eq!(tasks::with_options(specs.clone()), specs);
         let input: Vec<TaskContract> = vec![serde_json::from_value(writer("w")).unwrap()];
-        let normalize = |input| tasks::with_options(tasks::with_team_gates(input, team));
+        let normalize = |input| tasks::with_options(tasks::with_gates(input, agents));
         assert_eq!(normalize(input.clone()), normalize(input));
         assert!(
             specs
@@ -431,7 +412,7 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
 fn options_worker_review_and_repair_rounds_share_one_checkout_in_role_order() {
     let (stored, calls, _) = run_scenario(
         json!({"tasks":[writer("w")]}),
-        tasks::Team::SmallChange,
+        support::contained_change(),
         REPORT,
         "A",
         "",
@@ -513,7 +494,7 @@ fn shared_analysis_never_substitutes_for_dedicated_options() {
     x["depends_on"] = json!(["shared", "w"]);
     let (stored, calls, _) = run(
         json!({"tasks":[{"id":"shared","title":"shared","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Compare formats","change_kind": "none", "kind":"options","reviewer":{"summary": "selection"}},w,x]}),
-        tasks::Team::SmallChange,
+        support::contained_change(),
         REPORT,
         "A",
         "",
@@ -561,7 +542,7 @@ fn only_reviewer_verdict_can_approve_worker_claims_and_departures() {
     ] {
         let (stored, calls, events) = run_with_requirement(
             json!({"tasks":[writer("w")]}),
-            tasks::Team::SmallChange,
+            support::contained_change(),
             REPORT,
             "B",
             claim,
@@ -621,9 +602,10 @@ fn only_reviewer_verdict_can_approve_worker_claims_and_departures() {
 
 #[test]
 fn read_only_plan_runs_without_generated_options_or_quality_writers() {
-    for team in [tasks::Team::SmallChange, tasks::Team::Refactoring] {
+    for agents in either_quality_check() {
         let input = json!({"id":"inspect", "title":"Inspect files", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read the repository contract", "change_kind": "none", "kind":"analysis",   "reviewer":{"summary": "read-only findings"}});
-        let (stored, calls, events) = run(json!({"tasks":[input.clone()]}), team, REPORT, "A", "");
+        let (stored, calls, events) =
+            run(json!({"tasks":[input.clone()]}), agents, REPORT, "A", "");
         assert_eq!(
             stored.len(),
             1,
@@ -666,10 +648,12 @@ fn read_only_plan_runs_without_generated_options_or_quality_writers() {
 }
 
 #[test]
-fn security_fix_needs_no_options_selection() {
-    let (stored, calls, _) = run_scenario_with_team(
+fn a_plan_without_the_options_agent_gives_its_writer_no_selection() {
+    let (stored, calls, _) = run_scenario(
         json!({"tasks":[writer("w")]}),
-        tasks::Team::SecurityFix,
+        support::contained_change()
+            .without(OptionalAgent::Options)
+            .with(OptionalAgent::SecurityPerformance),
         REPORT,
         "A",
         "",
@@ -699,10 +683,10 @@ fn security_fix_needs_no_options_selection() {
 }
 
 #[test]
-fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_order() {
-    let (stored, calls, events) = run_scenario_with_team(
+fn a_contained_change_runs_options_static_checks_and_tests_in_core_order() {
+    let (stored, calls, events) = run_scenario(
         json!({"tasks":[writer("w")]}),
-        tasks::Team::SmallChange,
+        support::contained_change(),
         REPORT,
         "A",
         "",
@@ -811,87 +795,10 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
     }
 }
 
-#[test]
-fn small_change_policy_boundaries_match_core_scheduled_graph() {
-    let writer_plan = json!({"tasks":[writer("w")]});
-    let cases = [
-        (
-            tasks::Team::SmallChange,
-            vec!["w", "w-options", "review-testing", "code-quality"],
-        ),
-        (
-            tasks::Team::SecurityFix,
-            vec![
-                "w",
-                "code-quality",
-                "review-testing",
-                "security-performance-audit",
-            ],
-        ),
-    ];
-    for (team, expected) in cases {
-        let scenario = team.name();
-        let (stored, calls, events) =
-            run_scenario_with_team(writer_plan.clone(), team, REPORT, "A", "", "A", scenario);
-        let mut actual: Vec<_> = stored
-            .iter()
-            .map(|task| task.spec["id"].as_str().unwrap())
-            .collect();
-        actual.sort_unstable();
-        let mut expected = expected;
-        expected.sort_unstable();
-        assert_eq!(actual, expected, "{scenario}");
-        assert!(
-            stored.iter().all(|task| task.status == "approved"),
-            "{scenario}"
-        );
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|call| {
-                    stored
-                        .iter()
-                        .any(|task| call["reviewed"] == task.spec["id"])
-                })
-                .count(),
-            stored.len(),
-            "every scheduled task needs a reviewer in {scenario}"
-        );
-        assert!(events.iter().any(|event| event["status"] == "approved"));
-    }
-
-    let (stored, calls, events) = run_scenario_with_team(
-        json!({"tasks":[{"id":"inspect","title":"Inspect","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read only","change_kind":"none","kind":"analysis","reviewer":{"summary":"report findings"}}]}),
-        tasks::Team::SmallChange,
-        REPORT,
-        "A",
-        "",
-        "A",
-        "non-code",
-    );
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].spec["id"], "inspect");
-    assert_eq!(stored[0].spec["kind"], "analysis");
-    assert!(stored[0].spec["options_for"].is_null());
-    assert_eq!(stored[0].status, "approved");
-    assert_eq!(
-        calls.iter().filter(|call| call["worker"] == true).count(),
-        1
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call["reviewed"] == stored[0].spec["id"])
-            .count(),
-        1
-    );
-    assert!(events.iter().any(|event| event["status"] == "approved"));
-}
-
 fn assert_core_delivery(scenario: &str) {
     let (stored, calls, _) = run_scenario(
         json!({"tasks":[writer("w")]}),
-        tasks::Team::SmallChange,
+        support::contained_change(),
         REPORT,
         "selected",
         "",
@@ -1064,7 +971,7 @@ fn an_independently_reviewed_local_choice_can_select_b() {
                 {"id":"B","approach":"Write format B","tradeoffs":"Compatible with existing files"}]}});
     let (tasks, calls, _) = run_with_requirement(
         json!({"tasks":[owner]}),
-        tasks::Team::SmallChange,
+        support::contained_change(),
         &report.to_string(),
         "B",
         "",
@@ -1152,13 +1059,7 @@ impl ForceStopFixture {
         let state = project.join(".antislop");
         let core = Core::open(&state, Config::from_toml(&config_toml).unwrap()).unwrap();
         let conversation = support::fixture_conversation(&core, &project).unwrap().id;
-        Connection::open(state.join("core.db"))
-            .unwrap()
-            .execute(
-                "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
-                params![conversation, tasks::Team::SmallChange.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
-            )
-            .unwrap();
+        support::choose_fixture_agents(&state, &conversation, support::contained_change());
         (
             Self {
                 dir,
@@ -1245,6 +1146,18 @@ impl ForceStopFixture {
         let task = approved.unwrap();
         assert_eq!(task.round, round, "{task:?}");
         task
+    }
+
+    /// Waits until the session finished for the `times`-th time.
+    fn wait_completed(&mut self, core: &Arc<Core>, times: usize) {
+        let conversation = self.conversation.clone();
+        self.wait_until(core, |core| {
+            let events = core.store.events_since(&conversation, 0, 100_000).unwrap();
+            let completed = events
+                .iter()
+                .filter(|event| event.kind == "session_completed");
+            completed.count() >= times
+        });
     }
 
     fn save_result(&self, turn: &Turn, result: &Value) {
@@ -2006,16 +1919,23 @@ fn explicit_work_after_an_approved_round_runs_the_worker_in_the_next_round() {
     }
 }
 
+/// A finished session keeps its result on its branch only, so that is where the
+/// user discards it.
 #[test]
 fn follow_up_work_lands_a_discarded_change_again() {
     let (mut fixture, core) = ForceStopFixture::open(json!({"tasks": [writer("w")]}), "");
     core.send(&fixture.conversation, "Implement selected format")
         .unwrap();
     let task = fixture.wait_approved(&core, 1);
+    fixture.wait_completed(&core, 1);
     let branch = support::session_branch(&core, &fixture.conversation);
-    let session =
-        support::session_worktree_if_present(&fixture.dir.path().join("project"), &branch).unwrap();
-    std::fs::remove_file(session.join("result-w.txt")).unwrap();
+    let project = fixture.dir.path().join("project");
+    let checkout = fixture.dir.path().join("discarding");
+    let directory = checkout.to_str().unwrap();
+    common::git_output(&project, &["worktree", "add", "-q", directory, &branch]);
+    common::git_output(&checkout, &["rm", "-q", "result-w.txt"]);
+    common::git_output(&checkout, &["commit", "-q", "-m", "discard the change"]);
+    common::git_output(&project, &["worktree", "remove", directory]);
 
     fixture.message_worker(
         &core,
@@ -2023,7 +1943,9 @@ fn follow_up_work_lands_a_discarded_change_again() {
         "The landed change was discarded. Apply it again.",
     );
     fixture.wait_approved(&core, 2);
-    assert!(session.join("result-w.txt").exists());
+    fixture.wait_completed(&core, 2);
+    let landed = common::git_output(&project, &["show", &format!("{branch}:result-w.txt")]);
+    assert_eq!(landed, b"A");
 }
 
 #[test]

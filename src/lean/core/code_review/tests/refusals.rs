@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::lean::code_review::FixCheck;
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use std::fs;
 
 pub(super) fn refused(fixture: &Fixture) -> String {
@@ -64,7 +64,7 @@ fn a_fix_starts_beside_its_running_review_and_beside_no_other_work() {
     let (review, _) = held_review(&fixture);
     let (core, conversation) = (&fixture.core, &fixture.conversation);
     let token = previewed_fix(&fixture, &review);
-    let fix = || core.fix_findings(conversation, &token, Team::SmallChange);
+    let fix = || core.fix_findings(conversation, &token, AgentSet::default());
     let refused = || fix().unwrap_err().to_string();
     let flag = || Arc::new(AtomicBool::new(false));
 

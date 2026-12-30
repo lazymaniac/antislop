@@ -505,11 +505,11 @@ fn plan_review_does_not_require_a_context_scout_for_code_changes() {
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
         .unwrap()
         .id;
-    rusqlite::Connection::open(dir.path().join("state/core.db"))
-        .unwrap().execute(
-            "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,'small-change','Contained code fixture',?2,0,1,'user')",
-            rusqlite::params![conversation, antislop::lean::tasks::TEAM_VERSION],
-        ).unwrap();
+    support::choose_fixture_agents(
+        &dir.path().join("state"),
+        &conversation,
+        support::contained_change(),
+    );
     core.send(&conversation, "change a.rs").unwrap();
     wait_until("plan reviewer started", || {
         std::fs::read_to_string(dir.path().join("prompts.jsonl"))

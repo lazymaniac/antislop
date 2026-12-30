@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::core::plan::helpers::*;
+use crate::lean::tasks::{AgentSet, OptionalAgent};
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
@@ -14,141 +15,102 @@ fn task_role_recognizes_only_explicit_worker_and_reviewer_addresses() {
     }
 }
 
-#[test]
-fn finalization_derives_options_and_gates_from_rigor() {
-    let writer: TaskContract = serde_json::from_value(json!({"id":"writer","title":"Write","goal":"Deliver behavior","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Behavior works"}]})).unwrap();
-    for team in [
-        tasks::Team::Feature,
-        tasks::Team::SmallChange,
-        tasks::Team::Refactoring,
-        tasks::Team::SecurityFix,
-        tasks::Team::NoQualityGates,
-    ] {
-        let plan = finalize_team_plan(vec![writer.clone()], team);
-        assert_eq!(plan.iter().any(|t| t.options_for.is_some()), team.options());
-        let kinds = plan
-            .iter()
-            .filter(|t| t.quality_gate)
-            .map(|t| t.kind)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(kinds, team.gates().iter().copied().collect());
-        assert_eq!(plan, finalize_team_plan(plan.clone(), team));
-    }
+/// The plan as the runtime runs it, with none of its work done yet.
+fn finalized(specs: Vec<TaskContract>, agents: AgentSet) -> Vec<TaskContract> {
+    finalize_plan(specs, agents, &Default::default())
+}
+
+fn code_writer() -> TaskContract {
+    serde_json::from_value(json!({
+        "id":"writer", "title":"Write", "goal":"Deliver behavior",
+        "kind":"implementation", "change_kind":"code",
+        "acceptance_criteria":[{"id":"C1","text":"Behavior works"}],
+    }))
+    .unwrap()
+}
+
+/// The usual agents, all but one of them, only one, and nobody.
+fn selections() -> Vec<AgentSet> {
+    let usual = AgentSet::default();
+    let missing = OptionalAgent::ALL.map(|agent| usual.without(agent));
+    let single = OptionalAgent::ALL.map(|agent| AgentSet::NONE.with(agent));
+    missing
+        .into_iter()
+        .chain(single)
+        .chain([usual, AgentSet::NONE])
+        .collect()
 }
 
 #[test]
-fn code_review_selection_accepts_only_report_only_review_tasks() {
-    use crate::lean::core::plan::proposal::checked_team_plan;
-
-    let config = Config::example();
-
-    let analysis: TaskContract = serde_json::from_value(json!({
-        "id":"review", "title":"Review target", "goal":"Inspect target and report verified findings without edits.",
-        "change_kind":"none", "kind":"analysis",
-        "acceptance_criteria":[{"id":"C1","text":"The report states scope, verdict, evidence and limits"}]
-    })).unwrap();
-    let checked = checked_team_plan(
-        std::slice::from_ref(&analysis),
-        &config,
-        tasks::Team::CodeReview,
-    )
-    .unwrap();
-    assert_eq!(checked.len(), 1, "code-review adds no gates or options");
-    assert_eq!(checked[0].id, "review");
-    assert!(tasks::is_report_only_review_task(&checked[0]));
-    assert_eq!(checked[0].change_kind(), tasks::ChangeKind::None);
-    assert!(!checked[0].quality_gate && checked[0].options_for.is_none());
-    let ordinary = checked_team_plan(&checked, &config, tasks::Team::Feature).unwrap();
-    assert!(!tasks::is_report_only_review_task(&ordinary[0]));
-
-    let mut forbidden = Vec::new();
-    let mut code = analysis.clone();
-    code.change_kind = tasks::ChangeKind::Code;
-    forbidden.push(code);
-    let mut artifact = analysis.clone();
-    artifact.change_kind = tasks::ChangeKind::Artifact;
-    artifact.outputs = vec!["review.md".into()];
-    forbidden.push(artifact);
-    for kind in [
-        WorkKind::Implementation,
-        WorkKind::Options,
-        WorkKind::Writing,
-        WorkKind::Delivery,
-    ] {
-        let mut task = analysis.clone();
-        task.kind = kind;
-        forbidden.push(task);
-    }
-    let mut gate = analysis.clone();
-    gate.quality_gate = true;
-    forbidden.push(gate);
-    let mut options = analysis;
-    options.options_for = Some("review".into());
-    forbidden.push(options);
-
-    for task in forbidden {
-        let result = checked_team_plan(
-            std::slice::from_ref(&task),
-            &config,
-            tasks::Team::CodeReview,
-        );
-        assert!(result.is_err(), "accepted forbidden task {}", task.id);
-        let error = result.unwrap_err();
-        assert!(error.contains(&task.id), "{error}");
-    }
-}
-
-#[test]
-fn no_quality_gates_preserves_requested_dependencies_without_gates_options_or_audit_task() {
-    use crate::lean::core::plan::proposal::checked_team_plan;
-
-    let config = Config::example();
-
-    let parse = |value| serde_json::from_value::<TaskContract>(value).unwrap();
-    let first = parse(json!({
-        "id":"first", "title":"Implement parser", "goal":"Add parser behavior",
-        "change_kind":"code", "kind":"implementation",
-        "depends_on":[], "acceptance_criteria":[{"id":"C1","text":"Parser works"}]
-    }));
-    let second = parse(json!({
-        "id":"second", "title":"Add parser tests", "goal":"Test parser behavior",
-        "change_kind":"code", "kind":"testing", "depends_on":["first"],
-        "acceptance_criteria":[{"id":"C1","text":"Tests cover parser behavior"}]
-    }));
-
-    {
-        let plan = checked_team_plan(
-            &[first.clone(), second.clone()],
-            &config,
-            tasks::Team::NoQualityGates,
-        )
-        .unwrap();
-        assert_eq!(plan.len(), 3);
-        assert_eq!(plan[1].depends_on, ["first"]);
-        let finalizer = plan.last().unwrap();
-        assert!(finalizer.integration_batch);
-        assert!(!finalizer.quality_gate && finalizer.options_for.is_none());
-        assert_eq!(finalizer.depends_on, ["first", "second"]);
-        assert_eq!(finalizer.kind, WorkKind::Implementation);
-        assert_eq!(
-            plan.iter().filter(|task| task.quality_gate).count(),
-            0,
-            "the selected rigor must not add a quality pipeline"
-        );
-        assert!(plan.iter().all(|task| task.kind != WorkKind::Options));
-        assert_eq!(
-            plan,
-            checked_team_plan(&plan, &config, tasks::Team::NoQualityGates).unwrap(),
-            "runtime-generated final integration remains stable through persistence revalidation"
-        );
+fn a_plan_gets_exactly_the_options_and_gates_that_were_chosen() {
+    for agents in selections() {
+        let plan = finalized(vec![code_writer()], agents);
         tasks::validate(&plan).unwrap();
+        assert_eq!(plan, finalized(plan.clone(), agents), "{agents}");
+        let gates: Vec<_> = plan.iter().filter(|task| task.quality_gate).collect();
+        let kinds: Vec<_> = gates.iter().map(|gate| gate.kind).collect();
+        let chosen = tasks::GATES
+            .iter()
+            .filter(|gate| agents.includes(gate.kind));
+        assert_eq!(kinds, chosen.map(|gate| gate.kind).collect::<Vec<_>>());
+        assert!(
+            gates
+                .iter()
+                .all(|gate| gate.depends_on.contains(&"writer".to_owned()))
+        );
+        // Options belong to the writer alone, and only the writer waits for them.
+        let options: Vec<_> = plan
+            .iter()
+            .filter(|task| task.kind == WorkKind::Options)
+            .collect();
+        assert_eq!(
+            options.len(),
+            usize::from(agents.has(OptionalAgent::Options))
+        );
+        for option in options {
+            assert_eq!(option.options_for.as_deref(), Some("writer"));
+            let waits = |task: &&TaskContract| task.depends_on.contains(&option.id);
+            let waiting: Vec<_> = plan.iter().filter(waits).map(|task| &task.id).collect();
+            assert_eq!(waiting, ["writer"]);
+        }
     }
+}
 
-    let legacy = checked_team_plan(&[first], &config, tasks::Team::CodeReview);
-    assert!(
-        legacy.is_err(),
-        "code-review still rejects implementation work"
+#[test]
+fn another_choice_replaces_the_gates_and_options_of_a_plan() {
+    for before in selections() {
+        let plan = finalized(vec![code_writer()], before);
+        for after in selections() {
+            let fresh = finalized(vec![code_writer()], after);
+            assert_eq!(finalized(plan.clone(), after), fresh, "{before} to {after}");
+        }
+    }
+}
+
+#[test]
+fn a_plan_that_changes_no_code_gets_neither_gates_nor_options() {
+    let mut report = code_writer();
+    report.kind = WorkKind::Writing;
+    report.change_kind = tasks::ChangeKind::None;
+    assert_eq!(
+        finalized(vec![report.clone()], AgentSet::default()),
+        [report]
     );
+}
+
+#[test]
+fn static_checks_leave_the_structure_of_the_code_alone() {
+    let goal = |agent| {
+        let plan = finalized(vec![code_writer()], AgentSet::NONE.with(agent));
+        plan.into_iter()
+            .find(|task| task.quality_gate)
+            .unwrap()
+            .goal
+    };
+    let light = goal(OptionalAgent::StaticChecks);
+    assert!(light.contains("without structural refactoring"), "{light}");
+    let full = goal(OptionalAgent::CodeQuality);
+    assert!(full.contains("simplifying touched modules"), "{full}");
 }
 
 #[test]
@@ -174,11 +136,12 @@ fn writer_base_through_options_includes_both_dependency_chains_and_local_user_ch
              "depends_on": deps, "reviewer": {"summary": "inspect diff"}})
     })
     .collect();
-    let specs = finalize_plan(
+    let specs = finalized(
         specs
             .into_iter()
             .map(|spec| serde_json::from_value(spec).unwrap())
             .collect(),
+        AgentSet::default(),
     );
     let values: Vec<_> = specs
         .iter()
@@ -357,7 +320,7 @@ fn the_owner_goal_reaches_its_generated_options_task() {
         "change_kind": "code", "kind": "implementation", }))
     .unwrap();
     let options_goal = |writer: &TaskContract| {
-        finalize_plan(vec![writer.clone()])
+        finalized(vec![writer.clone()], AgentSet::default())
             .into_iter()
             .find(|spec| spec.options_for.is_some())
             .unwrap()
@@ -366,319 +329,88 @@ fn the_owner_goal_reaches_its_generated_options_task() {
     assert!(!options_goal(&writer).contains("source compatible"));
     assert!(options_goal(&writer).contains("owner task"));
     writer.goal = "Do a different thing entirely".into();
-    let revised = finalize_plan(vec![writer.clone()]);
+    let revised = finalized(vec![writer.clone()], AgentSet::default());
     let owner = revised.iter().find(|task| task.id == writer.id).unwrap();
     assert_eq!(owner.goal, writer.goal);
     assert!(!options_goal(&writer).contains("different thing"));
 }
 
+/// Authored checks are ordinary work; the chosen gates examine the result.
 #[test]
-fn explicit_quality_checks_precede_the_final_task_after_finalization() {
-    let submitted = json!([
-        {"id":"t11", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
-        {"id":"t12", "title":"Document", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Document change", "change_kind": "code", "kind":"writing",  "depends_on":["t11"]},
-        {"id":"quality", "title":"Simplify & Lint", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review, simplify change and run static checks", "change_kind": "code", "kind":"code_quality", "depends_on":["t11","t12"]},
-        {"id":"tests", "title":"Test", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run regression tests", "change_kind": "code", "kind":"testing", "depends_on":["quality"]},
-        {"id":"audit", "title":"Audit security & performance", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit changed paths", "change_kind": "none", "kind":"security_performance", "depends_on":["quality"]},
-        {"id":"t13", "title":"Summarize", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Summarize checked results", "change_kind": "none", "kind":"analysis", "depends_on":["tests","audit"]}
-    ]);
-    let tasks = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
-    {
-        let finalized = tasks::with_options(tasks::with_required_agents(tasks.clone()));
-        tasks::validate(&finalized).unwrap();
-        let position = |id: &str| finalized.iter().position(|task| task.id == id).unwrap();
-        assert!(position("t12") < position("quality"));
-        assert!(position("quality") < position("tests"));
-        assert!(position("quality") < position("audit"));
-        assert!(position("tests") < position("t13"));
-        assert!(position("audit") < position("t13"));
-        let final_task = &finalized[position("t13")];
-        assert_eq!(final_task.depends_on, ["tests", "audit"]);
-        for kind in tasks::GATE_KINDS {
-            assert_eq!(finalized.iter().filter(|task| task.kind == kind).count(), 1);
-        }
-        assert_eq!(
-            finalized,
-            tasks::with_options(tasks::with_required_agents(finalized.clone()))
-        );
-    }
+fn gates_follow_the_checks_that_the_planner_wrote() {
+    let mut check = code_writer();
+    check.id = "tests".into();
+    check.kind = WorkKind::Testing;
+    check.depends_on = vec!["writer".into()];
+    let agents = AgentSet::NONE.with(OptionalAgent::Testing);
+    let plan = finalized(vec![code_writer(), check], agents);
+    let ids: Vec<_> = plan.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["writer", "tests", "review-testing"]);
+    assert_eq!(plan[2].depends_on, ["writer", "tests"]);
+}
+
+fn after_gates(id: &str, change_kind: &str, gates: &[&str]) -> TaskContract {
+    let mut task = code_writer();
+    task.id = id.into();
+    task.kind = WorkKind::Analysis;
+    task.change_kind = serde_json::from_value(json!(change_kind)).unwrap();
+    task.depends_on = gates.iter().map(|gate| (*gate).to_owned()).collect();
+    task
 }
 
 #[test]
-fn small_change_rigor_adds_light_code_quality_and_testing_gates() {
-    assert!(
-        tasks::Team::SmallChange
-            .summary()
-            .contains("options: before code writers with unresolved decisions")
-    );
-    assert!(
-        tasks::Team::SmallChange
-            .summary()
-            .contains("code_quality (static checks)")
-    );
-    for retired in [
-        "context",
-        "refactoring",
-        "static_analysis",
-        "security",
-        "performance",
-        "integration",
+fn a_task_that_waits_for_an_absent_gate_waits_for_the_remaining_ones() {
+    use OptionalAgent::{CodeQuality, SecurityPerformance, Testing};
+    let report = after_gates("report", "none", &["security-performance-audit"]);
+    let authored = vec![code_writer(), report];
+    let waits = |plan: &[TaskContract]| {
+        let report = plan.iter().find(|task| task.id == "report");
+        report.unwrap().depends_on.clone()
+    };
+    let checked = AgentSet::NONE.with(CodeQuality).with(Testing);
+    for (agents, expected) in [
+        (checked, vec!["code-quality", "review-testing"]),
+        (
+            checked.with(SecurityPerformance),
+            vec!["security-performance-audit"],
+        ),
+        (AgentSet::NONE, vec!["writer"]),
     ] {
-        assert!(
-            serde_json::from_value::<TaskContract>(json!({
-                "id": "legacy",
-                "title": "Retired task",
-                "goal": "Historical contract",
-                "change_kind": "none",
-                "kind": retired
-            }))
-            .is_err(),
-            "{retired}"
-        );
-    }
-    let writer: TaskContract = serde_json::from_value(json!({
-        "id": "writer",
-        "title": "Small fix",
-        "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Make a contained code change.",
-        "change_kind": "code",
-        "kind": "implementation"
-    }))
-    .unwrap();
-
-    let finalized = finalize_team_plan(vec![writer.clone()], tasks::Team::SmallChange);
-    tasks::validate(&finalized).unwrap();
-
-    let gates: Vec<_> = finalized
-        .iter()
-        .filter(|task| task.quality_gate)
-        .map(|task| task.kind)
-        .collect();
-    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
-    let small_quality = finalized
-        .iter()
-        .find(|task| task.id == "code-quality")
-        .unwrap();
-    assert!(
-        small_quality
-            .goal
-            .contains("without structural refactoring"),
-        "{}",
-        small_quality.goal
-    );
-    let full = finalize_team_plan(vec![writer.clone()], tasks::Team::Refactoring);
-    let full_quality = full.iter().find(|task| task.id == "code-quality").unwrap();
-    assert!(
-        full_quality.goal.contains("simplifying touched modules"),
-        "{}",
-        full_quality.goal
-    );
-    for writer in finalized
-        .iter()
-        .filter(|task| task.changes_code() && !task.quality_gate)
-    {
-        let options = finalized
-            .iter()
-            .find(|task| task.options_for.as_deref() == Some(writer.id.as_str()))
-            .unwrap_or_else(|| panic!("missing options task for {}", writer.id));
-        assert_eq!(options.kind, WorkKind::Options);
-        assert!(
-            options
-                .reviewer
-                .summary
-                .as_deref()
-                .is_some_and(|summary| summary.contains("Review the selection"))
-        );
-        assert!(writer.depends_on.contains(&options.id));
-        assert!(
-            finalized.iter().position(|task| task.id == options.id)
-                < finalized.iter().position(|task| task.id == writer.id)
-        );
-        assert!(
-            options
-                .depends_on
-                .iter()
-                .all(|dependency| writer.depends_on.contains(dependency))
-        );
-    }
-    for gate in finalized.iter().filter(|task| task.quality_gate) {
-        assert!(
-            gate.depends_on
-                .iter()
-                .any(|dependency| dependency == "writer")
-        );
-        assert!(
-            finalized
-                .iter()
-                .all(|task| task.options_for.as_deref() != Some(gate.id.as_str())),
-            "quality gate {} must not have an options task",
-            gate.id
-        );
-        assert!(
-            gate.depends_on.iter().all(|dependency| {
-                finalized
-                    .iter()
-                    .find(|task| task.id == *dependency)
-                    .is_none_or(|task| task.options_for.is_none())
-            }),
-            "quality gate {} must not depend on an options task",
-            gate.id
-        );
-    }
-
-    let options_disabled = finalize_team_plan(vec![writer.clone()], tasks::Team::SecurityFix);
-    tasks::validate(&options_disabled).unwrap();
-    assert!(
-        options_disabled
-            .iter()
-            .all(|task| task.kind != WorkKind::Options)
-    );
-    assert!(
-        options_disabled
-            .iter()
-            .all(|task| task.options_for.is_none())
-    );
-    assert!(options_disabled.iter().all(|task| {
-        task.depends_on.iter().all(|dependency| {
-            options_disabled
-                .iter()
-                .any(|candidate| &candidate.id == dependency)
-        })
-    }));
-
-    let gates_disabled = finalize_team_plan(vec![writer], tasks::Team::NoQualityGates);
-    assert!(gates_disabled.iter().all(|task| !task.quality_gate));
-    assert!(
-        gates_disabled
-            .iter()
-            .all(|task| task.kind != WorkKind::Options)
-    );
-}
-
-#[test]
-fn small_change_adds_no_options_for_tasks_without_code_changes() {
-    let artifact: TaskContract = serde_json::from_value(json!({
-        "id": "document",
-        "title": "Update guide",
-        "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Clarify the setup guide.",
-        "change_kind": "none",
-        "kind": "writing"
-    }))
-    .unwrap();
-
-    let finalized = finalize_team_plan(vec![artifact], tasks::Team::SmallChange);
-    tasks::validate(&finalized).unwrap();
-    assert!(finalized.iter().all(|task| task.kind != WorkKind::Options));
-    assert!(finalized.iter().all(|task| !task.quality_gate));
-}
-
-#[test]
-fn small_change_revision_rebuilds_feature_gates_from_the_selected_team() {
-    let writer: TaskContract = serde_json::from_value(json!({
-        "id": "writer",
-        "title": "Small fix",
-        "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Make a contained code change.",
-        "change_kind": "code",
-        "kind": "implementation"
-    }))
-    .unwrap();
-
-    // Revisions finalize the merged baseline again. A baseline may already
-    // contain generated feature gates, which must be replaced by this team's.
-    let baseline = finalize_team_plan(vec![writer], tasks::Team::Feature);
-    let revised = finalize_team_plan(baseline, tasks::Team::SmallChange);
-    tasks::validate(&revised).unwrap();
-
-    let gates: Vec<_> = revised
-        .iter()
-        .filter(|task| task.quality_gate)
-        .map(|task| task.kind)
-        .collect();
-    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
-    assert!(
-        revised
-            .iter()
-            .any(|task| task.options_for.as_deref() == Some("writer"))
-    );
-}
-
-#[test]
-fn small_change_report_checkpoint_preserves_producer_and_check_order() {
-    let authored: Vec<TaskContract> = serde_json::from_value(json!([
-        {"id":"writer","title":"Fix","goal":"Preserve drafts","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Failed sends preserve drafts"}]},
-        {"id":"report","title":"Report","goal":"Report delivered changes and validation","kind":"analysis","change_kind":"none","depends_on":["security-performance-audit"],"acceptance_criteria":[{"id":"C1","text":"Report the combined result"}]}
-    ])).unwrap();
-    for initial_team in [tasks::Team::Feature, tasks::Team::SmallChange] {
-        let baseline = finalize_team_plan(authored.clone(), initial_team);
-        let plan = finalize_team_plan(baseline, tasks::Team::SmallChange);
+        let plan = finalized(authored.clone(), agents);
         tasks::validate(&plan).unwrap();
-        let report = plan.iter().find(|task| task.id == "report").unwrap();
-        assert_eq!(report.depends_on, ["code-quality", "review-testing"]);
-        for dependency in &report.depends_on {
-            let gate = plan.iter().find(|task| task.id == *dependency).unwrap();
-            assert!(gate.depends_on.contains(&"writer".to_owned()));
-        }
-        assert_eq!(
-            finalize_team_plan(plan.clone(), tasks::Team::SmallChange),
-            plan
-        );
+        assert_eq!(waits(&plan), expected, "{agents}");
+        assert_eq!(finalized(plan.clone(), agents), plan);
     }
+    // The gate was there when the plan was made and has been dropped since.
+    let plan = finalized(authored, AgentSet::default());
+    let plan = finalized(plan, AgentSet::default().without(SecurityPerformance));
+    assert_eq!(waits(&plan), ["code-quality", "review-testing"]);
 }
 
 #[test]
-fn a_retargeted_checkpoint_uses_reserved_gate_ids_before_a_code_consumer() {
-    let authored: Vec<TaskContract> = serde_json::from_value(json!([
-        {"id":"code-quality","title":"Context","goal":"Inspect inputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
-        {"id":"review-testing","title":"Context","goal":"Inspect outputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
-        {"id":"writer","title":"Producer","goal":"Implement storage","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Storage behavior is delivered"}]},
-        {"id":"consumer","title":"Consumer","goal":"Use validated storage","kind":"implementation","change_kind":"code","depends_on":["security-performance-audit"],"acceptance_criteria":[{"id":"C1","text":"Use the checked storage interface"}]}
-    ])).unwrap();
-    let plan = finalize_team_plan(authored, tasks::Team::SmallChange);
+fn a_gate_reference_follows_the_gate_when_its_usual_id_is_taken() {
+    let mut context = after_gates("code-quality", "none", &[]);
+    context.title = "Context".into();
+    let report = after_gates("report", "none", &["review-testing"]);
+    let mut taken = after_gates("review-testing-2", "none", &[]);
+    taken.title = "Notes".into();
+    let authored = vec![context, taken, code_writer(), report];
+    let plan = finalized(authored, AgentSet::default());
     tasks::validate(&plan).unwrap();
-    let consumer = plan.iter().find(|task| task.id == "consumer").unwrap();
-    assert_eq!(
-        consumer.depends_on,
-        ["code-quality-2", "review-testing-2", "consumer-options"]
-    );
-    for id in consumer
-        .depends_on
-        .iter()
-        .filter(|id| id.as_str() != "consumer-options")
-    {
-        let gate = plan.iter().find(|task| task.id == *id).unwrap();
-        assert!(gate.quality_gate);
-        assert!(gate.depends_on.contains(&"writer".to_owned()));
-        assert!(!gate.depends_on.contains(&"consumer".to_owned()));
-    }
+    let quality = plan.iter().find(|task| task.kind == WorkKind::CodeQuality);
+    assert_eq!(quality.unwrap().id, "code-quality-2");
+    let report = plan.iter().find(|task| task.id == "report").unwrap();
+    assert_eq!(report.depends_on, ["review-testing"]);
 }
 
+/// Nothing would check the code that such a task changes.
 #[test]
-fn generated_gates_can_be_prerequisites_of_authored_tasks() {
-    let submitted = json!([
-        {"id":"t11", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
-        {"id":"t12", "title":"Review", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review change", "change_kind": "none", "kind":"analysis", "depends_on":["t11"]},
-        {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"analysis", "depends_on":["code-quality"]},
-        {"id":"t14", "title":"Deliver", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Prepare delivery", "change_kind": "code", "kind":"writing",  "depends_on":["t13"]},
-        {"id":"t15", "title":"Close", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Close delivery", "change_kind": "none", "kind":"analysis", "depends_on":["t14","review-testing","security-performance-audit"]}
-    ]);
-    let specs = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
-
-    let finalized = tasks::with_options(tasks::with_required_agents(specs));
-    tasks::validate(&finalized).unwrap();
-    let task = |id: &str| finalized.iter().find(|task| task.id == id).unwrap();
-    assert!(task("code-quality").depends_on.contains(&"t12".to_owned()));
-    assert!(task("t13").depends_on.contains(&"code-quality".to_owned()));
-    for gate in finalized.iter().filter(|task| task.quality_gate) {
-        assert!(
-            !gate
-                .depends_on
-                .iter()
-                .any(|id| ["t13", "t14", "t15"].contains(&id.as_str()))
-        );
-    }
-    assert_eq!(
-        finalized,
-        tasks::with_options(tasks::with_required_agents(finalized.clone()))
-    );
+fn code_that_waits_for_a_gate_is_refused() {
+    use crate::lean::core::plan::proposal::checked_plan;
+    let late = after_gates("late", "code", &["code-quality"]);
+    let authored = [code_writer(), late];
+    let error = checked_plan(&authored, AgentSet::default(), &Default::default());
+    assert!(error.unwrap_err().contains("cycle"));
 }
 
 #[test]
@@ -695,57 +427,6 @@ fn generated_gate_references_do_not_hide_unknown_dependencies() {
 }
 
 #[test]
-fn canonical_gate_references_resolve_to_all_declared_checks_of_that_kind() {
-    let submitted = json!([
-        {"id":"writer", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
-        {"id":"tests-a", "title":"Test A", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run tests", "change_kind": "code", "kind":"testing", "depends_on":["writer"]},
-        {"id":"tests-b", "title":"Test B", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run tests", "change_kind": "code", "kind":"testing", "depends_on":["writer"]},
-        {"id":"whole-change-validation", "title":"Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit whole change", "change_kind": "code", "kind":"security_performance", "depends_on":["review-testing"], "open_decisions":["Choose how to exercise the two implementations together"]},
-        {"id":"final-report", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checks", "change_kind": "none", "kind":"analysis", "depends_on":["security-performance-audit"]}
-    ]);
-    let specs = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
-
-    let final_plan = tasks::with_options(tasks::with_required_agents(specs));
-    tasks::validate(&final_plan).unwrap();
-    let task = |id: &str| final_plan.iter().find(|task| task.id == id).unwrap();
-    assert!(
-        task("whole-change-validation")
-            .depends_on
-            .contains(&"tests-a".to_owned())
-    );
-    assert!(
-        task("whole-change-validation")
-            .depends_on
-            .contains(&"tests-b".to_owned())
-    );
-    assert_eq!(task("final-report").depends_on, ["whole-change-validation"]);
-    assert!(
-        task("whole-change-validation-options")
-            .depends_on
-            .contains(&"tests-b".to_owned())
-    );
-    assert!(
-        !final_plan
-            .iter()
-            .any(|task| task.id == "security-performance-audit" || task.id == "review-testing")
-    );
-    assert_eq!(
-        final_plan,
-        tasks::with_options(tasks::with_required_agents(final_plan.clone()))
-    );
-}
-
-#[test]
-fn a_gate_alias_cannot_hide_a_self_dependency() {
-    let submitted = json!([
-        {"id":"tests", "title":"Test", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run tests", "change_kind": "code", "kind":"testing", "depends_on":["review-testing"]}
-    ]);
-    let authored = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
-    let error = tasks::order_graph(tasks::with_required_agents(authored)).unwrap_err();
-    assert!(error.to_string().contains("cycle"), "{error}");
-}
-
-#[test]
 fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
     let planned: tasks::PlannedTask = serde_json::from_value(json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve code work","change_kind": "code", "kind":"implementation","deferred":true,"open_decisions":["Choose how to retain old records"]})).unwrap();
     let writer = planned.into_contract();
@@ -759,7 +440,7 @@ fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
             .is_none(),
         "legacy contracts retain their serialized form"
     );
-    let graph = finalize_plan(vec![writer, diagnostic]);
+    let graph = finalized(vec![writer, diagnostic], AgentSet::default());
     tasks::validate(&graph).unwrap();
     for task in &graph {
         if task.id == "diagnose" {
@@ -768,161 +449,27 @@ fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
             assert!(task.deferred, "{} must stay held", task.id);
         }
     }
-    assert_eq!(finalize_plan(graph.clone()), graph);
+    assert_eq!(finalized(graph.clone(), AgentSet::default()), graph);
     let restored: Vec<TaskContract> =
         serde_json::from_value(serde_json::to_value(&graph).unwrap()).unwrap();
     assert_eq!(restored, graph, "holds survive persistence and restart");
 }
 
 #[test]
-fn a_team_runs_only_its_own_gates_and_options() {
-    let writer: TaskContract = serde_json::from_value(json!({
-        "id": "writer", "title": "Fix typo", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Correct the message",
-        "change_kind": "code", "kind": "implementation",
-        "reviewer": {"summary": "Check change"}}))
-    .unwrap();
-    let feature = finalize_team_plan(vec![writer.clone()], tasks::Team::Feature);
-    assert_eq!(feature, finalize_plan(vec![writer.clone()]));
-    let small = finalize_team_plan(vec![writer.clone()], tasks::Team::SmallChange);
-    let gates: Vec<_> = small
-        .iter()
-        .filter(|spec| spec.quality_gate)
-        .map(|spec| spec.kind)
-        .collect();
-    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
-    let options: Vec<_> = small
-        .iter()
-        .filter(|spec| spec.kind == WorkKind::Options)
-        .collect();
-    let code_writers: Vec<_> = small
-        .iter()
-        .filter(|spec| spec.options_for.is_none() && spec.changes_code() && !spec.quality_gate)
-        .collect();
-    assert_eq!(options.len(), code_writers.len());
-    assert!(options.iter().all(|option| {
-        option.options_for.as_ref().is_some_and(|owner| {
-            code_writers
-                .iter()
-                .any(|writer| writer.id == *owner && writer.depends_on.contains(&option.id))
-        })
-    }));
-    for gate in small.iter().filter(|spec| spec.quality_gate) {
+fn retired_kinds_of_work_are_refused() {
+    for retired in [
+        "context",
+        "refactoring",
+        "static_analysis",
+        "security",
+        "performance",
+        "integration",
+    ] {
+        let mut task = serde_json::to_value(code_writer()).unwrap();
+        task["kind"] = json!(retired);
         assert!(
-            options
-                .iter()
-                .all(|option| option.options_for.as_deref() != Some(gate.id.as_str())),
-            "quality gate {} must not have an options task",
-            gate.id
-        );
-        assert!(
-            gate.depends_on
-                .iter()
-                .all(|dependency| { options.iter().all(|option| option.id != *dependency) }),
-            "quality gate {} must not depend on an options task",
-            gate.id
+            serde_json::from_value::<TaskContract>(task).is_err(),
+            "{retired}"
         );
     }
-    tasks::validate(&small).unwrap();
-    assert_eq!(
-        small,
-        finalize_team_plan(small.clone(), tasks::Team::SmallChange)
-    );
-    // Switching back to feature restores the full gate pipeline.
-    assert_eq!(finalize_team_plan(small, tasks::Team::Feature), feature);
-
-    let misfit = tasks::Team::Research
-        .misfit(std::slice::from_ref(&writer))
-        .unwrap();
-    assert!(misfit.contains("`code-review`"));
-    assert!(tasks::Team::SmallChange.misfit(&[writer]).is_none());
-    assert_eq!(
-        tasks::Team::parse("security-fix").unwrap(),
-        tasks::Team::SecurityFix
-    );
-    assert!(tasks::Team::parse("everything").is_err());
-}
-
-#[test]
-fn code_review_team_round_trips_and_adds_no_code_gates_or_options() {
-    let team = tasks::Team::CodeReview;
-    assert_eq!(team.name(), "code-review");
-    assert_eq!(tasks::Team::parse("code-review").unwrap(), team);
-    let encoded = serde_json::to_string(&team).unwrap();
-    assert_eq!(encoded, "\"code-review\"");
-    assert_eq!(serde_json::from_str::<tasks::Team>(&encoded).unwrap(), team);
-    assert_eq!(team.gates(), &[]);
-    assert!(!team.options());
-
-    let writer: TaskContract = serde_json::from_value(json!({
-        "id": "writer", "title": "Implement", "goal": "Make the requested code change",
-        "change_kind": "code", "kind": "implementation",
-        "acceptance_criteria": [{"id": "C1", "text": "The change is implemented"}]
-    }))
-    .unwrap();
-    let plan = finalize_team_plan(vec![writer.clone()], team);
-    assert_eq!(plan, vec![writer]);
-    assert!(
-        plan.iter()
-            .all(|task| !task.quality_gate && task.kind != WorkKind::Options)
-    );
-    assert!(team.misfit(&plan).is_none());
-    assert!(tasks::Team::Research.misfit(&plan).is_some());
-    assert!(tasks::Team::Document.misfit(&plan).is_some());
-
-    let catalog = tasks::team_catalog();
-    assert!(catalog.contains("`code-review`: reviewing code changes without generated gates; gates: no gates; options: no"));
-    for (team, gates) in [
-        (
-            tasks::Team::SmallChange,
-            vec![WorkKind::CodeQuality, WorkKind::Testing],
-        ),
-        (tasks::Team::Feature, tasks::GATE_KINDS.to_vec()),
-        (
-            tasks::Team::Refactoring,
-            vec![WorkKind::CodeQuality, WorkKind::Testing],
-        ),
-        (tasks::Team::SecurityFix, tasks::GATE_KINDS.to_vec()),
-    ] {
-        assert_eq!(team.gates(), gates, "{} gates changed", team.name());
-    }
-}
-
-#[test]
-fn context_scout_is_not_predefined_and_retired_context_kind_is_rejected() {
-    assert!(
-        tasks::PREDEFINED_AGENT_POOL
-            .iter()
-            .all(|agent| agent.id != "context-scout")
-    );
-    assert!(!tasks::team_catalog().contains("context scout"));
-    for instructions in [
-        tasks::planner_instructions(),
-        tasks::orchestrator_instructions(),
-    ] {
-        assert!(!instructions.contains("context-scout"));
-        assert!(!instructions.contains("context scout"));
-    }
-
-    let writer: TaskContract = serde_json::from_value(json!({
-        "id": "writer", "title": "Implement", "goal": "Make the requested change",
-        "change_kind": "code", "kind": "implementation",
-        "acceptance_criteria":[{"id":"C1","text":"The requested change is implemented"}]
-    }))
-    .unwrap();
-    for team in tasks::Team::ALL {
-        let plan = finalize_team_plan(vec![writer.clone()], team);
-        tasks::validate(&plan).unwrap();
-        let gates: Vec<_> = plan
-            .iter()
-            .filter(|task| task.quality_gate)
-            .map(|task| task.kind)
-            .collect();
-        assert_eq!(gates, team.gates());
-    }
-
-    let historical = json!({
-        "id": "context", "title": "Context", "goal": "Read existing contracts",
-        "change_kind": "none", "kind": "context"
-    });
-    assert!(serde_json::from_value::<TaskContract>(historical).is_err());
 }

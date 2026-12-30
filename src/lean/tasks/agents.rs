@@ -1,86 +1,7 @@
 use super::*;
 use crate::lean::prompts;
 mod gates;
-use gates::GatePlan;
-
-/// Predefined quality agent role in the standard agent pool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PredefinedAgent {
-    pub id: &'static str,
-    pub kind: WorkKind,
-    pub title: &'static str,
-    pub focus: &'static str,
-    pub required_for_code_changes: bool,
-}
-
-/// Predefined pool of specialist and quality-gate agents ensuring that
-/// every code change leaves the codebase cleaner and meets all requirements.
-pub const PREDEFINED_AGENT_POOL: &[PredefinedAgent] = &[
-    PredefinedAgent {
-        id: "clean-implementer",
-        kind: WorkKind::Implementation,
-        title: prompts::CLEAN_IMPLEMENTER_TITLE,
-        focus: prompts::CLEAN_IMPLEMENTER_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "code-quality",
-        kind: WorkKind::CodeQuality,
-        title: prompts::CODE_QUALITY_TITLE,
-        focus: prompts::CODE_QUALITY_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "review-testing",
-        kind: WorkKind::Testing,
-        title: prompts::REVIEW_TESTING_TITLE,
-        focus: prompts::REVIEW_TESTING_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "security-performance-audit",
-        kind: WorkKind::SecurityPerformance,
-        title: prompts::SECURITY_PERFORMANCE_AUDIT_TITLE,
-        focus: prompts::SECURITY_PERFORMANCE_AUDIT_FOCUS,
-        required_for_code_changes: true,
-    },
-];
-
-/// Kinds of required agents that check a finished change as a whole, and so
-/// can be appended after a plan's writing tasks without reshaping the plan.
-fn is_gate_kind(kind: WorkKind) -> bool {
-    matches!(
-        kind,
-        WorkKind::CodeQuality | WorkKind::Testing | WorkKind::SecurityPerformance
-    )
-}
-
-/// The gate kinds `with_required_agents` appends, in the order the runtime
-/// works through them (see `GatePlan::dependencies`).
-pub const GATE_KINDS: [WorkKind; 3] = [
-    WorkKind::CodeQuality,
-    WorkKind::Testing,
-    WorkKind::SecurityPerformance,
-];
-
-/// Returns the required quality gates from `PREDEFINED_AGENT_POOL` that a plan
-/// modifying code (`change_kind == code`) lacks: no task of the gate's kind exists.
-pub fn missing_quality_agents(tasks: &[TaskContract]) -> Vec<&'static PredefinedAgent> {
-    missing_gates(tasks, &GATE_KINDS)
-}
-
-/// Like [`missing_quality_agents`], for a team that runs only `gates`.
-pub fn missing_gates(tasks: &[TaskContract], gates: &[WorkKind]) -> Vec<&'static PredefinedAgent> {
-    if !tasks.iter().any(|t| t.changes_code()) {
-        return Vec::new();
-    }
-    PREDEFINED_AGENT_POOL
-        .iter()
-        .filter(|agent| agent.required_for_code_changes && is_gate_kind(agent.kind))
-        .filter(|agent| gates.contains(&agent.kind))
-        .filter(|agent| !tasks.iter().any(|t| t.kind == agent.kind))
-        .collect()
-}
+pub use gates::*;
 
 /// Leave room for collision suffixes when a writer already uses the limit.
 pub(super) fn task_id_base(base: &str) -> std::borrow::Cow<'_, str> {
@@ -95,109 +16,17 @@ fn reserve_task_id(base: &str, ids: &mut BTreeSet<String>) -> String {
     crate::lean::names::unique_id(&task_id_base(base), |id| ids.insert(id.to_owned()))
 }
 
-/// Canonical gate names also refer to explicitly declared checks of that kind.
-/// A declared canonical id stays literal; otherwise all matching checks must pass.
-pub(crate) fn resolve_gate_dependencies(tasks: &mut [TaskContract]) {
-    let aliases: Vec<_> = PREDEFINED_AGENT_POOL
-        .iter()
-        .filter(|agent| GATE_KINDS.contains(&agent.kind))
-        .filter(|agent| !tasks.iter().any(|task| task.id == agent.id))
-        .map(|agent| {
-            (
-                agent.id,
-                tasks
-                    .iter()
-                    .filter(|task| task.kind == agent.kind)
-                    .map(|task| task.id.clone())
-                    .collect::<Vec<_>>(),
-            )
+/// Remove the generated options tasks, but for those in `kept`.
+pub fn without_options(mut tasks: Vec<TaskContract>, kept: &BTreeSet<String>) -> Vec<TaskContract> {
+    let dropped: BTreeSet<_> = tasks
+        .extract_if(.., |task| {
+            let owner = task.options_for.as_ref();
+            owner.is_some_and(|owner| !kept.contains(owner) && !kept.contains(&task.id))
         })
-        .filter(|(_, ids)| !ids.is_empty())
+        .map(|task| task.id)
         .collect();
-    for task in tasks {
-        task.depends_on = expand_gate_dependencies(&task.depends_on, &aliases);
-    }
-}
-
-fn expand_gate_dependencies(
-    dependencies: &[String],
-    aliases: &[(&str, Vec<String>)],
-) -> Vec<String> {
-    let mut expanded = Vec::new();
-    for dependency in dependencies {
-        let targets = aliases
-            .iter()
-            .find(|(id, _)| *id == dependency)
-            .map(|(_, ids)| ids.clone())
-            .unwrap_or_else(|| vec![dependency.clone()]);
-        for target in targets {
-            if !expanded.contains(&target) {
-                expanded.push(target);
-            }
-        }
-    }
-    expanded
-}
-
-/// The plan with every missing required quality gate appended, so a plan that
-/// changes code is always checked for structure and static analysis, tested,
-/// and audited for security and performance before the end-to-end final audit.
-/// Code quality & static analysis runs first after all writing tasks, since its
-/// structural cleanup can change code that testing and the security/performance
-/// audit inspect in parallel afterwards.
-/// When authored tasks depend on generated gates, the pipeline is placed after
-/// upstream tasks and before those consumers, rather than after all writers.
-pub fn with_required_agents(tasks: Vec<TaskContract>) -> Vec<TaskContract> {
-    with_team_gates(tasks, Team::Feature)
-}
-
-/// Feature has all three final checks, independent of authored specialist kinds.
-pub fn with_feature_gates(mut tasks: Vec<TaskContract>) -> Vec<TaskContract> {
-    tasks.retain(|task| !task.quality_gate);
-    let required = PREDEFINED_AGENT_POOL
-        .iter()
-        .filter(|a| GATE_KINDS.contains(&a.kind) && tasks.iter().any(TaskContract::changes_code))
-        .collect();
-    let mut gates =
-        GatePlan::new(&mut tasks, required, &GATE_KINDS, false).after_all_writers(&tasks);
-    while let Some(task) = gates.next() {
-        tasks.push(task);
-    }
-    let tasks = refresh_existing_options(tasks);
-    super::plan::order_graph(tasks.clone()).unwrap_or(tasks)
-}
-
-/// Like [`with_required_agents`], adding only the gates of `team` (with the
-/// lighter static-checks-only scope on `code_quality` for `SmallChange`).
-/// Disabled or retired gate checkpoints follow the enabled pipeline instead of
-/// losing their ordering. Unknown checkpoints stay visible for graph validation.
-pub fn with_team_gates(mut tasks: Vec<TaskContract>, team: Team) -> Vec<TaskContract> {
-    let team_gates = team.gates();
-    // Existing options may also be explicit inputs of independent consumers.
-    // Keep their identities and edges while the generated gate pipeline refreshes.
-    tasks.retain(|task| !task.quality_gate);
-    resolve_gate_dependencies(&mut tasks);
-    let missing = missing_gates(&tasks, team_gates);
-    let mut gates = GatePlan::new(&mut tasks, missing, team_gates, team.light_code_quality());
-    while let Some(task) = gates.next() {
-        tasks.push(task);
-    }
-    let tasks = refresh_existing_options(tasks);
-    // Referenced gates can precede authored tasks instead of being appended.
-    // Preserve invalid graphs for the caller's validation to report the cause.
-    super::plan::order_graph(tasks.clone()).unwrap_or(tasks)
-}
-
-/// Remove generated options when the selected rigor does not use them.
-pub fn without_options(mut tasks: Vec<TaskContract>) -> Vec<TaskContract> {
-    let generated: BTreeSet<_> = tasks
-        .iter()
-        .filter(|task| task.options_for.is_some())
-        .map(|task| task.id.clone())
-        .collect();
-    tasks.retain(|task| task.options_for.is_none());
     for task in &mut tasks {
-        task.depends_on.retain(|id| !generated.contains(id));
+        task.depends_on.retain(|id| !dropped.contains(id));
     }
     tasks
 }
@@ -291,7 +120,6 @@ fn options_task(task: &TaskContract, ids: &mut BTreeSet<String>) -> TaskContract
         delivery: None,
         deferred: task.deferred,
         quality_gate: false,
-        integration_batch: false,
         options_for: Some(task.id.clone()),
         open_decisions: task.open_decisions.clone(),
         planning_inputs: task.planning_inputs.clone(),

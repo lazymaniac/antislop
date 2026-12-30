@@ -50,7 +50,6 @@ impl Core {
         self.config_snapshot().code_size.enabled
             && spec.changes_code()
             && spec.kind != crate::config::WorkKind::Options
-            && !spec.integration_batch
     }
 
     /// Adds the measured size of `task`'s recorded change to `changes`.

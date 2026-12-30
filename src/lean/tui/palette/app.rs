@@ -258,7 +258,6 @@ impl App {
                 self.interview_forms.remove(&conversation);
                 self.conversation_projects.remove(&conversation);
                 self.image_drafts.remove(&conversation);
-                self.rigor_recommendations_shown.remove(&conversation);
                 self.decision_submissions
                     .retain(|(owner, _), _| owner != &conversation);
                 self.raised_options
@@ -519,8 +518,7 @@ fn draws_no_surface(command: Command) -> bool {
             | Command::Continue
             | Command::PauseOrContinue
             | Command::Cancel
-            | Command::OpenRigorPicker
-            | Command::SelectTeam(_)
+            | Command::ChooseAgents
             | Command::AcceptPlan
             | Command::HoldTask
     )

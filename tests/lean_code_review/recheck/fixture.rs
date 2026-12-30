@@ -7,7 +7,7 @@ use crate::project::{LONG, Project, control_file};
 use antislop::config::{Config, WorkKind};
 use antislop::lean::code_review::{Outcome, Scope};
 use antislop::lean::store::{ReviewFinding, ReviewState};
-use antislop::lean::tasks::Team;
+use antislop::lean::tasks::AgentSet;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,12 +142,12 @@ impl Fixture {
 
     /// Starts a fix of the marked findings and waits for its plan. Returns the
     /// session of the fix, which is that of the review.
-    pub fn planned(&self, team: Team) -> String {
+    pub fn planned(&self, agents: AgentSet) -> String {
         let core = &self.project.core;
         let conversation = &self.project.conversation;
         let before = self.events(conversation, "plan_proposed").len();
         let token = preview(&self.project).token.clone();
-        let session = core.fix_findings(conversation, &token, team).unwrap();
+        let session = core.fix_findings(conversation, &token, agents).unwrap();
         assert_eq!(&session, conversation);
         common::wait_until("the plan is proposed", || {
             let proposed = self.events(&session, "plan_proposed").len() > before;

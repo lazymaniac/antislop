@@ -73,7 +73,7 @@ impl Core {
     fn claim_due_final_audit(&self, conversation: &str, plan: &str) -> Result<()> {
         if self.store.accepted_plan(conversation)?.as_deref() != Some(plan)
             || !self.final_audit_due(plan)?
-            || self.store.team(conversation)? == tasks::Team::NoQualityGates
+            || !self.audits_delivery(conversation)?
             || self.unfinished_final_audit_plan(conversation)?.is_some()
             || self.final_audit_current(conversation, plan)?
         {

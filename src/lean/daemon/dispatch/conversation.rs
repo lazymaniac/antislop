@@ -93,13 +93,12 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             core.answer_approval(&conversation, &request, &choice)?;
             Value::Null
         }
-        SelectTeam {
+        ChooseAgents {
             conversation,
-            team,
-            reason,
+            agents,
         } => {
             context.check_conversation(&conversation)?;
-            planning::select_team(core, &conversation, &team, reason)?
+            planning::choose_agents(core, &conversation, agents)?
         }
         RestartOrchestrator { conversation, .. } => {
             context.check_conversation(&conversation)?;
@@ -310,9 +309,9 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
         FixFindings {
             conversation,
             token,
-            team,
+            agents,
             ..
-        } => code_review::fix(context, &conversation, &token, &team)?,
+        } => code_review::fix(context, &conversation, &token, agents)?,
         AnswerReviewOffer {
             conversation,
             accept,

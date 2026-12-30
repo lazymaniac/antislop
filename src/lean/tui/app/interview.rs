@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::lean::store::confirms_scope;
 
 const HISTORY_WAIT: &str = "Wait for session history to catch up before answering a question.";
 
@@ -109,7 +110,22 @@ impl App {
             })
     }
 
+    /// Sends an answer, or first has the agents of the scope it confirms chosen.
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
+        if !self.opening_replay_pending() && self.scope_awaits(&text) {
+            self.open_scope_agents(text);
+        } else {
+            self.submit_interview_answer(text);
+        }
+    }
+
+    /// Whether `answer` confirms the scope that waits for one now.
+    pub(super) fn scope_awaits(&self, answer: &str) -> bool {
+        let waiting = self.live_question().filter(|form| !form.sending);
+        waiting.is_some_and(|form| confirms_scope(answer, &form.question.id))
+    }
+
+    pub(super) fn submit_interview_answer(&mut self, text: String) {
         if self.opening_replay_pending() {
             self.notice = Some(HISTORY_WAIT.into());
             let conversation = self.active_conversation_key();

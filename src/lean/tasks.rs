@@ -7,15 +7,16 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use unicode_segmentation::UnicodeSegmentation;
 
+mod agent_set;
 mod agents;
 mod bounds;
 mod effect;
-mod feature;
 mod feedback;
 mod graph;
 #[path = "tasks/prompts/instructions.rs"]
 mod instructions;
 mod messages;
+mod order;
 mod plan;
 #[path = "tasks/prompts/plan_review.rs"]
 mod plan_review;
@@ -23,14 +24,13 @@ mod plan_review;
 mod requirements;
 #[path = "tasks/prompts/review.rs"]
 mod review;
-mod templates;
 mod validation;
 #[path = "tasks/prompts/worker.rs"]
 mod worker;
+pub use agent_set::*;
 pub use agents::*;
 pub use bounds::*;
 pub use effect::*;
-pub use feature::*;
 #[cfg(test)]
 use feedback::OUTCOMES;
 pub(crate) use feedback::counted_status;
@@ -38,12 +38,12 @@ pub use feedback::*;
 pub use graph::*;
 pub use instructions::*;
 pub use messages::*;
+pub use order::*;
 pub use plan::*;
 pub use plan_review::*;
 use requirements::COVERAGE_FORMAT;
 pub use requirements::*;
 pub use review::*;
-pub use templates::*;
 pub(in crate::lean) use validation::obligations_text;
 pub use validation::*;
 #[cfg(test)]
@@ -95,9 +95,6 @@ pub struct ResultInput {
 pub struct TaskContract {
     #[serde(default)]
     pub quality_gate: bool,
-    /// Runtime-generated final assembler; planner-authored values are cleared.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub integration_batch: bool,
     #[serde(default)]
     pub options_for: Option<String>,
     /// Absent in saved legacy graphs, which retain their existing Options policy.

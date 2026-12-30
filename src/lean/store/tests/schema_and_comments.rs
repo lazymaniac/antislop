@@ -271,143 +271,20 @@ fn an_operation_runs_once_and_a_failed_attempt_can_be_retried() {
 }
 
 #[test]
-fn default_and_nondefault_team_choices_are_recorded_once_and_deleted_with_the_session() {
-    use crate::lean::tasks::Team;
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store.create_conversation("project").unwrap();
-    let id = &conversation.id;
-    assert_eq!(store.team(id).unwrap(), Team::Feature);
-    assert_eq!(store.team_guidance(id).unwrap(), None);
-    let selected = |store: &Store| {
-        store
-            .events_since(id, 0, 1000)
-            .unwrap()
-            .into_iter()
-            .filter(|event| event.kind == "team_selected")
-            .count()
-    };
-    store
-        .select_planned_team(id, Team::SmallChange, "contained fix")
-        .unwrap();
-    store
-        .select_planned_team(id, Team::Feature, "redraft with more gates")
-        .unwrap();
-    assert_eq!(store.team(id).unwrap(), Team::SmallChange);
-    assert_eq!(
-        store.team_guidance(id).unwrap().unwrap().reason,
-        "contained fix"
-    );
-    assert_eq!(selected(&store), 1);
-    store.select_team(id, Team::Feature, "").unwrap();
-    assert_eq!(selected(&store), 2);
-    store.select_team(id, Team::Feature, "").unwrap();
-    assert_eq!(selected(&store), 2);
-    for _ in 0..2 {
-        store
-            .select_team(id, Team::SmallChange, "one-line typo fix")
-            .unwrap();
-    }
-    assert_eq!(selected(&store), 3);
-    assert_eq!(store.team(id).unwrap(), Team::SmallChange);
-    assert_eq!(
-        store.team_guidance(id).unwrap().unwrap().reason,
-        "one-line typo fix"
-    );
-    assert_eq!(
-        store.user_selected_team(id).unwrap(),
-        Some(Team::SmallChange)
-    );
-    store
-        .select_planned_team(id, Team::Refactoring, "planner chose refactoring")
-        .unwrap();
-    assert_eq!(store.team(id).unwrap(), Team::SmallChange);
-    assert_eq!(
-        store.user_selected_team(id).unwrap(),
-        Some(Team::SmallChange)
-    );
-    assert_eq!(
-        store.team_guidance(id).unwrap().unwrap().origin,
-        crate::lean::store::TeamOrigin::User
-    );
-    store
-        .select_team(id, Team::Refactoring, "user changed their mind")
-        .unwrap();
-    assert_eq!(store.team(id).unwrap(), Team::Refactoring);
-    assert_eq!(
-        store.team_guidance(id).unwrap().unwrap().team,
-        Team::Refactoring
-    );
-    store.delete_session(id).unwrap();
-    let again = store.create_conversation("project").unwrap();
-    assert_eq!(store.team(&again.id).unwrap(), Team::Feature);
-}
-
-#[test]
-fn code_review_choice_persists_as_the_active_user_selected_team() {
-    use crate::lean::tasks::Team;
+fn chosen_agents_survive_a_restart_and_leave_with_their_session() {
+    use crate::lean::tasks::{AgentSet, OptionalAgent};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.db");
-    let conversation = {
-        let store = Store::open(&path).unwrap();
-        let conversation = store.create_conversation("project").unwrap();
-        store
-            .select_team(&conversation.id, Team::CodeReview, "Review-only run")
-            .unwrap();
-        assert_eq!(store.team(&conversation.id).unwrap(), Team::CodeReview);
-        assert_eq!(
-            store.user_selected_team(&conversation.id).unwrap(),
-            Some(Team::CodeReview)
-        );
-        let event = store
-            .events_since(&conversation.id, 0, 100)
-            .unwrap()
-            .into_iter()
-            .find(|event| event.kind == "team_selected")
-            .unwrap();
-        assert_eq!(event.payload["team"], "code-review");
-        conversation
-    };
+    let agents = AgentSet::NONE.with(OptionalAgent::StaticChecks);
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    store.choose_agents(&conversation, agents).unwrap();
+    drop(store);
 
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.team(&conversation.id).unwrap(), Team::CodeReview);
-    assert_eq!(
-        reopened.user_selected_team(&conversation.id).unwrap(),
-        Some(Team::CodeReview)
-    );
-}
-
-#[test]
-fn no_quality_gates_choice_persists_as_the_active_user_selected_team() {
-    use crate::lean::tasks::Team;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("core.db");
-    let conversation = {
-        let store = Store::open(&path).unwrap();
-        let conversation = store.create_conversation("project").unwrap();
-        store
-            .select_team(
-                &conversation.id,
-                Team::NoQualityGates,
-                "No generated quality pipeline",
-            )
-            .unwrap();
-        let event = store
-            .events_since(&conversation.id, 0, 100)
-            .unwrap()
-            .into_iter()
-            .find(|event| event.kind == "team_selected")
-            .unwrap();
-        assert_eq!(event.payload["team"], "no-quality-gates");
-        conversation
-    };
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(
-        reopened.team(&conversation.id).unwrap(),
-        Team::NoQualityGates
-    );
-    assert_eq!(
-        reopened.user_selected_team(&conversation.id).unwrap(),
-        Some(Team::NoQualityGates)
-    );
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.agents(&conversation).unwrap(), agents);
+    store.delete_session(&conversation).unwrap();
+    let left = "SELECT count(*) FROM session_agents";
+    let left: i64 = store.db().query_row(left, [], |row| row.get(0)).unwrap();
+    assert_eq!(left, 0);
 }

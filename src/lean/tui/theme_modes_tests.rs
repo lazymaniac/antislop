@@ -191,12 +191,7 @@ fn actual_draw_mode_child() {
                 "palette chrome"
             );
         }
-        for kind in [
-            Kind::Agents,
-            Kind::Recipients,
-            Kind::Conversations,
-            Kind::Rigor,
-        ] {
+        for kind in [Kind::Agents, Kind::Recipients, Kind::Conversations] {
             let mut palette = app();
             let mut picker = Picker::new(kind);
             if kind == Kind::Conversations {
@@ -207,13 +202,12 @@ fn actual_draw_mode_child() {
                     title: "Prior session".into(),
                 });
             }
-            if kind == Kind::Rigor {
-                picker.recommendation =
-                    Some((crate::lean::tasks::Team::Feature, "Recommended plan".into()));
-            }
             palette.picker = Some(picker);
             application_cells(&draw(&mut palette, size), &theme, "palette variant");
         }
+        let mut agents = app();
+        agents.run_workflow(Command::ChooseAgents);
+        application_cells(&draw(&mut agents, size), &theme, "agents of the goal");
         let mut summary = app();
         summary.view.tasks[0].status = "needs_user".into();
         summary.view.tasks[0].reason = Some("Manual overlap".into());
@@ -308,12 +302,7 @@ fn actual_draw_mode_child() {
         theme.glyphs().to,
         theme.status_glyph(graph::health(&workbench.view, "worker:t1").name()),
     )));
-    for kind in [
-        Kind::Agents,
-        Kind::Recipients,
-        Kind::Conversations,
-        Kind::Rigor,
-    ] {
+    for kind in [Kind::Agents, Kind::Recipients, Kind::Conversations] {
         let mut palette = app();
         palette.view.tasks[0].title = "User · name".into();
         let mut picker = Picker::new(kind);
@@ -324,9 +313,6 @@ fn actual_draw_mode_child() {
                 project: palette.project.clone(),
                 title: "User · name".into(),
             });
-        }
-        if kind == Kind::Rigor {
-            picker.recommendation = Some((crate::lean::tasks::Team::Feature, "User · name".into()));
         }
         palette.picker = Some(picker);
         assert!(

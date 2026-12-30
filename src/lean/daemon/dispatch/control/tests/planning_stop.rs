@@ -5,7 +5,8 @@ use crate::lean::{PLANNER, PLANNER_BLOCKER};
 mod claims;
 
 /// Plans one inspection task and approves it in review. With `.consult` next to
-/// it, the planner first consults UI design itself and records what it saw.
+/// it, the planner first asks the architect again. The first such question is
+/// held.
 const PLANNER_CLI: &str = r###"#!/usr/bin/env python3
 import json, os, sys, time, urllib.request
 
@@ -23,14 +24,12 @@ def tool(name, **arguments):
 
 
 def consult():
-    question = {"kind": "ui_design", "question": "Sketch the surface"}
-    result = tool("consult_planning", **question)
-    with open(__file__ + ".seen", "a") as seen:
-        seen.write(result["state"] + "\n")
-    if result["state"] == "interrupted":
-        result = tool("consult_planning", refresh=True, **question)
-    if os.path.exists(__file__ + ".advisory"):
-        return
+    if not os.path.exists(__file__ + ".asked"):
+        open(__file__ + ".asked", "w").close()
+        with open(__file__ + ".hold_consultation", "w") as hold:
+            hold.write("architecture")
+    question = "Which order of changes fits?"
+    result = tool("consult_planning", kind="architecture", question=question, refresh=True)
     while result["state"] == "running":
         time.sleep(0.02)
         result = tool("read_planning_result", reference=result["reference"])
@@ -63,26 +62,33 @@ fn write_planner_cli(fixture: &Fixture) {
     interactive(&script);
 }
 
-/// Starts planning with the consultation of `kind` held and the `switches` of
-/// the planner CLI set, and returns while that consultation is running.
-fn fixture_consulting(kind: &str, switches: &[&str]) -> Fixture {
-    let fixture = fixture(Team::Feature);
-    write_planner_cli(&fixture);
-    std::fs::write(beside_cli(&fixture, ".hold_consultation"), kind).unwrap();
-    for switch in switches {
-        std::fs::write(beside_cli(&fixture, switch), "").unwrap();
-    }
-    confirm_interview(&fixture);
+/// Starts planning and returns while the last of the consultations `asked` runs.
+fn start_consulting(fixture: &Fixture, asked: &[&str]) {
+    confirm_interview(fixture);
     fixture.core.wake(&fixture.conversation);
     wait_for("the consultation did not start", || {
-        lines(&fixture, ".consultations").contains(&kind.to_owned())
+        lines(fixture, ".consultations") == asked
     });
+}
+
+/// Holds the consultation of `kind` that prepares the planner's turn.
+fn consulting(kind: &str) -> Fixture {
+    let fixture = fixture(AgentSet::default());
+    write_planner_cli(&fixture);
+    std::fs::write(beside_cli(&fixture, ".hold_consultation"), kind).unwrap();
+    let prepared = ["analysis", "architecture"];
+    let asked = prepared.iter().position(|prepared| *prepared == kind);
+    start_consulting(&fixture, &prepared[..=asked.unwrap()]);
     fixture
 }
 
-fn consulting(kind: &str, planner_consults: bool) -> Fixture {
-    let switches: &[&str] = if planner_consults { &[".consult"] } else { &[] };
-    fixture_consulting(kind, switches)
+/// Holds a consultation that the planner asked for itself.
+fn planner_consulting() -> Fixture {
+    let fixture = fixture(AgentSet::default());
+    write_planner_cli(&fixture);
+    std::fs::write(beside_cli(&fixture, ".consult"), "").unwrap();
+    start_consulting(&fixture, &["analysis", "architecture", "architecture"]);
+    fixture
 }
 
 fn blockers(fixture: &Fixture) -> Vec<String> {
@@ -141,7 +147,7 @@ fn fence(fixture: &Fixture) {
 
 #[test]
 fn a_forced_stop_keeps_the_request_of_a_cut_off_consultation() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     force_stop(&fixture);
     settled(&fixture);
     assert_request_kept(fixture);
@@ -149,7 +155,7 @@ fn a_forced_stop_keeps_the_request_of_a_cut_off_consultation() {
 
 #[test]
 fn a_consultation_that_ends_before_the_cancellation_keeps_the_request() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     fence(&fixture);
     fixture.core.native.shutdown().unwrap();
     settled(&fixture);
@@ -159,7 +165,7 @@ fn a_consultation_that_ends_before_the_cancellation_keeps_the_request() {
 
 #[test]
 fn a_consultation_that_ends_after_the_cancellation_keeps_the_request() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     fence(&fixture);
     fixture.core.cancel_for_shutdown(&fixture.conversation);
     settled(&fixture);
@@ -169,21 +175,27 @@ fn a_consultation_that_ends_after_the_cancellation_keeps_the_request() {
 
 #[test]
 fn a_planner_consultation_cut_off_by_a_forced_stop_is_started_again() {
-    let fixture = consulting("ui_design", true);
+    let fixture = planner_consulting();
     force_stop(&fixture);
     settled(&fixture);
     assert!(events(&fixture, "planning_consultation_failed").is_empty());
     let fixture = resumed(fixture);
-    assert_eq!(lines(&fixture, ".seen"), ["running", "interrupted"]);
+    // The preparation gets its report again before the planner asks anew.
     assert_eq!(
         lines(&fixture, ".consultations"),
-        ["analysis", "architecture", "ui_design", "ui_design"]
+        [
+            "analysis",
+            "architecture",
+            "architecture",
+            "architecture",
+            "architecture"
+        ]
     );
 }
 
 #[test]
 fn a_consultation_that_really_fails_is_reported() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     fixture.core.native.shutdown().unwrap();
     wait_for("the failure was not reported", || {
         !blockers(&fixture).is_empty()
@@ -200,7 +212,7 @@ fn a_consultation_that_really_fails_is_reported() {
 
 #[test]
 fn a_cancelled_consultation_is_recorded_as_failed_without_a_planner_turn() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     fixture.core.cancel(&fixture.conversation);
     wait_for("the cancellation was not recorded", || {
         !events(&fixture, "planning_consultation_failed").is_empty()

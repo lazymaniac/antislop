@@ -74,7 +74,7 @@ def _fixture_contract(task):
             value = [dict(_lr.findall(r'^    - ([a-z_]+): (.*)$', entry, _lr.M)) for entry in tail.split('  - Entry:\n')[1:]]
         elif key == 'reviewer':
             continue
-        elif key in ('deferred','quality_gate','integration_batch'):
+        elif key in ('deferred','quality_gate'):
             value = value == 'true'
         elif key in ('checkout_name','options_for','delivery','section','summary') and value == 'none':
             value = None

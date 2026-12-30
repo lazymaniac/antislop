@@ -8,13 +8,8 @@ fn plans_that_write_get_the_required_quality_gates() {
         {"id":"t2","title":"T","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","depends_on":["t1"],"change_kind": "code", "kind":"testing", "open_decisions":["Choose the compatibility test fixture"]}
     ]}))
     .unwrap();
-    let ids: Vec<_> = missing_quality_agents(&tasks)
-        .iter()
-        .map(|a| a.id)
-        .collect();
-    assert_eq!(ids, vec!["code-quality", "security-performance-audit"]);
-    let full = with_options(with_required_agents(tasks));
-    assert_eq!(full.len(), 6);
+    let full = with_options(default_gates(tasks));
+    assert_eq!(full.len(), 7);
     validate(&full).unwrap();
     let gate = |kind| full.iter().find(|task| task.kind == kind).unwrap();
     let options: Vec<_> = full
@@ -41,12 +36,11 @@ fn plans_that_write_get_the_required_quality_gates() {
     let audit = gate(WorkKind::SecurityPerformance);
     assert!(!audit.change_kind.has_delivery());
     assert_eq!(audit.depends_on, vec!["t1", "t2", "code-quality"]);
-    assert!(missing_quality_agents(&full).is_empty());
 
     // A read-only plan needs no gates.
     let tasks =
         submitted(json!({"tasks":[{"id":"t1","title":"a","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"b","change_kind": "none", "kind":"analysis"}]})).unwrap();
-    assert_eq!(with_required_agents(tasks).len(), 1);
+    assert_eq!(default_gates(tasks).len(), 1);
 }
 
 #[test]

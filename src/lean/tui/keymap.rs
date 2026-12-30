@@ -44,7 +44,11 @@ pub(super) const GLOBAL: [Binding; 22] = [
     bind('X', Command::Cancel, "cancel work (asks first)"),
     bind('x', Command::Reject, "reject proposed plan"),
     bind('C', Command::Config, "configuration"),
-    bind('M', Command::OpenRigorPicker, "workflow rigor"),
+    bind(
+        'M',
+        Command::ChooseAgents,
+        "choose the optional agents of this goal",
+    ),
     bind('y', Command::Copy, "copy selection (drag or double click)"),
     bind('q', Command::Quit, "quit; daemon work continues"),
 ];
@@ -111,7 +115,7 @@ pub(super) const PLAN: Keys = &[
     ('c', "comment on line"),
     ('W', "comment on whole plan"),
     ('V', "submit review"),
-    ('M', "regime"),
+    ('M', "optional agents"),
     ('r', "resolve / reopen comment"),
     ('d', "delete comment"),
     ('D', "retire task"),

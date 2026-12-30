@@ -45,7 +45,7 @@ pub enum FixLine {
     Reading,
     NothingMarked,
     Summary(Counts),
-    Rigor,
+    Agents,
     Heading(Fresh, u64),
     Marked(usize),
     /// Why the daemon did not start the confirmed fix.
@@ -136,7 +136,7 @@ impl ReviewScreen {
             marked: marked.len() as u64,
             groups: (known && current).then_some(counted),
         })];
-        lines.extend(self.rigor().map(|_| FixLine::Rigor));
+        lines.extend(self.fix_agents().map(|_| FixLine::Agents));
         lines.extend(grouped(&marked, &groups));
         lines.extend(refused);
         lines.push(FixLine::Button);

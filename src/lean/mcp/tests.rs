@@ -909,15 +909,15 @@ fn every_allowed_tool_is_dispatchable_by_gateway() {
 }
 
 #[test]
-fn the_planner_chooses_a_team_with_submit_plan() {
+fn the_orchestrator_suggests_agents_together_with_the_requirements() {
     use crate::lean::mcp::tools::tool_list;
-    let list = tool_list("planner");
-    let submit = list.iter().find(|entry| entry["name"] == "submit_plan").unwrap();
-    let team = &submit["inputSchema"]["properties"]["team"];
-    assert_eq!(team["enum"].as_array().unwrap().len(), crate::lean::tasks::Team::ALL.len());
-    assert!(team["description"].as_str().unwrap().contains("small-change"));
-    assert!(submit["inputSchema"]["properties"]["team_reason"].is_object());
-    assert!(team["enum"].as_array().unwrap().contains(&json!("security-fix")));
+    use crate::lean::tasks::OptionalAgent;
+    let list = tool_list("orchestrator");
+    let submit = list.iter().find(|entry| entry["name"] == "submit_requirements").unwrap();
+    let agents = &submit["inputSchema"]["properties"]["agents"];
+    let suggestion = &agents["items"]["properties"];
+    assert_eq!(suggestion["agent"]["enum"], json!(OptionalAgent::ALL.map(OptionalAgent::name)));
+    assert_eq!(suggestion["reason"]["type"], "string");
 }
 
 #[test]
@@ -1250,21 +1250,19 @@ fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
 }
 
 #[test]
-fn open_code_review_is_offered_only_in_a_code_review_interview() {
+fn every_interview_can_open_the_review_screen() {
     use crate::lean::mcp::tools::scoped_tools;
-    let offered = |role: &str, interviewing, review_screen, reframing| {
+    let offered = |role: &str, interviewing, reframing| {
         let state = State {
             role: role.into(),
             interviewing,
-            review_screen,
             reframing,
             ..State::default()
         };
         scoped_tools(&state).contains(&"open_code_review")
     };
-    assert!(offered("orchestrator", true, true, false));
-    assert!(!offered("orchestrator", false, true, false));
-    assert!(!offered("orchestrator", true, false, false));
-    assert!(!offered("orchestrator", true, true, true));
-    assert!(!offered("planner", true, true, false));
+    assert!(offered("orchestrator", true, false));
+    assert!(!offered("orchestrator", false, false));
+    assert!(!offered("orchestrator", true, true));
+    assert!(!offered("planner", true, false));
 }

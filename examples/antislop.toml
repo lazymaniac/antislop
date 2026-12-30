@@ -7,9 +7,9 @@ schema_version = 6
 # Every writer uses an isolated Git worktree. Reviewed changes are integrated
 # through the runtime; direct writes in the primary checkout are unsupported.
 
-# How thoroughly a task is planned, reviewed and checked is not set here. You
-# choose it per session in the app (press M): the "rigor", from "small change" to
-# "security fix". `local_commits` only says whether finished work is committed.
+# Which optional agents analyse, check and audit the work is not set here. You
+# choose them in the app when you confirm a scope, and later with M.
+# `local_commits` only says whether finished work is committed.
 [policy]
 local_commits = true
 # Run separate agent roles sequentially for local LLM backends.
@@ -161,8 +161,8 @@ reviewer = "agent"
 # effective catalog. Number your own from R900: antislop ships none from
 # there on, so an update never takes them. Built-in IDs keep their original domain
 # and cannot be reassigned (even if that domain is disabled). The light
-# small-change code_quality gate admits only the four shipped static-
-# analysis IDs R181, R183, R184 and R186; new IDs are ordinary risks only.
+# form of the code_quality gate, static checks only, admits only the four shipped
+# IDs R181, R183, R184 and R186; new IDs are ordinary risks only.
 # The first reviewer for a task's input generation pins the effective
 # selection; see the README section "Reviewer risk catalog".
 #

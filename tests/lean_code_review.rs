@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 mod common;
+mod support;
 
 #[path = "lean_code_review/commands.rs"]
 mod commands;

@@ -14,6 +14,7 @@ mod workflow;
 pub use history::{AgentMessage, ContentOwner, Delivery, HistoryScope};
 pub use run_context::RunContext;
 pub use workflow::{InterviewReframingRecord, Workflow};
+pub(in crate::lean) use workflow::{Requirements, confirms_scope};
 
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -353,9 +354,7 @@ mod approvals;
 mod operations;
 pub(in crate::lean) mod parked_turns;
 mod pauses;
-pub(in crate::lean) use approvals::{
-    AUTOMATIC, AUTONOMOUS, ApprovalRequest, TeamGuidance, TeamOrigin,
-};
+pub(in crate::lean) use approvals::{AUTOMATIC, AUTONOMOUS, ApprovalRequest};
 mod comment_mail_state;
 mod comments_and_mail;
 pub(in crate::lean) use comments_and_mail::CommentAnchor;
@@ -375,6 +374,8 @@ pub(in crate::lean) use retained_history::RETAINED_HISTORY_BYTES;
 pub(in crate::lean) use retained_history::RetainedHistory;
 mod plan_tasks;
 pub(in crate::lean) use plan_tasks::ChangeBasis;
+mod session_agents;
+pub(in crate::lean) use session_agents::{AGENTS_ANSWER, suggested_set};
 mod sessions_and_plans;
 pub use sessions_and_plans::InterruptionClaim;
 use sessions_and_plans::turn_interrupted;

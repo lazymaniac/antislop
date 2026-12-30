@@ -13,8 +13,8 @@ impl App {
                 let result = daemon::preview_fix(client, conversation);
                 Reply::Fix(FixReply::Checked { request, result })
             }),
-            Act::Fix { token, team } => self.ask_review(move |client, conversation| {
-                let result = daemon::start_fix(client, conversation, token, team);
+            Act::Fix { token, agents } => self.ask_review(move |client, conversation| {
+                let result = daemon::start_fix(client, conversation, token, agents);
                 Reply::Fix(FixReply::Started(result))
             }),
             _ => {}

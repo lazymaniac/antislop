@@ -44,12 +44,12 @@ fn options_inherit_writer_context_and_precede_it() {
 fn options_cover_code_writers_but_exclude_quality_gates_deterministically() {
     let mut second = options_test_task("second", true);
     second.depends_on.push("first".into());
-    let input = with_required_agents(vec![options_test_task("first", true), second]);
+    let input = default_gates(vec![options_test_task("first", true), second]);
     let full = with_options(input.clone());
     assert_eq!(full, with_options(input));
     assert_eq!(full.len(), 7); // Two authored writers, three gates and two options tasks.
     validate(&full).unwrap(); // Also proves no cycles or forward references.
-    assert_eq!(with_options(with_required_agents(full.clone())), full);
+    assert_eq!(with_options(default_gates(full.clone())), full);
     for (index, writer) in full
         .iter()
         .enumerate()
@@ -172,7 +172,7 @@ fn required_gates_resolve_id_collisions_and_remain_idempotent() {
         options_test_task("code-quality-2", false),
         options_test_task("writer", true),
     ];
-    let full = with_required_agents(input);
+    let full = default_gates(input);
     validate(&full).unwrap();
     let code_quality = full
         .iter()
@@ -185,7 +185,7 @@ fn required_gates_resolve_id_collisions_and_remain_idempotent() {
     {
         assert!(task.depends_on.contains(&code_quality.id));
     }
-    assert_eq!(with_required_agents(full.clone()), full);
+    assert_eq!(default_gates(full.clone()), full);
 }
 
 #[test]
@@ -207,9 +207,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
     );
     assert!(reviewer.contains("independently compare actual files and recorded checks"));
     assert!(reviewer.contains("the worker's declaration is not proof"));
-    let plan = with_options(with_required_agents(vec![options_test_task(
-        "writer", true,
-    )]));
+    let plan = with_options(default_gates(vec![options_test_task("writer", true)]));
     for gate in plan
         .iter()
         .filter(|task| task.quality_gate && task.changes_code())
@@ -237,7 +235,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
 #[test]
 fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
     let writer = options_test_task("writer", true);
-    let without = without_options(with_options(vec![writer.clone()]));
+    let without = without_options(with_options(vec![writer.clone()]), &BTreeSet::new());
     let prompt = worker_prompt("project", &without[0]);
     assert!(!prompt.contains("selected_approach"), "{prompt}");
     assert!(!prompt.contains("Never silently switch variants"));
@@ -309,7 +307,10 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
         "goal": "Fix the bug.", "change_kind": "code", "kind": "implementation"
     }))
     .unwrap();
-    let small = with_team_gates(vec![writer.clone()], Team::SmallChange);
+    let small = with_gates(
+        vec![writer.clone()],
+        AgentSet::NONE.with(OptionalAgent::StaticChecks),
+    );
     let small_gate = small
         .iter()
         .find(|t| t.kind == WorkKind::CodeQuality)
@@ -329,7 +330,7 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
     assert!(small_reviewer.contains("R181"), "{small_reviewer}");
     assert!(!small_reviewer.contains("R173"), "{small_reviewer}");
 
-    let feature = with_team_gates(vec![writer], Team::Feature);
+    let feature = default_gates(vec![writer]);
     let full_gate = feature
         .iter()
         .find(|t| t.kind == WorkKind::CodeQuality)
@@ -349,7 +350,7 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
         "id": "t1", "title": "Change storage", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Implement and document the change.",
         "change_kind": "code", "kind": "implementation",  "reviewer": {"summary": "Check the storage change."}}))
     .unwrap();
-    let full = with_options(with_required_agents(vec![task]));
+    let full = with_options(default_gates(vec![task]));
     assert_eq!(full.len(), 5);
     let options = full
         .iter()
@@ -372,9 +373,11 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
                 .all(|dependency| options.iter().all(|option| option.id != *dependency))
         );
     }
+    let light = AgentSet::NONE.with(OptionalAgent::StaticChecks);
+    let static_checks = with_gates(vec![full[1].clone()], light);
     for task in full
         .iter()
-        .chain(with_team_gates(vec![full[1].clone()], Team::SmallChange).iter())
+        .chain(static_checks.iter())
         .filter(|task| task.id != "t1")
     {
         let summary = task.summary.as_deref().unwrap();
@@ -496,7 +499,7 @@ fn artifact_analysis_never_grows_code_gates_on_refinalization() {
         let task: PlannedTask = serde_json::from_value(serde_json::json!({"id":"analyze","title":"Analyze","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report problems without repairing the project","kind":"analysis","change_kind":change,"outputs":outputs})).unwrap();
         let mut plan = planned_graph(vec![task]).unwrap();
         for _ in 0..3 {
-            plan = with_options(with_required_agents(plan));
+            plan = with_options(default_gates(plan));
             assert_eq!(plan.len(), 1);
             assert_eq!(plan[0].id, "analyze");
         }
@@ -511,7 +514,7 @@ fn artifact_analysis_never_grows_code_gates_on_refinalization() {
     }
     let code = options_test_task("code", true);
     assert_eq!(code.change_kind(), ChangeKind::Code);
-    assert!(with_required_agents(vec![code]).len() > 1);
+    assert!(default_gates(vec![code]).len() > 1);
     assert_eq!(
         options_test_task("read", false).change_kind(),
         ChangeKind::None
@@ -598,7 +601,7 @@ fn refinalization_preserves_a_read_only_consumers_explicit_options_dependency() 
     for include_gates in [false, true] {
         let finish = |plan| {
             with_options(if include_gates {
-                with_required_agents(plan)
+                default_gates(plan)
             } else {
                 plan
             })

@@ -13,6 +13,10 @@ fn verdict_with(coverage: serde_json::Map<String, serde_json::Value>) -> Verdict
     }
 }
 
+fn default_gates(tasks: Vec<TaskContract>) -> Vec<TaskContract> {
+    with_gates(tasks, AgentSet::default())
+}
+
 /// A plan as `submit_plan` receives it, checked as the tool checks it.
 fn submitted(plan: serde_json::Value) -> crate::Result<Vec<TaskContract>> {
     let tasks: Vec<PlannedTask> = serde_json::from_value(plan["tasks"].clone())?;

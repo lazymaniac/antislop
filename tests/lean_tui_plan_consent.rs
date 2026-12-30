@@ -833,13 +833,12 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     assert_no_answer_for(&mut app, &updates, &request, "PageDown");
 
     // A keyboard that tells Ctrl+Enter from Enter keeps both: the chord sends
-    // the draft, and no rigor picker opens to intercept it.
+    // the draft, and no agent choice opens to intercept it.
     app.input = antislop::lean::tui::InputBuffer::with_text("send this on the chord");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     assert!(
-        app.picker.is_none(),
-        "the send chord opened the rigor picker: {:?}",
-        app.picker
+        app.agent_choice.is_none(),
+        "the send chord opened the choice of agents"
     );
     assert_no_answer_for(&mut app, &updates, &request, "the send chord");
     // Let that send land, so the next key is not refused as a second send.
@@ -849,12 +848,15 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the send chord did not put its draft on the wire"
     );
 
-    // `M` opens the rigor picker even with a decision waiting.
+    // `M` opens the choice of agents even with a decision waiting.
     app.key(key(KeyCode::Esc));
     app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
-    assert!(app.picker.is_some(), "M stopped reaching the rigor picker");
-    assert_no_answer_for(&mut app, &updates, &request, "the picker key");
-    app.picker = None;
+    assert!(
+        app.agent_choice.is_some(),
+        "M stopped reaching the choice of agents"
+    );
+    assert_no_answer_for(&mut app, &updates, &request, "the choice of agents");
+    app.agent_choice = None;
 
     // A terminal that cannot tell the two chords apart leaves the frontend on
     // the degraded rule — the same field `shell::enhanced_keyboard` sets from

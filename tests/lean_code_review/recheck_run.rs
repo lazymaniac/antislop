@@ -5,10 +5,10 @@ use crate::common;
 use crate::freshness::preview;
 use crate::recheck::fixed;
 use crate::recheck::fixture::{Fixture, solved};
+use crate::support::contained_change;
 use antislop::lean::Startup;
 use antislop::lean::code_review::Outcome;
 use antislop::lean::store::{CodeReview, PartState, ReviewState};
-use antislop::lean::tasks::Team;
 use rusqlite::Connection;
 use serde_json::json;
 use std::fs;
@@ -58,7 +58,7 @@ fn refuses_to_continue(fixture: &Fixture) {
 /// Starts a fix whose recheck agent waits.
 fn holds_a_recheck(fixture: &Fixture) {
     fixture.set(".hold-recheck", "");
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     fixture.start(&session);
     waits_for_agents(fixture, 1);
 }
@@ -75,7 +75,7 @@ fn held_recheck() -> Fixture {
 fn a_fix_that_ends_during_a_review_is_checked_next_to_its_parts() {
     let fixture = Fixture::running(solved());
 
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     fixture.start(&session);
 
     fixture.wait_for_all(Outcome::Fixed);
@@ -122,13 +122,13 @@ fn a_stopped_review_is_rechecked_and_takes_another_fix_only_after_that() {
     core.mark_review_findings(&fixture.review, &others, true)
         .unwrap();
     let token = preview(&fixture.project).token.clone();
-    let refused = core.fix_findings(&fixture.project.conversation, &token, Team::SmallChange);
+    let refused = core.fix_findings(&fixture.project.conversation, &token, contained_change());
     let refused = refused.unwrap_err().to_string();
     assert_eq!(refused, "an earlier fix in this session is not finished");
     fixture.unset(".hold-recheck");
     fixture.settled_as(JUDGED, Outcome::Fixed);
     fixture.set(".fix", &solved().to_string());
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     fixture.start(&session);
 
     fixture.wait_for_all(Outcome::Fixed);
@@ -140,7 +140,7 @@ fn a_stopped_review_is_rechecked_and_takes_another_fix_only_after_that() {
 
 /// Fixes the marked findings and waits until `finding` is to be checked.
 fn fixed_until_checking(fixture: &Fixture, finding: usize) {
-    let session = fixture.planned(Team::SmallChange);
+    let session = fixture.planned(contained_change());
     fixture.start(&session);
     common::wait_until("the fix ends", || {
         outcome(fixture, finding) == Some(Outcome::Checking)
@@ -205,7 +205,7 @@ fn continue_lifts_the_pause_and_runs_the_stopped_parts_next_to_a_recheck() {
 #[test]
 fn a_paused_session_checks_nothing_until_it_is_continued() {
     let fixture = Fixture::new(solved());
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
     let conversation = fixture.project.conversation.clone();
     // As if the user had paused the session before the recheck began.
     let project = fixture.project.restart_after(|state| {
@@ -294,7 +294,7 @@ fn repeats_the_judged_recheck(fixture: &Fixture) {
 fn continue_repeats_a_recheck_whose_agent_failed() {
     let fixture = Fixture::new(solved());
     fixture.set(".fail-recheck", "");
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
     assert_eq!(outcome(&fixture, JUDGED), Some(Outcome::Left));
     fixture.unset(".fail-recheck");
 
@@ -320,7 +320,7 @@ fn continue_repeats_a_recheck_that_was_stopped() {
 fn a_finding_marked_again_is_not_rechecked_by_continue() {
     let fixture = Fixture::new(solved());
     fixture.set(".fail-recheck", "");
-    fixed(&fixture, Team::SmallChange);
+    fixed(&fixture, contained_change());
     let judged = [fixture.findings[JUDGED].id.clone()];
 
     let core = &fixture.project.core;

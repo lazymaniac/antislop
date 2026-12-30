@@ -4,34 +4,6 @@ use super::turn_inputs::ReadFor;
 use super::*;
 use crate::lean::prompts;
 
-/// The forced preparation kinds: the two consultations gated by
-/// `require_planning_inputs` and collected wave-by-wave by
-/// `collect_planning_reports`. Advisory kinds are deliberately absent.
-fn planning_kinds() -> impl Iterator<Item = WorkKind> {
-    tasks::FEATURE_SPECIALISTS
-        .iter()
-        .filter(|agent| !tasks::ADVISORY_PLANNING_KINDS.contains(&agent.kind))
-        .map(|agent| agent.kind)
-}
-
-/// The kinds `consult_planning` accepts: the forced two plus the advisory
-/// kinds the planner may consult at its discretion.
-fn consultable_kinds() -> impl Iterator<Item = WorkKind> {
-    planning_kinds().chain(tasks::ADVISORY_PLANNING_KINDS.iter().copied())
-}
-
-/// Rejection message for unsupported kinds, generated from the consultable
-/// set so the schema and the runtime cannot drift apart.
-fn consultable_kinds_error() -> String {
-    let names: Vec<String> = consultable_kinds()
-        .map(|kind| tasks::work_kind_name(kind).to_owned())
-        .collect();
-    let (last, rest) = names
-        .split_last()
-        .expect("consultable kinds are never empty");
-    format!("kind: expected {} or {}", rest.join(", "), last)
-}
-
 struct Consultation<'a> {
     conversation: &'a str,
     role: &'a str,
@@ -44,8 +16,6 @@ struct Consultation<'a> {
 fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
     match kind {
         WorkKind::Architecture => &[WorkKind::Analysis],
-        // Advisory: UI design can run at any time, before any other report.
-        WorkKind::UiDesign => &[],
         _ => &[],
     }
 }
@@ -63,22 +33,12 @@ fn report_requirements(kind: WorkKind) -> Result<&'static str> {
     })
 }
 
-/// Exactly one lens for the active rigor team; the catalogue is never emitted.
-fn regime_lens(team: tasks::Team) -> &'static str {
-    match team {
-        tasks::Team::CodeReview => prompts::REGIME_LENS_CODE_REVIEW,
-        tasks::Team::Research | tasks::Team::Document => prompts::REGIME_LENS_REPORT_DELIVERY,
-        _ => prompts::REGIME_LENS_CODE_CHANGE,
-    }
-}
-
 /// Assembles one consultation prompt: the shared skeleton, the per-kind
-/// goal/output, the single active regime lens, and only non-empty input
-/// blocks in the fixed order (requirements, scope, question, prerequisites).
+/// goal/output, and only non-empty input blocks in the fixed order
+/// (requirements, scope, question, prerequisites).
 fn consultation_prompt(
     inputs: &mut turn_inputs::TurnInputs,
     kind: WorkKind,
-    team: tasks::Team,
     requirements: &str,
     scope: &str,
     question: Option<&str>,
@@ -120,21 +80,30 @@ fn consultation_prompt(
     Ok(format!(
         prompts::template!(RUN_PLANNING_CONSULTATION),
         tasks::work_kind_name(kind),
-        team.name(),
         report_requirements(kind)?,
-        regime_lens(team),
         prompts::CLEAR_TEXT_RULES,
         blocks.join("\n\n")
     ))
 }
 
-/// The runtime runs the consultation DAG in waves; every wave's members may
-/// run in parallel because their prerequisites finished in earlier waves.
-fn planning_waves() -> [&'static [WorkKind]; 2] {
-    [&[WorkKind::Analysis], &[WorkKind::Architecture]]
+/// `kinds` in groups that can work side by side, because what they need is
+/// done by an earlier group.
+fn planning_waves(kinds: &[WorkKind]) -> Vec<Vec<WorkKind>> {
+    let (first, second): (Vec<_>, Vec<_>) = kinds
+        .iter()
+        .partition(|kind| prerequisites(**kind).is_empty());
+    let waves = [first, second].into_iter();
+    waves.filter(|wave| !wave.is_empty()).collect()
 }
 
 impl Core {
+    /// The work that specialists do before the planner of this goal drafts.
+    fn preparing_kinds(&self, conversation: &str) -> Result<Vec<WorkKind>> {
+        let agents = self.store.agents(conversation)?.iter();
+        let preparing = agents.filter(|agent| agent.prepares_plan());
+        Ok(preparing.filter_map(tasks::OptionalAgent::kind).collect())
+    }
+
     pub(in crate::lean) fn planning_has_prerequisites(
         &self,
         conversation: &str,
@@ -211,114 +180,53 @@ impl Core {
             !self.config_snapshot().policy.single_agent,
             "the runtime collects planning reports before starting the planner in single-agent mode; an on-demand consultation cannot run beside the planner there, so draft the plan from the collected reports and put design questions to the user directly",
         )?;
-        require(
-            self.store.team(conversation)?.planning_consultations(),
-            "planning specialist consultations are disabled for small-change; draft the plan directly",
-        )?;
         self.request_planning_consultation(conversation, turn, args, None)
     }
 
-    /// Runs the planning DAG before the Planner's turn in both modes: the
-    /// five consultations run in prerequisite waves (parallel outside
-    /// `single_agent`, serial inside), cached per `planning_basis` so a
-    /// correction reuses unchanged reports.
+    /// Runs the chosen consultations before the planner's turn, side by side
+    /// where they allow it and one at a time with `single_agent`. They are
+    /// cached per `planning_basis`, so a correction reuses unchanged reports.
     pub(in crate::lean) fn collect_planning_reports(
         self: &Arc<Self>,
         conversation: &str,
         upto: u64,
         cancel: &AtomicBool,
     ) -> Result<String> {
-        let kinds: Vec<WorkKind> = planning_kinds().collect();
-        let mut collected: Vec<Option<Value>> = (0..kinds.len()).map(|_| None).collect();
-        if self.config_snapshot().policy.single_agent {
-            for (index, kind) in kinds.iter().enumerate() {
-                collected[index] =
-                    Some(self.collect_one_planning_report(conversation, *kind, upto, cancel)?);
-            }
+        let kinds = self.preparing_kinds(conversation)?;
+        let waves = if self.config_snapshot().policy.single_agent {
+            kinds.into_iter().map(|kind| vec![kind]).collect()
         } else {
-            for wave in planning_waves() {
-                let entries: Vec<(usize, WorkKind)> = wave
-                    .iter()
-                    .filter_map(|kind| {
-                        kinds
-                            .iter()
-                            .position(|k| k == kind)
-                            .map(|index| (index, *kind))
-                    })
-                    .collect();
-                if entries.len() < 2 {
-                    for (index, kind) in entries {
-                        collected[index] = Some(self.collect_one_planning_report(
-                            conversation,
-                            kind,
-                            upto,
-                            cancel,
-                        )?);
-                    }
-                    continue;
-                }
-                let core = self.clone();
-                let conversation = conversation.to_owned();
-                let mut wave_error: Option<Error> = None;
-                std::thread::scope(|scope| {
-                    let handles: Vec<_> = entries
-                        .iter()
-                        .map(|(index, kind)| {
-                            let core = core.clone();
-                            let conversation = conversation.clone();
-                            let index = *index;
-                            scope.spawn(move || {
-                                (
-                                    index,
-                                    core.collect_one_planning_report(
-                                        &conversation,
-                                        *kind,
-                                        upto,
-                                        cancel,
-                                    ),
-                                )
-                            })
-                        })
-                        .collect();
-                    for handle in handles {
-                        match handle.join() {
-                            Ok((index, Ok(entry))) => collected[index] = Some(entry),
-                            Ok((_, Err(error))) => {
-                                if wave_error.is_none() {
-                                    wave_error = Some(error);
-                                }
-                            }
-                            Err(_) => {
-                                if wave_error.is_none() {
-                                    wave_error = Some(Error::Invalid(
-                                        "planning consultation worker panicked".into(),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                });
-                if let Some(error) = wave_error {
-                    return Err(error);
-                }
-            }
+            planning_waves(&kinds)
+        };
+        let mut reports: Vec<Value> = Vec::new();
+        for wave in waves {
+            reports.extend(self.collect_wave(conversation, &wave, upto, cancel)?);
         }
-        let reports: Vec<Value> = collected
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                entry.ok_or_else(|| {
-                    Error::Invalid(format!(
-                        "{} planning report was not collected",
-                        tasks::work_kind_name(kinds[index])
-                    ))
-                })
-            })
-            .collect::<Result<_>>()?;
         Ok(crate::lean::prompt_context::untrusted(
             prompts::PLANNING_REPORT_INDEX_LABEL,
             &crate::lean::prompt_context::markdown(&reports),
         ))
+    }
+
+    fn collect_wave(
+        self: &Arc<Self>,
+        conversation: &str,
+        kinds: &[WorkKind],
+        upto: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Value>> {
+        let collect = |kind| self.collect_one_planning_report(conversation, kind, upto, cancel);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = kinds
+                .iter()
+                .map(|kind| scope.spawn(move || collect(*kind)))
+                .collect();
+            let reports = workers.into_iter().map(|worker| {
+                let panicked = || Error::Invalid("planning consultation worker panicked".into());
+                worker.join().map_err(|_| panicked())?
+            });
+            reports.collect()
+        })
     }
 
     fn collect_one_planning_report(
@@ -358,9 +266,14 @@ impl Core {
         serial: Option<(u64, &AtomicBool)>,
     ) -> Result<Value> {
         let kind: WorkKind = serde_json::from_value(args["kind"].clone())?;
+        let chosen = self.preparing_kinds(conversation)?;
         require(
-            consultable_kinds().any(|candidate| candidate == kind),
-            &consultable_kinds_error(),
+            chosen.contains(&kind),
+            &format!(
+                "kind: {} is not chosen for this goal; chosen: {}",
+                tasks::work_kind_name(kind),
+                self.store.agents(conversation)?
+            ),
         )?;
         let question = if serial.is_some() {
             None
@@ -531,17 +444,8 @@ impl Core {
                 project,
             )
         };
-        let team = self.store.team(conversation)?;
         let answer = self.turn(setup, cancel, |_, turn_inputs| {
-            consultation_prompt(
-                turn_inputs,
-                kind,
-                team,
-                &requirements,
-                &scope,
-                question,
-                inputs,
-            )
+            consultation_prompt(turn_inputs, kind, &requirements, &scope, question, inputs)
         })?;
         if answer.is_none() {
             let error = self
@@ -641,11 +545,8 @@ impl Core {
     }
 
     pub(super) fn require_planning_inputs(&self, conversation: &str, turn: &str) -> Result<()> {
-        if !self.store.team(conversation)?.planning_consultations() {
-            return Ok(());
-        }
         let basis = self.planning_basis(conversation)?;
-        for kind in planning_kinds() {
+        for kind in self.preparing_kinds(conversation)? {
             let request = self
                 .planning_request(conversation, &basis, kind)?
                 .ok_or_else(|| {
@@ -681,7 +582,7 @@ pub(super) fn prepared(core: &Core, conversation: &str) -> Vec<Value> {
 fn prepared_with_report(core: &Core, conversation: &str, report: &str) -> Vec<Value> {
     let basis = core.planning_basis(conversation).unwrap();
     let mut requests: Vec<Value> = Vec::new();
-    for kind in planning_kinds() {
+    for kind in core.preparing_kinds(conversation).unwrap() {
         let reference = format!("planning:{}", crate::id());
         let role = format!("planning-{}:{}", tasks::work_kind_name(kind), reference);
         let inputs: Vec<_> = requests
@@ -722,189 +623,85 @@ fn prepared_with_report(core: &Core, conversation: &str, report: &str) -> Vec<Va
 mod tests {
     use super::*;
 
+    fn prompt_of(kind: WorkKind) -> String {
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        consultation_prompt(&mut inputs, kind, "Preserve drafts", "", None, &[]).unwrap()
+    }
+
     #[test]
-    fn planning_consultation_prompts_match_role_inputs_and_active_regime() {
-        // Every consultation P08-P12 carries goal, output, the read-only
-        // boundary, the decision owner and the explicit missing-input action.
-        for kind in planning_kinds() {
-            let name = tasks::work_kind_name(kind);
-            let mut inputs = turn_inputs::TurnInputs::embedded();
-            let prompt = consultation_prompt(
-                &mut inputs,
-                kind,
-                tasks::Team::Feature,
-                "Preserve drafts",
-                "",
-                None,
-                &[],
-            )
-            .unwrap();
-            assert!(prompt.contains("Goal:"), "{name}: {prompt}");
-            assert!(prompt.contains("Output:"), "{name}: {prompt}");
-            assert!(prompt.contains("Active rigor: feature"), "{name}");
-            assert!(
-                prompt.contains("Inspect the project read-only; do not modify files."),
-                "{name}"
-            );
-            assert!(
-                prompt.contains("Decisions belong to the Planner (or the user for scope changes)."),
-                "{name}"
-            );
-            assert!(
-                prompt.contains(
-                    "Missing input or ambiguity: do not guess silently; finish with finish_turn"
-                ),
-                "{name}"
-            );
-            assert!(
-                prompt.contains("Report only read-only checks you actually ran, if any."),
-                "{name}"
-            );
+    fn planning_consultation_prompts_carry_the_role_the_limits_and_what_to_read() {
+        for kind in [
+            WorkKind::Analysis,
+            WorkKind::Architecture,
+            WorkKind::UiDesign,
+        ] {
+            let prompt = prompt_of(kind);
+            for text in [
+                "Goal:",
+                "Output:",
+                "Inspect the project read-only; do not modify files.",
+                "Decisions belong to the Planner (or the user for scope changes).",
+                "Missing input or ambiguity: do not guess silently; finish with finish_turn",
+                "Report only read-only checks you actually ran, if any.",
+                report_requirements(kind).unwrap(),
+            ] {
+                assert!(prompt.contains(text), "{kind:?} lacks {text}");
+            }
             // Empty scope and planner question blocks are skipped, and no
             // coordinator execution rules leak into a consultant prompt.
-            assert!(!prompt.contains(prompts::SCOPE_AND_SOURCES_LABEL), "{name}");
-            assert!(!prompt.contains(prompts::PLANNER_QUESTION_LABEL), "{name}");
-            assert!(!prompt.contains("Route file changes"), "{name}");
-            // Exactly one regime lens, the active one, never a catalogue.
-            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{name}");
-            assert!(prompt.contains(prompts::REGIME_LENS_CODE_CHANGE), "{name}");
-            assert!(
-                !prompt.contains(prompts::REGIME_LENS_CODE_REVIEW)
-                    && !prompt.contains(prompts::REGIME_LENS_REPORT_DELIVERY),
-                "{name}"
-            );
+            for text in [
+                prompts::SCOPE_AND_SOURCES_LABEL,
+                prompts::PLANNER_QUESTION_LABEL,
+                "Route file changes",
+            ] {
+                assert!(!prompt.contains(text), "{kind:?} has {text}");
+            }
         }
-        // UI Design is advisory: after the split this loop covers the forced
-        // two only, while the consultable set additionally accepts UiDesign.
-        assert_eq!(
-            planning_kinds().count(),
-            2,
-            "the forced set stays at two kinds"
+        // Only the design builds on a report that has to be read first.
+        let architecture = prompt_of(WorkKind::Architecture);
+        assert!(architecture.contains("prerequisite Analysis report"));
+        assert!(architecture.contains("read_planning_result (follow cursor until complete=true)"));
+        assert!(
+            !prompt_of(WorkKind::UiDesign)
+                .to_lowercase()
+                .contains("prerequisite")
         );
-        assert!(consultable_kinds().any(|kind| kind == WorkKind::UiDesign));
+        // An unsupported kind is rejected instead of guessing a prompt.
         let mut inputs = turn_inputs::TurnInputs::embedded();
-        let prompt = consultation_prompt(
-            &mut inputs,
-            WorkKind::UiDesign,
-            tasks::Team::Feature,
-            "Preserve drafts",
-            "",
-            None,
-            &[],
-        )
-        .unwrap();
-        assert!(prompt.contains("Goal:"), "{prompt}");
-        assert!(prompt.contains("Output:"), "{prompt}");
-        assert!(
-            prompt.contains(prompts::PLANNING_UI_DESIGN_REPORT),
-            "{prompt}"
-        );
-        assert!(
-            !prompt.contains("prerequisite") && !prompt.contains("Prerequisite"),
-            "UI design has no prerequisites: {prompt}"
-        );
-        assert_eq!(prompt.matches("Regime focus:").count(), 1, "UI design");
-        assert!(
-            prompt.contains(prompts::REGIME_LENS_CODE_CHANGE),
-            "UI design"
-        );
-        // Architecture requires its prerequisite Analysis report read to completion.
+        assert!(consultation_prompt(&mut inputs, WorkKind::Delivery, "", "", None, &[]).is_err());
+    }
+
+    #[test]
+    fn consultation_inputs_keep_their_order() {
         let mut inputs = turn_inputs::TurnInputs::embedded();
         let prompt = consultation_prompt(
             &mut inputs,
             WorkKind::Architecture,
-            tasks::Team::Feature,
-            "Preserve drafts",
-            "",
-            None,
-            &[],
-        )
-        .unwrap();
-        assert!(
-            prompt.contains("prerequisite Analysis report"),
-            "architecture: {prompt}"
-        );
-        assert!(
-            prompt.contains("read_planning_result (follow cursor until complete=true)"),
-            "architecture"
-        );
-        // Non-empty blocks appear in the fixed order.
-        let mut inputs = turn_inputs::TurnInputs::embedded();
-        let prompt = consultation_prompt(
-            &mut inputs,
-            WorkKind::Architecture,
-            tasks::Team::CodeReview,
             "Preserve drafts",
             "docs/architecture.md",
             Some("Where do the gates land?"),
             &[json!({"kind":"analysis","reference":"planning:a"})],
         )
         .unwrap();
-        let positions: Vec<usize> = [
+        let positions = [
             prompts::CONFIRMED_REQUIREMENTS_LABEL,
             prompts::SCOPE_AND_SOURCES_LABEL,
             prompts::PLANNER_QUESTION_LABEL,
             prompts::PLANNING_PREREQUISITES_LABEL,
         ]
-        .into_iter()
-        .map(|label| {
-            prompt
-                .find(label)
-                .unwrap_or_else(|| panic!("{label} missing"))
-        })
-        .collect();
-        assert!(
-            positions.windows(2).all(|pair| pair[0] < pair[1]),
-            "{positions:?}"
+        .map(|label| prompt.find(label).unwrap());
+        assert!(positions.is_sorted(), "{positions:?}");
+    }
+
+    #[test]
+    fn chosen_specialists_work_side_by_side_unless_one_needs_the_other() {
+        use WorkKind::{Analysis, Architecture, UiDesign};
+        assert_eq!(
+            planning_waves(&[Analysis, Architecture, UiDesign]),
+            [vec![Analysis, UiDesign], vec![Architecture]]
         );
-        // The active regime injects only its own lens for each team.
-        for (team, lens) in [
-            (tasks::Team::SmallChange, prompts::REGIME_LENS_CODE_CHANGE),
-            (tasks::Team::Feature, prompts::REGIME_LENS_CODE_CHANGE),
-            (tasks::Team::Refactoring, prompts::REGIME_LENS_CODE_CHANGE),
-            (tasks::Team::SecurityFix, prompts::REGIME_LENS_CODE_CHANGE),
-            (
-                tasks::Team::NoQualityGates,
-                prompts::REGIME_LENS_CODE_CHANGE,
-            ),
-            (tasks::Team::CodeReview, prompts::REGIME_LENS_CODE_REVIEW),
-            (tasks::Team::Research, prompts::REGIME_LENS_REPORT_DELIVERY),
-            (tasks::Team::Document, prompts::REGIME_LENS_REPORT_DELIVERY),
-        ] {
-            let mut inputs = turn_inputs::TurnInputs::embedded();
-            let prompt =
-                consultation_prompt(&mut inputs, WorkKind::Analysis, team, "Req", "", None, &[])
-                    .unwrap();
-            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{team:?}");
-            assert!(prompt.contains(lens), "{team:?}: {prompt}");
-            for other in [
-                prompts::REGIME_LENS_CODE_CHANGE,
-                prompts::REGIME_LENS_CODE_REVIEW,
-                prompts::REGIME_LENS_REPORT_DELIVERY,
-            ] {
-                if other != lens {
-                    assert!(!prompt.contains(other), "{team:?}: {prompt}");
-                }
-            }
-            assert!(
-                prompt.contains(&format!("Active rigor: {}.", team.name())),
-                "{team:?}"
-            );
-        }
-        // An unsupported kind is rejected instead of guessing a prompt.
-        let mut inputs = turn_inputs::TurnInputs::embedded();
-        assert!(
-            consultation_prompt(
-                &mut inputs,
-                WorkKind::Delivery,
-                tasks::Team::Feature,
-                "",
-                "",
-                None,
-                &[]
-            )
-            .is_err()
-        );
+        assert_eq!(planning_waves(&[UiDesign]), [[UiDesign]]);
+        assert!(planning_waves(&[]).is_empty());
     }
 
     #[test]
@@ -1018,7 +815,7 @@ mod tests {
             .store
             .start_turn(&conversation, PLANNER, "fixture", 0, None)
             .unwrap();
-        // Both a forced kind and the advisory ui_design kind are refused with
+        // Every kind, chosen for the goal or not, is refused with
         // the same clear error; nothing is scheduled and no CLI starts, so
         // the planner turn cannot stall behind the one serial execution slot.
         for kind in ["analysis", "ui_design"] {
@@ -1052,11 +849,6 @@ mod tests {
     fn parallel_planning_collects_two_reports_in_wave_order_and_reuses_the_cache() {
         let (_dir, core, conversation) = super::super::tests::core();
         assert!(!core.config_snapshot().policy.single_agent);
-        let waves: Vec<Vec<WorkKind>> = planning_waves().iter().map(|wave| wave.to_vec()).collect();
-        assert_eq!(
-            waves,
-            vec![vec![WorkKind::Analysis], vec![WorkKind::Architecture]]
-        );
         let requests = prepared_with_report(&core, &conversation, "Parallel wave evidence.");
         let index = core
             .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
@@ -1383,8 +1175,11 @@ mod tests {
     }
 
     #[test]
-    fn consult_planning_accepts_advisory_ui_design_kind() {
+    fn a_finished_ui_design_consultation_is_answered_from_the_cache() {
         let (_dir, core, conversation) = super::super::tests::core();
+        core.store
+            .choose_agents(&conversation, tasks::AgentSet::all())
+            .unwrap();
         core.store
             .db()
             .execute(
@@ -1396,7 +1191,6 @@ mod tests {
             .store
             .start_turn(&conversation, PLANNER, "fixture", 0, None)
             .unwrap();
-        // A finished advisory consultation is cached exactly like a forced one.
         let basis = core.planning_basis(&conversation).unwrap();
         let reference = format!("planning:{}", crate::id());
         let role = format!(
@@ -1437,7 +1231,7 @@ mod tests {
         assert_eq!(result["state"], "done");
         assert!(result["report"].as_str().unwrap().contains("ASCII sketch"));
         // The rejection for genuinely unsupported kinds is generated from the
-        // consultable set and names the advisory kind.
+        // consultable set and names every chosen kind.
         let error = core
             .agent_tool(
                 &conversation,
@@ -1476,6 +1270,9 @@ mod tests {
             .create_conversation(directory.path().to_str().unwrap())
             .unwrap()
             .id;
+        core.store
+            .choose_agents(&conversation, tasks::AgentSet::all())
+            .unwrap();
         core.store
             .db()
             .execute(
@@ -1521,7 +1318,7 @@ mod tests {
                     && event.payload["reference"].as_str() == Some(reference.as_str())
             })
             .expect("the on-demand consult recorded its planning_consultation event");
-        // The history carries the advisory kind and the specialist role string
+        // The history carries the kind and the specialist role string
         // exactly as every other surface reads them.
         assert_eq!(consultation.payload["kind"], json!("ui_design"));
         assert_eq!(
@@ -1545,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn submit_plan_succeeds_without_ui_design_consult() {
+    fn submit_plan_needs_only_the_chosen_consultations() {
         let (_dir, core, conversation) = super::super::tests::core();
         core.store
             .db()
@@ -1580,9 +1377,8 @@ mod tests {
                     }]
                 }),
             )
-            .expect("the forced two consultations are enough; ui_design stays advisory");
+            .expect("the chosen consultations are enough");
         assert_eq!(submitted["recorded"], true);
-        // No ui_design consultation was ever scheduled.
         let kinds: Vec<String> = core
             .store
             .events_since(&conversation, 0, 100)
@@ -1596,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn small_change_skips_planning_consultations_and_allows_direct_plan_submission() {
+    fn a_goal_without_specialists_is_planned_directly() {
         let (_dir, core, conversation) = super::super::tests::core();
         core.store
             .db()
@@ -1605,45 +1401,27 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        core.store
-            .select_team(&conversation, tasks::Team::SmallChange, "Small fix")
-            .unwrap();
-        assert!(!tasks::Team::SmallChange.planning_consultations());
-        for team in tasks::Team::ALL {
-            assert_eq!(
-                team.planning_consultations(),
-                team != tasks::Team::SmallChange
-            );
-        }
+        let agents = tasks::AgentSet::NONE.with(tasks::OptionalAgent::Testing);
+        core.store.choose_agents(&conversation, agents).unwrap();
         let turn = core
             .store
             .start_turn(&conversation, PLANNER, "fixture", 0, None)
             .unwrap();
-        let consult = core.agent_tool(
-            &conversation,
-            PLANNER,
-            &turn.id,
+        let call = |tool: &str, args: Value| {
+            core.agent_tool(&conversation, PLANNER, &turn.id, tool, &args)
+        };
+        let refused = call(
             "consult_planning",
-            &json!({"kind":"analysis"}),
+            json!({"kind":"analysis","question":"What is affected?"}),
         );
-        assert!(consult.is_err());
-        assert!(
-            consult
-                .unwrap_err()
-                .to_string()
-                .contains("disabled for small-change")
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "kind: analysis is not chosen for this goal; chosen: testing"
         );
-        core.require_planning_inputs(&conversation, &turn.id)
-            .unwrap();
-        let submitted = core.agent_tool(
-            &conversation,
-            PLANNER,
-            &turn.id,
+        call(
             "submit_plan",
-            &json!({
+            json!({
                 "document": "# Fix typo\nSingle contained task.",
-                "team": "small-change",
-                "team_reason": "Small fix",
                 "tasks": [{
                     "id": "fix-typo",
                     "title": "Fix typo in README",
@@ -1654,7 +1432,7 @@ mod tests {
                     "acceptance_criteria": [{"id":"C1","text":"Typo fixed and verified."}]
                 }]
             }),
-        );
-        assert!(submitted.is_ok(), "{submitted:?}");
+        )
+        .unwrap();
     }
 }

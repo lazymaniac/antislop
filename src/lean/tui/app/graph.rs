@@ -34,6 +34,23 @@ impl App {
         self.graph_filters = Some(Default::default());
     }
 
+    pub(in crate::lean::tui) fn route_graph_filters(&mut self, input: event::Event) {
+        let Some(menu) = self.graph_filters.as_mut() else {
+            return;
+        };
+        let providers = graph::providers(&self.view);
+        match menu.handle(
+            input,
+            &providers,
+            &mut self.relations,
+            &mut self.graph_scope,
+        ) {
+            graph_filters::Outcome::Close => self.graph_filters = None,
+            graph_filters::Outcome::ScopeChanged => self.graph_visibility_exception = None,
+            graph_filters::Outcome::Stay => {}
+        }
+    }
+
     /// Moves the view over the whole graph by `amount` rows, or columns
     /// when `sideways`; the selection stays where it is.
     pub(in crate::lean::tui) fn pan_graph(

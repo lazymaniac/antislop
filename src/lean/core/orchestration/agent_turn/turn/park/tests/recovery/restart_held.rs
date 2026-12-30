@@ -42,7 +42,7 @@ impl Harness {
             )
             .unwrap();
         store
-            .select_team(&self.conversation, Team::NoQualityGates, "Report only")
+            .choose_agents(&self.conversation, AgentSet::NONE)
             .unwrap();
         self.asked("plan this")
     }

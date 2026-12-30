@@ -8,9 +8,9 @@
 use crate::config::{Config, RiskCheck, WorkKind};
 use crate::lean::tasks::TaskContract;
 
-/// Static-analysis risk IDs applied to the light `small-change` `code_quality`
-/// gate (which checks formatting, compilation and lints without refactoring).
-const LIGHT_CODE_QUALITY_RISKS: &[&str] = &["R181", "R183", "R184", "R186"];
+/// The static-analysis risks: all that a `code_quality` gate answers for when
+/// only static checks are chosen.
+const STATIC_CHECKS_RISKS: &[&str] = &["R181", "R183", "R184", "R186"];
 
 fn render(check: &RiskCheck) -> (String, String) {
     crate::config::review_risks::render_check(check)
@@ -31,17 +31,17 @@ fn checked(pairs: Vec<(String, String)>, kind: WorkKind) -> crate::Result<Vec<(S
     Ok(pairs)
 }
 
-fn is_light_code_quality(task: &TaskContract) -> bool {
+fn runs_static_checks_only(task: &TaskContract) -> bool {
     task.kind == WorkKind::CodeQuality
         && task.quality_gate
-        && task.summary.as_deref() == Some(crate::lean::prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY)
+        && task.summary.as_deref() == Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY)
 }
 
 fn task_pairs(checks: Vec<RiskCheck>, task: &TaskContract) -> Vec<(String, String)> {
     checks
         .iter()
         .filter(|check| {
-            !is_light_code_quality(task) || LIGHT_CODE_QUALITY_RISKS.contains(&check.id.as_str())
+            !runs_static_checks_only(task) || STATIC_CHECKS_RISKS.contains(&check.id.as_str())
         })
         .map(render)
         .collect()
@@ -109,7 +109,7 @@ pub fn try_effective_for_task(
     let selected = full
         .into_iter()
         .filter(|(id, _)| {
-            !is_light_code_quality(task) || LIGHT_CODE_QUALITY_RISKS.contains(&id.as_str())
+            !runs_static_checks_only(task) || STATIC_CHECKS_RISKS.contains(&id.as_str())
         })
         .collect();
     checked(selected, task.kind)
@@ -162,9 +162,9 @@ mod tests {
         let light_ids: Vec<_> = default_for_kind(WorkKind::CodeQuality)
             .into_iter()
             .map(|(id, _)| id)
-            .filter(|id| LIGHT_CODE_QUALITY_RISKS.contains(&id.as_str()))
+            .filter(|id| STATIC_CHECKS_RISKS.contains(&id.as_str()))
             .collect();
-        assert_eq!(light_ids, LIGHT_CODE_QUALITY_RISKS);
+        assert_eq!(light_ids, STATIC_CHECKS_RISKS);
     }
 
     #[test]
@@ -174,14 +174,12 @@ mod tests {
             (WorkKind::Testing, "R332", "callers from before a change"),
             (WorkKind::Testing, "R031", "a test for every fixed bug"),
         ] {
-            let agent = crate::lean::tasks::PREDEFINED_AGENT_POOL
-                .iter()
-                .find(|agent| agent.kind == kind)
-                .unwrap();
-            assert!(agent.focus.contains(duty), "{}", agent.focus);
+            let mut gates = crate::lean::tasks::GATES.iter();
+            let gate = gates.find(|gate| gate.kind == kind).unwrap();
+            assert!(gate.focus.contains(duty), "{}", gate.focus);
             assert!(default_for_kind(kind).iter().any(|(known, _)| known == id));
         }
-        assert!(!LIGHT_CODE_QUALITY_RISKS.contains(&"R331"));
+        assert!(!STATIC_CHECKS_RISKS.contains(&"R331"));
     }
 
     fn config_with(extra: &str) -> Config {
@@ -297,7 +295,7 @@ mod tests {
 
         let mut light = ordinary.clone();
         light.quality_gate = true;
-        light.summary = Some(crate::lean::prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY.into());
+        light.summary = Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY.into());
         assert_eq!(
             effective_for_task(&config, &light)
                 .iter()
@@ -363,7 +361,7 @@ mod tests {
         );
         let mut light = task(WorkKind::CodeQuality);
         light.quality_gate = true;
-        light.summary = Some(crate::lean::prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY.into());
+        light.summary = Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY.into());
         let error = try_effective_for_task(&config, &light)
             .unwrap_err()
             .to_string();

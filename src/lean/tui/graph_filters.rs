@@ -5,95 +5,109 @@
 use super::app::jump_guard::move_hint;
 use super::graph::{Health, RELATIONS, Relations, Scope};
 use super::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Row {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row<'a> {
     Relation(usize),
     State(Health),
-    Provider(String),
+    Provider(&'a str),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FilterMenu {
     cursor: usize,
     /// Screen row of each checkbox as last drawn, for clicks.
-    rows: Vec<(u16, Rect)>,
+    rows: Vec<Rect>,
     pub(in crate::lean::tui) held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Stay,
+    ScopeChanged,
     Close,
 }
 
-fn rows(providers: &[String]) -> Vec<Row> {
+fn rows(providers: &[String]) -> Vec<Row<'_>> {
     (0..RELATIONS.len())
         .map(Row::Relation)
         .chain(Health::ALL.into_iter().map(Row::State))
-        .chain(providers.iter().cloned().map(Row::Provider))
+        .chain(providers.iter().map(|name| Row::Provider(name)))
         .collect()
 }
 
-fn toggle(row: &Row, relations: &mut Relations, scope: &mut Scope) {
+fn toggle(row: Row<'_>, relations: &mut Relations, scope: &mut Scope) -> Outcome {
     match row {
-        Row::Relation(index) => relations.toggle(*index),
+        Row::Relation(index) => {
+            relations.toggle(index);
+            return Outcome::Stay;
+        }
         Row::State(state) => {
-            if !scope.states.remove(state) {
-                scope.states.insert(*state);
+            if !scope.states.remove(&state) {
+                scope.states.insert(state);
             }
         }
         Row::Provider(provider) => {
             if !scope.providers.remove(provider) {
-                scope.providers.insert(provider.clone());
+                scope.providers.insert(provider.to_owned());
             }
         }
     }
+    Outcome::ScopeChanged
 }
 
 fn checked(row: &Row, relations: Relations, scope: &Scope) -> bool {
     match row {
         Row::Relation(index) => relations.shown(*index),
         Row::State(state) => scope.states.contains(state),
-        Row::Provider(provider) => scope.providers.contains(provider),
+        Row::Provider(provider) => scope.providers.contains(*provider),
     }
 }
 
 impl FilterMenu {
-    pub fn key(
+    pub fn handle(
         &mut self,
-        key: KeyEvent,
+        input: Event,
         providers: &[String],
         relations: &mut Relations,
         scope: &mut Scope,
     ) -> Outcome {
         let rows = rows(providers);
-        self.cursor = self.cursor.min(rows.len().saturating_sub(1));
-        self.apply_key(key.code, &rows, relations, scope)
-    }
-
-    fn apply_key(
-        &mut self,
-        code: KeyCode,
-        rows: &[Row],
-        relations: &mut Relations,
-        scope: &mut Scope,
-    ) -> Outcome {
+        let last = rows.len().saturating_sub(1);
+        let code = match input {
+            Event::Key(key) => {
+                self.cursor = self.cursor.min(last);
+                key.code
+            }
+            Event::Mouse(mouse) if self.select_at(mouse.column, mouse.row) => KeyCode::Enter,
+            Event::Mouse(mouse) => {
+                // A click in the menu's horizontal bounds may land on a heading or gap.
+                return if self.rows.first().is_some_and(|first| {
+                    mouse.column >= first.x.saturating_sub(1)
+                        && mouse.column <= first.x + first.width
+                }) {
+                    Outcome::Stay
+                } else {
+                    Outcome::Close
+                };
+            }
+            _ => return Outcome::Stay,
+        };
         match code {
             KeyCode::Esc | KeyCode::Char('f' | 'q') => return Outcome::Close,
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor = (self.cursor + 1).min(rows.len().saturating_sub(1));
+                self.cursor = (self.cursor + 1).min(last);
             }
             KeyCode::Char(' ') | KeyCode::Enter => {
-                if let Some(row) = rows.get(self.cursor) {
-                    toggle(row, relations, scope);
+                if let Some(&row) = rows.get(self.cursor) {
+                    return toggle(row, relations, scope);
                 }
             }
             KeyCode::Char(digit @ '1'..='4') => {
@@ -101,50 +115,24 @@ impl FilterMenu {
             }
             KeyCode::Char('r') => {
                 *relations = Relations::default();
-                scope.states.clear();
-                scope.providers.clear();
+                if !scope.states.is_empty() || !scope.providers.is_empty() {
+                    scope.states.clear();
+                    scope.providers.clear();
+                    return Outcome::ScopeChanged;
+                }
             }
             _ => {}
         }
         Outcome::Stay
     }
 
-    fn row_at(&self, column: u16, row: u16) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|(_, rect)| rect.y == row && column >= rect.x && column < rect.x + rect.width)
-    }
-
     pub(in crate::lean::tui) fn select_at(&mut self, column: u16, row: u16) -> bool {
-        let hit = self.row_at(column, row);
+        let hit = self
+            .rows
+            .iter()
+            .position(|rect| rect.contains((column, row).into()));
         self.cursor = hit.unwrap_or(self.cursor);
         hit.is_some()
-    }
-
-    /// Toggles the row under the pointer; a click outside closes the menu.
-    pub fn click(
-        &mut self,
-        column: u16,
-        row: u16,
-        providers: &[String],
-        relations: &mut Relations,
-        scope: &mut Scope,
-    ) -> Outcome {
-        let Some(index) = self.row_at(column, row) else {
-            let inside = self.rows.first().is_some_and(|(_, first)| {
-                column >= first.x.saturating_sub(1) && column <= first.x + first.width
-            });
-            return if inside {
-                Outcome::Stay
-            } else {
-                Outcome::Close
-            };
-        };
-        self.cursor = index;
-        if let Some(found) = rows(providers).get(index) {
-            toggle(found, relations, scope);
-        }
-        Outcome::Stay
     }
 
     pub fn draw(
@@ -192,7 +180,7 @@ impl FilterMenu {
             }
             let y = inner.y + lines.len() as u16;
             if y < inner.y + inner.height {
-                self.rows.push((y, Rect::new(inner.x, y, inner.width, 1)));
+                self.rows.push(Rect::new(inner.x, y, inner.width, 1));
             }
             lines.push(row_line(
                 row,
@@ -229,12 +217,7 @@ fn append_key_hint(lines: &mut Vec<Line<'static>>) {
 fn menu_area(area: Rect, wanted: u16) -> Rect {
     let width = area.width.saturating_sub(4).clamp(12, 44);
     let height = wanted.min(area.height);
-    Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    )
+    super::layout::centered_rect(area, width, height)
 }
 
 fn append_heading(lines: &mut Vec<Line<'static>>, heading: &'static str) {
@@ -262,7 +245,7 @@ fn row_line(row: &Row, checked: bool, current: bool) -> Line<'static> {
     let label = match row {
         Row::Relation(index) => format!("{} {}", index + 1, RELATIONS[*index]),
         Row::State(state) => state.name().to_owned(),
-        Row::Provider(provider) => provider.clone(),
+        Row::Provider(provider) => (*provider).to_owned(),
     };
     let style = if current {
         Style::default().add_modifier(Modifier::REVERSED)
@@ -275,16 +258,11 @@ fn row_line(row: &Row, checked: bool, current: bool) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
+    use crate::lean::tui::tests::key_press;
 
     fn press(menu: &mut FilterMenu, code: KeyCode, relations: &mut Relations, scope: &mut Scope) {
         let providers = vec!["claude".to_owned(), "codex".to_owned()];
-        menu.key(
-            KeyEvent::new(code, KeyModifiers::NONE),
-            &providers,
-            relations,
-            scope,
-        );
+        menu.handle(Event::Key(key_press(code)), &providers, relations, scope);
     }
 
     #[test]

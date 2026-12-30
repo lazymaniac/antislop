@@ -186,51 +186,28 @@ impl App {
         if self.history.is_empty() {
             return;
         }
-        self.save_history_cursor();
-        let Some(index) = self.history_target(older) else {
-            return;
-        };
-        self.history_index = index;
-        self.restore_history_input(index);
-    }
-
-    fn save_history_cursor(&mut self) {
         if let Some(curr) = self.history_index {
             self.history_item_cursors.insert(curr, self.input.cursor);
         }
-    }
-
-    fn history_target(&mut self, older: bool) -> Option<Option<usize>> {
-        match (self.history_index, older) {
+        let index = match (self.history_index, older) {
             (None, true) => {
-                self.history_draft = self.input.text.clone();
+                self.history_draft = std::mem::take(&mut self.input.text);
                 self.history_draft_cursor = self.input.cursor;
                 self.history_draft_preferred_col = self.input.preferred_col;
-                Some(Some(self.history.len() - 1))
+                self.history.len() - 1
             }
-            (None, false) => None,
-            (Some(i), true) => Some(Some(i.saturating_sub(1))),
-            (Some(i), false) if i + 1 < self.history.len() => Some(Some(i + 1)),
-            (Some(_), false) => Some(None),
-        }
-    }
-
-    fn restore_history_input(&mut self, index: Option<usize>) {
-        match index {
-            Some(i) => {
-                let text = self.history[i].clone();
-                let saved_cursor = self.history_item_cursors.get(&i).copied();
-                self.input = restored_buffer(text, saved_cursor.unwrap_or(usize::MAX), None);
-            }
-            None => {
-                let text = std::mem::take(&mut self.history_draft);
-                self.input = restored_buffer(
-                    text,
-                    self.history_draft_cursor,
-                    self.history_draft_preferred_col,
-                );
-            }
-        }
+            (None, false) => return,
+            (Some(i), true) => i.saturating_sub(1),
+            (Some(i), false) if i + 1 < self.history.len() => i + 1,
+            (Some(_), false) => return self.chat_escape(),
+        };
+        self.history_index = Some(index);
+        let cursor = self
+            .history_item_cursors
+            .get(&index)
+            .copied()
+            .unwrap_or(usize::MAX);
+        self.input = restored_buffer(self.history[index].clone(), cursor, None);
     }
 
     /// Restores the project's input history before a conversation is opened.
@@ -250,12 +227,16 @@ impl App {
         self.load_places(state);
     }
 
-    pub fn record_history(&mut self, text: &str) {
+    pub(super) fn clear_history_recall(&mut self) {
         self.history_index = None;
         self.history_draft.clear();
         self.history_draft_cursor = 0;
         self.history_draft_preferred_col = None;
         self.history_item_cursors.clear();
+    }
+
+    pub fn record_history(&mut self, text: &str) {
+        self.clear_history_recall();
         let trimmed = text.trim();
         if !trimmed.is_empty() && self.history.last().map(String::as_str) != Some(trimmed) {
             self.history.push(trimmed.to_owned());
@@ -352,35 +333,22 @@ impl App {
 
     fn chat_up(&mut self) {
         let width = self.input_width.max(1);
-        if self.input.is_empty() {
-            if self.history.is_empty() {
-                self.scroll += 1;
-            } else {
-                self.recall_history(true);
-            }
-        } else if self.input.on_first_row(width) && !self.history.is_empty() {
+        if self.input.is_empty() && self.history.is_empty() {
+            self.scroll += 1;
+        } else if self.input.on_first_row(width) {
             self.recall_history(true);
-        } else if self.input.visual_cursor(width).1 > 0 {
+        } else {
             self.input.move_up(width);
         }
     }
 
     fn chat_down(&mut self) {
         let width = self.input_width.max(1);
-        if self.history_index.is_some() && self.input.on_last_row(width) {
-            self.recall_history(false);
-        } else if self.input.is_empty() {
-            self.scroll = self.scroll.saturating_sub(1);
-        } else {
-            self.chat_down_with_text(width);
-        }
-    }
-
-    fn chat_down_with_text(&mut self, width: usize) {
-        let (_, row) = self.input.visual_cursor(width);
-        if row + 1 < self.input.visual_line_count(width) {
+        if !self.input.on_last_row(width) {
             self.input.move_down(width);
-        } else if self.scroll > 0 {
+        } else if self.history_index.is_some() {
+            self.recall_history(false);
+        } else {
             self.scroll = self.scroll.saturating_sub(1);
         }
     }

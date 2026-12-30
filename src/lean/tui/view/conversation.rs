@@ -280,7 +280,9 @@ impl View {
         self.audit_error.is_some()
             && self.plan.is_some()
             && !self.pending_scope_revision
-            && self.team != Some(crate::lean::tasks::Team::NoQualityGates)
+            && self
+                .goal_agents()
+                .has(crate::lean::tasks::OptionalAgent::FinalAudit)
             && !self.tasks.is_empty()
             && self.tasks.iter().all(|task| task.status == "approved")
             && !self.agents.get(AUDITOR).is_some_and(|agent| agent.running)
@@ -311,6 +313,16 @@ impl View {
                 None => format!("worker:{name}"),
             },
         }
+    }
+
+    /// Both inspectors show the last three exchanges, newest first.
+    pub(in crate::lean::tui) fn recent_messages(&self, key: &str) -> Vec<&MessageEntry> {
+        self.messages
+            .iter()
+            .rev()
+            .filter(|message| self.message_involves(message, key))
+            .take(3)
+            .collect()
     }
 
     /// Match display names, plan-local role addresses and runtime task UUIDs.

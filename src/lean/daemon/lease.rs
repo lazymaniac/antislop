@@ -70,7 +70,7 @@ fn changed_work(request: &ConversationRequest) -> Option<&String> {
         | C::CommentStatus { conversation, .. }
         | C::Review { conversation, .. }
         | C::RevisePlan { conversation, .. }
-        | C::SelectTeam { conversation, .. } => Some(conversation),
+        | C::ChooseAgents { conversation, .. } => Some(conversation),
         _ => None,
     }
 }

@@ -1151,9 +1151,9 @@ fn a_detour_turns_out_from_under_its_card_with_its_label_in_sight() {
 #[test]
 fn planning_specialist_card_uses_its_role_title() {
     for (kind, title) in [
-        ("analysis", "Discovery & Impact Analysis"),
-        ("architecture", "Architecture & Test Design"),
-        ("ui_design", "UI Design"),
+        ("analysis", "Impact analysis"),
+        ("architecture", "Solution design"),
+        ("ui_design", "UI design"),
     ] {
         let mut view = View::default();
         let key = format!("planning-{kind}");

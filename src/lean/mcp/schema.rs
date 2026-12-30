@@ -1,5 +1,6 @@
 //! Small role-specific schemas keep process control out of task prompts.
 use crate::lean::prompts;
+use crate::lean::tasks::OptionalAgent;
 use serde_json::{Value, json};
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -18,7 +19,7 @@ pub(super) fn audit_response() -> Value {
     let finding = object(
         json!({
             "id":{"type":"integer","minimum":1,"description":"Finding number in this audit"},
-            "status":{"enum":["forwarded","blocked","resolved","reported"]},
+            "status":{"enum":["forwarded","blocked","resolved"]},
             "reason":{"type":"string","description":"The next step, blocker, or evidence that resolves the finding"}
         }),
         &["id", "status", "reason"],
@@ -47,6 +48,25 @@ pub(super) fn question() -> Value {
         "question":{"type":"string"},
         "options":{"type":"array","minItems":2,"maxItems":6,"items":choice}
     })
+}
+
+/// `submit_requirements`: the optional agents the work needs, and why.
+pub(super) fn suggested_agents() -> Value {
+    let purposes = OptionalAgent::ALL.map(|agent| format!("{}: {}", agent.name(), agent.purpose()));
+    let description = format!(
+        "{}:\n{}",
+        prompts::TOOL_SUBMIT_REQUIREMENTS_AGENTS,
+        purposes.join("\n")
+    );
+    let reason = prompts::TOOL_SUBMIT_REQUIREMENTS_AGENT_REASON;
+    let suggested = object(
+        json!({
+            "agent":{"enum":OptionalAgent::ALL.map(OptionalAgent::name)},
+            "reason":{"type":"string","description":reason}
+        }),
+        &["agent", "reason"],
+    );
+    json!({"type":"array","items":suggested,"description":description})
 }
 
 /// `open_code_review`: what to review, in the wire form of the review scope.

@@ -1086,12 +1086,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         let label = if status.is_empty() {
             let dot = theme.glyphs().dot;
             if direct {
-                format!("Direct execution {dot} {}", app.view.rigor_label())
-            } else if session {
-                format!(
-                    "To: {recipient} {dot} {mode} {dot} {}",
-                    app.view.rigor_label()
-                )
+                "Direct execution".to_owned()
             } else {
                 format!("To: {recipient} {dot} {mode}")
             }
@@ -1127,7 +1122,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             }
             frame.render_widget(Paragraph::new(send_label).style(theme.accent()), send);
             frame.render_widget(Paragraph::new("Cancel").style(theme.dim()), cancel);
-            if app.picker.is_none() && app.help.is_none() {
+            if !app.foreground_open() {
                 app.direction_actions = Some((send, cancel));
             }
         }
@@ -1144,7 +1139,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         .map(Line::raw)
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(lines).style(theme.text()), inner);
-    if app.picker.is_none() && app.help.is_none() {
+    if !app.foreground_open() {
         frame.set_cursor_position((
             inner.x + column.min(inner.width.saturating_sub(1)),
             inner.y + (row - first) as u16,

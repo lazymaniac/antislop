@@ -45,7 +45,7 @@ fn task_spec(id: &str, title: &str, goal: &str, depends_on: &[&str], criterion: 
         "id": id,
         "title": title,
         "goal": goal,
-        "kind": "implementation",
+        "kind": "analysis",
         "change_kind": "none",
         "depends_on": depends_on,
         "acceptance_criteria": [{"id": "C1", "text": criterion}],
@@ -195,16 +195,16 @@ else:
     tui.key(TAB);
     replace_field(&mut tui, "Updated beta goal");
 
-    // 2: Kind (`implementation` -> Right -> `code_quality` -> Space -> `testing` -> Left -> `code_quality`)
+    // 2: Kind (`analysis` -> Right -> `delivery` -> Space -> `implementation` -> Left -> `delivery`)
     tui.key(TAB);
     tui.key(RIGHT);
-    tui.wait_text("code_quality");
+    tui.wait_text("): delivery");
     tui.key(b" ");
-    tui.wait_text("testing");
+    tui.wait_text("): implementation");
     tui.key(LEFT);
-    tui.wait_text("code_quality");
+    tui.wait_text("): delivery");
     tui.key(RIGHT);
-    tui.wait_text("testing");
+    tui.wait_text("): implementation");
 
     // 3: Delivery (`none` -> Right -> `code` -> Right -> `artifact`)
     tui.key(TAB);
@@ -248,7 +248,7 @@ else:
     let (_, spec) = find_task(&fixture, &plan_id, "t2").unwrap();
     assert_eq!(spec["title"], "Beta Renamed");
     assert_eq!(spec["goal"], "Updated beta goal");
-    assert_eq!(spec["kind"], "testing");
+    assert_eq!(spec["kind"], "implementation");
     assert_eq!(spec["change_kind"], "artifact");
     assert_eq!(spec["depends_on"], json!(["t1"]));
     assert_eq!(spec["outputs"], json!(["docs/beta.md"]));

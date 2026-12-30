@@ -52,12 +52,12 @@ fn fixture_with_unscoped_plan(provider: &str) -> Fixture {
     let core = Core::open(&directory.path().join("state"), config).unwrap();
     let project = directory.path().to_str().unwrap();
     let conversation = core.store.create_conversation(project).unwrap().id;
-    core.store
-        .select_team(&conversation, tasks::Team::SmallChange, "fixture")
-        .unwrap();
     let task = json!({"id":"inspect","title":"Inspect","goal":"Check","kind":"analysis",
         "change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Checked"}]});
     core.store.add_plan(&conversation, &[task]).unwrap();
+    // The planner is then the only agent that is asked.
+    let nobody = tasks::AgentSet::NONE;
+    core.store.choose_agents(&conversation, nobody).unwrap();
     Fixture {
         directory,
         core,

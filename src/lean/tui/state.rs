@@ -188,7 +188,7 @@ pub struct App {
     pub picker: Option<Picker>,
     /// A picker item was picked by mouse and its release is still to come.
     pub(super) picker_release_pending: bool,
-    pub(super) rigor_recommendations_shown: HashSet<ConversationKey>,
+    pub agent_choice: Option<super::agent_choice::AgentChoice>,
     pub help: Option<Help>,
     pub(super) confirm: Option<Confirm>,
     pub help_scroll: usize,
@@ -425,7 +425,7 @@ macro_rules! initial_app {
             editor: None,
             picker: None,
             picker_release_pending: false,
-            rigor_recommendations_shown: Default::default(),
+            agent_choice: None,
             help: None,
             confirm: None,
             help_scroll: 0,

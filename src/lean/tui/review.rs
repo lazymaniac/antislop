@@ -327,7 +327,7 @@ impl ReviewScreen {
             Act::Files(_) | Act::FileChecks { .. } => self.coverage.files.abandon(),
             Act::Stop | Act::Continue => self.controlling = false,
             Act::None | Act::Read | Act::Start { .. } | Act::Mark { .. } => {}
-            Act::Choose(_) | Act::OpenFix(_) => {}
+            Act::Choose(_) | Act::ChooseFixAgents | Act::OpenFix(_) => {}
         }
     }
 

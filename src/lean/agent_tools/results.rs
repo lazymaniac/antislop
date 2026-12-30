@@ -55,10 +55,9 @@ impl Core {
         conversation: &str,
         tasks: Vec<PlannedTask>,
         keep: &[String],
-        team: crate::lean::tasks::Team,
     ) -> Result<()> {
         let specs = self.submitted_graph(conversation, tasks, keep)?;
-        let specs = self.checked_candidate_plan(conversation, &specs, team, &[])?;
+        let specs = self.checked_candidate_plan(conversation, &specs, &[])?;
         self.store.validate_result_inputs(conversation, &specs)
     }
 

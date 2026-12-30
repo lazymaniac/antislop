@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_reset_task_that_can_run_still_holds_the_session_and_continues() {
-    let (fixture, tasks) = held_tasks(Team::NoQualityGates, &[spec("t1", "Inspect")], 1);
+    let (fixture, tasks) = held_tasks(AgentSet::NONE, &[spec("t1", "Inspect")], 1);
     let edited = json!([spec("t1", "Inspect only storage")]);
     revise(&fixture, &tasks[0].plan_id, edited, &[]).unwrap();
     force_stop(&fixture);
@@ -17,7 +17,7 @@ fn a_reset_task_that_can_run_still_holds_the_session_and_continues() {
 }
 
 fn assert_unrunnable_edit_holds_nothing(specs: &[Value], edit: Value, edited: usize) {
-    let (fixture, tasks) = held_tasks(Team::NoQualityGates, specs, 1);
+    let (fixture, tasks) = held_tasks(AgentSet::NONE, specs, 1);
     release(&fixture);
     revise(&fixture, &tasks[0].plan_id, json!([edit]), &[]).unwrap();
     let left = claims_of(&fixture, &tasks[edited]);
@@ -47,7 +47,7 @@ fn a_reset_task_waiting_for_an_unapproved_dependency_causes_no_hold() {
 
 #[test]
 fn an_invalidated_dependent_keeps_no_attempt_claim() {
-    let fixture = fixture(Team::NoQualityGates);
+    let fixture = fixture(AgentSet::NONE);
     let mut dependent = spec("t2", "Measure");
     dependent["depends_on"] = json!(["t1"]);
     let tasks = planned(&fixture, &[spec("t1", "Inspect"), dependent]);
@@ -84,7 +84,7 @@ fn assert_cancelled_start_rolls_back(fixture: &Fixture) {
 
 #[test]
 fn a_rolled_back_start_or_revision_keeps_the_old_claims() {
-    let (fixture, tasks) = held_tasks(Team::NoQualityGates, &two_tasks(), 2);
+    let (fixture, tasks) = held_tasks(AgentSet::NONE, &two_tasks(), 2);
     let held = claims(&fixture);
     assert_cancelled_start_rolls_back(&fixture);
     assert_eq!(claims(&fixture), held);
@@ -109,7 +109,7 @@ fn a_rolled_back_start_or_revision_keeps_the_old_claims() {
 }
 
 fn held_request(role: &str) -> Fixture {
-    stop_in_review(fixture(Team::NoQualityGates), |fixture| {
+    stop_in_review(fixture(AgentSet::NONE), |fixture| {
         let store = &fixture.core.store;
         start_planned(fixture, &[spec("t1", "Inspect")]);
         record_worker_sessions(fixture, 1);

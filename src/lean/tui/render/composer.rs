@@ -2,13 +2,7 @@ use super::super::*;
 
 /// Keep the editing surface visually centered and bounded on wide terminals.
 pub(super) fn centered_area(area: Rect) -> Rect {
-    let width = area.width.min(84);
-    Rect::new(
-        area.x.saturating_add(area.width.saturating_sub(width) / 2),
-        area.y,
-        width,
-        area.height,
-    )
+    layout::centered_rect(area, area.width.min(84), area.height)
 }
 
 pub(super) fn panel_editor_area(area: Rect) -> Rect {

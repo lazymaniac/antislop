@@ -170,12 +170,7 @@ fn draw_overlay(frame: &mut Frame, theme: &Theme, lines: Vec<Line<'static>>) {
             .saturating_add(4)
             .clamp(40, usize::from(area.width)) as u16;
         let height = (lines.len() as u16 + 2).min(area.height).max(1);
-        Rect {
-            x: area.x + area.width.saturating_sub(width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
-        }
+        super::super::layout::centered_rect(area, width, height)
     };
     frame.render_widget(Clear, rect);
     frame.render_widget(Block::default().style(theme.overlay()), rect);

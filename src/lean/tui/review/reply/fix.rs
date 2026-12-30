@@ -1,6 +1,6 @@
 //! What the daemon answers about a fix of the marked findings.
 
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use serde::Deserialize;
 
 /// What a fix of the marked findings would take, or why none can start.
@@ -48,9 +48,9 @@ pub enum Fresh {
     Outdated,
 }
 
-/// The rigor the daemon recommends for the fix.
+/// The agents the daemon recommends for the fix.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Advice {
-    pub team: Team,
+    pub agents: AgentSet,
     pub reason: String,
 }

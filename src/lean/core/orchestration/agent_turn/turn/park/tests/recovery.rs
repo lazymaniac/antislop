@@ -11,7 +11,7 @@ use crate::lean::store::RunContext;
 use crate::lean::store::parked_turns::{
     Attribution, Continuation, LaunchEvidence, ParkPolicy, ParkRequest, ParkedSpec,
 };
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use crate::lean::{AUDITOR, COMMENT_ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER_DRAFT, Startup};
 use rusqlite::params;
 
@@ -1372,7 +1372,7 @@ fn parked_recovery_lifecycle_proposes_a_retained_plan_once_after_its_receipt() {
         harness
             .core
             .store
-            .select_team(&harness.conversation, Team::NoQualityGates, "Report only")
+            .choose_agents(&harness.conversation, AgentSet::NONE)
             .unwrap();
         let record = Parked {
             upto_message: harness.asked("plan this"),

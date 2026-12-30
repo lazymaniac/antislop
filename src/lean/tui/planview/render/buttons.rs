@@ -43,7 +43,7 @@ impl PlanView {
                         "↑/↓ select",
                         "c comment line",
                         "D remove task",
-                        "M regime",
+                        "M agents",
                         "? help",
                         ": actions",
                         "Tab action",
@@ -73,7 +73,7 @@ impl PlanView {
             BottomButton::Reject,
             BottomButton::CommentWholePlan,
             BottomButton::Review,
-            BottomButton::Regime,
+            BottomButton::Agents,
         ]
         .into_iter()
         .enumerate()
@@ -120,7 +120,7 @@ impl PlanView {
                 BottomButton::Reject => "x",
                 BottomButton::CommentWholePlan => "W",
                 BottomButton::Review => "V",
-                BottomButton::Regime => "M",
+                BottomButton::Agents => "M",
             }
         };
         frame.render_widget(
@@ -150,9 +150,9 @@ impl PlanView {
                 ("V send review".into(), "V review", Tone::Done)
             }
             BottomButton::Review => ("V no drafts".into(), "V review", Tone::Queued),
-            BottomButton::Regime => (
-                format!("M regime: {}", view.rigor_label()),
-                "M regime",
+            BottomButton::Agents => (
+                format!("M {}", view.agents_label()),
+                "M agents",
                 Tone::Active,
             ),
         }

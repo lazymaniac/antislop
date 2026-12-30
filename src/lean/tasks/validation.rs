@@ -2,7 +2,6 @@ mod hygiene;
 
 use super::*;
 use crate::lean::prompts;
-use hygiene::text_review_applies;
 pub use hygiene::*;
 use std::borrow::Borrow;
 use std::collections::HashSet;
@@ -33,7 +32,7 @@ pub fn task_review_obligations(
     let hygiene = hygiene_obligations().into_iter();
     if task_review_applies(task, role) {
         result.extend(hygiene);
-    } else if text_review_applies(task, role) {
+    } else if role.starts_with("reviewer:") {
         result.extend(hygiene.filter(|(id, _)| id == CONTEXT_CHECK));
     }
     Ok(result)

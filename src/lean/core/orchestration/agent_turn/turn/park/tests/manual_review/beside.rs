@@ -24,6 +24,12 @@ fn parked_manual_review_blocks_nothing() {
     promptly("a retry of another task", move || {
         core.recover_task(retry).unwrap()
     });
+    // A message names the round it is for, so the retried one must have begun.
+    until("the retried task started", || {
+        let store = &manual.harness.core.store;
+        let retried = store.task_by_id(&manual.other.id).unwrap().unwrap();
+        retried.round > manual.other.round
+    });
     let core = manual.harness.core.clone();
     let conversation = manual.harness.conversation.clone();
     let recipient = manual.other.id.clone();

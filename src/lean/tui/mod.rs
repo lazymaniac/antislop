@@ -6,6 +6,7 @@
 mod buffer;
 mod app {
     mod address;
+    mod agent_choice;
     pub(super) mod attention_jump;
     mod commands;
     mod compose;
@@ -38,6 +39,7 @@ std::thread_local! {
         std::cell::RefCell::default();
 }
 
+mod agent_choice;
 mod agent_menu;
 mod approval;
 pub mod attention;
@@ -146,9 +148,7 @@ fn panel_area(area: Rect, max_width: u16) -> Rect {
     }
     let width = area.width.min(max_width.saturating_add(4));
     let height = area.height.saturating_sub(4).max(1);
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + (area.height - height) / 2;
-    let panel = Rect::new(x, y, width, height);
+    let panel = layout::centered_rect(area, width, height);
     if width > 4 && height > 4 {
         Rect::new(panel.x + 2, panel.y + 2, panel.width - 4, panel.height - 4)
     } else {

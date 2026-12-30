@@ -5,7 +5,7 @@ use crate::freshness::preview;
 use crate::judged::fixture::{Agents, status};
 use antislop::lean::code_review::{CheckStatus, Choices, FindingState, Scope, Topic};
 use antislop::lean::store::{CodeReview, PartKind, PartState, ReviewFinding};
-use antislop::lean::tasks::Team;
+use antislop::lean::tasks::{AgentSet, OptionalAgent};
 use std::collections::BTreeSet;
 
 const DEPENDENCIES: [&str; 3] = ["D001", "D002", "D003"];
@@ -84,10 +84,14 @@ fn assert_upgrade_is_planned(agents: &Agents) {
     let shown = preview(project);
     assert_eq!(shown.fixes, 2);
     let advised = shown.recommendation.as_ref().unwrap();
-    assert_eq!(advised.team, Team::Refactoring);
+    let all = AgentSet::default();
+    assert_eq!(
+        advised.agents,
+        all.without(OptionalAgent::SecurityPerformance)
+    );
     let core = &project.core;
     let session = core
-        .fix_findings(&project.conversation, &shown.token, advised.team)
+        .fix_findings(&project.conversation, &shown.token, advised.agents)
         .unwrap();
     assert_eq!(session, project.conversation);
     let confirmed = core.store.workflow(&session).unwrap().summary;

@@ -52,19 +52,19 @@ impl Store {
                 apply.finish(tx, lease)?;
                 self.resolve_revision_comments(tx, conversation, lease.request)
             }
-            // The chosen rigor and the graph it generates share a single commit.
-            DirectRevision::Rigor(team, reason) => {
-                apply.check_rigor_target(tx)?;
+            // The chosen agents and the graph with their tasks share a single commit.
+            DirectRevision::Agents(agents) => {
+                apply.require_same_plan(tx)?;
                 apply.review_lease(tx, None)?;
                 apply.save_graph(tx)?;
-                Self::save_team_tx(tx, conversation, team, reason, TeamOrigin::User)
+                session_agents::choose_agents(tx, conversation, agents)
             }
         })
     }
 }
 
 impl RevisionApply<'_> {
-    fn check_rigor_target(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    fn require_same_plan(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         let Self {
             revision,
             conversation,
@@ -78,7 +78,7 @@ impl RevisionApply<'_> {
         )?;
         crate::require(
             accepted == is_accepted,
-            "plan acceptance changed during rigor update; retry the selection",
+            "the plan was accepted meanwhile; choose the agents again",
         )?;
         let current: bool = tx.query_row(
             "SELECT (SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1)=?2
@@ -87,7 +87,7 @@ impl RevisionApply<'_> {
         )?;
         crate::require(
             current,
-            "plan changed during rigor update; retry the selection",
+            "the plan changed meanwhile; choose the agents again",
         )
     }
 }

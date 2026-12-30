@@ -6,7 +6,7 @@ use crate::lean::code_review::{FixPreview, FixScope, Freshness, PREVIEW_AGAIN};
 use crate::lean::code_review::{confirmed_fix, fix_token};
 use crate::lean::core::session_branch::PlanStart;
 use crate::lean::store::{FindingDetail, NewFix};
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use crate::lean::*;
 
 impl Core {
@@ -17,10 +17,8 @@ impl Core {
         self: &Arc<Self>,
         conversation: &str,
         token: &str,
-        team: Team,
+        agents: AgentSet,
     ) -> Result<String> {
-        let refusal = format!("a fix changes code; `{}` rigor does not", team.name());
-        require(team.allows_fix(), &refusal)?;
         let _operation = self.operation(conversation)?;
         let review = self.stored_code_review(conversation)?;
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
@@ -31,7 +29,7 @@ impl Core {
         let fix = NewFix {
             review: &review.id,
             conversation,
-            team,
+            agents,
             findings: &findings,
             scope: &scope,
             base: &start.commit,

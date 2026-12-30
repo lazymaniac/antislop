@@ -324,7 +324,7 @@ fn toml_diagnostic(message: &str, place: &Place) -> (String, &'static str) {
     {
         (
             "retired policy setting".into(),
-            "remove policy.required_gates and policy.local_options, then set schema_version = 6; the selected rigor defines gates and options",
+            "remove policy.required_gates and policy.local_options, then set schema_version = 6; the agents chosen for a goal define gates and options",
         )
     } else if place.is_route && names_retired_kind(message) {
         (

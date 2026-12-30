@@ -158,7 +158,7 @@ fn draw_editor_cursor(
     window: (usize, usize),
     comment_rows: u16,
 ) {
-    if app.help.is_some() || app.picker.is_some() || area.width < 3 || area.height < 3 {
+    if app.foreground_open() || area.width < 3 || area.height < 3 {
         return;
     }
     let min_x = area.x + 1;

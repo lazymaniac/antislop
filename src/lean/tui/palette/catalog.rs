@@ -30,8 +30,7 @@ pub enum Command {
     ApprovalsAutonomous,
     ApprovalsAutomatic,
     TakeControl,
-    SelectTeam(crate::lean::tasks::Team),
-    OpenRigorPicker,
+    ChooseAgents,
     EditTask,
     AddDependentTask,
     SplitTask,
@@ -151,7 +150,6 @@ pub enum Kind {
     Conversations,
     Recipients,
     Projects,
-    Rigor,
 }
 
 /// What the last painted frame showed, so a pointer event resolves against
@@ -167,8 +165,8 @@ pub(super) struct DrawnItems {
     /// Length of the filtered list that was drawn.
     pub(super) count: usize,
     pub(super) query: String,
-    /// Whether the status and recommendation headers were present.
-    pub(super) headers: (bool, bool),
+    /// Whether the status header was present.
+    pub(super) status: bool,
     /// The action of each painted row, top to bottom.
     pub(super) actions: Vec<Action>,
 }
@@ -186,6 +184,5 @@ pub struct Picker {
     pub delete_target: Option<ConversationItem>,
     /// The confirmation also gives up work that is saved nowhere else.
     pub discard_work: bool,
-    pub recommendation: Option<(crate::lean::tasks::Team, String)>,
     pub(super) drawn: Option<DrawnItems>,
 }

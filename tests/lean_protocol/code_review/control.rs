@@ -36,7 +36,7 @@ fn assert_observer_changes_nothing(
         json!({"op":"stop_code_review","conversation":conversation}),
         json!({"op":"continue_code_review","conversation":conversation}),
         json!({"op":"mark_findings","conversation":conversation,"ids":[finding],"marked":true}),
-        json!({"op":"fix_findings","conversation":conversation,"token":"t","team":"feature"}),
+        json!({"op":"fix_findings","conversation":conversation,"token":"t","agents":["testing"]}),
     ];
     for change in changes {
         screen.call_as(HOLDER, started.clone()).unwrap();

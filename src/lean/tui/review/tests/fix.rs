@@ -39,7 +39,7 @@ pub(super) fn previewed(groups: &[(u32, &str)], fixes: u64, token: &str) -> FixC
         .collect();
     from_value(json!({
         "findings": findings, "fixes": fixes, "token": token,
-        "recommendation": {"team": "small-change", "reason": "3 files"}
+        "recommendation": {"agents": ["testing"], "reason": "3 files"}
     }))
     .unwrap()
 }
@@ -108,7 +108,7 @@ fn marked_findings_come_in_three_groups_with_their_counts_and_the_button() {
         &text,
         &[
             "14 marked: 11 ready, 2 outdated, 1 not on main",
-            "Rigor   small-change   recommended: 3 files   t change",
+            "Agents   Regression and edge cases   t change   recommended: 3 files",
             "Not on main, cannot be fixed yet (1)",
             "src/a.rs:1 ",
             "Outdated, code changed since the review (2)",

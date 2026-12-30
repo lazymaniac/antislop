@@ -5,10 +5,11 @@ use helpers::PreparedPlan;
 use helpers::review::RetainedProposal;
 
 pub(in crate::lean::core) mod helpers;
-use crate::lean::core::plan::helpers::finalize_team_plan;
+use crate::lean::core::plan::helpers::finalize_plan;
 use crate::lean::core::plan::preserved::unchanged_approved_ids;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 struct ProposalPublication<'a> {
@@ -21,74 +22,33 @@ struct ProposalPublication<'a> {
     cancel: &'a AtomicBool,
 }
 
-/// The plan the runtime runs: `specs` with its options and quality gates, if
-/// it fits the policy and `team`, and every task can be carried out as written. The
-/// error is what the planner must change; `submit_plan` returns it at once.
-pub(in crate::lean) fn checked_team_plan(
-    specs: &[TaskContract],
-    config: &Config,
-    team: tasks::Team,
+/// The plan the runtime runs: `specs` with the options and quality gates of
+/// `agents`, if every task can be carried out as written. The error is what
+/// the planner must change; `submit_plan` returns it at once. The contracts of
+/// `preserved` tasks stay as they are.
+pub(in crate::lean) fn checked_plan(
+    authored: &[TaskContract],
+    agents: tasks::AgentSet,
+    preserved: &BTreeSet<String>,
 ) -> std::result::Result<Vec<TaskContract>, String> {
-    checked_team_plan_preserving(specs, config, team, &Default::default())
-}
-
-fn checked_team_plan_preserving(
-    specs: &[TaskContract],
-    _config: &Config,
-    team: tasks::Team,
-    preserved: &std::collections::BTreeSet<String>,
-) -> std::result::Result<Vec<TaskContract>, String> {
-    let mut authored = specs.to_vec();
-    if team == tasks::Team::CodeReview {
-        validate_code_review_plan(&authored)?;
-    } else {
-        for task in &mut authored {
-            if team != tasks::Team::NoQualityGates {
-                task.integration_batch = false;
-            }
-            if tasks::is_report_only_review_task(task) {
-                task.reviewer.summary = None;
-            }
+    let mut specs = finalize_plan(authored.to_vec(), agents, preserved);
+    // A gate follows the writers, also those that are new since it ran.
+    let kept = |spec: &TaskContract| preserved.contains(&spec.id) && !spec.quality_gate;
+    for spec in specs.iter_mut().filter(|spec| kept(spec)) {
+        if let Some(original) = authored.iter().find(|old| old.id == spec.id) {
+            *spec = original.clone();
         }
     }
-    let specs = authored.as_slice();
-    if let Some(misfit) = team.misfit(specs) {
-        return Err(misfit);
-    }
-    let mut specs = finalize_team_plan(specs.to_vec(), team);
-    // A kept contract is immutable. Newly generated Options serve remaining writers.
-    for task in &mut specs {
-        if preserved.contains(&task.id)
-            && let Some(original) = authored.iter().find(|old| old.id == task.id)
-        {
-            *task = original.clone();
-        }
-    }
-    let used: std::collections::BTreeSet<_> = specs
+    let used: BTreeSet<_> = specs
         .iter()
-        .flat_map(|t| t.depends_on.iter().cloned())
+        .flat_map(|spec| spec.depends_on.iter().cloned())
         .collect();
-    specs.retain(|t| {
-        t.options_for
-            .as_ref()
-            .is_none_or(|owner| !preserved.contains(owner) || used.contains(&t.id))
+    specs.retain(|spec| {
+        let owner = spec.options_for.as_ref();
+        owner.is_none_or(|owner| !preserved.contains(owner) || used.contains(&spec.id))
     });
-
-    if team == tasks::Team::CodeReview {
-        for task in &mut specs {
-            task.reviewer.summary = Some(tasks::CODE_REVIEW_REVIEWER_SUMMARY.into());
-        }
-        if let Some(task) = specs.iter().find(|task| !is_review_only(task)) {
-            return Err(format!(
-                "code-review generated task `{}` that is not report-only; remove code delivery, options, quality gates and implementation work",
-                task.id
-            ));
-        }
-    }
     let specs = tasks::order_graph(specs).map_err(|error| error.to_string())?;
-    if team == tasks::Team::Feature {
-        tasks::validate_feature_pipeline(&specs, preserved).map_err(|e| e.to_string())?;
-    }
+    tasks::validate_order(&specs, preserved).map_err(|error| error.to_string())?;
     let findings = feasibility::check(&specs);
     let blocking: Vec<_> = findings
         .iter()
@@ -99,50 +59,6 @@ fn checked_team_plan_preserving(
     } else {
         Err(feasibility::message(&blocking))
     }
-}
-
-pub(in crate::lean) fn validate_code_review_plan(
-    specs: &[TaskContract],
-) -> std::result::Result<&[TaskContract], String> {
-    for task in specs {
-        let reason = if task.change_kind() != tasks::ChangeKind::None {
-            Some("must use change_kind=none")
-        } else if task.quality_gate {
-            Some("cannot be a quality gate")
-        } else if task.options_for.is_some() {
-            Some("cannot be an options task")
-        } else if !is_review_kind(task.kind) {
-            Some("must be a review or validation task, not implementation or delivery work")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Err(format!(
-                "code-review task `{}` {reason}; plan review must be report-only",
-                task.id
-            ));
-        }
-    }
-    Ok(specs)
-}
-
-fn is_review_only(task: &TaskContract) -> bool {
-    task.change_kind() == tasks::ChangeKind::None
-        && !task.quality_gate
-        && task.options_for.is_none()
-        && is_review_kind(task.kind)
-}
-
-fn is_review_kind(kind: WorkKind) -> bool {
-    matches!(
-        kind,
-        WorkKind::Analysis
-            | WorkKind::Research
-            | WorkKind::Architecture
-            | WorkKind::CodeQuality
-            | WorkKind::Testing
-            | WorkKind::SecurityPerformance
-    )
 }
 
 impl Core {
@@ -162,27 +78,25 @@ impl Core {
         &self,
         conversation: &str,
         specs: &[TaskContract],
-        team: tasks::Team,
         redo: &[String],
     ) -> Result<Vec<TaskContract>> {
-        let specs = self.candidate_plan(conversation, specs, team, redo)?;
+        let specs = self.candidate_plan(conversation, specs, redo)?;
         self.check_fix_plan(conversation, &specs, false)?;
         Ok(specs)
     }
 
-    /// `specs` with the generated tasks of `team`, before the rules of the
+    /// `specs` with the tasks of the chosen agents, before the rules of the
     /// session are applied.
     pub(super) fn candidate_plan(
         &self,
         conversation: &str,
         specs: &[TaskContract],
-        team: tasks::Team,
         redo: &[String],
     ) -> Result<Vec<TaskContract>> {
         let history = self.store.approved_task_history(conversation)?;
         let preserved = unchanged_approved_ids(&history, specs, redo);
-        let specs = checked_team_plan_preserving(specs, &self.config_snapshot(), team, &preserved)
-            .map_err(Error::Invalid)?;
+        let agents = self.store.agents(conversation)?;
+        let specs = checked_plan(specs, agents, &preserved).map_err(Error::Invalid)?;
         for task in specs.iter().filter(|task| !preserved.contains(&task.id)) {
             self.check_planning_task_inputs(conversation, PLANNER, "", task)?;
         }
@@ -287,8 +201,7 @@ impl Core {
     ) -> Result<Option<Vec<TaskContract>>> {
         self.ensure_replacement_plan_allowed(conversation)?;
         helpers::record_addressed_comments(&self.store, conversation, addressed)?;
-        match self.checked_candidate_plan(conversation, specs, self.store.team(conversation)?, &[])
-        {
+        match self.checked_candidate_plan(conversation, specs, &[]) {
             Ok(specs) => Ok(Some(specs)),
             Err(message) => {
                 self.record_plan_lint(conversation, &message.to_string())?;

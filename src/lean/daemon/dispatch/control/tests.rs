@@ -4,7 +4,7 @@ use crate::config::Config;
 use crate::lean::PlanProposal;
 use crate::lean::daemon::ControlRequest;
 use crate::lean::native::fixture::interactive;
-use crate::lean::tasks::{TaskContract, Team};
+use crate::lean::tasks::{AgentSet, OptionalAgent, TaskContract};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -35,7 +35,7 @@ struct Fixture {
     conversation: String,
 }
 
-fn fixture(team: Team) -> Fixture {
+fn fixture(agents: AgentSet) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let script = root.join("fake-codex");
@@ -64,14 +64,17 @@ echo '{{"type":"turn.completed"}}'
         .create_conversation(project.to_str().unwrap())
         .unwrap()
         .id;
-    core.store
-        .select_planned_team(&conversation, team, "x")
-        .unwrap();
+    core.store.choose_agents(&conversation, agents).unwrap();
     Fixture {
         directory,
         core,
         conversation,
     }
+}
+
+/// Nobody but the final auditor looks at the finished work.
+fn audited() -> AgentSet {
+    AgentSet::NONE.with(OptionalAgent::FinalAudit)
 }
 
 fn config(root: &Path) -> Config {
@@ -187,9 +190,9 @@ fn force_stop(fixture: &Fixture) {
 
 fn settle(workflow: Workflow, ending: Ending) {
     let fixture = fixture(if workflow == Workflow::Audit {
-        Team::SmallChange
+        audited()
     } else {
-        Team::NoQualityGates
+        AgentSet::NONE
     });
     let core = &fixture.core;
     let conversation = &fixture.conversation;

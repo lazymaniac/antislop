@@ -8,7 +8,7 @@ use antislop::lean::daemon::{Client, ControlRequest, ConversationRequest, Reques
 use antislop::lean::{
     Core,
     store::{Task, now_ms},
-    tasks::Team,
+    tasks::{AgentSet, OptionalAgent},
 };
 use common::{wait_until, wait_until_or};
 use serde_json::{Value, json};
@@ -293,7 +293,7 @@ impl Fixture {
 
 fn conversation(fixture: &Fixture, core: &Core) -> String {
     let conversation = core.start(&fixture.project()).unwrap().id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(&fixture.state(), &conversation, AgentSet::NONE);
     conversation
 }
 
@@ -584,7 +584,8 @@ fn cut_off_mid_turn(single_agent: bool) {
     let conversation = conversation(&fixture, &core);
     execute(&core, &conversation);
 
-    assert_eq!(settle(&core, &conversation).status, "approved");
+    let task = settle(&core, &conversation);
+    assert_eq!(task.status, "approved");
     assert_eq!(switches(&core, &conversation).len(), 1);
     assert_eq!(fixture.results("worker"), 1);
     assert_eq!(fixture.launches("claude-primary"), 1);
@@ -602,8 +603,7 @@ fn cut_off_mid_turn(single_agent: bool) {
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
-    let commit = git(&["log", "--all", "--format=%H", "--", "edited.txt"]);
-    let commit = commit.trim();
+    let commit = task.result.unwrap();
     assert_eq!(
         git(&["show", &format!("{commit}:edited.txt")]),
         "half done\n"
@@ -1056,7 +1056,11 @@ fn a_consultant_and_the_plan_reviewer_switch_to_their_fallback() {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(
+        &fixture.state(),
+        &conversation,
+        AgentSet::from_iter([OptionalAgent::Architecture]),
+    );
     core.send(&conversation, "inspect the project").unwrap();
 
     wait_until("the plan was never proposed", || {
@@ -1882,7 +1886,7 @@ fn a_planner_turn_finishes_on_the_fallback_with_one_plan() {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(&fixture.state(), &conversation, AgentSet::NONE);
     core.send(&conversation, "inspect the project").unwrap();
 
     wait_until("the plan was never proposed", || {
@@ -2131,7 +2135,7 @@ fn planned_by_primary() -> (Fixture, Arc<Core>, String) {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(&fixture.state(), &conversation, AgentSet::NONE);
     fixture.leave("claude-primary", ".answer", "MY-DRAFT-1");
     planned(&core, &conversation, "message-one", 1);
     fixture.leave("claude-primary", ".answer", "MY-WORDS-2");
@@ -2195,7 +2199,7 @@ fn a_planner_fallback_and_the_returning_planner_are_told_drafts_and_blockers() {
 
 #[test]
 fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
-    let (fixture, core, conversation) = reviewed_by_primary(Team::NoQualityGates);
+    let (fixture, core, conversation) = reviewed_by_primary(AgentSet::NONE);
     let proposed = |count: usize| {
         wait_until("the plan was never proposed", || {
             core.is_idle(&conversation)
@@ -2536,7 +2540,7 @@ fn a_remembered_block_keeps_the_fallback_planner_session() {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(&fixture.state(), &conversation, AgentSet::NONE);
     planned(&core, &conversation, "message-one", 1);
     fixture.take("claude-primary", ".after_prompt");
     fixture.leave("agy-backup", ".no_plan", "");
@@ -2558,7 +2562,7 @@ fn a_remembered_block_keeps_the_fallback_planner_session() {
 }
 
 /// claude-primary, which falls back to agy-backup, reviews plans and audits.
-fn reviewed_by_primary(team: Team) -> (Fixture, Arc<Core>, String) {
+fn reviewed_by_primary(agents: AgentSet) -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
     orchestration.reviewer = "claude-primary".into();
@@ -2567,7 +2571,7 @@ fn reviewed_by_primary(team: Team) -> (Fixture, Arc<Core>, String) {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, team);
+    support::choose_fixture_agents(&fixture.state(), &conversation, agents);
     (fixture, core, conversation)
 }
 
@@ -2580,7 +2584,8 @@ fn proposed(core: &Arc<Core>, conversation: &str, message: &str, count: usize) {
 
 #[test]
 fn a_remembered_block_keeps_the_plan_reviewer_session_and_not_the_auditors() {
-    let (fixture, core, conversation) = reviewed_by_primary(Team::Research);
+    let (fixture, core, conversation) =
+        reviewed_by_primary(AgentSet::from_iter([OptionalAgent::FinalAudit]));
     proposed(&core, &conversation, "message-one", 1);
     fixture.take("claude-primary", ".after_prompt");
     proposed(&core, &conversation, "message-two", 2);
@@ -2644,7 +2649,7 @@ fn restart_while_planning(setting: (&str, &str)) {
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
         .id;
-    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(&fixture.state(), &conversation, AgentSet::NONE);
     drop(core);
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     fixture.leave("claude-backup", ".hold", "");

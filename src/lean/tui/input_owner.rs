@@ -25,6 +25,7 @@ pub(super) enum InputOwner {
     History,
     Help,
     Picker,
+    AgentChoice,
     Attention,
     Config,
     Flow,
@@ -72,8 +73,8 @@ impl App {
                 .live_question()
                 .is_some_and(|form| !form.sending && form.selected == form.question.options.len()),
             Review => self.review.as_ref().is_some_and(ReviewScreen::typing),
-            Confirm | History | Help | Attention | Filters | AgentMenu | Consent | Recovery
-            | Decision | Plan | Navigation => false,
+            Confirm | History | Help | AgentChoice | Attention | Filters | AgentMenu | Consent
+            | Recovery | Decision | Plan | Navigation => false,
         };
         if text { Mode::Text } else { Mode::Navigation }
     }
@@ -87,6 +88,8 @@ impl App {
             Help
         } else if self.picker.is_some() {
             Picker
+        } else if self.agent_choice.is_some() {
+            AgentChoice
         } else if self.attention_list.is_some() {
             Attention
         } else if self.plan_history.is_some() {
@@ -139,6 +142,11 @@ impl App {
         } else {
             Navigation
         }
+    }
+
+    /// Whether a layer that can lie over every surface is open.
+    pub(in crate::lean::tui) fn foreground_open(&self) -> bool {
+        self.help.is_some() || self.picker.is_some() || self.agent_choice.is_some()
     }
 
     pub(in crate::lean::tui) fn text_field_active(&self) -> bool {

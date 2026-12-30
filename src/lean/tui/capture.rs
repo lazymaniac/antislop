@@ -242,14 +242,8 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "palette-agents",
             "palette-recipients",
             "palette-history",
-            "rigor-small-change",
-            "rigor-feature",
-            "rigor-refactoring",
-            "rigor-security",
-            "rigor-code-review",
-            "rigor-no-quality-gates",
-            "rigor-research",
-            "rigor-document",
+            "agents-of-a-scope",
+            "agents-of-a-running-goal",
         ],
     ),
     ("17 Graph filters", &["graph-filters"]),
@@ -420,14 +414,8 @@ const FIXTURES: &[Fixture] = &[
     fixture("palette-agents", "picker-agents", "ordinary"),
     fixture("palette-recipients", "picker-recipients", "ordinary"),
     fixture("palette-history", "picker-history", "ordinary"),
-    fixture("rigor-small-change", "rigor-picker", "ordinary"),
-    fixture("rigor-feature", "rigor-picker", "ordinary"),
-    fixture("rigor-refactoring", "rigor-picker", "ordinary"),
-    fixture("rigor-security", "rigor-picker", "ordinary"),
-    fixture("rigor-code-review", "rigor-picker", "ordinary"),
-    fixture("rigor-no-quality-gates", "rigor-picker", "ordinary"),
-    fixture("rigor-research", "rigor-picker", "ordinary"),
-    fixture("rigor-document", "rigor-picker", "ordinary"),
+    fixture("agents-of-a-scope", "agent-choice", "ordinary"),
+    fixture("agents-of-a-running-goal", "agent-choice", "ordinary"),
     fixture("attention-badge-decision", "attention", "waiting"),
     fixture("attention-list-mixed", "attention", "ordinary"),
     fixture("attention-list-empty", "attention", "empty"),
@@ -1342,28 +1330,19 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             ]}}));
             app.picker = Some(picker);
         }
-        "rigor-small-change"
-        | "rigor-feature"
-        | "rigor-refactoring"
-        | "rigor-security"
-        | "rigor-code-review"
-        | "rigor-no-quality-gates"
-        | "rigor-research"
-        | "rigor-document" => {
-            let team = match id {
-                "rigor-small-change" => crate::lean::tasks::Team::SmallChange,
-                "rigor-feature" => crate::lean::tasks::Team::Feature,
-                "rigor-refactoring" => crate::lean::tasks::Team::Refactoring,
-                "rigor-security" => crate::lean::tasks::Team::SecurityFix,
-                "rigor-code-review" => crate::lean::tasks::Team::CodeReview,
-                "rigor-no-quality-gates" => crate::lean::tasks::Team::NoQualityGates,
-                "rigor-research" => crate::lean::tasks::Team::Research,
-                _ => crate::lean::tasks::Team::Document,
-            };
-            app.view.team = Some(team);
-            app.view.team_recommended = true;
-            app.view.team_reason = "Selected for the deterministic render fixture".into();
-            app.picker = Some(Picker::rigor(&app.view));
+        "agents-of-a-scope" | "agents-of-a-running-goal" => {
+            let suggested = json!([
+                {"agent":"analysis","reason":"Touches four modules"},
+                {"agent":"static_checks","reason":"Contained change"},
+                {"agent":"final_audit","reason":"Users rely on this path"},
+            ]);
+            app.view.suggested_agents = serde_json::from_value(suggested).expect("agents fixture");
+            if id == "agents-of-a-scope" {
+                app.open_scope_agents("Interview answer (scope)\nAnswer: Confirm scope".into());
+            } else {
+                app.view.workflow_phase = Some("implementation".into());
+                app.run_workflow(Command::ChooseAgents);
+            }
         }
         "native-pty-empty-history" => {
             apply_fixture(app, "native-pty");
@@ -1623,7 +1602,7 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             editor.error = (id == "flow-editor-error").then(|| "Fixture flow update failed".into());
         }
         "help" => app.help = Some(Help::Graph),
-        "palette" => app.picker = Some(Picker::new(Kind::Rigor)),
+        "palette" => app.picker = Some(Picker::new(Kind::Commands)),
         "comment-editor" => {
             app.editor = Some(Editor::new(
                 "task:t1",
@@ -2663,20 +2642,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             .picker
             .as_ref()
             .is_some_and(|picker| picker.kind == Kind::Conversations),
-        "palette"
-        | "palette-projects"
-        | "palette-sessions"
-        | "palette-agents"
-        | "palette-recipients"
-        | "palette-history"
-        | "rigor-small-change"
-        | "rigor-feature"
-        | "rigor-refactoring"
-        | "rigor-security"
-        | "rigor-code-review"
-        | "rigor-no-quality-gates"
-        | "rigor-research"
-        | "rigor-document" => app.picker.is_some(),
+        "palette" | "palette-projects" | "palette-sessions" | "palette-agents"
+        | "palette-recipients" | "palette-history" => app.picker.is_some(),
+        "agents-of-a-scope" | "agents-of-a-running-goal" => app.agent_choice.is_some(),
         "plan-view" | "plan-view-held" => app.plan_view.is_some(),
         "plan-history-loading" | "plan-history-empty" | "plan-history-error" => {
             app.plan_history.is_some()
@@ -2802,20 +2770,13 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "comment-editor" => app.editor.as_ref().is_some_and(|editor| editor.target == "task:t1"),
         "reject-reason-editor" => app.editor.as_ref().is_some_and(|editor| editor.target.starts_with("reject:")),
         "recovery-guidance-editor" => app.editor.as_ref().is_some_and(|editor| editor.target.starts_with("recovery:")),
-        "palette" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
+        "palette" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Commands),
         "palette-projects" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Projects),
         "palette-sessions" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Conversations),
         "palette-agents" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Agents),
         "palette-recipients" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Recipients),
         "palette-history" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::History),
-        "rigor-small-change" => app.view.team == Some(crate::lean::tasks::Team::SmallChange) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-feature" => app.view.team == Some(crate::lean::tasks::Team::Feature) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-refactoring" => app.view.team == Some(crate::lean::tasks::Team::Refactoring) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-security" => app.view.team == Some(crate::lean::tasks::Team::SecurityFix) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-code-review" => app.view.team == Some(crate::lean::tasks::Team::CodeReview) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-no-quality-gates" => app.view.team == Some(crate::lean::tasks::Team::NoQualityGates) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-research" => app.view.team == Some(crate::lean::tasks::Team::Research) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
-        "rigor-document" => app.view.team == Some(crate::lean::tasks::Team::Document) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
+        "agents-of-a-scope" | "agents-of-a-running-goal" => app.agent_choice.as_ref().is_some_and(|choice| choice.agents == app.view.goal_agents()),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
         "plan-view-held" => app.is_held(InputOwner::Plan),
         "workbench-summary" => {
@@ -3731,7 +3692,7 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "picker-agents"
         | "picker-recipients"
         | "picker-history"
-        | "rigor-picker"
+        | "agent-choice"
         | "delete-confirmation" => theme.selected(),
         "unblock" => theme.error(),
         // The graph draws its cards on the flat canvas.
@@ -3958,7 +3919,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
             "picker-agents",
             "picker-recipients",
             "picker-history",
-            "rigor-picker",
+            "agent-choice",
         ],
         &["filters"],
         &["help"],

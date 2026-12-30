@@ -21,6 +21,7 @@ pub(super) fn on_scope_confirmation_requested(view: &mut View, payload: &Value) 
     if let Some(summary) = payload["summary"].as_str() {
         view.scope_confirmation_summary = Some(summary.to_owned());
     }
+    view.suggested_agents = serde_json::from_value(payload["agents"].clone()).unwrap_or_default();
 }
 
 pub(super) fn on_interview_question(view: &mut View, payload: &Value) {
@@ -48,18 +49,14 @@ pub(super) fn on_session_started(view: &mut View, payload: &Value) {
     view.session_branch = payload["branch"].as_str().map(clean_line);
 }
 
-pub(super) fn on_team_selected(view: &mut View, payload: &Value) {
-    if let Some(name) = payload["team"].as_str()
-        && let Ok(team) = crate::lean::tasks::Team::parse(name)
-    {
-        view.team = Some(team);
-        view.team_recommended = payload["origin"] == "planner";
-        view.team_reason = payload["reason"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-    }
+pub(super) fn on_agents_chosen(view: &mut View, payload: &Value) {
+    view.chosen_agents = serde_json::from_value(payload["agents"].clone()).ok();
+}
+
+/// The next goal gets agents of its own.
+pub(super) fn forget_agents(view: &mut View) {
+    view.suggested_agents.clear();
+    view.chosen_agents = None;
 }
 
 pub(super) fn on_planning_progress(view: &mut View, payload: &Value) {
@@ -74,6 +71,9 @@ pub(super) fn on_planning_progress(view: &mut View, payload: &Value) {
 }
 
 pub(super) fn on_workflow(view: &mut View, event: &Value, payload: &Value) {
+    if payload["interview_entry"] == true {
+        forget_agents(view);
+    }
     view.workflow_phase = Some(event_text(payload, "phase").to_owned());
     view.workflow_sent_at = event["created_ms"].as_i64();
     if view.workflow_phase.as_deref() != Some("interview") && !view.user_decision {

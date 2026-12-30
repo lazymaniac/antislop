@@ -21,7 +21,7 @@ struct PlannerTurnContext<'a> {
     project: PathBuf,
     request: RequestContext,
     requirements: String,
-    team_guidance: Option<store::TeamGuidance>,
+    agents: tasks::AgentSet,
     scope_context: Option<String>,
     keepable: Option<String>,
     replaced: Option<String>,
@@ -113,7 +113,7 @@ impl Core {
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
-        let team_guidance = self.store.team_guidance(conversation)?;
+        let agents = self.store.agents(conversation)?;
         let (plan_id, revision) = {
             let _graph = self.locks.graph();
             let latest = self.store.latest_plan(conversation)?;
@@ -178,7 +178,7 @@ impl Core {
             project,
             request: asked,
             requirements,
-            team_guidance,
+            agents,
             scope_context,
             keepable,
             replaced,
@@ -241,14 +241,7 @@ impl Core {
         setup: &TurnSetup<'_>,
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
-        // The runtime runs the planning DAG before the Planner when the active
-        // regime uses specialist consultations (`small-change` lets the Planner
-        // sketch the plan alone without external consultations).
-        let team = context
-            .team_guidance
-            .as_ref()
-            .map_or_else(tasks::Team::default, |guidance| guidance.team);
-        if context.revision.is_some() || !team.planning_consultations() {
+        if context.revision.is_some() || !context.agents.prepares_plan() {
             return Ok(Some(String::new()));
         }
         match self.collect_planning_reports(context.conversation, context.upto, cancel) {
@@ -460,10 +453,7 @@ fn planner_assignment(
         return format!(
             prompts::template!(PLANNER_REVISION_ASSIGNMENT),
             messages = messages,
-            rigor = context
-                .team_guidance
-                .as_ref()
-                .map_or("not selected", |guidance| guidance.team.name()),
+            agents = context.agents.plan_note(),
             rules = prompts::PLANNER_REVISION_RULES,
             plan = plan,
             scope = scope,
@@ -473,7 +463,7 @@ fn planner_assignment(
         PlannerPrompt {
             project: &context.project,
             requirements: &context.requirements,
-            team_guidance: context.team_guidance.as_ref(),
+            agents: context.agents,
             asked: &asked,
             retained_history: &request.retained_history,
             replaced: context.replaced.as_deref(),
@@ -538,7 +528,7 @@ impl Core {
         )
     }
 
-    /// Queues a planning request for the Planner and deduplicates pending handoffs.
+    #[cfg(test)]
     pub(in crate::lean) fn request_replan(
         &self,
         conversation: &str,
@@ -555,6 +545,7 @@ impl Core {
         )
     }
 
+    /// Queues a planning request for the Planner and deduplicates pending handoffs.
     pub(in crate::lean) fn queue_replan(
         &self,
         conversation: &str,
@@ -880,6 +871,9 @@ mod tests {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
+        core.store
+            .choose_agents(&id, tasks::AgentSet::NONE)
+            .unwrap();
         let request = core
             .store
             .add_message(&id, "user", "Redesign the settings screen")
@@ -920,8 +914,6 @@ mod tests {
         // While the decision is open the plan cannot proceed.
         let submission = json!({
             "document": "# Settings screen\nOne contained task.",
-            "team": "small-change",
-            "team_reason": "Single contained UI change.",
             "tasks": [{
                 "id": "restyle",
                 "title": "Restyle the settings screen",
@@ -974,6 +966,9 @@ mod tests {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
+        core.store
+            .choose_agents(&id, tasks::AgentSet::NONE)
+            .unwrap();
         let request = core
             .store
             .add_message(&id, "user", "Redesign the settings screen")
@@ -985,8 +980,6 @@ mod tests {
         let context = core.planner_turn_context(&id, request.seq, None).unwrap();
         let submission = json!({
             "document": "# Settings screen\nOne contained task.",
-            "team": "small-change",
-            "team_reason": "Single contained UI change.",
             "tasks": [{
                 "id": "restyle",
                 "title": "Restyle the settings screen",
@@ -1101,6 +1094,9 @@ mod tests {
             .create_conversation(directory.path().to_str().unwrap())
             .unwrap()
             .id;
+        core.store
+            .choose_agents(&id, tasks::AgentSet::all())
+            .unwrap();
         let request = core
             .store
             .add_message(&id, "user", "Redesign the settings surface")

@@ -42,6 +42,9 @@ pub(super) fn draw_over_review(app: &mut App, frame: &mut Frame, theme: &Theme) 
 // These layers can be opened over configuration and flow/comment editors.
 pub(super) fn draw_foreground(app: &mut App, frame: &mut Frame, theme: &Theme) {
     app.draw_attention(frame, theme);
+    if let Some(choice) = &mut app.agent_choice {
+        choice.draw(frame, theme);
+    }
     draw_picker(app, frame, theme);
     draw_help(app, frame);
 }
@@ -62,11 +65,7 @@ fn draw_interview(app: &mut App, frame: &mut Frame, theme: &Theme) {
     if !app.direction_area.is_empty() {
         return;
     }
-    if app.editor.is_some()
-        || app.help.is_some()
-        || app.picker.is_some()
-        || !app.interview_visible()
-    {
+    if app.editor.is_some() || app.foreground_open() || !app.interview_visible() {
         return;
     }
     let area = if app.view.scope_confirmation_summary.is_some() {

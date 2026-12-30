@@ -124,9 +124,6 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
-    /// The session's rigor is `code-review`, so its interview may prepare the
-    /// review screen.
-    pub(super) review_screen: bool,
     /// The scoped reframing mode: `submit_reframing` is offered only when
     /// this is set (by the turn boundary) alongside an open interview.
     pub(super) reframing: bool,
@@ -326,12 +323,6 @@ impl Gateway {
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
         state.plan_running = plan_running;
-        Ok(())
-    }
-
-    /// Whether the session's review requests go to the review screen.
-    pub(crate) fn set_screen_offer(&self, offered: bool) -> Result<()> {
-        self.shared.state.lock().map_err(invalid)?.review_screen = offered;
         Ok(())
     }
 

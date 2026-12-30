@@ -161,14 +161,6 @@ impl Core {
             .map(|(_, result)| (result, landing.commit)))
     }
 
-    pub(in crate::lean) fn forget_task_landing(&self, task: &Task) -> Result<()> {
-        let mut record = self.plan_base_record(&task.plan_id)?;
-        if record.landings.remove(&task.id).is_some() {
-            self.save_plan_base_record(&task.plan_id, &record)?;
-        }
-        Ok(())
-    }
-
     pub(in crate::lean::core) fn plan_base_path(&self, plan_id: &str) -> Result<PathBuf> {
         let directory = self.state.join("plan-bases");
         let legacy = hash(plan_id.as_bytes());

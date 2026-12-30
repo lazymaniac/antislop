@@ -6,8 +6,8 @@ mod daemon;
 use crate::common::{self, TestDir};
 use crate::freshness::{marked, naming, preview};
 use crate::project::{commit, config, run, write};
+use crate::support::contained_change;
 use antislop::lean::Core;
-use antislop::lean::tasks::Team;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
@@ -185,7 +185,7 @@ fn a_session_made_for_fixes_gets_no_offer() {
     let token = preview(&project).token.clone();
 
     let core = &project.core;
-    let session = core.fix_findings(&project.conversation, &token, Team::SmallChange);
+    let session = core.fix_findings(&project.conversation, &token, contained_change());
 
     let events = core.store.events_since(&session.unwrap(), 0, 500).unwrap();
     assert!(events.iter().all(|event| event.kind != "review_offered"));

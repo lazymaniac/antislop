@@ -306,6 +306,14 @@ fn only_the_newest_unanswered_decision_is_open() {
     );
 }
 
+fn requirements<'a>(summary: &'a str, title: &'a str) -> Requirements<'a> {
+    Requirements {
+        summary,
+        title,
+        agents: &[],
+    }
+}
+
 #[test]
 fn changing_only_the_scope_title_requires_a_new_confirmation() {
     let dir = tempfile::tempdir().unwrap();
@@ -315,10 +323,9 @@ fn changing_only_the_scope_title_requires_a_new_confirmation() {
         .add_message(&conversation, "user", "Repair the runtime")
         .unwrap();
     store
-        .interview_summary_with_title(
+        .record_requirements(
             &conversation,
-            "Repair the runtime",
-            "Original title",
+            &requirements("Repair the runtime", "Original title"),
             message.seq,
         )
         .unwrap();
@@ -330,10 +337,9 @@ fn changing_only_the_scope_title_requires_a_new_confirmation() {
         .find(|e| e.kind == "scope_confirmation_requested")
         .unwrap();
     store
-        .interview_summary_with_title(
+        .record_requirements(
             &conversation,
-            "Repair the runtime",
-            "Changed title",
+            &requirements("Repair the runtime", "Changed title"),
             message.seq,
         )
         .unwrap();
@@ -362,10 +368,9 @@ fn confirming_open_scope_after_intervening_user_chat_starts_planning() {
         .add_message(&conversation, "user", "Repair the runtime")
         .unwrap();
     store
-        .interview_summary_with_title(
+        .record_requirements(
             &conversation,
-            "Repair the runtime scope",
-            "Runtime repair",
+            &requirements("Repair the runtime scope", "Runtime repair"),
             first.seq,
         )
         .unwrap();
@@ -1156,4 +1161,69 @@ fn interview_reframing_handoff_binds_one_fresh_session_and_recovers_an_abandoned
             .unwrap()
             .is_empty()
     );
+}
+
+/// The store of a session whose scope waits for a confirmation, and the id of
+/// that question.
+fn scope_with_agents() -> (tempfile::TempDir, Store, String, String) {
+    use crate::lean::tasks::{OptionalAgent, SuggestedAgent};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let request = store.add_message(&conversation, "user", "Fix the retry");
+    let suggested = [SuggestedAgent {
+        agent: OptionalAgent::Testing,
+        reason: "Retries overlap".into(),
+    }];
+    let requirements = Requirements {
+        agents: &suggested,
+        ..requirements("Fix the retry", "Retry")
+    };
+    let seq = request.unwrap().seq;
+    store
+        .record_requirements(&conversation, &requirements, seq)
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let events = store.events_since(&conversation, 0, 100).unwrap();
+    let asked = events
+        .iter()
+        .find(|event| event.kind == "scope_confirmation_requested")
+        .unwrap();
+    let suggested = serde_json::json!([{"agent": "testing", "reason": "Retries overlap"}]);
+    assert_eq!(asked.payload["agents"], suggested);
+    let question = asked.payload["question"]["id"].as_str().unwrap().to_owned();
+    (dir, store, conversation, question)
+}
+
+#[test]
+fn a_scope_is_confirmed_together_with_its_agents() {
+    use crate::lean::tasks::{AgentSet, OptionalAgent};
+    let suggested = AgentSet::NONE.with(OptionalAgent::Testing);
+    let chosen = AgentSet::NONE.with(OptionalAgent::StaticChecks);
+    for (agents, expected) in [
+        (String::new(), suggested),
+        (format!("\nAgents: {chosen}"), chosen),
+        ("\nAgents: none".to_owned(), AgentSet::NONE),
+    ] {
+        let (_dir, store, conversation, question) = scope_with_agents();
+        let answer = format!("Interview answer ({question})\nAnswer: Confirm scope{agents}");
+        store.add_message(&conversation, "user", &answer).unwrap();
+        assert!(store.workflow(&conversation).unwrap().planning());
+        assert_eq!(store.agents(&conversation).unwrap(), expected, "{agents}");
+    }
+}
+
+#[test]
+fn an_unknown_agent_leaves_the_scope_unconfirmed() {
+    let (_dir, store, conversation, question) = scope_with_agents();
+    let answer =
+        format!("Interview answer ({question})\nAnswer: Confirm scope\nAgents: testing, linter");
+    let error = store
+        .add_message(&conversation, "user", &answer)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("unknown agent `linter`"),
+        "{error}"
+    );
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
 }

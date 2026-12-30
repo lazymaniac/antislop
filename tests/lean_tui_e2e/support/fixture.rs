@@ -15,6 +15,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub(super) const BIN: &str = env!("CARGO_BIN_EXE_antislop");
 pub(super) const CONFIG: &str = include_str!("../../../examples/antislop.toml");
@@ -255,9 +256,7 @@ impl Fixture {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        connection.busy_timeout(Duration::from_secs(5)).unwrap();
         connection
     }
 
@@ -325,6 +324,33 @@ impl Fixture {
     }
 }
 
+/// A killed process may need a moment to go, longest on a busy machine.
+fn assert_ends(pid: libc::pid_t) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // SAFETY: signal zero only checks whether the logged child still exists.
+    while unsafe { libc::kill(pid, 0) } == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "provider {pid} remains alive: {}",
+            described(pid)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+/// The parent, the state and the command of a process, to tell which one it is.
+fn described(pid: libc::pid_t) -> String {
+    let listing = Command::new("ps")
+        .args(["-o", "ppid=,stat=,command=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&listing.stdout).trim().to_owned()
+}
+
 pub(super) fn assert_providers_reaped_in(root: &Path) {
     let log = root.join("provider-pids.log");
     let pids = match std::fs::read_to_string(log) {
@@ -339,16 +365,7 @@ pub(super) fn assert_providers_reaped_in(root: &Path) {
         }
         let pid: libc::pid_t = trimmed.parse().unwrap();
         assert!(pid > 0);
-        // SAFETY: signal zero only checks whether the logged child still exists.
-        assert_eq!(
-            unsafe { libc::kill(pid, 0) },
-            -1,
-            "provider {pid} remains alive"
-        );
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        assert_ends(pid);
     }
 }
 

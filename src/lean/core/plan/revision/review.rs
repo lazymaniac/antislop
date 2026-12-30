@@ -101,7 +101,7 @@ impl Core {
         let previous_findings = self
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
-        let team_guidance = self.store.team_guidance(context.conversation)?;
+        let agents = self.store.agents(context.conversation)?;
         let (request_key, _) = self.store.retained_revision(data.request)?;
         let assignment = store::WorkflowAssignment {
             owner_kind: "revision_job".into(),
@@ -163,11 +163,7 @@ impl Core {
                         initial,
                         inputs,
                     );
-                    if let Some(guidance) = &team_guidance {
-                        guidance.write_guidance_section(&mut prompt);
-                    } else {
-                        prompt.push_str(tasks::FEATURE_PLANNING_RULES);
-                    }
+                    prompt.push_str(&agents.plan_note());
                     Ok(prompt)
                 },
             )?
@@ -187,7 +183,7 @@ impl Core {
         )))
     }
 
-    pub(super) fn apply_direct_revision(
+    pub(in crate::lean::core::plan) fn apply_direct_revision(
         self: &Arc<Self>,
         conversation: &str,
         revision: &PlanRevision,

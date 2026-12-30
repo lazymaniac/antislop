@@ -31,7 +31,7 @@ impl PlanView {
         let pos = Position::new(col, row);
         self.button_rects
             .iter()
-            .chain([&self.regime_rect])
+            .chain([&self.agents_rect])
             .chain(self.task_rects.iter().map(|(rect, _)| rect))
             .any(|rect| rect.contains(pos))
             || self.doc_area.contains(pos)
@@ -48,9 +48,9 @@ impl PlanView {
             return action;
         }
         let pos = Position::new(col, row);
-        if self.regime_rect.contains(pos) {
-            self.button = BottomButton::Regime;
-            return PlanAction::OpenRegimePicker;
+        if self.agents_rect.contains(pos) {
+            self.button = BottomButton::Agents;
+            return PlanAction::ChooseAgents;
         }
         if self.task_area.contains(pos) {
             self.graph_focused = true;
@@ -72,7 +72,7 @@ impl PlanView {
             BottomButton::Reject,
             BottomButton::CommentWholePlan,
             BottomButton::Review,
-            BottomButton::Regime,
+            BottomButton::Agents,
         ];
         for (rect, button) in self.button_rects.into_iter().zip(buttons) {
             if rect.contains(pos) {

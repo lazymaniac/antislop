@@ -128,8 +128,8 @@ fn fix_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     let mut keys = recheck_keys(screen, paused);
     keys.extend(cursor_keys(screen));
     let rows = &screen.findings.listing.rows;
-    if rows.iter().any(|row| screen.findings.marks.shown(row)) && screen.rigor().is_some() {
-        keys.push("t rigor");
+    if rows.iter().any(|row| screen.findings.marks.shown(row)) && screen.fix_agents().is_some() {
+        keys.push("t agents");
     }
     if rows.iter().any(|row| row.fix.is_some()) {
         keys.push("p show the fix");

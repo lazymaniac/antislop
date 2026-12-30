@@ -32,14 +32,7 @@ impl App {
             Command::NewConversation => self.new_conversation(),
             Command::SwitchConversation => self.open_conversation_picker(),
             Command::Projects => self.open_projects_picker(),
-            Command::SelectTeam(team) => self.apply_rigor_team(team),
-            Command::OpenRigorPicker => {
-                if self.view.team_recommended {
-                    self.rigor_recommendations_shown
-                        .insert(self.active_conversation_key());
-                }
-                self.picker = Some(Picker::rigor(&self.view));
-            }
+            Command::ChooseAgents => self.open_goal_agents(),
             Command::EditTask => self.open_flow_edit(),
             Command::AddDependentTask => self.open_flow_add_dependent(),
             Command::SplitTask => self.open_flow_split(),
@@ -193,33 +186,6 @@ impl App {
             }
             Err(error) => self.notice = Some(format!("✗ {error}")),
         }
-    }
-
-    pub(in crate::lean::tui) fn sync_rigor_recommendation(&mut self) {
-        if self.view.team_recommended
-            && !self.observer
-            && self
-                .rigor_recommendations_shown
-                .insert(self.active_conversation_key())
-            && self.notice.is_none()
-        {
-            self.notice = Some(format!(
-                "Rigor recommendation: {} · {} · M to review rigor",
-                self.view.team.map_or("feature", |team| team.name()),
-                self.view.team_reason
-            ));
-        }
-    }
-
-    pub fn apply_rigor_team(&mut self, team: crate::lean::tasks::Team) {
-        let name = team.name().to_owned();
-        self.send_command(Some("workflow rigor updated"), move |conversation| {
-            Request::Conversation(crate::lean::daemon::ConversationRequest::SelectTeam {
-                conversation,
-                team: name,
-                reason: "Selected by user in UI".into(),
-            })
-        });
     }
 
     pub fn active_graph_task(&self) -> Option<&view::TaskRow> {

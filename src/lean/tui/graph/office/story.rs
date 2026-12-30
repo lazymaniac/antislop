@@ -87,9 +87,9 @@ fn goal(view: &View, headline: &str) -> Speech {
 /// Whether `task` is a part of the work the planner split it into, not a
 /// check of all of it or a comparison before one.
 fn is_part(view: &View, task: &TaskRow) -> bool {
-    view.task_meta.get(&task.id).is_none_or(|meta| {
-        !meta.quality_gate && !meta.integration_batch && meta.options_for.is_none()
-    })
+    view.task_meta
+        .get(&task.id)
+        .is_none_or(|meta| !meta.quality_gate && meta.options_for.is_none())
 }
 
 /// How the plan gets to the goal: its sections, or its first tasks.

@@ -8,7 +8,7 @@
 
 - **Session.** One request and all work on it. The interface also calls it a *conversation*. In a session a **plan** splits the request into **tasks**, and a task goes through **rounds**: a worker does it, a reviewer checks it, and the worker corrects it until the reviewer approves.
 - **Agents.** The *orchestrator* talks to the user and leads the session. The *planner* writes the plan and the *plan reviewer* checks it. *Workers* and *reviewers* do the tasks. The *auditor* checks the whole result at the end.
-- **Rigor.** How much of this a session gets, from a small change to a security fix. The interface sometimes says *regime*, which is the same. Some rigors add an *options stage*, which compares solutions before the plan, and *quality gates*, which review the whole result.
+- **Optional agents.** The user chooses them when confirming the scope of a goal. Some prepare the plan (impact analysis, solution design, UI design), one compares solutions before a code task (the *options stage*), some check the whole result (the *quality gates*), and the auditor closes the work. The others always work.
 - **Screen.** The *Canvas* shows the agents and tasks as a graph. The *Workbench* shows one of them in detail: its summary, its terminal, its changes and its conversation. The *Direction Dock* at the bottom holds the *composer*, where the user writes, and the decisions that wait for an answer.
 - **Several windows.** Only one window at a time may change a session. It holds the *write lease*; every other window is an *observer* and can only read.
 
@@ -25,7 +25,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 | **Keyboard Protocol** | **Enhanced** (terminal disambiguates `Enter` vs `Ctrl+Enter`) · **Degraded / Legacy** (terminal cannot distinguish `Ctrl+Enter`, so the keybar names `Ctrl+S` as the send chord). On both, `Enter` sends a written draft and answers a queued decision only while the composer is empty |
 | **Approval Policy** | **Supervised** (default per conversation; user answers escalated CLI approvals) · **Autonomous** (orchestrator answers concurrent CLI approvals unless escalated; one-time automatic approvals in single-agent mode) · **Automatic** (runtime selects recognized one-time permissions) |
 | **Concurrency Policy** | **Unrestricted** (default; parallel agents) · **Single-Agent** (`policy.single_agent = true`; queued roles yielding for coordination) |
-| **Execution Mode / Rigor** | **Standard Rigors** (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) · **Direct Execution** (`/direct`) |
+| **Execution Mode / Agents** | **Planned** with all, some or none of the 8 optional agents; code quality in full or as static checks only · **Direct Execution** (`/direct`) |
 | **Client Ownership** | **Active Controller** (exclusive write lease) · **Observer** (read-only until explicit `Take control`) |
 
 Run every case in a throwaway project with a state directory of its own (`ANTISLOP_STATE_ROOT`). Put stand-ins for the agent CLIs and for `gh` on `PATH`, and give the repository no remote that exists outside the test. Cases that merge, open a pull request, delete or cancel really do it.
@@ -42,7 +42,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
 
-Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` rigor, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
 
 ---
 
@@ -556,22 +556,22 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. `@all` broadcasts to all active workers; `Steer` delivers to the running turn; `Interrupt` interrupts the running turn (e.g., sending interrupt signal/ESC) and steers it.
   3. Sending images in `Steer` or `Interrupt` mode is blocked with an explanatory notice (`Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.`), preserving both the draft text and image attachments.
 
-### `UI-ED-003`: Command Palette & Rigor / Direct Execution Selection
-- **Component / Surface:** Command Palette (`:`) & Rigor Picker (`M`)
+### `UI-ED-003`: Command Palette & Choice of Agents / Direct Execution
+- **Component / Surface:** Command Palette (`:`) & Choice of Agents (`M`, and after confirming a scope)
 - **Priority:** P0
-- **Configurations:** All 8 rigors (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) + `/direct`.
-- **Preconditions:** Active session.
+- **Configurations:** All agents, none, and code quality as static checks only; + `/direct`.
+- **Preconditions:** Active session whose scope waits for confirmation.
 - **User Actions:**
-  1. Press `:` to open the command palette; filter with substring, select the workflow rigor entry (or press `M`), observe orchestrator recommendation banner (when present), and select each rigor level.
+  1. Confirm the scope. In the popup press `Esc`, confirm the scope again, change the choice with `Space`, `a` and `0`, and press `Enter`. While the plan is written, press `M` (or press `:` and filter for `agents`) and change the choice again.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
-  4. In a new session (`n`) select the `code-review` rigor (`M`) and ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/code-review` and press `Enter`.
+  4. In a new session (`n`) ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/code-review` and press `Enter`.
 - **Expected Design Results:**
-  1. Composer header displays the active rigor label (or `Direct execution · <rigor>` when `/direct` is active).
-  2. Selecting a rigor applies its workflow semantics (options tasks, quality gates, plan audit) consistently across planning and UI replay.
+  1. The popup opens with the suggested agents chosen and their reasons shown. `Esc` returns to the scope, which still waits; `Enter` confirms the scope together with the choice. Once planning has started, the agents that prepare the plan are greyed out.
+  2. The plan holds the options tasks and quality gates of the chosen agents only, and the final audit runs only when chosen, also after a replay in the UI. The composer header shows `Direct execution` while `/direct` is written.
   3. `/direct` bypasses the options stage, the plan review and the quality gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
-  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/code-review`. `/code-review` opens the screen with that scope and leaves the selected rigor unchanged.
+  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/code-review`. `/code-review` opens the screen with that scope.
 
 ### `UI-ED-004`: Large Paste, Sanitization & Image Attachments (Drop & Clipboard)
 - **Component / Surface:** Paste Handler & Image Attachment Controls
@@ -729,13 +729,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Open Plan View (`p`); scroll Description pane (`↑`/`↓`/`j`/`k`, `PgUp`/`PgDn`, `Home`/`gg`, `End`/`G`).
   2. Press `b` (or click Tasks pane) to focus Tasks graph; navigate tasks (`↑`/`↓`), jump dependencies/dependents (`←`/`→`), pan graph (`Shift+Arrows`), scroll task detail drawer (`Shift+PgUp`/`Shift+PgDn`).
-  3. Cycle bottom action buttons (`Tab`/`←`/`→` or `1`–`5`: Accept, Reject, Comment Whole Plan, Review, Regime); click the header regime badge.
+  3. Cycle bottom action buttons (`Tab`/`←`/`→` or `1`–`5`: Accept, Reject, Comment Whole Plan, Review, Agents); click the header badge `agents n/8`.
   4. Resize across `100` cols and `15`/`10` rows.
 - **Expected Design Results:**
   1. Side-by-side layout renders at `width ≥ 100` (or `width ≥ 60 && height < 30`), stacks vertically otherwise, and displays only the focused pane when stacked height `< 10`.
   2. Bottom buttons degrade labels cleanly (full label → short label → hotkey) without wrapping or overlapping.
   3. Empty-task plans hide the Tasks pane and render full-width Description cleanly.
-  4. Clicking header regime badge or pressing `M`/`5` opens the Rigor/Regime picker.
+  4. Clicking the header badge or pressing `M`/`5` opens the choice of agents.
 
 ### `UI-PL-002`: Plan Line & Whole-Plan Commenting & Draft Acceptance Guard
 - **Component / Surface:** Plan View Commenting Workflow
@@ -928,10 +928,10 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** Active session (test opening from Canvas, Workbench, an Interview option row, and Decision Queue; in text fields such as the Config Editor `:` is typed instead).
 - **User Actions:**
   1. Press `:` with empty query; observe the concise core actions list.
-  2. Type a multi-word substring query (e.g., `"rigor feat"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
+  2. Type a multi-word substring query (e.g., `"agents goal"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
   3. With the Palette open, type `?` (it is part of the query, not Help), remove it with `Backspace`, then `Enter` to execute an action or `Esc` to close Palette.
 - **Expected Design Results:**
-  1. Empty query shows the focused set of core session/approval/navigation actions; typing a query expands search across all extended workflow, rigor, and flow-editor commands.
+  1. Empty query shows the focused set of core session/approval/navigation actions; typing a query expands search across all extended workflow, agent, and flow-editor commands.
   2. Multi-word substring matching filters accurately and resets highlight to the top match.
   3. Closing Palette with `Esc` restores the exact prior focus and preserves any unsent composer draft.
 
@@ -1145,7 +1145,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. **Canvas:** Click card to select; click `Now` status area (even if that agent is filtered out); wheel to pan vertically; `Shift+wheel` to pan horizontally; click Inspector action links; wheel over Inspector messages.
   2. **Workbench:** Click sidebar stages; wheel over sidebar to step agents; click Workbench tabs; drag split separator; click inside PTY panel to focus native mouse forwarding; click Conversation comments.
   3. **Diff:** Click files in wide list; click compact file-picker button; wheel over file list and diff lines.
-  4. **Plan View:** Click Description lines, Task graph nodes, Bottom buttons, and header Regime badge; wheel to scroll.
+  4. **Plan View:** Click Description lines, Task graph nodes, Bottom buttons, and header agents badge; wheel to scroll.
   5. **Dock & Modals:** Two-step click on Decision Queue options; click `Send`/`Cancel` buttons; click keybar shortcuts; wheel over unfocused scope preview, Help modal, and Interview form; click Filter/Unblock rows.
 - **Expected Design Results:**
   1. Every clickable surface maps accurately to its rendered cell bounds (including after terminal resize or dock height changes).
@@ -1502,7 +1502,7 @@ summary and `090–099` first-open offer.
 | Canvas, Filters, Linking & Inspector | `UI-CV` | 9 | Grouped work units, options folding, navigation/pan/fold, grouping/relations, filter menu, inspector, message inspector, expanded card, linking, large DAG bounds |
 | Workbench, Sidebar, Tabs & PTY | `UI-WB` | 9 | Entry rules, sidebar wide/narrow, summary/reviewer/dashboard folding, live PTY isolation/pin/zoom, split resize, conversation/search/docs, historical rounds, PTY recovery, per-target memory |
 | Diff View & Code Review | `UI-DF` | 4 | Wide/compact layout, grapheme wrapping & empty/error states, line/file comments & review trigger, historical guardrails |
-| Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, rigors & `/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
+| Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, choice of agents & `/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
 | Decision Queue, Approvals & Completion | `UI-DQ` | 5 | FIFO approval queue & draft safety, supervised/autonomous policy & counts, interview & scope confirmation, completion actions & retry arming, overlay indicator |
 | Plan View & Plan History | `UI-PL` | 5 | Dual-pane responsive layout, plan comments & accept guard, review revision & accept, rejection reason, read-only plan history browser |
 | Direct DAG Flow Editor | `UI-FL` | 3 | Edit task & save modes, add/split/hold/retire, validation guardrails |

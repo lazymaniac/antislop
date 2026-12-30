@@ -8,6 +8,7 @@ pub(in crate::lean) mod brief;
 mod choices;
 mod filter;
 mod fix;
+mod fix_agents;
 mod freshness;
 mod inventory;
 mod manifests;
@@ -19,7 +20,6 @@ mod places;
 mod preview;
 mod refusal;
 mod reviewed;
-mod rigor;
 mod scope;
 mod security;
 mod size;
@@ -31,6 +31,8 @@ pub use filter::{admits, mentions};
 pub(in crate::lean) use fix::{
     FixScope, confirmed_fix, fix_plan_refusal, fix_planning_rules, plan_names_finding,
 };
+pub use fix_agents::Recommendation;
+use fix_agents::recommend;
 pub(in crate::lean) use freshness::{
     File, Version, Versions, closest_size_line, fix_preview, fix_token,
 };
@@ -53,8 +55,6 @@ pub use preview::{Preview, Previews};
 pub use refusal::*;
 pub use reviewed::Reviewed;
 use reviewed::is_document;
-pub use rigor::Recommendation;
-use rigor::recommend;
 pub use scope::*;
 pub(in crate::lean) use security::UPGRADE_CHECKS;
 pub use size::{SizeReview, measure_sizes, size_review};

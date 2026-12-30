@@ -268,18 +268,12 @@ impl<'a> Repair<'a> {
         feedback["repair"] = json!(self.context);
     }
 
-    fn set_status_without_context(&mut self, status: &str) -> Result<()> {
-        self.task.remove_feedback("repair");
-        self.core.set_status(self.conversation, self.task, status)
-    }
-
     fn prompt(&self) -> String {
         repair_prompt(
             &self.context.files,
             &self.context.base,
             &self.context.change,
             &self.context.onto,
-            self.spec.integration_batch,
         )
     }
 
@@ -333,15 +327,7 @@ impl<'a> Repair<'a> {
         self.core.store.assert_task_inputs(self.task)?;
         self.task.report = Some(report);
         self.task.verdict = None;
-        let mut feedback = if self.spec.integration_batch {
-            self.task
-                .feedback
-                .take()
-                .and_then(|value| value.as_object().cloned())
-                .unwrap_or_default()
-        } else {
-            serde_json::Map::new()
-        };
+        let mut feedback = serde_json::Map::new();
         if let Some(context) = self
             .task
             .feedback
@@ -393,9 +379,6 @@ impl<'a> Repair<'a> {
         if self.core.fenced() {
             return Ok(());
         }
-        if self.spec.integration_batch {
-            return self.set_status_without_context(status::WORKING);
-        }
         let reviewer = format!("reviewer:{}", self.task.id);
         let text = self.review_prompt();
         let queued = self
@@ -421,7 +404,9 @@ impl<'a> Repair<'a> {
                 },
             )?;
         }
-        self.set_status_without_context(status::QUEUED)
+        self.task.remove_feedback("repair");
+        self.core
+            .set_status(self.conversation, self.task, status::QUEUED)
     }
 
     fn review_prompt(&self) -> String {
@@ -435,38 +420,14 @@ impl<'a> Repair<'a> {
     }
 }
 
-fn repair_prompt(
-    files: &[String],
-    base: &str,
-    change: &str,
-    onto: &str,
-    integration_batch: bool,
-) -> String {
-    // `format!` needs its format string as a literal, so the batch choice
-    // picks the template at expansion time instead of storing one.
-    macro_rules! render_with_step {
-        ($step:ident) => {
-            format!(
-                prompts::template!(CONFLICT_REPAIR_PROMPT),
-                files.join(", "),
-                onto,
-                files.join(", "),
-                base,
-                change,
-                onto,
-                base,
-                change,
-                base,
-                onto,
-                format!(prompts::template!($step), onto),
-            )
-        };
-    }
-    if integration_batch {
-        render_with_step!(CONFLICT_REPAIR_BATCH_NEXT_STEP)
-    } else {
-        render_with_step!(CONFLICT_REPAIR_NEXT_STEP)
-    }
+fn repair_prompt(files: &[String], base: &str, change: &str, onto: &str) -> String {
+    format!(
+        prompts::template!(CONFLICT_REPAIR_PROMPT),
+        files = files.join(", "),
+        base = base,
+        change = change,
+        onto = onto,
+    )
 }
 
 fn repair_count(task: &Task) -> u64 {
@@ -479,7 +440,7 @@ fn repair_count(task: &Task) -> u64 {
 impl Core {
     /// Applies the answer of the recovered repair turn `turn`. A stop during a
     /// later repair leaves that repair's context on the task; the answer was
-    /// applied before it, so only the rest of a batch is still to do.
+    /// applied before it.
     pub(in crate::lean) fn recover_integration_repair(
         self: &Arc<Self>,
         conversation: &str,
@@ -508,10 +469,6 @@ impl Core {
             .as_i64()
             .ok_or_else(|| Error::Invalid("integration repair turn order is missing".into()))?;
         if !self.store.turn_started_after(turn, after_turn)? {
-            if spec.integration_batch {
-                self.set_status(conversation, task, status::WORKING)?;
-                self.resume_batch_integration(conversation, task, None, cancel)?;
-            }
             return Ok(());
         }
         let commit = |key: &str| {
@@ -536,7 +493,7 @@ impl Core {
             cancel,
             context: RepairContext {
                 onto,
-                change: change.clone(),
+                change,
                 files,
                 outcome,
                 base,
@@ -548,9 +505,6 @@ impl Core {
         match answer {
             Some(report) => repair.finish_repair_report(report)?,
             None => repair.stop_repair()?,
-        }
-        if spec.integration_batch && task.status == status::WORKING {
-            self.resume_batch_integration(conversation, task, Some(&change), cancel)?;
         }
         Ok(())
     }
@@ -565,9 +519,9 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn conflict_repair_prompt_states_contract_boundary_and_batch_next_step() {
+    fn conflict_repair_prompt_states_contract_boundary_and_next_step() {
         let files = vec!["hello.txt".to_string()];
-        let normal = repair_prompt(&files, "base111", "change222", "onto333", false);
+        let normal = repair_prompt(&files, "base111", "change222", "onto333");
         assert!(normal.starts_with("Integration conflict repair."));
         assert!(normal.contains(
             "Goal: Resolve the integration conflict in hello.txt so both this task's change and the concurrent changes in onto333 survive without conflict markers."
@@ -596,13 +550,6 @@ mod tests {
         assert!(normal.contains(
             "The runtime transplants your changed files onto onto333 and queues independent conflict review."
         ));
-        assert!(!normal.contains("continues batch integration"));
-
-        let batch = repair_prompt(&files, "base111", "change222", "onto333", true);
-        assert!(batch.contains(
-            "The runtime transplants your changed files onto onto333 and continues batch integration."
-        ));
-        assert!(!batch.contains("queues independent conflict review"));
     }
 
     /// A planned greeting task whose writer worktree holds `text`, uncommitted.

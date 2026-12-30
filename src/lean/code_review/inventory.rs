@@ -6,7 +6,7 @@ use super::{Reviewed, Topic};
 use crate::config::review_risks::{code_review_use, effective, problem_of, shipped};
 use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::lean::code_size::{Limits, Rule};
-use crate::lean::tasks::{PREDEFINED_AGENT_POOL, PredefinedAgent};
+use crate::lean::tasks::{GATES, Gate};
 use crate::lean::{prompts, risks, tasks};
 use crate::{Result, hash};
 use serde::{Deserialize, Serialize};
@@ -190,24 +190,22 @@ fn hygiene_use(id: &str) -> CodeReviewUse {
 }
 
 fn gate_checks() -> impl Iterator<Item = Check> {
-    let agents = tasks::PREDEFINED_AGENT_POOL.iter();
-    let gates = agents.filter(|agent| tasks::GATE_KINDS.contains(&agent.kind));
-    gates.map(|agent| {
-        let id = format!("gate:{}", agent.id);
+    GATES.iter().map(|gate| {
+        let id = format!("gate:{}", gate.id);
         Check {
             used: CodeReviewUse::Code,
-            ..Check::new(id, Source::Gate(agent.kind), gate_text(agent).to_owned())
+            ..Check::new(id, Source::Gate(gate.kind), gate_text(gate).to_owned())
         }
     })
 }
 
 /// A gate of a task is told what to do to the code; here it judges the code.
-fn gate_text(agent: &PredefinedAgent) -> &'static str {
-    match agent.kind {
+fn gate_text(gate: &Gate) -> &'static str {
+    match gate.kind {
         WorkKind::CodeQuality => prompts::CODE_QUALITY_GATE_CHECK,
         WorkKind::Testing => prompts::TESTING_GATE_CHECK,
         WorkKind::SecurityPerformance => prompts::SECURITY_PERFORMANCE_GATE_CHECK,
-        _ => agent.focus,
+        _ => gate.focus,
     }
 }
 
@@ -237,7 +235,7 @@ fn gate_title(id: &str) -> String {
     if id == SECURITY_GATE {
         return prompts::SECURITY_AUDIT_TITLE.to_owned();
     }
-    let agent = id.trim_start_matches("gate:");
-    let known = PREDEFINED_AGENT_POOL.iter().find(|known| known.id == agent);
-    known.map_or_else(|| id.to_owned(), |known| known.title.to_owned())
+    let name = id.trim_start_matches("gate:");
+    let known = GATES.iter().find(|gate| gate.id == name);
+    known.map_or_else(|| id.to_owned(), |gate| gate.title.to_owned())
 }

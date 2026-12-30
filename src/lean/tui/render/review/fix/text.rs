@@ -25,7 +25,7 @@ pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &
         FixLine::Reading => reading(screen, theme),
         FixLine::NothingMarked => one("Nothing marked", theme.dim()),
         FixLine::Summary(counts) => summary(screen, counts, narrow, theme),
-        FixLine::Rigor => one(&rigor(screen, narrow), theme.text()),
+        FixLine::Agents => one(&agents(screen, narrow), theme.text()),
         FixLine::Heading(group, found) => {
             one(&heading(screen, (group, found), narrow), theme.dim())
         }
@@ -105,22 +105,23 @@ fn fixes(totals: Totals, narrow: bool, theme: &Theme) -> Texts {
     listed(&parts, "", narrow, theme)
 }
 
-fn rigor(screen: &ReviewScreen, narrow: bool) -> String {
-    let Some(team) = screen.rigor() else {
+fn agents(screen: &ReviewScreen, narrow: bool) -> String {
+    let Some(agents) = screen.fix_agents() else {
         return String::new();
     };
+    let titles = agents.titles();
     if narrow {
-        return team.name().into();
+        return titles;
     }
     let advised = screen.advice().map_or_else(String::new, |advice| {
-        let other = if advice.team == team {
-            String::new()
+        let origin = if advice.agents == agents {
+            "recommended"
         } else {
-            format!(" {}", advice.team.name())
+            "your choice; recommendation"
         };
-        format!("   recommended{other}: {}", advice.reason)
+        format!("   {origin}: {}", advice.reason)
     });
-    format!("Rigor   {}{advised}   t change", team.name())
+    format!("Agents   {titles}   t change{advised}")
 }
 
 fn heading(screen: &ReviewScreen, (group, found): (Fresh, u64), narrow: bool) -> String {

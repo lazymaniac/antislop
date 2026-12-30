@@ -6,7 +6,7 @@ use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile};
 use super::{FileCheck, FileRow, FixCheck};
 use crate::lean::code_review::{Choices, Scope, Topic};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use crate::lean::tui::details::AgentFinding;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -111,13 +111,13 @@ pub fn start_fix(
     client: &Client,
     conversation: &str,
     token: String,
-    team: Team,
+    agents: AgentSet,
 ) -> Result<String, Failure> {
     let request = ConversationRequest::FixFindings {
         conversation: conversation.into(),
         operation_id: Some(crate::id()),
         token,
-        team: team.name().into(),
+        agents,
     };
     let reply = act(client, request)?;
     let session = reply["conversation"].as_str().map(str::to_owned);

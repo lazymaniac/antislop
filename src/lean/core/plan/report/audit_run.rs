@@ -7,7 +7,6 @@ struct AuditScope {
     integrated: PathBuf,
     sources: String,
     previous: String,
-    code_review: bool,
 }
 
 impl Core {
@@ -30,12 +29,7 @@ impl Core {
             recovery,
             |_first, request, inputs| {
                 let audit_request = audit_request(&scope.sources, request);
-                let render = if scope.code_review {
-                    tasks::final_scope_audit_prompt
-                } else {
-                    tasks::render_result_audit
-                };
-                Ok(render(
+                Ok(tasks::render_result_audit(
                     &project_text,
                     &audit_request,
                     input.results,
@@ -76,7 +70,6 @@ impl Core {
         } else {
             project.clone()
         };
-        let code_review = self.store.team(conversation)? == tasks::Team::CodeReview;
         let mut sources = format!(
             prompts::template!(INTEGRATED_AUDIT_SCOPE),
             scope = self.plan_scope_context(conversation, plan_id)?,
@@ -84,7 +77,7 @@ impl Core {
         );
         // The untracked-artifacts sentence applies only to delivery audits
         // integrated elsewhere with a plan task delivering untracked outputs.
-        if !code_review && integrated != project && self.delivers_untracked(plan_id)? {
+        if integrated != project && self.delivers_untracked(plan_id)? {
             sources.push_str(&format!(
                 prompts::template!(INTEGRATED_AUDIT_UNTRACKED),
                 project = project.display()
@@ -94,7 +87,6 @@ impl Core {
             previous: self.previous_audit_note(conversation, plan_id)?,
             integrated,
             sources,
-            code_review,
         })
     }
 

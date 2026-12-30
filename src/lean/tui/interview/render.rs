@@ -264,12 +264,7 @@ impl Form {
 
 fn content_box(area: Rect, row_count: usize) -> Rect {
     let height = row_count.saturating_add(2).min(usize::from(area.height)) as u16;
-    Rect::new(
-        area.x,
-        area.y + area.height.saturating_sub(height) / 2,
-        area.width,
-        height,
-    )
+    super::super::layout::centered_rect(area, area.width, height)
 }
 
 fn render_interview_rows<'a>(
@@ -803,12 +798,7 @@ fn interview_box(screen: Rect, theme: &Theme, scope: bool) -> (Rect, Block<'stat
     } else {
         screen.width.min(94)
     };
-    let area = Rect::new(
-        screen.x + screen.width.saturating_sub(width) / 2,
-        screen.y,
-        width,
-        screen.height,
-    );
+    let area = super::super::layout::centered_rect(screen, width, screen.height);
     let block = Block::default()
         .borders(Borders::ALL)
         .title(" Question · choose an answer ")

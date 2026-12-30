@@ -71,10 +71,10 @@ fn draw_list(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &T
     frame.render_widget(Paragraph::new(drawn), area);
 }
 
-/// How many first rows stay while the list scrolls: the counts and the rigor,
+/// How many first rows stay while the list scrolls: the counts and the agents,
 /// which Enter on the button goes by. A low terminal scrolls them too.
 fn pinned(lines: &[FixLine], slots: &[Slot], height: usize) -> usize {
-    let counted = |slot: &&Slot| matches!(lines[slot.line], FixLine::Summary(_) | FixLine::Rigor);
+    let counted = |slot: &&Slot| matches!(lines[slot.line], FixLine::Summary(_) | FixLine::Agents);
     let head = slots.iter().take_while(counted).count();
     if height >= head + 3 { head } else { 0 }
 }

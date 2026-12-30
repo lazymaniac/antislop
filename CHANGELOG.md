@@ -19,9 +19,8 @@ Before you update from 0.1.0:
     `policy.local_options`;
   - set `schema_version = 6`.
 
-What is new. Four words come back in this list. A *rigor* is how much process a
-session gets, from a small change to a security fix. The *quality gates* are the
-reviews of the whole result that most rigors add at the end. The *hygiene checks*
+What is new. Three words come back in this list. The *quality gates* are the
+agents that check the whole result once it is written. The *hygiene checks*
 (numbers with H) are what every review of written code looks at, such as names,
 comments and duplicates. The *risks* (numbers with R) are failures to rule out for
 one kind of work, and a project can replace them.
@@ -147,10 +146,9 @@ one kind of work, and a project can replace them.
   code review" in the README.
 - `/code-review` opens the review screen; "Code review: choose the scope and
   start" in the actions menu does the same. It no longer stands for only a
-  written report. The `code-review` rigor stays: in a session set to it, a
-  review you ask for in chat fills in that screen and starts nothing until you
-  confirm it there. A written report without the list of findings is still
-  available when you ask for one.
+  written report. A review you ask for in chat fills in that screen and starts
+  nothing until you confirm it there. A written report without the list of
+  findings is still available when you ask for one.
 - The first session of a repository with source code offers to review the whole
   project. The offer takes no key until you focus it, nothing starts before you
   confirm the scope, and it is made once.
@@ -366,10 +364,12 @@ one kind of work, and a project can replace them.
   confirms returns to the queue.
 - The header shows the run stage and the conversation's token use, marked
   reported, estimated or unavailable.
-- The planner picks a team template for a plan (`small-change`, `feature`,
-  `refactoring`, `security-fix`, `code-review`, `research`, `document`,
-  `no-quality-gates`) and says why; the runtime adds only that team's quality gates and options, and the plan
-  reviewer sees the choice.
+- You choose which optional agents work on a goal. When you confirm its scope,
+  antislop shows them with the ones the orchestrator suggests already chosen:
+  analysis and design before coding, a comparison of options, code quality (in
+  full or static checks only), tests, security and performance, and the final
+  audit. `M` changes the choice later. Planning, the plan review and a reviewer
+  for every task always stay.
 - An earlier round's card shows that round's own findings.
 - The audit no longer wakes the orchestrator without end: a finding it
   answers but leaves open stands after one reminder, a malformed answer

@@ -109,6 +109,8 @@ fn not_keepable(id: &str, approved: &[Task]) -> String {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::lean::core::plan::proposal::checked_plan;
+    use crate::lean::tasks::{AgentSet, OptionalAgent};
     use serde_json::json;
 
     #[test]
@@ -193,12 +195,11 @@ mod tests {
             {"id":"build","title":"Build","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Build it","change_kind": "code", "kind":"implementation","depends_on":["map"],"open_decisions":["Choose the persistence approach"]},
             {"id":"later","title":"Later","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Then this","change_kind": "code", "kind":"implementation","depends_on":["build"]}
         ]));
-        let first = crate::lean::core::plan::proposal::checked_team_plan(
-            &tasks::planned_graph(first).unwrap(),
-            &config,
-            tasks::Team::SmallChange,
-        )
-        .unwrap();
+        let finalized = |graph: &[TaskContract]| {
+            let agents = AgentSet::NONE.with(OptionalAgent::Options);
+            checked_plan(graph, agents, &Default::default()).unwrap()
+        };
+        let first = finalized(&tasks::planned_graph(first).unwrap());
         assert!(first.iter().any(|s| s.id == "build-options"));
         let values: Vec<_> = first
             .iter()
@@ -215,13 +216,7 @@ mod tests {
             {"id":"after","title":"After","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Then that","change_kind": "code", "kind":"implementation","depends_on":["build"]}
         ]));
         let keep = ["map".to_owned(), "build".to_owned()];
-        let second = core.submitted_graph(&id, rest, &keep).unwrap();
-        let second = crate::lean::core::plan::proposal::checked_team_plan(
-            &second,
-            &config,
-            tasks::Team::SmallChange,
-        )
-        .unwrap();
+        let second = finalized(&core.submitted_graph(&id, rest, &keep).unwrap());
         for kept in ["map", "build", "build-options"] {
             let old = first.iter().find(|s| s.id == kept);
             let new = second.iter().find(|s| s.id == kept);
@@ -238,25 +233,19 @@ mod tests {
             {"id":"after","title":"After","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Then that","change_kind":"code","kind":"implementation","depends_on":["build"],"open_decisions":["Choose how to expose the new operation"]}
         ])), &keep).unwrap();
         let approved = graph.iter().find(|t| t.id == "build").unwrap().clone();
-        let mut feature = tasks::feature_fixture(graph);
-        *feature.iter_mut().find(|t| t.id == "build").unwrap() = approved.clone();
-        let validated = core
-            .checked_candidate_plan(&id, &feature, tasks::Team::Feature, &[])
-            .unwrap();
+        let mut prepared = tasks::prepared_fixture(graph);
+        *prepared.iter_mut().find(|t| t.id == "build").unwrap() = approved.clone();
+        let validated = core.checked_candidate_plan(&id, &prepared, &[]).unwrap();
         assert_eq!(
             validated.iter().find(|t| t.id == "build").unwrap(),
             &approved
         );
         let remaining = validated.iter().find(|t| t.id == "after").unwrap();
-        assert!(
-            remaining
-                .depends_on
-                .contains(&"feature-architecture".into())
-        );
+        assert!(remaining.depends_on.contains(&"design".into()));
         assert!(remaining.depends_on.contains(&"after-options".into()));
         // Explicit redo removes the exemption and must restore the full prerequisites.
         assert!(
-            core.checked_candidate_plan(&id, &feature, tasks::Team::Feature, &["build".into()])
+            core.checked_candidate_plan(&id, &prepared, &["build".into()])
                 .is_err()
         );
     }

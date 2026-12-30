@@ -351,7 +351,7 @@ fn a_project_risk_catalog_never_replaces_the_hygiene_checks() {
 }
 
 #[test]
-fn tasks_that_write_no_code_are_checked_only_for_texts_and_a_batch_for_nothing() {
+fn tasks_that_write_no_code_are_checked_only_for_texts() {
     let base = code_task("t1");
     assert!(!task_review_applies(&base, "code-review:t1"));
     assert!(!task_review_applies(&base, "auditor"));
@@ -373,27 +373,11 @@ fn tasks_that_write_no_code_are_checked_only_for_texts_and_a_batch_for_nothing()
     suffixed.depends_on = vec!["t1-options-2".into()];
     assert!(!task_review_applies(&suffixed, "reviewer:t1"));
 
-    let mut report_only = code_task("t1");
-    report_only.reviewer.summary = Some(crate::lean::tasks::CODE_REVIEW_REVIEWER_SUMMARY.into());
-    assert!(!task_review_applies(&report_only, "reviewer:t1"));
-
-    let mut batch = code_task("t1");
-    batch.integration_batch = true;
-    assert!(!task_review_applies(&batch, "reviewer:t1"));
-
     let mut non_code = code_task("t1");
     non_code.change_kind = ChangeKind::None;
     assert!(!task_review_applies(&non_code, "reviewer:t1"));
 
-    for task in [
-        &options,
-        &owned,
-        &dependent,
-        &suffixed,
-        &report_only,
-        &batch,
-        &non_code,
-    ] {
+    for task in [&options, &owned, &dependent, &suffixed, &non_code] {
         let reviewed = task_review_obligations(
             task,
             "reviewer:t1",
@@ -402,7 +386,7 @@ fn tasks_that_write_no_code_are_checked_only_for_texts_and_a_batch_for_nothing()
         .unwrap();
         let authored = obligations_for(task, crate::lean::risks::default_for_task(task));
         let mut expected = ids(&authored);
-        expected.extend((!task.integration_batch).then_some(CONTEXT_CHECK));
+        expected.push(CONTEXT_CHECK);
         assert_eq!(ids(&reviewed), expected);
     }
 }

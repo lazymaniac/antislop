@@ -124,7 +124,7 @@ pub(in crate::lean::tui) fn first_sentence(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::tasks::{TaskContract, with_options, with_required_agents};
+    use crate::lean::tasks::{AgentSet, TaskContract, with_gates, with_options};
     use crate::lean::tui::{details::Details, theme::Theme};
 
     #[test]
@@ -154,7 +154,7 @@ mod tests {
             "kind":"implementation", "change_kind":"code",
             "acceptance_criteria":[{"id":"C1","text":"Session actions preserve completed work"}]
         })).unwrap();
-        let tasks = with_options(with_required_agents(vec![writer.clone()]));
+        let tasks = with_options(with_gates(vec![writer.clone()], AgentSet::default()));
         for task in &tasks {
             let row = TaskRow {
                 id: task.id.clone(),

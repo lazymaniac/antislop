@@ -21,6 +21,7 @@ fn requirements_name_no_branch_without_git() {
         markdown: "Review the project.".into(),
         title: "Review".into(),
         branch: "feat/review".into(),
+        agents: vec![],
     };
 
     let answer = requirements.encode().unwrap();

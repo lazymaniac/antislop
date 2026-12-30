@@ -13,13 +13,13 @@ fn marked_review(screen: &Screen, conversation: &str) {
         "ids":[finding],"marked":true}));
 }
 
-/// The rigors chosen for a session, oldest first.
-fn rigors(screen: &Screen, conversation: &str) -> Vec<Value> {
+/// The agents chosen for a session, oldest first.
+fn agents(screen: &Screen, conversation: &str) -> Vec<Value> {
     let reply = screen.ok(json!({"op":"events","conversation":conversation,"after":0,"wait_ms":0}));
     let events = reply["events"].as_array().unwrap().iter();
-    let chosen = events.filter(|event| event["kind"] == "team_selected");
+    let chosen = events.filter(|event| event["kind"] == "agents_chosen");
     chosen
-        .map(|event| event["payload"]["team"].clone())
+        .map(|event| event["payload"]["agents"].clone())
         .collect()
 }
 
@@ -29,23 +29,23 @@ fn session_count(screen: &Screen) -> usize {
 }
 
 #[test]
-fn a_repeated_fix_stays_in_the_session_whose_rigor_can_still_change() {
+fn a_repeated_fix_stays_in_the_session_whose_agents_can_still_change() {
     let screen = Screen::held();
     let conversation = screen.session();
     marked_review(&screen, &conversation);
     let token = screen.ok(json!({"op":"preview_fix","conversation":conversation}))["token"].clone();
     let before = session_count(&screen);
     let request = json!({"op":"fix_findings","conversation":conversation,"token":token,
-        "team":"small-change","operation_id":antislop::id()});
+        "agents":["testing"],"operation_id":antislop::id()});
 
     let first = screen.ok(request.clone());
     assert_eq!(screen.ok(request), first);
 
     assert_eq!(first["conversation"], conversation);
     assert_eq!(session_count(&screen), before);
-    screen.ok(json!({"op":"select_team","conversation":conversation,"team":"refactoring"}));
+    screen.ok(json!({"op":"choose_agents","conversation":conversation,"agents":["options"]}));
     assert_eq!(
-        rigors(&screen, &conversation),
-        ["small-change", "refactoring"]
+        agents(&screen, &conversation),
+        [json!(["testing"]), json!(["options"])]
     );
 }

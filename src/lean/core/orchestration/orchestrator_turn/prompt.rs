@@ -23,8 +23,6 @@ pub(super) struct PromptContext<'a> {
     pub(super) interviewing: bool,
     /// Earlier work of this session is complete on its preserved branch.
     pub(super) finished_session: bool,
-    /// A review asked for in chat is prepared on the review screen.
-    pub(super) offers_review_screen: bool,
     pub(super) workflow: &'a Workflow,
     pub(super) scope_context: Option<&'a str>,
     pub(super) decision: Option<&'a ExecutionDecision>,
@@ -76,7 +74,7 @@ pub(super) fn orchestrator_prompt_text(
             instructions.push_str(prompts::FINISHED_SESSION_REQUESTS);
         }
         // The reframing turn only records the request.
-        if context.offers_review_screen && !context.reframing {
+        if !context.reframing {
             instructions.push_str(prompts::CODE_REVIEW_INTERVIEW_INSTRUCTIONS);
         }
         if let Some(record) = context.handoff {
@@ -177,12 +175,6 @@ fn append_delivery_response(
         prompt.push_str(prompts::AUDIT_RESPONSE_RULES);
         if report.findings.is_empty() {
             prompt.push_str(prompts::AUDIT_NO_FINDINGS_RESPONSE);
-        }
-    }
-    if report.code_review && report.error.is_none() {
-        prompt.push_str(prompts::CODE_REVIEW_DELIVERY_RESPONSE);
-        if !report.approved {
-            prompt.push_str(prompts::CODE_REVIEW_AUDIT_DISPOSITION);
         }
     }
     let findings = report
@@ -476,7 +468,6 @@ mod tests {
                     graph_json: "CURRENT CONTRACTS",
                     interviewing: false,
                     finished_session: false,
-                    offers_review_screen: false,
                     workflow: &workflow,
                     scope_context: None,
                     decision: Some(&decision),
@@ -606,7 +597,6 @@ mod tests {
                 graph_json: "",
                 interviewing: false,
                 finished_session: false,
-                offers_review_screen: false,
                 workflow: &workflow,
                 scope_context: None,
                 decision: None,
@@ -662,7 +652,6 @@ mod tests {
                             graph_json: "",
                             interviewing: workflow.interviewing(),
                             finished_session: false,
-                            offers_review_screen: false,
                             workflow: &workflow,
                             scope_context: None,
                             decision,
@@ -727,7 +716,6 @@ mod tests {
                     graph_json: "",
                     interviewing: true,
                     finished_session,
-                    offers_review_screen: false,
                     workflow: &workflow,
                     scope_context: None,
                     decision: None,
@@ -755,7 +743,6 @@ mod tests {
                 audit: Some(5),
             },
             approved: false,
-            code_review: false,
             findings: vec![json!({
                 "id": hostile,
                 "severity": "high",

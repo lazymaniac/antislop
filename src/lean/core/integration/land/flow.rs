@@ -226,13 +226,9 @@ impl<'a> Integration<'a> {
             &landing.text,
         );
         if landing.status == status::APPROVED {
-            self.core
-                .set_status(self.conversation, self.task, landing.status)?;
-            let approval_took_effect = self.task.status == status::APPROVED;
-            if approval_took_effect && self.spec.integration_batch {
-                self.core.forget_task_landing(self.task)?;
-            }
-            return Ok(());
+            return self
+                .core
+                .set_status(self.conversation, self.task, landing.status);
         }
         self.core.stop(
             self.conversation,

@@ -34,7 +34,6 @@ fn task_ids_reject_paths_and_empty_fragments() {
             outputs: Vec::new(),
             delivery: None,
             quality_gate: false,
-            integration_batch: false,
             options_for: None,
             open_decisions: None,
             planning_inputs: Vec::new(),
@@ -69,7 +68,7 @@ fn saved_plans_keep_valid_ids_and_generated_options() {
     let restored: Vec<TaskContract> =
         serde_json::from_str(&serde_json::to_string(&tasks).unwrap()).unwrap();
     assert_eq!(restored, tasks);
-    validate(&with_options(with_required_agents(restored))).unwrap();
+    validate(&with_options(default_gates(restored))).unwrap();
 }
 
 #[test]

@@ -383,56 +383,6 @@ fn an_options_reviewer_leaves_the_writers_tests_and_validation_to_the_writer() {
 }
 
 #[test]
-fn code_review_workers_and_reviewers_are_read_only_and_validate_findings_independently() {
-    let review: TaskContract = serde_json::from_value(serde_json::json!({
-        "id":"review", "title":"Review scope", "goal":"Review the named diff and report findings.",
-        "change_kind":"none", "kind":"analysis"
-    }))
-    .unwrap();
-    let mut review = review;
-    review.reviewer.summary = Some(CODE_REVIEW_REVIEWER_SUMMARY.into());
-    let worker = worker_prompt("/p", &review);
-    assert!(worker.contains("Read-only code-review task"));
-    assert!(worker.contains("do not modify, create, delete, or commit project files"));
-    // The worker carries the full report contract, not just the review scope.
-    assert!(worker.contains("prioritized confirmed findings"));
-    assert!(worker.contains("complete.report"));
-    assert!(worker.contains("no confirmed findings is valid"));
-    let fresh = reviewer_prompt(
-        "/p",
-        &review,
-        "Scope and candidate findings",
-        None,
-        &crate::lean::risks::default_for_task(&review),
-    );
-    let resumed = reviewer_followup(
-        &review,
-        "Updated report",
-        None,
-        &crate::lean::risks::default_for_task(&review),
-    );
-    // The consolidated CODE_REVIEW_REVIEW appears exactly once; the separate
-    // CODE_REVIEW_RULES duplicate is gone.
-    assert_eq!(fresh.matches("Consolidate duplicates").count(), 1);
-    assert!(
-        fresh.contains("Independently validate every candidate finding"),
-        "{fresh}"
-    );
-    assert!(
-        fresh.contains("separate confirmed findings from unresolved questions"),
-        "{fresh}"
-    );
-    assert!(
-        fresh.contains("An empty confirmed-findings list is valid"),
-        "{fresh}"
-    );
-    assert!(fresh.contains("Read-only code-review task"), "{fresh}");
-    // The resumed follow-up carries no duplicated rule constants.
-    assert!(!resumed.contains("Independently validate every candidate finding"));
-    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
-}
-
-#[test]
 fn on_demand_review_keeps_task_local_criteria_and_preserves_the_reviewed_source() {
     let task: TaskContract = serde_json::from_value(json!({
         "id":"send", "title":"Send", "goal":"Reject incompatible images", "kind":"implementation", "change_kind":"code",
@@ -476,46 +426,6 @@ fn on_demand_review_keeps_task_local_criteria_and_preserves_the_reviewed_source(
     assert!(!prompt.contains("carry_findings"));
     assert!(!prompt.contains("`ask`"));
     assert!(!prompt.contains("wait_for_answer"));
-}
-
-#[test]
-fn code_review_final_audit_has_valid_empty_and_finding_report_requirements() {
-    let prompt = final_scope_audit_prompt(
-        "/p",
-        "Review src/lib.rs",
-        "No findings were proposed.",
-        "",
-        &mut Default::default(),
-    );
-    for required in [
-        "exact reviewed scope",
-        "overall verdict",
-        "triggering condition",
-        "supporting evidence",
-        "unresolved questions",
-        "checks and outcomes",
-        "limitations and coverage gaps",
-        "A valid review may have no confirmed findings",
-        "do not modify files",
-        // The report vs findings contract is explicit: confirmed code defects
-        // belong in the report, findings only review-execution gaps.
-        "Do NOT put confirmed defects of the reviewed code here",
-        "ONLY gaps in conducting the requested review itself",
-    ] {
-        assert!(prompt.contains(required), "missing {required}: {prompt}");
-    }
-    // The misleading shared ending ("Keep the same `where` while a problem
-    // stays open") and the generic OUTSIDE sentence are gone.
-    for excluded in [
-        "Keep the same `where`",
-        "the independence of the review",
-        "<<<",
-    ] {
-        assert!(
-            !prompt.contains(excluded),
-            "unexpected {excluded}: {prompt}"
-        );
-    }
 }
 
 #[test]

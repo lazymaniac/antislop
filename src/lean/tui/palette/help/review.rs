@@ -34,7 +34,7 @@ const FIX: &[&str] = &[
     "Fix:",
     "Space            mark or unmark a finding, also one that failed again or was left",
     "Enter            on the button create the fix plan; on a finding open the detail",
-    "t                next rigor, for this fix only",
+    "t                choose the optional agents, for this fix only",
     "p                show the plan and work of the fix under the cursor, or of the newest",
     "r                read again after a failed read",
     "Esc              close the detail",

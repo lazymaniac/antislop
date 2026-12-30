@@ -109,7 +109,7 @@ fn retry_restart_and_cancel_still_settle_the_tasks_reviews() {
 
 /// Stops a review of the user's request to `role` and restarts, held.
 fn held_queued_review(role: &str) -> Fixture {
-    stop_in_review(fixture(Team::NoQualityGates), |fixture| {
+    stop_in_review(fixture(AgentSet::NONE), |fixture| {
         request_review(fixture, role, "Check the approach");
         let conversation = &fixture.conversation;
         fixture.core.resume_agent_reviews(conversation).unwrap();
@@ -161,7 +161,7 @@ fn a_held_queued_review_whose_request_another_turn_took_is_retired() {
 
 /// An accepted, approved plan whose final audit a forced stop cut off.
 pub(super) fn held_final_audit() -> Fixture {
-    let fixture = fixture(Team::SmallChange);
+    let fixture = fixture(audited());
     confirm_interview(&fixture);
     let plan = audited_plan(&fixture);
     fixture
@@ -179,13 +179,13 @@ pub(super) fn held_final_audit() -> Fixture {
 }
 
 #[test]
-fn an_audit_the_rigor_no_longer_runs_leaves_no_claim() {
+fn an_audit_that_is_no_longer_chosen_leaves_no_claim() {
     let fixture = held_final_audit();
     assert_eq!(claims(&fixture), ["turn", "audit"]);
     let conversation = &fixture.conversation;
     fixture
         .core
-        .select_rigor(conversation, Team::NoQualityGates, "the user's choice")
+        .choose_agents(conversation, AgentSet::NONE)
         .unwrap();
     release(&fixture);
     continue_session(&fixture);

@@ -35,11 +35,11 @@ antislop turns that into a small supervised team:
   The orchestrator runs an interview when scope is unclear, a planner drafts tasks
   with goals, dependencies and acceptance criteria, and an independent plan review
   checks the result before you accept it.
-- **Rigor levels that fit the work.** Choose how much process a request gets:
-  small change, feature, refactoring, security fix, code review, research,
-  documentation or no quality gates. A feature, for example, adds options analysis, quality gates
-  (code quality & static analysis, testing, security & performance audit) and a
-  final end-to-end & delivery audit.
+- **As many agents as the work needs.** When you confirm a scope, you choose who
+  joins the planner, the workers and their reviewers: agents that analyse and
+  design before coding, compare options, check code quality, tests, security and
+  performance, or audit the final result. The orchestrator suggests who is worth
+  it and why. See [Choosing the agents](#choosing-the-agents).
 - **Code review with selective fixes.** Review the whole project, a part of it
   or a change, read the findings on their own screen, mark the ones you want
   fixed and have a plan fix them. See [Code review](#code-review).
@@ -103,9 +103,10 @@ mid-turn.
 ## How a request runs
 
 1. **Scope.** The orchestrator gathers what's missing and asks only for real
-   product decisions. The confirmed scope stays attached to the plan.
+   product decisions. You confirm the scope and choose the optional agents. The
+   confirmed scope stays attached to the plan.
 2. **Planning.** A planner drafts tasks with goals, dependencies and acceptance
-   criteria. Unless the rigor is small change, it first has the impact and the
+   criteria. If you chose these agents, it first has the impact and the
    dependencies analysed and the design worked out. Code tasks that combine
    separate outcomes are split.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
@@ -113,22 +114,49 @@ mid-turn.
    reviewed again.
 4. **Execution.** Workers implement in isolated worktrees; independent tasks run
    concurrently. Written code is measured and your project's own checks run
-   before any review. Code tasks get their options analysis and quality gates,
-   according to the chosen rigor.
+   before any review. Options are compared before a code task and quality gates
+   check the finished code, if you chose the agents for it.
 5. **Review.** Dedicated reviewers inspect results and evidence and may run
    checks themselves. Findings go back to the worker for correction.
 6. **Integration.** Reviewed changes are merged while preserving your own edits.
    Scope or contract changes get independent review before they move forward.
 7. **End-to-end & final audit.** One last independent pass checks end-to-end
    integration and verifies the combined result against the scope, the original
-   sources and the task criteria before the request is reported complete. Only
-   the rigor "no quality gates" leaves it out.
+   sources and the task criteria before the request is reported complete. It is
+   left out when you did not choose the final audit.
 8. **Delivery.** The result stays on the session's own branch. Choose "Create PR",
    "Merge with main" or "Continue work". Create PR runs the GitHub CLI, so `gh`
    must be installed and logged in, and it does not push: push the branch first
    (`git push -u origin <branch>`). Merging keeps your uncommitted changes
    in `main` and saves their earlier version under `refs/antislop/local-changes/`;
    the orchestrator resolves conflicts in a separate checkout first.
+
+### Choosing the agents
+
+Confirming a scope opens the list of optional agents. Those the orchestrator
+suggests are already chosen, each with its reason; without a suggestion all but
+the UI design are. `Enter` confirms the scope together with the choice, and `Esc`
+goes back to the scope without confirming it.
+
+| Agent | What it does |
+|---|---|
+| Impact analysis | Maps what the change touches before the plan is written. |
+| Solution design | Works out the design before the plan is written. It builds on the impact analysis. |
+| UI design | Works out the user interface before the plan is written. |
+| Compare options | Compares approaches for each code task that has a decision to make. |
+| Code quality | Cleans up the finished code. With static checks only (`[~]`) it checks formatting, compilation and lints and does not refactor. |
+| Regression and edge cases | Tests the finished code. |
+| Security and performance | Audits the finished code. |
+| Final audit | Checks the combined result against the scope. |
+
+`Space` switches an agent on or off, `a` chooses all and `0` none. The planner,
+the plan reviewer, the workers and a reviewer for every task always work.
+
+`M` opens the list again at any time. Agents that prepare the plan cannot be
+changed once planning has started. A plan that is already there gains or loses
+the tasks of the other agents, except tasks that have started. The next goal of
+the session gets a choice of its own. `antislop chat` shows the suggested agents
+with the scope, and confirming the scope takes them.
 
 ## Code review
 
@@ -153,13 +181,13 @@ work on it at once](#who-works-on-it).
   first" opens the screen with the whole project already checked; "No, do not
   offer this again" removes it. `Esc` leaves it waiting. A repository is offered
   this once.
-- Ask in chat, in a session set to the `code-review` rigor (`M`). The
-  orchestrator fills in the review screen with the scope you named and starts
-  nothing. The screen opens by itself when it would cover nothing and you have no
-  unsent text; otherwise a notice names `/code-review`. A request that also asks
-  for changes, or asks for a written report without a list of findings, runs as
-  a planned task instead. `antislop chat` has no review screen: it says what was
-  prepared, and you can ask there for the written report.
+- Ask in chat, before a scope is confirmed. The orchestrator fills in the review
+  screen with the scope you named and starts nothing. The screen opens by itself
+  when it would cover nothing and you have no unsent text; otherwise a notice
+  names `/code-review`. A request that also asks for changes, or asks for a
+  written report without a list of findings, runs as a planned task instead.
+  `antislop chat` has no review screen: it says what was prepared, and you can
+  ask there for the written report.
 
 ### Scope
 
@@ -333,8 +361,8 @@ local `main`, or the branch of the session while it holds work that is not on
   The fix leaves it out; commit it and merge it into `main` first.
 
 "Create fix plan" starts the fix in the session of the review, also while the
-review still runs. antislop recommends a rigor (`t` changes it), the planner
-drafts a plan in which every finding is an acceptance criterion, and you accept
+review still runs. antislop recommends the agents for it (`t` changes them), the
+planner drafts a plan in which every finding is an acceptance criterion, and you accept
 it like any other plan. `p` hides the review and shows that plan. The fix becomes
 what the session works on: a question that is still open is closed, and an
 unfinished plan of other work is replaced, which the tab says before you confirm.
@@ -536,7 +564,8 @@ reviewer = "review"
 You can also configure from inside the TUI: open the configuration editor with
 `C`, edit fields, validate and apply without leaving your session.
 The execution mode (concurrent, or one agent at a time for local model backends)
-is edited there too; the rigor level is chosen with `M` in the conversation. Below 40 columns or 9 rows the editor
+is edited there too; the optional agents are chosen with `M` in the conversation.
+Below 40 columns or 9 rows the editor
 switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
 the model picker becomes a full-area bounded window. Every action stays
@@ -855,7 +884,7 @@ The rules, exactly as the parser and reviewer enforce them:
   task's `goal` and acceptance criteria, which reviewers must always
   account for. A reviewer verdict counts only when every obligation is
   accounted for, so disabling a catalog never waives the goal or criteria.
-- **The light `small-change` code-quality gate is special.** A light
+- **Static checks only is special.** This light form of the code-quality
   gate checks formatting, compilation and lints without refactoring, and
   only four shipped static-analysis IDs survive there: `R181`, `R183`,
   `R184`, `R186`. Edits to those entries (in `code_quality`) and removals
@@ -1007,7 +1036,7 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 | `n` | new session | `X` | cancel work (asks first) |
 | `o` | switch session | `x` | reject proposed plan |
 | `O` | open projects | `C` | configuration |
-| `y` | copy selection | `M` | workflow rigor |
+| `y` | copy selection | `M` | agents of this goal |
 | `q` | quit; daemon work continues | `J` | what needs you, in every session |
 
 `J` lists the decisions, stopped agents and questions that wait for you in any
@@ -1017,7 +1046,7 @@ list while you write; `[F9 Attention: n]` in the header shows how many wait.
 While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 `Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
 further keys of its own, which its footer and `?` show, and the palette keeps plan acceptance,
-task editing, recovery, rigor and approval mode one search away.
+task editing, recovery, the choice of agents and approval mode one search away.
 
 A message to an agent of a finished task counts as a correction: the task starts
 again, and so does the finished work that builds on it. antislop asks before it

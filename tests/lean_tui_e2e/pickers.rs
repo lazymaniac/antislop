@@ -73,7 +73,7 @@ fn ui_pk_001() {
         "empty query must not expose extended commands"
     );
     assert!(
-        fg.display.find("Rigor:").is_none(),
+        fg.display.find("Agents: choose").is_none(),
         "empty query must not expose extended commands"
     );
 
@@ -90,16 +90,16 @@ fn ui_pk_001() {
     for _ in 0..4 {
         fg.key(BACKSPACE);
     }
-    fg.key(b"rigor feat");
-    fg.wait_text("> rigor feat");
-    fg.wait_text("Rigor: feature");
+    fg.key(b"agents goal");
+    fg.wait_text("> agents goal");
+    fg.wait_text("Agents: choose who works on this goal");
     assert!(
-        fg.display.find("Rigor: refactoring").is_none(),
-        "multi-word query must exclude non-matching rigor levels"
+        fg.display.find("Flow editor").is_none(),
+        "multi-word query must exclude entries that lack a word"
     );
 
     // Backspace is grapheme-safe: clearing the query keeps matching live.
-    for _ in 0..10 {
+    for _ in 0.."agents goal".len() {
         fg.key(BACKSPACE);
     }
     fg.key(b"plan");

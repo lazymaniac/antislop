@@ -163,10 +163,7 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
                 )
             });
         } else {
-            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
-        }
-        if !(state.interviewing && state.review_screen) {
-            names.retain(|name| *name != OPEN_CODE_REVIEW);
+            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | OPEN_CODE_REVIEW));
         }
         // Scoped reframing mode (set from the real turn boundary) offers
         // `submit_reframing` and suppresses the generic requirements
@@ -569,7 +566,8 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             json!({
                 "markdown":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_MARKDOWN},
                 "title":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_TITLE},
-                "branch":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_BRANCH}
+                "branch":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_BRANCH},
+                "agents":schema::suggested_agents()
             }),
             vec!["turn", "markdown", "branch"],
         ),
@@ -630,10 +628,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
 fn plan_contract(name: &str) -> ToolSpec {
     if name == "submit_plan" {
         let mut fields = json!({"document":{"type":"string","description":prompts::PLAN_DOCUMENT_DESCRIPTION},"tasks":{"type":"array","minItems":1,"items":schema::planned_task()},"keep":{"type":"array","items":{"type":"string"},"description":prompts::PLAN_KEPT_TASKS_DESCRIPTION}});
-        fields["team"] = json!({"enum": crate::lean::tasks::Team::ALL.map(crate::lean::tasks::Team::name), "description": format!(prompts::template!(PLAN_TEAM_DESCRIPTION), crate::lean::tasks::team_catalog())});
         fields["scope"] = json!({"type":"string","description":prompts::PLAN_SCOPE_DESCRIPTION});
-        fields["team_reason"] =
-            json!({"type": "string", "description": prompts::PLAN_TEAM_REASON_DESCRIPTION});
         fields["addressed"] = schema::addressed();
         return (
             prompts::SUBMIT_PLAN_TOOL.into(),

@@ -1,112 +1,127 @@
+//! The checks of the finished change, which the runtime adds to a plan.
+
 use super::*;
 use crate::lean::prompts;
 
-pub(super) struct GatePlan {
-    prerequisites: Vec<String>,
-    deferred: bool,
-    code_quality: Option<String>,
-    light_code_quality: bool,
-
-    ordered: Vec<(&'static PredefinedAgent, String)>,
+/// A task that checks what the writers of a plan built together.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Gate {
+    pub id: &'static str,
+    pub kind: WorkKind,
+    pub title: &'static str,
+    pub focus: &'static str,
+    summary: &'static str,
+    reviewer_summary: &'static str,
 }
 
-impl GatePlan {
-    pub(super) fn new(
-        tasks: &mut [TaskContract],
-        mut ordered: Vec<&'static PredefinedAgent>,
-        team_gates: &[WorkKind],
-        light_code_quality: bool,
-    ) -> Self {
-        ordered.sort_by_key(|agent| GATE_KINDS.iter().position(|kind| *kind == agent.kind));
-        let mut ids = tasks.iter().map(|task| task.id.clone()).collect();
-        let ordered: Vec<_> = ordered
-            .into_iter()
-            .map(|agent| (agent, reserve_task_id(agent.id, &mut ids)))
-            .collect();
-        retarget_checkpoints(tasks, team_gates, &ordered);
-        let referenced: BTreeSet<_> = ordered.iter().map(|(_, id)| id.clone()).collect();
-        let (placed, upstream) = upstream_tasks(tasks, referenced);
-        Self {
-            deferred: tasks
-                .iter()
-                .any(|task| task.changes_code() && task.deferred),
-            // An explicitly referenced checkpoint follows all upstream work,
-            // including read-only reviews, but never its own consumers.
-            prerequisites: if placed {
-                upstream.iter().map(|task| task.id.clone()).collect()
-            } else {
-                writer_ids(tasks)
-            },
-            code_quality: None,
-            light_code_quality,
+/// In the order they run: the clean-up can change code that the tests and the
+/// audit examine side by side afterwards.
+pub const GATES: [Gate; 3] = [
+    Gate {
+        id: "code-quality",
+        kind: WorkKind::CodeQuality,
+        title: prompts::CODE_QUALITY_TITLE,
+        focus: prompts::CODE_QUALITY_FOCUS,
+        summary: prompts::CODE_QUALITY_GATE_SUMMARY,
+        reviewer_summary: prompts::CODE_QUALITY_REVIEW_SUMMARY,
+    },
+    Gate {
+        id: "review-testing",
+        kind: WorkKind::Testing,
+        title: prompts::REVIEW_TESTING_TITLE,
+        focus: prompts::REVIEW_TESTING_FOCUS,
+        summary: prompts::TESTING_GATE_SUMMARY,
+        reviewer_summary: prompts::TESTING_REVIEW_SUMMARY,
+    },
+    Gate {
+        id: "security-performance-audit",
+        kind: WorkKind::SecurityPerformance,
+        title: prompts::SECURITY_PERFORMANCE_AUDIT_TITLE,
+        focus: prompts::SECURITY_PERFORMANCE_AUDIT_FOCUS,
+        summary: prompts::SECURITY_PERFORMANCE_GATE_SUMMARY,
+        reviewer_summary: prompts::AUDIT_REVIEW_SUMMARY,
+    },
+];
 
-            ordered,
-        }
-    }
+/// Takes the place of the first gate when only static checks are chosen.
+const STATIC_CHECKS: Gate = Gate {
+    focus: prompts::STATIC_CHECKS_FOCUS,
+    summary: prompts::STATIC_CHECKS_SUMMARY,
+    reviewer_summary: prompts::STATIC_CHECKS_REVIEW_SUMMARY,
+    ..GATES[0]
+};
 
-    pub(super) fn after_all_writers(mut self, tasks: &[TaskContract]) -> Self {
-        self.prerequisites = writer_ids(tasks);
-        self
+/// The plan with the chosen gates after all of its writers, in place of the
+/// gates it had. A task that waited for a gate which is no longer there waits
+/// for the remaining ones, or for the writers when none remains.
+pub fn with_gates(mut tasks: Vec<TaskContract>, agents: AgentSet) -> Vec<TaskContract> {
+    let former: Vec<_> = tasks.extract_if(.., |task| task.quality_gate).collect();
+    let writers = writer_ids(&tasks);
+    if !writers.is_empty() {
+        let gates = generate(&tasks, &writers, agents);
+        retarget_checkpoints(&mut tasks, &former, &gates, &writers);
+        tasks.extend(gates);
     }
-
-    pub(super) fn next(&mut self) -> Option<TaskContract> {
-        if self.ordered.is_empty() {
-            return None;
-        }
-        let (agent, id) = self.ordered.remove(0);
-        let dependencies = self.dependencies(agent.kind, &id);
-        let description = gate_description(agent, self.light_code_quality);
-        let mut task = gate_task(agent, id, dependencies, description);
-        task.deferred = self.deferred;
-        Some(task)
-    }
-
-    fn dependencies(&mut self, kind: WorkKind, id: &str) -> Vec<String> {
-        let mut dependencies = self.prerequisites.clone();
-        match kind {
-            WorkKind::CodeQuality if !self.light_code_quality => {
-                self.code_quality = Some(id.to_owned());
-            }
-            WorkKind::CodeQuality => {}
-            _ => dependencies.extend(self.code_quality.iter().cloned()),
-        }
-        dependencies
-    }
+    let tasks = refresh_existing_options(tasks);
+    // An invalid graph stays as it is, for validation to name the cause.
+    super::plan::order_graph(tasks.clone()).unwrap_or(tasks)
 }
 
-/// Resolve disabled or retired gate checkpoints to the effective checks, using their actual
-/// reserved ids so authored name collisions cannot bypass a gate.
+fn generate(tasks: &[TaskContract], writers: &[String], agents: AgentSet) -> Vec<TaskContract> {
+    let mut ids = tasks.iter().map(|task| task.id.clone()).collect();
+    let deferred = tasks
+        .iter()
+        .any(|task| task.changes_code() && task.deferred);
+    let mut gates: Vec<TaskContract> = Vec::new();
+    for gate in GATES.iter().filter(|gate| agents.includes(gate.kind)) {
+        let light = gate.kind == WorkKind::CodeQuality && agents.has(OptionalAgent::StaticChecks);
+        let gate = if light { &STATIC_CHECKS } else { gate };
+        let mut dependencies = writers.to_vec();
+        // Static checks change no code, so nothing has to wait for them.
+        if agents.has(OptionalAgent::CodeQuality) {
+            dependencies.extend(gates.first().map(|quality| quality.id.clone()));
+        }
+        let mut task = gate_task(gate, reserve_task_id(gate.id, &mut ids), dependencies);
+        task.deferred = deferred;
+        gates.push(task);
+    }
+    gates
+}
+
+/// Points tasks that wait for a gate at the gates of `current`, whose ids can
+/// differ from the usual ones when an authored task already has such an id.
 fn retarget_checkpoints(
     tasks: &mut [TaskContract],
-    team_gates: &[WorkKind],
-    generated: &[(&PredefinedAgent, String)],
+    former: &[TaskContract],
+    current: &[TaskContract],
+    writers: &[String],
 ) {
-    let disabled: BTreeSet<_> = PREDEFINED_AGENT_POOL
-        .iter()
-        .filter(|agent| GATE_KINDS.contains(&agent.kind) && !team_gates.contains(&agent.kind))
-        .map(|agent| agent.id)
-        .collect();
     let authored: BTreeSet<_> = tasks.iter().map(|task| task.id.clone()).collect();
-    let enabled: Vec<_> = tasks
-        .iter()
-        .filter(|task| team_gates.contains(&task.kind))
-        .map(|task| task.id.clone())
-        .chain(generated.iter().map(|(_, id)| id.clone()))
-        .collect();
-    if enabled.is_empty() || !tasks.iter().any(TaskContract::changes_code) {
-        return;
-    }
+    let kind_of = |id: &String| {
+        let known = GATES.iter().find(|gate| gate.id == id);
+        let removed = former.iter().find(|gate| gate.id == *id);
+        let kind = removed
+            .map(|gate| gate.kind)
+            .or(known.map(|gate| gate.kind));
+        kind.filter(|_| !authored.contains(id))
+    };
+    let every_gate: Vec<_> = current.iter().map(|gate| gate.id.clone()).collect();
+    let remaining = if every_gate.is_empty() {
+        writers
+    } else {
+        &every_gate
+    };
     for task in tasks {
-        let mut dependencies = Vec::new();
+        let mut dependencies: Vec<String> = Vec::new();
         for id in &task.depends_on {
-            let replacements = if disabled.contains(id.as_str()) && !authored.contains(id) {
-                enabled.as_slice()
-            } else {
-                std::slice::from_ref(id)
+            let same = |kind| current.iter().find(|gate| gate.kind == kind);
+            let targets = match kind_of(id) {
+                None => std::slice::from_ref(id),
+                Some(kind) => same(kind).map_or(remaining, |gate| std::slice::from_ref(&gate.id)),
             };
-            for dependency in replacements {
-                if !dependencies.contains(dependency) {
-                    dependencies.push(dependency.clone());
+            for target in targets {
+                if !dependencies.contains(target) {
+                    dependencies.push(target.clone());
                 }
             }
         }
@@ -114,100 +129,15 @@ fn retarget_checkpoints(
     }
 }
 
-fn upstream_tasks(
-    tasks: &[TaskContract],
-    referenced: BTreeSet<String>,
-) -> (bool, Vec<TaskContract>) {
-    let mut downstream = referenced;
-    loop {
-        let before = downstream.len();
-        for task in tasks {
-            if task.depends_on.iter().any(|id| downstream.contains(id)) {
-                downstream.insert(task.id.clone());
-            }
-        }
-        if downstream.len() == before {
-            break;
-        }
-    }
-    let placed = tasks
-        .iter()
-        .any(|task| task.options_for.is_none() && downstream.contains(&task.id));
-    let upstream = tasks
-        .iter()
-        .filter(|task| task.options_for.is_none() && !downstream.contains(&task.id))
-        .cloned()
-        .collect();
-    (placed, upstream)
-}
-
 fn writer_ids(tasks: &[TaskContract]) -> Vec<String> {
-    tasks
-        .iter()
-        .filter(|task| task.changes_code())
-        .map(|task| task.id.clone())
-        .collect()
+    let writers = tasks.iter().filter(|task| task.changes_code());
+    writers.map(|task| task.id.clone()).collect()
 }
 
-struct GateDescription {
-    focus: &'static str,
-    summary: &'static str,
-    reviewer_summary: &'static str,
-    audit: bool,
-}
-
-fn gate_description(agent: &PredefinedAgent, light_code_quality: bool) -> GateDescription {
-    let (focus, summary, reviewer_summary) = gate_summaries(agent, light_code_quality);
-    GateDescription {
-        focus,
-        summary,
-        reviewer_summary,
-        audit: is_audit(agent.kind),
-    }
-}
-
-fn gate_summaries(
-    agent: &PredefinedAgent,
-    light_code_quality: bool,
-) -> (&'static str, &'static str, &'static str) {
-    match agent.kind {
-        WorkKind::CodeQuality if light_code_quality => (
-            prompts::LIGHT_CODE_QUALITY_FOCUS,
-            prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY,
-            prompts::LIGHT_CODE_QUALITY_REVIEW_SUMMARY,
-        ),
-        WorkKind::CodeQuality => (
-            agent.focus,
-            prompts::CODE_QUALITY_GATE_SUMMARY,
-            prompts::CODE_QUALITY_REVIEW_SUMMARY,
-        ),
-        WorkKind::Testing => (
-            agent.focus,
-            prompts::TESTING_GATE_SUMMARY,
-            prompts::TESTING_REVIEW_SUMMARY,
-        ),
-        WorkKind::SecurityPerformance => (
-            agent.focus,
-            prompts::SECURITY_PERFORMANCE_GATE_SUMMARY,
-            prompts::AUDIT_REVIEW_SUMMARY,
-        ),
-        _ => (agent.focus, agent.title, agent.focus),
-    }
-}
-
-fn is_audit(kind: WorkKind) -> bool {
-    kind == WorkKind::SecurityPerformance
-}
-
-fn gate_task(
-    agent: &PredefinedAgent,
-    id: String,
-    depends_on: Vec<String>,
-
-    description: GateDescription,
-) -> TaskContract {
+fn gate_task(gate: &Gate, id: String, depends_on: Vec<String>) -> TaskContract {
+    let audit = gate.kind == WorkKind::SecurityPerformance;
     TaskContract {
-        change_kind: if description.audit {
+        change_kind: if audit {
             ChangeKind::None
         } else {
             ChangeKind::Code
@@ -216,7 +146,6 @@ fn gate_task(
         delivery: None,
         deferred: false,
         quality_gate: true,
-        integration_batch: false,
         acceptance_criteria: Vec::new(),
         options_for: None,
         open_decisions: None,
@@ -224,17 +153,17 @@ fn gate_task(
         result_inputs: Vec::new(),
 
         id,
-        checkout_name: (!description.audit).then(|| crate::lean::tasks::checkout_slug(agent.title)),
-        title: agent.title.to_owned(),
-        summary: Some(description.summary.to_owned()),
-        goal: gate_goal(description.focus, description.audit),
+        checkout_name: (!audit).then(|| crate::lean::tasks::checkout_slug(gate.title)),
+        title: gate.title.to_owned(),
+        summary: Some(gate.summary.to_owned()),
+        goal: gate_goal(gate.focus, audit),
         section: Some("Quality Gates".to_owned()),
 
         depends_on,
-        kind: agent.kind,
+        kind: gate.kind,
 
         reviewer: ReviewerSpec {
-            summary: Some(description.reviewer_summary.to_owned()),
+            summary: Some(gate.reviewer_summary.to_owned()),
         },
     }
 }

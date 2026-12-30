@@ -12,7 +12,7 @@ mod support;
 use antislop::config::Config;
 use antislop::lean::daemon::{Client, ControlRequest, Request};
 use antislop::lean::store::Task;
-use antislop::lean::tasks::Team;
+use antislop::lean::tasks::AgentSet;
 use antislop::lean::tui::{App, InputBuffer, update_channel};
 use antislop::lean::{Core, Startup, names, paths};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -161,13 +161,13 @@ fn assert_compact(name: &str, label: &str) {
 }
 
 fn is_writer(task: &Task) -> bool {
-    task.spec["change_kind"] == "code" && task.spec["integration_batch"] != true
+    task.spec["change_kind"] == "code"
 }
 
 fn blocked_writers(state: &Path, project: &Path, config: Config) -> (Arc<Core>, String, String) {
     let core = Core::open(state, config).unwrap();
     let conversation = support::fixture_conversation(&core, project).unwrap().id;
-    support::select_fixture_team(state, &conversation, Team::NoQualityGates);
+    support::choose_fixture_agents(state, &conversation, AgentSet::NONE);
     core.send(&conversation, "Build two tasks sharing a checkout label")
         .unwrap();
 

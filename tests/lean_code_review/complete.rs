@@ -69,9 +69,7 @@ fn defined(config: &Config, change: bool) -> BTreeMap<String, bool> {
     }
     let hygiene = ids(tasks::hygiene_obligations());
     on.extend(hygiene.filter(|id| id != "H005" && (change || id != "H001")));
-    let agents = tasks::PREDEFINED_AGENT_POOL.iter();
-    let gates = agents.filter(|agent| tasks::GATE_KINDS.contains(&agent.kind));
-    on.extend(gates.map(|agent| format!("gate:{}", agent.id)));
+    on.extend(tasks::GATES.iter().map(|gate| format!("gate:{}", gate.id)));
     let shipped = |_: &Config, kind| risks::default_for_kind(kind);
     let shipped = WorkKind::ALL
         .into_iter()

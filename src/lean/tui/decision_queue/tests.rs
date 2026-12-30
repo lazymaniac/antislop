@@ -3712,7 +3712,7 @@ fn a_draft_sends_over_a_failed_or_uncertain_completion_action() {
 
 /// Ctrl+Enter is the chat send while a decision waits, on either keyboard
 /// rule, at either chat focus. It never answers the head and never opens
-/// the rigor picker.
+/// the optional agents.
 #[test]
 fn ctrl_enter_sends_chat_while_a_decision_is_queued() {
     let head = QueueId::Approval("capture".into());
@@ -3733,8 +3733,8 @@ fn ctrl_enter_sends_chat_while_a_decision_is_queued() {
             "Ctrl+Enter answered the head at {enhanced}"
         );
         assert!(
-            app.picker.is_none(),
-            "Ctrl+Enter opened a picker at {enhanced}"
+            app.agent_choice.is_none(),
+            "Ctrl+Enter opened the agents at {enhanced}"
         );
     }
 }
@@ -4114,12 +4114,18 @@ fn confirming_scope_from_the_queue_starts_planning() {
 
     // Confirming "Confirm scope" (option 0) via the dock queue path (used by
     // clicking the raised option or pressing Enter on the head).
+    // The answer waits until the agents of the scope are chosen as well.
     app.confirm_head_option(0);
+    assert!(app.key(key(KeyCode::Esc)));
+    assert!(app.agent_choice.is_none() && app.view.interview_question.is_some());
+    app.confirm_head_option(0);
+    assert!(app.key(key(KeyCode::Char('0'))));
+    assert!(app.key(key(KeyCode::Enter)));
     let request = daemon.join().unwrap();
     let sent_text = request["text"].as_str().unwrap().to_owned();
     assert!(
         sent_text.starts_with("Interview answer (scope-confirmation-")
-            && sent_text.contains("\nAnswer: Confirm scope"),
+            && sent_text.ends_with("\nAnswer: Confirm scope\nAgents: none"),
         "expected structured interview answer, got: {sent_text:?}"
     );
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -4149,6 +4155,8 @@ fn confirming_scope_from_the_queue_starts_planning() {
     );
     assert!(store.awaiting_first_plan(&conversation).unwrap());
     assert_eq!(store.open_user_decision(&conversation).unwrap(), Some(None));
+    let nobody = crate::lean::tasks::AgentSet::NONE;
+    assert_eq!(store.agents(&conversation).unwrap(), nobody);
 
     // Replaying the resulting events clears the pending scope decision in the TUI.
     let followup_events: Vec<Value> = store
@@ -4162,6 +4170,7 @@ fn confirming_scope_from_the_queue_starts_planning() {
     assert!(app.view.interview_question.is_none());
     assert!(!app.view.user_decision);
     assert!(app.view.scope_confirmation_summary.is_none());
+    assert_eq!(app.view.goal_agents(), nobody);
 }
 
 fn result_for(

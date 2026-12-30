@@ -27,129 +27,107 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn sync_native_views(&mut self) {
-        let wanted = self.wanted_native_views();
-        let (retired, reset_input) = self.retain_native_views(&wanted);
-        self.attach_native_views(wanted, retired, reset_input);
-    }
-
-    fn wanted_native_views(&self) -> Vec<WantedView> {
-        if self.navigation.screen == Screen::Workbench {
-            let Some(details) = self.details.as_ref() else {
-                return Vec::new();
-            };
-            let area = details.native_areas[0];
-            if area.is_empty() {
-                return Vec::new();
-            }
-            let Some((role, identity)) = self.workbench_native_binding(details) else {
-                return Vec::new();
-            };
-            return vec![WantedView {
-                local_key: role.clone(),
-                role,
-                identity,
-                columns: area.width.max(1),
-                rows: area.height.max(1),
-            }];
-        }
-        Vec::new()
-    }
-
-    fn retain_native_views(&mut self, wanted: &[WantedView]) -> (bool, bool) {
+        let wanted = self.wanted_native_view();
         let active = self.active_conversation_key();
         let mut retired = false;
-        let mut initial_identity_discovery = false;
-        self.native_views.retain(|key, view| {
-            let keep = wanted.iter().any(|entry| {
-                key.0 == active && key.1 == entry.role && view.identity == entry.identity
-            });
-            if !keep && view.identity.starts_with("waiting:") {
-                initial_identity_discovery |= wanted.iter().any(|entry| {
-                    key.0 == active && key.1 == entry.role && view.identity != entry.identity
-                });
+        let mut discovered = false;
+        self.native_views.retain(|(conversation, role), view| {
+            let same_role = wanted
+                .as_ref()
+                .filter(|entry| conversation == &active && role == &entry.role);
+            if same_role.is_some_and(|entry| view.identity == entry.identity) {
+                return true;
             }
-            retired |= !keep;
-            keep
+            // Discovering the first identity keeps focus. A replacement session releases it.
+            discovered |= same_role.is_some() && view.identity.starts_with("waiting:");
+            retired = true;
+            false
         });
-        (retired, retired && !initial_identity_discovery)
-    }
-
-    fn attach_native_views(&mut self, wanted: Vec<WantedView>, retired: bool, reset_input: bool) {
         if let Some(details) = &mut self.details {
             details.native.clear();
             if retired {
                 details.native_focus = false;
             }
         }
-        if reset_input && self.navigation.screen == Screen::Workbench {
+        if retired && !discovered && self.navigation.screen == Screen::Workbench {
             self.navigation
                 .update_presentation(|presentation| presentation.native_input = false);
         }
-        for entry in wanted {
-            self.attach_native_view(entry);
+        let Some(WantedView {
+            role,
+            identity,
+            area,
+        }) = wanted
+        else {
+            return;
+        };
+        let controller = self
+            .native_views
+            .entry((active, role.clone()))
+            .or_insert_with(|| {
+                View::start(
+                    self.client.clone(),
+                    self.conversation.clone(),
+                    role.clone(),
+                    area.width,
+                    area.height,
+                    self.updates.clone(),
+                    identity,
+                )
+            });
+        controller.resize(area.width, area.height);
+        let snapshot = controller.state.lock().expect("native view").clone();
+        if let Some(details) = &mut self.details {
+            details.native.insert(role, snapshot);
         }
     }
 
-    fn attach_native_view(&mut self, entry: WantedView) {
-        let key = (self.active_conversation_key(), entry.role.clone());
-        let controller = self.native_views.entry(key).or_insert_with(|| {
-            View::start(
-                self.client.clone(),
-                self.conversation.clone(),
-                entry.role,
-                entry.columns,
-                entry.rows,
-                self.updates.clone(),
-                entry.identity,
-            )
-        });
-        controller.resize(entry.columns, entry.rows);
-        let snapshot = controller.state.lock().expect("native view").clone();
-        if let Some(details) = &mut self.details {
-            details.native.insert(entry.local_key, snapshot);
+    fn wanted_native_view(&self) -> Option<WantedView> {
+        let details = self.details.as_ref()?;
+        let area = details.native_areas[0];
+        if self.navigation.screen != Screen::Workbench || area.is_empty() {
+            return None;
         }
+        let (role, identity) = self.workbench_native_binding(details)?;
+        Some(WantedView {
+            role,
+            identity,
+            area,
+        })
     }
-    fn native_key_role(&self) -> Option<String> {
-        if self.navigation.screen == Screen::Workbench {
-            let details = self.details.as_ref()?;
-            return self.workbench_native_binding(details).map(|(role, _)| role);
+
+    fn native_binding(&self) -> Option<(String, String)> {
+        if self.navigation.screen != Screen::Workbench {
+            return None;
         }
-        None
+        self.workbench_native_binding(self.details.as_ref()?)
     }
+
     pub(in crate::lean::tui) fn native_focused(&self) -> bool {
-        if self.navigation.screen == Screen::Workbench {
-            if self.native_input_blocked() {
-                return false;
-            }
-            if !self.navigation.presentation().native_input {
-                return false;
-            }
-            let Some(details) = self.details.as_ref() else {
-                return false;
-            };
-            let Some((role, identity)) = self.workbench_native_binding(details) else {
-                return false;
-            };
-            return self
-                .native_views
-                .get(&(self.active_conversation_key(), role))
-                .is_none_or(|view| view.identity == identity);
+        if self.navigation.screen != Screen::Workbench
+            || self.native_input_blocked()
+            || !self.navigation.presentation().native_input
+        {
+            return false;
         }
-        false
+        self.native_binding().is_some_and(|(role, identity)| {
+            self.native_views
+                .get(&(self.active_conversation_key(), role))
+                .is_none_or(|view| view.identity == identity)
+        })
     }
 
     pub(in crate::lean::tui) fn native_send(&mut self, input: Input) {
-        if let Some(role) = self.native_key_role() {
+        if let Some((role, _)) = self.native_binding() {
             if self.check_output_takes(&role, &input) {
                 return;
             }
             let active = self.active_conversation_key();
-            let result = self
+            let sent = self
                 .native_views
                 .get(&(active.clone(), role.clone()))
-                .ok_or_else(|| crate::Error::Invalid("native terminal is not ready".into()))
-                .and_then(|v| v.send(Command::Input(input.clone())));
-            if result.is_err() {
+                .is_some_and(|view| view.send(Command::Input(input.clone())).is_ok());
+            if !sent {
                 self.recover_native_input(&active, &role, input);
             }
         }
@@ -184,7 +162,7 @@ impl App {
             return;
         }
         self.fetch_workbench_sessions();
-        if let Some(role) = self.native_key_role() {
+        if let Some((role, _)) = self.native_binding() {
             match self
                 .native_views
                 .get(&(self.active_conversation_key(), role))
@@ -208,12 +186,10 @@ impl App {
         }
         match &self.navigation.target {
             WorkbenchTarget::Session => "orchestrator".into(),
-            WorkbenchTarget::Agent(role) => {
-                let actual = role.clone();
-                self.details.as_ref().map_or(actual.clone(), |details| {
-                    details.composer_recipient(&actual)
-                })
-            }
+            WorkbenchTarget::Agent(role) => self
+                .details
+                .as_ref()
+                .map_or_else(|| role.clone(), |details| details.composer_recipient(role)),
         }
     }
 
@@ -227,148 +203,82 @@ impl App {
 
     fn workbench_native_binding(&self, details: &Details) -> Option<(String, String)> {
         let owner = self.workbench_terminal_owner();
-        if view::is_planning_family(&owner) {
-            return self.planning_native_binding(details, &owner);
-        }
-        if details_match_terminal_owner(details, &owner)
-            && details.selected_round.is_some()
-            && !details.resume_round
-        {
+        if details.historical_terminal(&owner) {
             return None;
         }
-        Some(self.workbench_native_identity(details, &owner))
-    }
-
-    fn planning_native_binding(&self, details: &Details, family: &str) -> Option<(String, String)> {
-        if details_match_terminal_owner(details, family) && details.selected_round.is_some() {
-            if !details.resume_round {
-                return None;
+        let role = if view::is_planning_family(&owner) {
+            if details.selected_round.is_some() && details.matches_terminal_owner(&owner) {
+                let role = details.displayed_run_role()?;
+                let turn = details.task.as_ref()?["_run"].as_str()?;
+                return Some((role.to_owned(), format!("run:{turn}")));
             }
-            let role = details.displayed_run_role()?;
-            let turn = details.task.as_ref()?["_run"].as_str()?;
-            return Some((role.to_owned(), format!("run:{turn}")));
-        }
-        let role = self.newest_attempt_role(family)?;
-        Some(self.workbench_native_identity(details, &role))
-    }
-
-    fn workbench_native_identity(&self, details: &Details, owner: &str) -> (String, String) {
-        if details_match_terminal_owner(details, owner)
-            && let Some(round) = details.selected_round
-        {
-            return (format!("{owner}#r{round}"), format!("round:{round}"));
-        }
-        if details_match_terminal_owner(details, owner)
-            && details.task.is_some()
-            && details.fetched_events >= self.workbench_sessions_after
-            && native_session_id(details, owner) != "waiting"
-        {
-            return native_identity(details, owner);
-        }
-        let run_index = self
-            .workbench_sessions
-            .iter()
-            .filter(|session| session.role == owner)
-            .count()
-            .checked_sub(1);
-        if let (Some(index), Some(session)) = (
-            run_index,
-            self.workbench_sessions
-                .iter()
-                .rfind(|session| session.role == owner),
-        ) {
-            let identity = if details_match_terminal_owner(details, owner)
-                && crate::lean::task_role(owner).is_some()
-                && details.task.is_some()
-            {
-                format!(
-                    "{}:{}",
-                    session.session_id.as_deref().unwrap_or("waiting"),
-                    native_round(details, owner)
-                )
-            } else {
-                format!(
-                    "{}:run:{index}",
-                    session.session_id.as_deref().unwrap_or("waiting")
-                )
-            };
-            return (owner.to_owned(), identity);
-        }
-        if details_match_terminal_owner(details, owner)
-            && details.fetched_events < self.workbench_sessions_after
-        {
-            (
-                owner.to_owned(),
-                format!("waiting:after:{}", self.workbench_sessions_after),
-            )
-        } else if details_match_terminal_owner(details, owner) {
-            native_identity(details, owner)
+            self.newest_attempt_role(&owner)?
         } else {
-            (owner.to_owned(), "waiting:".into())
-        }
-    }
-}
-
-fn details_match_terminal_owner(details: &Details, owner: &str) -> bool {
-    details.composer_recipient(&details.key) == owner
-        || details.task_uuid.as_deref().is_some_and(|task| {
             owner
-                .split_once(':')
-                .is_some_and(|(_, owner_task)| owner_task == task)
-        })
+        };
+        let matching = details.matches_terminal_owner(&role).then_some(details);
+        if let Some(round) = matching.and_then(|d| d.selected_round) {
+            return Some((format!("{role}#r{round}"), format!("round:{round}")));
+        }
+        let identity = self.workbench_native_identity(matching, &role);
+        Some((role, identity))
+    }
+
+    /// Prefer a fresh task snapshot. Otherwise use the latest session for this
+    /// role, even when the Workbench is pinned to a different task.
+    fn workbench_native_identity(&self, details: Option<&Details>, role: &str) -> String {
+        let stale = details.is_some_and(|d| d.fetched_events < self.workbench_sessions_after);
+        let session = details
+            .filter(|_| !stale)
+            .and_then(|d| native_session_id(d, role))
+            .unwrap_or("waiting");
+        let task = details.and_then(|d| d.task.as_ref());
+        let round = task
+            .filter(|_| crate::lean::task_role(role).is_some())
+            .map(|task| task["round"].to_string());
+
+        if (task.is_none() || session == "waiting")
+            && let Some((index, last)) = self
+                .workbench_sessions
+                .iter()
+                .filter(|s| s.role == role)
+                .enumerate()
+                .last()
+        {
+            let id = last.session_id.as_deref().unwrap_or("waiting");
+            return match round {
+                Some(round) => format!("{id}:{round}"),
+                None => format!("{id}:run:{index}"),
+            };
+        }
+        if stale {
+            return format!("waiting:after:{}", self.workbench_sessions_after);
+        }
+        format!("{session}:{}", round.unwrap_or_default())
+    }
 }
 
 struct WantedView {
     role: String,
-    local_key: String,
     identity: String,
-    columns: u16,
-    rows: u16,
+    area: Rect,
 }
 
-fn native_identity(details: &Details, role: &str) -> (String, String) {
-    if let Some(round) = details.selected_round {
-        return (format!("{role}#r{round}"), format!("round:{round}"));
+fn native_session_id<'a>(details: &'a Details, role: &str) -> Option<&'a str> {
+    if let Some(task) = &details.task {
+        let turns = task["native_sessions"]
+            .as_array()
+            .or_else(|| task["turns"].as_array())?;
+        let turn = turns.iter().rfind(|turn| turn["role"] == role)?;
+        turn["session_id"].as_str()
+    } else {
+        details
+            .sessions
+            .iter()
+            .rfind(|session| session.role == role)?
+            .session_id
+            .as_deref()
     }
-    (
-        role.to_owned(),
-        format!(
-            "{}:{}",
-            native_session_id(details, role),
-            native_round(details, role)
-        ),
-    )
-}
-
-fn native_session_id<'a>(details: &'a Details, role: &str) -> &'a str {
-    let metadata = details
-        .task
-        .as_ref()
-        .and_then(|task| {
-            task["native_sessions"]
-                .as_array()
-                .or_else(|| task["turns"].as_array())
-        })
-        .and_then(|turns| turns.iter().rev().find(|turn| turn["role"] == role));
-    let stored = details
-        .sessions
-        .iter()
-        .rev()
-        .find(|session| session.role == role)
-        .filter(|_| details.task.is_none());
-    metadata
-        .and_then(|turn| turn["session_id"].as_str())
-        .or_else(|| stored.and_then(|session| session.session_id.as_deref()))
-        .unwrap_or("waiting")
-}
-
-fn native_round(details: &Details, role: &str) -> String {
-    details
-        .task
-        .as_ref()
-        .filter(|_| crate::lean::task_role(role).is_some())
-        .map(|task| task["round"].to_string())
-        .unwrap_or_default()
 }
 
 fn recovered_input_text(input: Input) -> String {

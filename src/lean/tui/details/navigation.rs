@@ -121,6 +121,18 @@ impl Details {
         }
     }
 
+    pub(in crate::lean::tui) fn matches_terminal_owner(&self, owner: &str) -> bool {
+        self.composer_recipient(&self.key) == owner
+            || self
+                .task_uuid
+                .as_deref()
+                .is_some_and(|id| owner.split_once(':').is_some_and(|(_, task)| task == id))
+    }
+
+    pub(in crate::lean::tui) fn historical_terminal(&self, owner: &str) -> bool {
+        self.selected_round.is_some() && !self.resume_round && self.matches_terminal_owner(owner)
+    }
+
     pub(in crate::lean::tui) fn bind(&mut self, key: ConversationKey) {
         self.daemon = key.daemon;
         self.conversation = key.conversation;

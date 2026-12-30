@@ -3,7 +3,7 @@ use super::findings::Decision;
 use crate::lean::{
     code_review::{CheckResult, NewFinding, Scope},
     interview,
-    tasks::{PlannedTask, Verdict},
+    tasks::{PlannedTask, SuggestedAgent, Verdict},
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,8 @@ pub enum TurnResult {
         title: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         branch: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        agents: Vec<SuggestedAgent>,
     },
     /// What `open_code_review` hands to the review screen; no review starts.
     CodeReviewRequest {
@@ -112,7 +114,6 @@ pub enum AuditDisposition {
     Forwarded,
     Blocked,
     Resolved,
-    Reported,
 }
 
 /// The approach an options task chose and what it was weighed against.

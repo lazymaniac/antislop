@@ -47,24 +47,14 @@ impl Core {
         automatic: bool,
     ) -> Result<(String, Option<u64>)> {
         let tasks = self.store.plan(plan_id)?;
-        let team = self.store.team(conversation)?;
-        let code_review = team == tasks::Team::CodeReview;
         let results = task_results(&self.store, &tasks)?;
-        if team == tasks::Team::NoQualityGates {
-            if let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? {
-                self.retire_review_claim(&claim, "the selected rigor runs no quality gates")?;
-            }
-            if automatic {
-                self.store
-                    .settle_final_audit_interruptions(conversation, plan_id, None)?;
-            }
-            return Ok((report_intro(&results), None));
+        let mut text = report_intro(&results);
+        // An audit that the user asked for runs in any case.
+        if automatic && !self.audits_delivery(conversation)? {
+            self.store
+                .settle_final_audit_interruptions(conversation, plan_id, None)?;
+            return Ok((text, None));
         }
-        let mut text = if code_review {
-            format!(prompts::template!(PLAN_REPORT), results = results)
-        } else {
-            report_intro(&results)
-        };
         let audit = if cancel.load(Ordering::SeqCst) {
             None
         } else {
@@ -81,6 +71,12 @@ impl Core {
             )?)
         };
         Ok((text, audit))
+    }
+
+    /// Whether an auditor looks at every finished plan of the session.
+    pub(super) fn audits_delivery(&self, conversation: &str) -> Result<bool> {
+        let agents = self.store.agents(conversation)?;
+        Ok(agents.has(tasks::OptionalAgent::FinalAudit))
     }
 
     fn append_plan_audit(
@@ -210,7 +206,6 @@ impl Core {
         if self.fenced() {
             return Ok(0);
         }
-        let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
         let audit_report = audit.as_ref().ok().map(|outcome| outcome.report.clone());
         let source = self.locks.source(input.conversation);
         let _source = source.lock().expect("conversation source scope");
@@ -239,7 +234,6 @@ impl Core {
             input.conversation,
             input.plan_id,
             binding,
-            code_review,
             input.automatic,
             audit_report.as_deref(),
             &verdict,
@@ -277,7 +271,6 @@ impl Core {
             conversation,
             &plan,
             retained_binding,
-            self.store.team(conversation)? == tasks::Team::CodeReview,
             true,
             saved("report"),
             &Err(CANCELLED_AUDIT.into()),
@@ -298,7 +291,7 @@ impl Core {
             .pending_workflow_interruption("audit", &plan)?
             .is_some_and(|claim| claim.conversation_id == conversation);
         let unpublished = !interrupted
-            && self.store.team(conversation)? != tasks::Team::NoQualityGates
+            && self.audits_delivery(conversation)?
             && self
                 .store
                 .unpublished_automatic_plan_audit(conversation, &plan)?
@@ -324,7 +317,6 @@ impl Core {
         conversation: &str,
         plan_id: &str,
         binding: &str,
-        code_review: bool,
         automatic: bool,
         report: Option<&str>,
         verdict: &std::result::Result<Verdict, String>,
@@ -332,7 +324,6 @@ impl Core {
     ) -> Result<u64> {
         let mut payload = review_json(verdict);
         payload["report"] = json!(report);
-        payload["code_review"] = json!(code_review);
         payload["automatic"] = json!(automatic);
         payload["cancelled"] = json!(cancelled);
         payload["plan"] = json!(plan_id);
@@ -512,28 +503,16 @@ mod tests {
 
     #[test]
     fn every_final_audit_persists_its_own_report_and_verdict() {
-        for code_review in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let project = dir.path().join("project");
-            std::fs::create_dir(&project).unwrap();
-            let core = Core::open_example(&dir.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
-            core.store
-                .select_team(
-                    &conversation,
-                    if code_review {
-                        tasks::Team::CodeReview
-                    } else {
-                        tasks::Team::Feature
-                    },
-                    "Audit run",
-                )
-                .unwrap();
-            let tasks = core
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let core = Core::open_example(&dir.path().join("state"));
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap()
+            .id;
+        let tasks = core
             .store
             .add_plan(
                 &conversation,
@@ -547,50 +526,48 @@ mod tests {
                 })],
             )
             .unwrap();
-            let plan_id = &tasks[0].plan_id;
-            let report = "Scope: src/lib.rs:1-80\nVerdict: no confirmed findings";
-            let verdict = Ok(Verdict {
-                approved: false,
-                findings: vec![json!({
-                    "severity":"medium",
-                    "issue":"Input X causes Y",
-                    "where":"src/lib.rs:42"
-                })],
-                coverage: serde_json::Map::new(),
-                resolved: vec![],
-                resolution_evidence: Default::default(),
-            });
+        let plan_id = &tasks[0].plan_id;
+        let report = "Scope: src/lib.rs:1-80\nVerdict: no confirmed findings";
+        let verdict = Ok(Verdict {
+            approved: false,
+            findings: vec![json!({
+                "severity":"medium",
+                "issue":"Input X causes Y",
+                "where":"src/lib.rs:42"
+            })],
+            coverage: serde_json::Map::new(),
+            resolved: vec![],
+            resolution_evidence: Default::default(),
+        });
 
-            core.persist_plan_audit(
-                &conversation,
-                plan_id,
-                "binding-123",
-                code_review,
-                true,
-                Some(report),
-                &verdict,
-                false,
-            )
-            .unwrap();
+        core.persist_plan_audit(
+            &conversation,
+            plan_id,
+            "binding-123",
+            true,
+            Some(report),
+            &verdict,
+            false,
+        )
+        .unwrap();
 
-            let event = core
-                .store
-                .latest_audit_event(&conversation)
-                .unwrap()
-                .expect("final audit event was persisted");
-            assert_eq!(event.kind, "audit");
-            assert_eq!(event.plan_id.as_deref(), Some(plan_id.as_str()));
-            assert_eq!(event.payload["plan"], json!(plan_id));
-            assert_eq!(event.payload["binding"], "binding-123");
-            assert_eq!(event.payload["report"], report);
-            assert_eq!(event.payload["approved"], false);
-            assert_eq!(event.payload["findings"][0]["issue"], "Input X causes Y");
-            assert_eq!(event.payload["findings"][0]["where"], "src/lib.rs:42");
-        }
+        let event = core
+            .store
+            .latest_audit_event(&conversation)
+            .unwrap()
+            .expect("final audit event was persisted");
+        assert_eq!(event.kind, "audit");
+        assert_eq!(event.plan_id.as_deref(), Some(plan_id.as_str()));
+        assert_eq!(event.payload["plan"], json!(plan_id));
+        assert_eq!(event.payload["binding"], "binding-123");
+        assert_eq!(event.payload["report"], report);
+        assert_eq!(event.payload["approved"], false);
+        assert_eq!(event.payload["findings"][0]["issue"], "Input X causes Y");
+        assert_eq!(event.payload["findings"][0]["where"], "src/lib.rs:42");
     }
 
     #[test]
-    fn no_quality_gates_plan_report_does_not_start_or_append_a_final_audit() {
+    fn a_plan_without_a_final_audit_is_reported_right_away() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
@@ -601,11 +578,7 @@ mod tests {
             .unwrap()
             .id;
         core.store
-            .select_team(
-                &conversation,
-                tasks::Team::NoQualityGates,
-                "No quality pipeline",
-            )
+            .choose_agents(&conversation, tasks::AgentSet::NONE)
             .unwrap();
         let tasks = core
             .store
@@ -621,11 +594,12 @@ mod tests {
                 })],
             )
             .unwrap();
-        let report = core
-            .plan_report(&conversation, &tasks[0].plan_id, &AtomicBool::new(false))
+        let (report, audit) = core
+            .finished_plan_report(&conversation, &tasks[0].plan_id, &AtomicBool::new(false))
             .unwrap();
         assert!(report.contains("Results of each task follow"));
         assert!(!report.contains("Independent audit"));
+        assert!(audit.is_none());
         assert!(
             core.store
                 .latest_audit_event(&conversation)

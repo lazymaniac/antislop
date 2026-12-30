@@ -6,10 +6,10 @@ mod plan;
 use crate::common;
 use crate::freshness::{marked, naming, preview};
 use crate::project::{Project, commit, write};
+use crate::support::contained_change;
 use antislop::lean::code_review::Outcome;
 use antislop::lean::store::ReviewFinding;
-use antislop::lean::tasks::Team;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const FILES: [&str; 5] = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs"];
 
@@ -56,7 +56,7 @@ fn finding(project: &Project, review: &str, file: &str) -> ReviewFinding {
 
 pub fn fix(project: &Project, token: &str) -> antislop::Result<String> {
     let core = &project.core;
-    core.fix_findings(&project.conversation, token, Team::SmallChange)
+    core.fix_findings(&project.conversation, token, contained_change())
 }
 
 fn refused(project: &Project, token: &str) -> String {
@@ -86,11 +86,11 @@ fn named(scope: &str) -> Vec<&'static str> {
     named.collect()
 }
 
-fn rigors(project: &Project, session: &str) -> Vec<Value> {
+fn chosen_agents(project: &Project, session: &str) -> Vec<Value> {
     let events = project.core.store.events_since(session, 0, 500).unwrap();
     let chosen = events
         .into_iter()
-        .filter(|event| event.kind == "team_selected");
+        .filter(|event| event.kind == "agents_chosen");
     chosen.map(|event| event.payload).collect()
 }
 
@@ -120,35 +120,19 @@ fn only_the_marked_findings_enter_the_confirmed_scope() {
         let other = finding(&project, &review, file);
         assert_eq!((other.marked, other.outcome), (false, None));
     }
-    let chosen = rigors(&project, &session);
-    assert_eq!(chosen.len(), 1);
-    assert_eq!(chosen[0]["team"], "small-change");
-    assert_eq!(chosen[0]["origin"], "user");
+    let agents = json!(contained_change());
+    assert_eq!(
+        chosen_agents(&project, &session),
+        [json!({ "agents": agents })]
+    );
 }
 
 #[test]
-fn nothing_marked_or_a_rigor_without_code_starts_nothing() {
+fn a_fix_without_a_marked_finding_starts_nothing() {
     let project = five();
-    let review = marked(&project, |_| false);
+    marked(&project, |_| false);
     let token = preview(&project).token.clone();
     assert!(refused(&project, &token).contains("no finding is marked"));
-
-    let id = finding(&project, &review, "src/a.rs").id;
-    project
-        .core
-        .mark_review_findings(&review, &[id], true)
-        .unwrap();
-    let token = preview(&project).token.clone();
-    for team in [Team::CodeReview, Team::Research, Team::Document] {
-        let core = &project.core;
-        let error = core.fix_findings(&project.conversation, &token, team);
-        assert!(
-            error
-                .unwrap_err()
-                .to_string()
-                .contains("a fix changes code")
-        );
-    }
     assert!(is_unplanned(&project));
 }
 

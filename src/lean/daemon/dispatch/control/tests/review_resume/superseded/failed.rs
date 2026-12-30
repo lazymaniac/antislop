@@ -4,7 +4,7 @@ use super::*;
 /// Holds a writer task that a forced stop cut off.
 fn held_writer() -> (Fixture, Task) {
     let mut tasks = vec![];
-    let fixture = stop_in_review(fixture(Team::NoQualityGates), |fixture| {
+    let fixture = stop_in_review(fixture(AgentSet::NONE), |fixture| {
         commit_source(fixture);
         tasks = start_planned(fixture, &[writer_spec("t1")]);
         record_worker_sessions(fixture, 1);

@@ -9,7 +9,7 @@ pub use lines::{Counts, FixButton, FixLine, Totals};
 
 use super::findings::{Detail, Finding};
 use super::{Act, FixCheck, ReviewScreen, Tab};
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 use std::collections::BTreeSet;
 use std::mem;
 
@@ -83,8 +83,8 @@ pub enum Cursor {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FixTab {
     pub preview: PreviewState,
-    /// The rigor the user turned to; the recommended one until then.
-    team: Option<Team>,
+    /// The agents the user chose; the recommended ones until then.
+    agents: Option<AgentSet>,
     pub confirm: Confirm,
     cursor: Cursor,
     /// The line of the cursor.
@@ -116,10 +116,15 @@ impl ReviewScreen {
         marked.map(|row| row.id.clone()).collect()
     }
 
-    /// The rigor a confirmation would be sent with.
-    pub fn rigor(&self) -> Option<Team> {
-        let advised = || self.advice().map(|advice| advice.team);
-        self.fix.team.or_else(advised)
+    /// The agents a confirmation would be sent with.
+    pub fn fix_agents(&self) -> Option<AgentSet> {
+        let advised = || self.advice().map(|advice| advice.agents);
+        self.fix.agents.or_else(advised)
+    }
+
+    /// Only for the next fix.
+    pub fn choose_fix_agents(&mut self, agents: AgentSet) {
+        self.fix.agents = Some(agents);
     }
 
     /// The finding under the cursor of the Fix tab. An opened one stays, also

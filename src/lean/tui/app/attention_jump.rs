@@ -273,6 +273,7 @@ impl App {
         self.agent_menu = None;
         self.help = None;
         self.picker = None;
+        self.agent_choice = None;
         self.plan_history = None;
         if let Some(editor) = self.config_editor.as_mut() {
             editor.visible = false;

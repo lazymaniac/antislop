@@ -92,11 +92,7 @@ impl Fixture {
         )
         .unwrap()
         .id;
-        support::select_fixture_team(
-            &state,
-            &conversation,
-            antislop::lean::tasks::Team::SmallChange,
-        );
+        support::choose_fixture_agents(&state, &conversation, support::contained_change());
         core.send(
             &conversation,
             if with_dependent {
@@ -400,9 +396,6 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     pump_until(&mut app, &updates, "naturally failed worker", |app| {
         app.view.tasks.iter().any(|task| task.status == "failed")
     });
-    // Close the independent rigor recommendation so the next key reaches
-    // task recovery.
-    app.key(key_press(KeyCode::Esc));
 
     let task = app
         .view

@@ -5,7 +5,6 @@ use crate::lean::prompts;
 use crate::lean::store::parked_turns::{Continuation, ParkedTurn};
 use crate::lean::*;
 use rusqlite::params;
-use std::collections::BTreeSet;
 
 mod review;
 mod rounds;
@@ -104,19 +103,6 @@ impl Core {
         )
     }
 
-    /// Goes on with the final integration after a recovered repair. `repaired`
-    /// is the change that repair resolved, when its answer was applied just now.
-    pub(in crate::lean) fn resume_batch_integration(
-        self: &Arc<Self>,
-        conversation: &str,
-        task: &mut Task,
-        repaired: Option<&str>,
-        cancel: &AtomicBool,
-    ) -> Result<()> {
-        let lease = self.recovered_lease(task, cancel)?;
-        Execution::new(self, conversation, task, cancel, lease)?.resume_batch(repaired)
-    }
-
     fn recovered_lease(
         self: &Arc<Self>,
         task: &Task,
@@ -151,11 +137,7 @@ impl<'a> Execution<'a> {
         if git::is_repository(&workdir) {
             core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",params![task.id,task.input_generation,git::head(&workdir)?])?;
         }
-        let mut upstream = if spec.integration_batch {
-            String::new()
-        } else {
-            core.upstream(&task.plan_id, &spec)?
-        };
+        let mut upstream = core.upstream(&task.plan_id, &spec)?;
         if let Some(owner_id) = spec.options_for.as_deref()
             && let Some(owner) = core.store.task_in_plan_by_id(&task.plan_id, owner_id)?
             && let Some(base) = owner.base.as_deref()
@@ -209,9 +191,6 @@ impl<'a> Execution<'a> {
     }
 
     pub(super) fn run(mut self) -> Result<()> {
-        if self.spec.integration_batch {
-            return self.run_batch_integration();
-        }
         let interrupted = match continuation_phase(self.core, self.conversation, self.task)? {
             ContinuationPhase::ApprovedIntegration => {
                 self.drop_superseded_resume_hints()?;
@@ -255,209 +234,6 @@ impl<'a> Execution<'a> {
             &context.files,
             self.cancel,
         )
-    }
-
-    fn run_batch_integration(&mut self) -> Result<()> {
-        let worktree = self.batch_worktree()?;
-        let base = self.batch_anchor()?;
-        if !self.assemble_batch(&worktree, &base)? {
-            return Ok(());
-        }
-        self.task.base = Some(base);
-        self.task.report = Some(
-            "Integrated all accepted code task results after their producers completed.".into(),
-        );
-        self.core.store.update_task(self.task)?;
-        self.land_batch(&worktree)
-    }
-
-    /// A producer's repair assembles the rest, which skips what is already
-    /// batched and then lands. Without one, a complete batch has only the final
-    /// landing left and keeps the report it has.
-    fn resume_batch(&mut self, repaired: Option<&str>) -> Result<()> {
-        if let Some(change) = repaired
-            && self.mark_repaired_producer(change)?
-        {
-            return self.run_batch_integration();
-        }
-        if self.batch_assembled(&self.batched_producers())? {
-            return self.land_batch(&self.batch_worktree()?);
-        }
-        self.run_batch_integration()
-    }
-
-    fn batch_assembled(&self, completed: &BTreeSet<String>) -> Result<bool> {
-        for id in &self.spec.depends_on {
-            if completed.contains(id) {
-                continue;
-            }
-            let spec: TaskContract = serde_json::from_value(self.producer(id)?.spec)?;
-            if spec.change_kind() == tasks::ChangeKind::Code {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn producer(&self, id: &str) -> Result<Task> {
-        self.core
-            .store
-            .task_in_plan_by_id(&self.task.plan_id, id)?
-            .ok_or_else(|| Error::Invalid(format!("missing producer {id}")))
-    }
-
-    fn land_batch(&mut self, worktree: &Path) -> Result<()> {
-        loop {
-            self.core.integrate(
-                self.conversation,
-                self.task,
-                &self.spec,
-                &self.project,
-                worktree,
-                &self.config,
-                self.cancel,
-            )?;
-            if self.task.status != status::WORKING {
-                return Ok(());
-            }
-        }
-    }
-
-    fn batch_worktree(&self) -> Result<PathBuf> {
-        self.worktree
-            .clone()
-            .ok_or_else(|| Error::Invalid("final integration task has no writer worktree".into()))
-    }
-
-    fn batch_anchor(&self) -> Result<String> {
-        self.core
-            .initial_plan_anchor(&self.task.plan_id, &self.project)
-    }
-
-    fn batched_producers(&self) -> BTreeSet<String> {
-        self.task
-            .feedback
-            .as_ref()
-            .and_then(|feedback| feedback["batch_completed"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect()
-    }
-
-    fn record_batched(&mut self, base: &str, completed: &BTreeSet<String>) -> Result<()> {
-        self.task.base = Some(base.to_owned());
-        self.task.feedback.get_or_insert_with(|| json!({}))["batch_completed"] = json!(completed);
-        self.core.store.update_task(self.task)
-    }
-
-    /// Marks the producer whose result is `change` as batched. False when the
-    /// change is no producer's: the final landing conflicted.
-    fn mark_repaired_producer(&mut self, change: &str) -> Result<bool> {
-        let mut completed = self.batched_producers();
-        let mut found = false;
-        for id in &self.spec.depends_on {
-            if self.producer(id)?.result.as_deref() != Some(change) {
-                continue;
-            }
-            found = true;
-            if completed.insert(id.clone()) {
-                let base = self.batch_anchor()?;
-                self.record_batched(&base, &completed)?;
-                break;
-            }
-        }
-        Ok(found)
-    }
-
-    fn assemble_batch(&mut self, worktree: &Path, base: &str) -> Result<bool> {
-        let mut next_completed = self.batched_producers();
-        let producer_ids = self.spec.depends_on.clone();
-        for producer_id in &producer_ids {
-            if next_completed.contains(producer_id) {
-                continue;
-            }
-            require(
-                !self.cancel.load(Ordering::SeqCst),
-                "final integration cancelled",
-            )?;
-            let producer = self.producer(producer_id)?;
-            require(
-                producer.status == status::APPROVED,
-                &format!("producer {producer_id} is not accepted"),
-            )?;
-            let producer_spec: TaskContract = serde_json::from_value(producer.spec.clone())?;
-            if producer_spec.change_kind() != tasks::ChangeKind::Code {
-                continue;
-            }
-            let Some(producer_base) = producer.base else {
-                return Err(Error::Invalid(format!(
-                    "accepted code producer {producer_id} has no recorded base for final integration"
-                )));
-            };
-            if let Some(result) = producer.result {
-                let onto = git::snapshot(worktree, git::CommitPurpose::WorkspaceSnapshot)?;
-                match apply_batch_delta(worktree, &producer_base, &result)? {
-                    BatchDelta::Conflict(outcome, files) => {
-                        self.repair_batch_conflict(
-                            worktree,
-                            &producer_base,
-                            &result,
-                            &onto,
-                            outcome,
-                            &files,
-                        )?;
-                        // A forced stop leaves the status alone, with this delta unrepaired.
-                        if self.core.fenced() || self.task.status != status::WORKING {
-                            return Ok(false);
-                        }
-                    }
-                    BatchDelta::Applied => {
-                        if !git::uncommitted(worktree)?.is_empty() {
-                            self.task.result =
-                                Some(git::commit_all(worktree, git::CommitPurpose::TaskResult)?);
-                        }
-                    }
-                }
-            } else if producer
-                .feedback
-                .as_ref()
-                .and_then(|feedback| feedback["integration"]["outcome"].as_str())
-                != Some("no_changes")
-            {
-                return Err(Error::Invalid(format!(
-                    "accepted code producer {producer_id} has no recorded result and was not accepted with no changes"
-                )));
-            }
-            next_completed.insert(producer_id.clone());
-            self.record_batched(base, &next_completed)?;
-        }
-        Ok(true)
-    }
-
-    fn repair_batch_conflict(
-        &mut self,
-        worktree: &Path,
-        producer_base: &str,
-        result: &str,
-        onto: &str,
-        outcome: Outcome,
-        files: &[String],
-    ) -> Result<()> {
-        self.task.base = Some(producer_base.to_owned());
-        self.core.store.update_task(self.task)?;
-        self.core.repair_integration(
-            self.conversation,
-            self.task,
-            &self.spec,
-            worktree,
-            onto,
-            result,
-            outcome,
-            files,
-            self.cancel,
-        )?;
-        Ok(())
     }
 
     fn round_state(&self) -> Result<RoundState> {
@@ -578,207 +354,10 @@ pub(in crate::lean) fn continuation_phase(
     Ok(ContinuationPhase::NewRound)
 }
 
-enum BatchDelta {
-    Applied,
-    Conflict(Outcome, Vec<String>),
-}
-
-fn apply_batch_delta(worktree: &Path, base: &str, result: &str) -> Result<BatchDelta> {
-    match git::integrate(worktree, base, result, false)? {
-        git::Integration::Conflict(files) => Ok(BatchDelta::Conflict(Outcome::Conflict, files)),
-        git::Integration::UserEdits(files) => Ok(BatchDelta::Conflict(Outcome::UserEdits, files)),
-        git::Integration::Applied | git::Integration::Committed(_) => Ok(BatchDelta::Applied),
-    }
-}
-
 #[cfg(test)]
-mod integration_batch_tests {
+mod tests {
     use super::*;
     use serde_json::Map;
-
-    #[test]
-    fn generated_batch_task_lands_the_accepted_producer_after_its_dependency() {
-        let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("project");
-        std::fs::create_dir(&project).unwrap();
-        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
-        std::fs::write(project.join("base.txt"), "base\n").unwrap();
-        let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let config = Config::example();
-        let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
-        core.store
-            .select_team(
-                &conversation.id,
-                tasks::Team::NoQualityGates,
-                "No quality gates",
-            )
-            .unwrap();
-        let request = core
-            .store
-            .add_message(&conversation.id, "user", "Add one file")
-            .unwrap();
-        core.store
-            .interview_summary(&conversation.id, "Add one file", request.seq)
-            .unwrap();
-        core.store.confirm_scope_for_test(&conversation.id);
-        core.create_session_branch(&conversation.id, &project)
-            .unwrap();
-        let run = core
-            .store
-            .create_scope(&conversation.id, "Add one file")
-            .unwrap();
-        let producer = serde_json::from_value::<TaskContract>(json!({
-            "id":"writer", "title":"Write file", "goal":"Add delivered file",
-            "kind":"implementation", "change_kind":"code",
-            "acceptance_criteria":[{"id":"C1","text":"The file exists"}]
-        }))
-        .unwrap();
-        let mut second_producer = producer.clone();
-        second_producer.id = "writer-two".into();
-        second_producer.title = "Write another file".into();
-        let mut no_change_producer = producer.clone();
-        no_change_producer.id = "writer-no-change".into();
-        no_change_producer.title = "Confirm existing file".into();
-        let mut finalizer = producer.clone();
-        finalizer.id = "final-integration".into();
-        finalizer.title = "Integrate delivered changes".into();
-        finalizer.kind = WorkKind::Implementation;
-        finalizer.integration_batch = true;
-        finalizer.depends_on = vec![
-            "writer".into(),
-            "writer-two".into(),
-            "writer-no-change".into(),
-        ];
-        let mut late_producer = producer.clone();
-        late_producer.id = "writer-late".into();
-        late_producer.title = "Write a later file".into();
-        let mut rows = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[
-                    serde_json::to_value(&producer).unwrap(),
-                    serde_json::to_value(&second_producer).unwrap(),
-                    serde_json::to_value(&no_change_producer).unwrap(),
-                    serde_json::to_value(&finalizer).unwrap(),
-                    serde_json::to_value(&late_producer).unwrap(),
-                ],
-            )
-            .unwrap();
-        core.store
-            .bind_plan_scope(&conversation.id, &rows[0].plan_id, &run.id)
-            .unwrap();
-        let prepare_writer = |mut writer: Task, path: &str| {
-            let spec: TaskContract = serde_json::from_value(writer.spec.clone()).unwrap();
-            let worktree = worker::writer_worktree(&core, &mut writer, &spec, &project)
-                .unwrap()
-                .unwrap();
-            std::fs::write(worktree.join(path), format!("{path}\n")).unwrap();
-            writer.result =
-                Some(git::commit_all(&worktree, git::CommitPurpose::TestFixture).unwrap());
-            writer.status = status::APPROVED.into();
-            core.store.update_task(&writer).unwrap();
-        };
-        prepare_writer(rows.remove(0), "delivered.txt");
-        prepare_writer(rows.remove(0), "also-delivered.txt");
-        let mut no_change_producer = rows.remove(0);
-        no_change_producer.base = Some(base.clone());
-        no_change_producer.feedback = Some(json!({
-            "round": no_change_producer.round,
-            "integration": {"outcome": "no_changes", "detail": "no file changes"}
-        }));
-        no_change_producer.status = status::APPROVED.into();
-        core.store.update_task(&no_change_producer).unwrap();
-
-        let mut finalizer = rows.remove(0);
-        finalizer.status = status::WORKING.into();
-        core.store.update_task(&finalizer).unwrap();
-        core.run_task(&conversation.id, &mut finalizer, &AtomicBool::new(false))
-            .unwrap();
-
-        assert_eq!(finalizer.status, status::APPROVED);
-        let session = core.session_worktree(&conversation.id, &project).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(session.join("delivered.txt")).unwrap(),
-            "delivered.txt\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(session.join("also-delivered.txt")).unwrap(),
-            "also-delivered.txt\n"
-        );
-        assert_eq!(git::head(&project).unwrap(), base);
-        assert_eq!(
-            core.store
-                .task_in_plan_by_id(&finalizer.plan_id, "writer")
-                .unwrap()
-                .unwrap()
-                .status,
-            status::APPROVED,
-            "producer acceptance remains available while final integration lands its result"
-        );
-
-        // Running the approved batch again writes what the user discarded. The
-        // same commit made in the same second would share the hash of the first
-        // landing and count as reported.
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        std::fs::remove_file(session.join("delivered.txt")).unwrap();
-        let mut repeated = finalizer.clone();
-        repeated.status = status::WORKING.into();
-        core.store.update_task(&repeated).unwrap();
-        core.run_task(&conversation.id, &mut repeated, &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(repeated.status, status::APPROVED);
-        assert!(session.join("delivered.txt").exists());
-
-        // A revision adds a producer to the landed batch: the same writes as
-        // its task reset, which keeps the earlier landing in the feedback.
-        prepare_writer(rows.remove(0), "late.txt");
-        let mut reopened = finalizer.clone();
-        reopened.spec["depends_on"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!("writer-late"));
-        core.store
-            .db()
-            .execute(
-                "UPDATE tasks SET spec=?2,status='queued',verdict=NULL WHERE id=?1",
-                params![reopened.id, reopened.spec.to_string()],
-            )
-            .unwrap();
-        core.store
-            .db()
-            .execute(
-                "UPDATE task_inputs SET generation=generation+1 WHERE task_id=?1",
-                [&reopened.id],
-            )
-            .unwrap();
-        let mut reopened = core
-            .store
-            .task_in_plan_by_id(&finalizer.plan_id, "final-integration")
-            .unwrap()
-            .unwrap();
-        assert!(reopened.feedback.is_some());
-        core.run_task(&conversation.id, &mut reopened, &AtomicBool::new(false))
-            .unwrap();
-
-        assert_eq!(reopened.status, status::APPROVED);
-        assert_eq!(
-            std::fs::read_to_string(session.join("late.txt")).unwrap(),
-            "late.txt\n"
-        );
-        let landings = core
-            .store
-            .events_since(&conversation.id, 0, 10_000)
-            .unwrap()
-            .into_iter()
-            .filter(|event| event.kind == "integration")
-            .count();
-        assert_eq!(landings, 3, "each landing that wrote is reported once");
-    }
 
     #[test]
     fn a_second_stop_before_review_finishes_the_interrupted_round() {
@@ -1051,47 +630,5 @@ mod integration_batch_tests {
                 "only a round with its own worker turn has invalidated already"
             );
         }
-    }
-
-    #[test]
-    fn batch_merge_surfaces_conflicts_and_git_failures_without_mutating_the_project() {
-        let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("project");
-        std::fs::create_dir(&project).unwrap();
-        crate::test_resources::git_output(&project, &["init", "-q", "-b", "main"]);
-        std::fs::write(project.join("shared.txt"), "base\n").unwrap();
-        let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-        let first_tree = directory.path().join("first");
-        let second_tree = directory.path().join("second");
-        let batch_tree = directory.path().join("batch");
-        git::add_worktree(&project, &first_tree, "test-first", &base).unwrap();
-        git::add_worktree(&project, &second_tree, "test-second", &base).unwrap();
-        git::add_worktree(&project, &batch_tree, "test-batch", &base).unwrap();
-        std::fs::write(first_tree.join("shared.txt"), "first producer\n").unwrap();
-        let first = git::commit_all(&first_tree, git::CommitPurpose::TestFixture).unwrap();
-        std::fs::write(second_tree.join("shared.txt"), "second producer\n").unwrap();
-        let second = git::commit_all(&second_tree, git::CommitPurpose::TestFixture).unwrap();
-        assert!(matches!(
-            apply_batch_delta(&batch_tree, &base, &first).unwrap(),
-            BatchDelta::Applied
-        ));
-        git::commit_all(&batch_tree, git::CommitPurpose::TestFixture).unwrap();
-        match apply_batch_delta(&batch_tree, &base, &second).unwrap() {
-            BatchDelta::Conflict(Outcome::Conflict, files) => assert_eq!(files, ["shared.txt"]),
-            _ => panic!("overlapping producer results must enter conflict repair"),
-        }
-        assert_eq!(
-            std::fs::read_to_string(batch_tree.join("shared.txt")).unwrap(),
-            "first producer\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(project.join("shared.txt")).unwrap(),
-            "base\n"
-        );
-        assert!(apply_batch_delta(&batch_tree, &base, "missing-commit").is_err());
-        assert_eq!(
-            std::fs::read_to_string(project.join("shared.txt")).unwrap(),
-            "base\n"
-        );
     }
 }

@@ -1,15 +1,11 @@
 use ratatui::layout::Rect;
 
 /// The header lines a picker wants to draw before its items.
-///
-/// `recommendation_rows` is the desired number of recommendation lines
-/// (zero, one for the team, or two including the reason). The layout may
-/// trim optional lines when the frame cannot hold them together with a
-/// drawable item row; the effective counts are reported on the layout.
+/// The layout may trim optional lines when the frame cannot hold them together
+/// with a drawable item row; what is left is reported on the layout.
 #[derive(Clone, Copy, Default)]
 pub(super) struct HeaderSpec {
     pub(super) status: bool,
-    pub(super) recommendation_rows: usize,
     pub(super) query: bool,
 }
 
@@ -23,8 +19,6 @@ pub(super) struct PickerLayout {
     pub(super) header_rows: usize,
     /// Whether the optional status line is actually drawn.
     pub(super) show_status: bool,
-    /// Recommendation lines actually drawn (0, 1 or 2).
-    pub(super) recommendation_rows: usize,
     /// Whether the query line is actually drawn.
     pub(super) show_query: bool,
     /// Whether the title row is actually drawn.
@@ -71,16 +65,13 @@ impl PickerLayout {
         };
         // Reserve one row for an actual item (or the empty-state row) and
         // drop optional overhead, lowest priority first, until that row
-        // fits. Slack and the footer go first, then the recommendation
-        // reason, the recommendation itself, the status, the title, and
-        // only then the query.
+        // fits. Slack and the footer go first, then the status, the title,
+        // and only then the query.
         while budget.overhead() + 1 > usize::from(available_height) {
             if budget.slack {
                 budget.slack = false;
             } else if budget.footer {
                 budget.footer = false;
-            } else if budget.recommendation_rows > 0 {
-                budget.recommendation_rows -= 1;
             } else if budget.status {
                 budget.status = false;
             } else if budget.title {
@@ -124,7 +115,6 @@ impl PickerLayout {
             start,
             header_rows: budget.header_rows(),
             show_status: budget.status,
-            recommendation_rows: budget.recommendation_rows,
             show_query: budget.query,
             show_title: budget.title,
             show_footer: budget.footer,
@@ -159,7 +149,6 @@ impl PickerLayout {
 
 struct Budget {
     status: bool,
-    recommendation_rows: usize,
     query: bool,
     generic_headers: usize,
     title: bool,
@@ -172,7 +161,6 @@ impl Budget {
     fn generic(header_rows: usize) -> Self {
         Self {
             status: false,
-            recommendation_rows: 0,
             query: false,
             generic_headers: header_rows,
             title: true,
@@ -184,7 +172,6 @@ impl Budget {
     fn from_spec(spec: HeaderSpec) -> Self {
         Self {
             status: spec.status,
-            recommendation_rows: spec.recommendation_rows.min(2),
             query: spec.query,
             generic_headers: 0,
             title: true,
@@ -194,10 +181,7 @@ impl Budget {
     }
 
     fn header_rows(&self) -> usize {
-        usize::from(self.status)
-            + self.recommendation_rows
-            + usize::from(self.query)
-            + self.generic_headers
+        usize::from(self.status) + usize::from(self.query) + self.generic_headers
     }
 
     fn overhead(&self) -> usize {

@@ -21,6 +21,10 @@ fn writer_spec(id: &str) -> Value {
     writer
 }
 
+fn two_writers() -> Vec<Value> {
+    vec![writer_spec("t1"), writer_spec("t2")]
+}
+
 fn two_tasks() -> Vec<Value> {
     vec![spec("t1", "Inspect"), spec("t2", "Measure")]
 }
@@ -78,9 +82,13 @@ fn record_worker_sessions(fixture: &Fixture, running: usize) {
     }
 }
 
-pub(super) fn held_tasks(team: Team, specs: &[Value], running: usize) -> (Fixture, Vec<Task>) {
+pub(super) fn held_tasks(
+    agents: AgentSet,
+    specs: &[Value],
+    running: usize,
+) -> (Fixture, Vec<Task>) {
     let mut tasks = vec![];
-    let fixture = stop_in_review(fixture(team), |fixture| {
+    let fixture = stop_in_review(fixture(agents), |fixture| {
         tasks = start_planned(fixture, specs);
         record_worker_sessions(fixture, running);
         None
@@ -200,7 +208,7 @@ fn interrupt_repair_and_review(fixture: &Fixture, task: &Task) {
 
 #[test]
 fn a_removed_task_leaves_no_attempt_claim() {
-    let (fixture, tasks) = held_tasks(Team::NoQualityGates, &two_tasks(), 2);
+    let (fixture, tasks) = held_tasks(AgentSet::NONE, &two_tasks(), 2);
     assert_eq!(claims_of(&fixture, &tasks[1]), ["turn", "task"]);
     interrupt_repair_and_review(&fixture, &tasks[1]);
 
@@ -218,7 +226,7 @@ fn a_removed_task_leaves_no_attempt_claim() {
 
 #[test]
 fn a_replaced_plan_leaves_no_attempt_claim() {
-    let (fixture, old) = held_tasks(Team::NoQualityGates, &two_tasks(), 2);
+    let (fixture, old) = held_tasks(AgentSet::NONE, &two_tasks(), 2);
     let new = start_planned(&fixture, &[spec("t3", "Replace")]);
     let fixture = restart_again(fixture);
     for task in &old {
@@ -232,7 +240,7 @@ fn a_replaced_plan_leaves_no_attempt_claim() {
 #[test]
 fn a_replaced_plan_leaves_no_claim_of_its_interrupted_audit() {
     let cancel = Arc::new(AtomicBool::new(false));
-    let fixture = stop_in_review(fixture(Team::SmallChange), |fixture| {
+    let fixture = stop_in_review(fixture(audited()), |fixture| {
         Some(start(fixture, Workflow::Audit, &cancel))
     });
     assert_eq!(claims(&fixture), ["turn", "audit"]);

@@ -700,14 +700,13 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         .as_str()
         .unwrap()
         .to_owned();
-    // This fixture owns one contained writer; Feature's specialist pipeline
-    // is exercised independently by lean_tui_rigor_semantics.
+    // This fixture owns one contained writer; the whole pipeline is exercised
+    // by lean_tui_agent_choice.
     fixture
         .client
-        .call(&Request::Conversation(ConversationRequest::SelectTeam {
+        .call(&Request::Conversation(ConversationRequest::ChooseAgents {
             conversation: conversation.clone(),
-            team: "small-change".into(),
-            reason: "Exercise one contained writer and its reviewer PTY".into(),
+            agents: support::contained_change(),
         }))
         .unwrap();
     fixture

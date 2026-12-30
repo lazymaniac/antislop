@@ -107,7 +107,7 @@ impl Core {
             self.cancel_proposed_plan(&plan.id)?;
             return Err(error);
         }
-        // Rigor can change while review is running. The authored plan remains
+        // The agents can change while review is running. The authored plan remains
         // the same; publish its current generated checks instead of old rows.
         let tasks = self.store.plan(&plan.id)?;
         if tasks.iter().any(|task| task.status != status::PROPOSED) {
@@ -226,9 +226,6 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        core.store
-            .select_team(&conversation, tasks::Team::NoQualityGates, "Report only")
-            .unwrap();
         let task = json!({"id":"analysis","title":"Analysis","goal":"Inspect the accepted scope","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Report the observed behavior"}]});
         let specs = vec![serde_json::from_value::<TaskContract>(task.clone()).unwrap()];
         let accepted = core
@@ -329,16 +326,6 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("revise_plan"), "{error}");
-        assert!(
-            core.select_rigor(&conversation, tasks::Team::Feature, "Add specialists")
-                .unwrap_err()
-                .to_string()
-                .contains("revise_plan")
-        );
-        assert_eq!(
-            core.store.team(&conversation).unwrap(),
-            tasks::Team::NoQualityGates
-        );
         let review = serde_json::from_value(json!({"approved":true})).unwrap();
         let error = core
             .publish_plan(&conversation, "Expanded scope", None, &draft, &Ok(review))
@@ -392,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn publication_uses_the_new_rigor_when_selection_changes_during_review() {
+    fn publication_uses_the_agents_chosen_during_the_review() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
@@ -405,12 +392,9 @@ mod tests {
             "id":"writer", "title":"Contained fix", "goal":"Fix the contained behavior", "kind":"implementation", "change_kind":"code",
             "acceptance_criteria":[{"id":"C1","text":"The requested behavior works"}]
         })).unwrap();
-        let specs = checked_team_plan(
-            &tasks::feature_fixture(vec![writer.clone()]),
-            &config,
-            tasks::Team::Feature,
-        )
-        .unwrap();
+        let specs = core
+            .checked_candidate_plan(&conversation, &tasks::prepared_fixture(vec![writer]), &[])
+            .unwrap();
         let original = core
             .prepare_plan(
                 &conversation,
@@ -426,18 +410,11 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        core.store
-            .select_planned_team(
-                &conversation,
-                tasks::Team::Feature,
-                "Initial recommendation",
-            )
-            .unwrap();
 
         // The reviewer retains its original snapshot while the user picks a
         // different set of generated checks. Publication must use current rows.
-        core.select_rigor(&conversation, tasks::Team::SmallChange, "Contained fix")
-            .unwrap();
+        let agents = tasks::AgentSet::NONE.with(tasks::OptionalAgent::StaticChecks);
+        core.choose_agents(&conversation, agents).unwrap();
         let review: Verdict = serde_json::from_value(json!({"approved":true})).unwrap();
         core.publish_plan(
             &conversation,
@@ -464,7 +441,7 @@ mod tests {
         for event in &events {
             view.apply(&serde_json::to_value(event).unwrap());
         }
-        assert_eq!(view.team, Some(tasks::Team::SmallChange));
+        assert_eq!(view.goal_agents(), agents);
         assert_eq!(
             view.plan_head_revision,
             core.store.plan_revision(&original.id).unwrap()
@@ -514,12 +491,9 @@ mod retention_tests {
             {"id":"map","title":"Map","goal":"Inspect inputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Inputs documented"}]},
             {"id":"build","title":"Build","goal":"Implement behavior","kind":"implementation","change_kind":"code","depends_on":["map"],"acceptance_criteria":[{"id":"C1","text":"Behavior verified"}]}
         ])).unwrap();
-        let first = crate::lean::core::plan::proposal::checked_team_plan(
-            &tasks::planned_graph(planned).unwrap(),
-            &config,
-            tasks::Team::SmallChange,
-        )
-        .unwrap();
+        let first = core
+            .checked_candidate_plan(&conversation, &tasks::planned_graph(planned).unwrap(), &[])
+            .unwrap();
         let old = core
             .prepare_plan(&conversation, &first, Some("Original scope"), &[])
             .unwrap();
@@ -554,7 +528,7 @@ mod retention_tests {
         let added = serde_json::from_value(json!([{"id":"next","title":"Next","goal":"Extend behavior","kind":"implementation","change_kind":"code","depends_on":["build"],"acceptance_criteria":[{"id":"C1","text":"Extension verified"}]}])).unwrap();
         let graph = core.submitted_graph(&conversation, added, &keep).unwrap();
         let specs = core
-            .checked_candidate_plan(&conversation, &graph, tasks::Team::SmallChange, &[])
+            .checked_candidate_plan(&conversation, &graph, &[])
             .unwrap();
         assert!(!specs.iter().any(|spec| spec.id == "build-options"));
         let next = core

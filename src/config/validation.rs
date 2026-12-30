@@ -6,7 +6,7 @@
 
 use super::{Config, Profile, ProviderKind, WorkKind, resolve_command};
 use crate::{Error, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// One actionable configuration problem, located by its canonical TOML path.
@@ -48,7 +48,7 @@ pub(crate) struct VisitCounts {
     pub providers: usize,
     pub profiles: usize,
     pub routing: usize,
-    pub gate_routes: usize,
+    pub agent_routes: usize,
 }
 
 /// One shared traversal behind both the fail-fast and the full collection.
@@ -528,48 +528,37 @@ fn validate_routing(config: &Config, collector: &mut Collector) {
     if collector.stopped() {
         return;
     }
-    for kind in [WorkKind::Options, WorkKind::Planning] {
-        if collector.stopped() {
-            return;
-        }
-        if !config.routing.contains_key(&kind) {
-            let kind_name = crate::lean::tasks::work_kind_name(kind).to_owned();
-            let message = if kind == WorkKind::Options {
-                "routing.options is required by rigor teams; \
-                 add an options route with executor and reviewer profiles"
-            } else {
-                "routing.planning is required: the planner drafts every plan with its executor profile"
-            };
-            collector.push(vec!["routing".into(), kind_name], message);
-        }
+    if !config.routing.contains_key(&WorkKind::Planning) {
+        collector.push(
+            vec!["routing".into(), "planning".into()],
+            "routing.planning is required: the planner drafts every plan with its executor profile",
+        );
     }
     if !collector.stopped() {
-        require_gate_routes(config, collector);
+        require_optional_agent_routes(config, collector);
     }
 }
 
-fn require_gate_routes(config: &Config, collector: &mut Collector) {
-    for kind in crate::lean::tasks::GATE_KINDS
+fn require_optional_agent_routes(config: &Config, collector: &mut Collector) {
+    use crate::lean::tasks::{OPTIONAL_ROUTES, OptionalAgent};
+    let kinds: BTreeSet<_> = OptionalAgent::ALL
         .into_iter()
-        .chain(
-            crate::lean::tasks::FEATURE_SPECIALISTS
-                .iter()
-                .map(|agent| agent.kind),
-        )
-        // Advisory kinds (e.g. ui_design) are consulted on demand and must not
-        // require a `[routing.<kind>]` table in existing user configurations.
-        .filter(|kind| !crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(kind))
-    {
+        .filter_map(OptionalAgent::kind)
+        .collect();
+    for kind in kinds {
+        if OPTIONAL_ROUTES.contains(&kind) {
+            continue;
+        }
         if collector.stopped() {
             return;
         }
-        collector.counts.gate_routes += 1;
+        collector.counts.agent_routes += 1;
         if !config.routing.contains_key(&kind) {
             let name = crate::lean::tasks::work_kind_name(kind);
             collector.push(
                 vec!["routing".into(), name.to_owned()],
                 format!(
-                    "rigor teams need {name} work; \
+                    "an agent that can be chosen for a goal does {name} work; \
                      add a [routing.{name}] table with an executor and a reviewer"
                 ),
             );

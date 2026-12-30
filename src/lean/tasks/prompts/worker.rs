@@ -155,9 +155,7 @@ fn worker_criteria(task: &TaskContract) -> String {
 }
 
 fn worker_change_rules(task: &TaskContract) -> &'static str {
-    if is_report_only_review_task(task) {
-        prompts::READ_ONLY_CODE_REVIEW_WORKER_RULES
-    } else if task.changes_code() {
+    if task.changes_code() {
         prompts::WRITER_CHANGE_RULES
     } else if task.change_kind() == ChangeKind::Artifact {
         ""

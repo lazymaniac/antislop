@@ -346,8 +346,7 @@ mod tests {
     use crate::lean::risks::default_for_task;
 
     #[test]
-    fn completed_prompt_layers_preserve_contracts_and_measure_sections_for_every_rigor_and_session()
-    {
+    fn completed_prompt_layers_preserve_contracts_and_measure_sections_for_every_session() {
         let (directory, core, conversation) = crate::lean::agent_tools::tests::core();
         git::ok(
             directory.path(),
@@ -356,7 +355,7 @@ mod tests {
         .unwrap();
         std::fs::write(directory.path().join(".gitignore"), "state/\n").unwrap();
         git::commit_all(directory.path(), git::CommitPurpose::TestFixture).unwrap();
-        for team in tasks::Team::ALL {
+        for agents in [tasks::AgentSet::NONE, tasks::AgentSet::default()] {
             for delivery in ["none", "artifact", "untracked", "code"] {
                 let contract: TaskContract = serde_json::from_value(json!({
                     "id":"subject", "title":"Subject", "goal":"GOAL_SENTINEL preserve e\u{301} and 👩‍💻",
@@ -366,8 +365,11 @@ mod tests {
                     "acceptance_criteria":[{"id":"C1","text":"CRITERION_SENTINEL retains every qualifier"}],
                     "planning_inputs":["planning:REVIEW_ONLY_SENTINEL"],
                 })).unwrap();
-                let specs =
-                    crate::lean::core::plan::helpers::finalize_team_plan(vec![contract], team);
+                let specs = crate::lean::core::plan::helpers::finalize_plan(
+                    vec![contract],
+                    agents,
+                    &Default::default(),
+                );
                 let tasks = core
                     .store
                     .add_plan(
@@ -494,8 +496,7 @@ mod tests {
                         assert_eq!(
                             prompt.matches("GOAL_SENTINEL").count(),
                             1,
-                            "{} {delivery} {start:?}",
-                            team.name()
+                            "{agents} {delivery} {start:?}"
                         );
                         assert_eq!(prompt.matches("CRITERION_SENTINEL").count(), 1);
                         if reviewer {
@@ -571,19 +572,9 @@ mod tests {
             "acceptance_criteria":[{"id":"C1","text":"The boundary holds"}],
         }))
         .unwrap();
-        let specs = crate::lean::core::plan::helpers::finalize_team_plan(
-            vec![contract],
-            tasks::Team::SmallChange,
-        );
         let tasks = core
             .store
-            .add_plan(
-                &conversation,
-                &specs
-                    .iter()
-                    .map(|s| serde_json::to_value(s).unwrap())
-                    .collect::<Vec<_>>(),
-            )
+            .add_plan(&conversation, &[serde_json::to_value(contract).unwrap()])
             .unwrap();
         let task = tasks
             .iter()

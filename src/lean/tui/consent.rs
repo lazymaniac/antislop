@@ -260,12 +260,7 @@ fn centered(area: Rect) -> Rect {
     } else {
         area.height.saturating_sub(4).min(28)
     };
-    Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    )
+    super::layout::centered_rect(area, width, height)
 }
 
 #[cfg(test)]

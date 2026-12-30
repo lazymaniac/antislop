@@ -34,7 +34,7 @@ fn held(fixture: Fixture) -> Fixture {
 
 #[test]
 fn a_cut_off_runtime_consultation_holds_once_and_leaves_no_claim() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     force_stop(&fixture);
     settled(&fixture);
     assert!(pending(&fixture).is_empty(), "{:?}", pending(&fixture));
@@ -45,7 +45,7 @@ fn a_cut_off_runtime_consultation_holds_once_and_leaves_no_claim() {
 
 #[test]
 fn a_cut_off_planner_consultation_holds_through_the_planners_claim_only() {
-    let fixture = consulting("ui_design", true);
+    let fixture = planner_consulting();
     force_stop(&fixture);
     settled(&fixture);
     let fixture = held(fixture);
@@ -56,26 +56,8 @@ fn a_cut_off_planner_consultation_holds_through_the_planners_claim_only() {
 }
 
 #[test]
-fn a_cut_off_advisory_consultation_of_a_proposed_plan_holds_nothing() {
-    let fixture = fixture_consulting("ui_design", &[".consult", ".advisory"]);
-    wait_for("the plan was not proposed beside the consultation", || {
-        !events(&fixture, "plan_proposed").is_empty()
-            && running_roles(&fixture)
-                .iter()
-                .all(|role| role.starts_with("planning-ui_design:"))
-    });
-    assert_eq!(running_roles(&fixture).len(), 1);
-    force_stop(&fixture);
-    settled(&fixture);
-    assert!(pending(&fixture).is_empty(), "{:?}", pending(&fixture));
-    let fixture = restart(fixture);
-    assert!(!fixture.core.store.paused(&fixture.conversation).unwrap());
-    assert_eq!(notices(&fixture, HELD), 0);
-}
-
-#[test]
 fn a_request_no_agent_was_asked_is_held_by_the_next_start() {
-    let fixture = fixture(Team::Feature);
+    let fixture = fixture(AgentSet::default());
     write_planner_cli(&fixture);
     confirm_interview(&fixture);
     force_stop(&fixture);
@@ -86,7 +68,7 @@ fn a_request_no_agent_was_asked_is_held_by_the_next_start() {
 
 #[test]
 fn a_stop_between_two_consultations_is_held_by_the_next_start() {
-    let fixture = consulting("analysis", false);
+    let fixture = consulting("analysis");
     std::fs::write(fixture.core.state.join("stopped"), []).unwrap();
     std::fs::remove_file(beside_cli(&fixture, ".hold_consultation")).unwrap();
     settled(&fixture);
@@ -104,7 +86,7 @@ fn a_stop_between_two_consultations_is_held_by_the_next_start() {
 
 #[test]
 fn an_unreadable_conversation_does_not_prevent_the_start() {
-    let fixture = fixture(Team::Feature);
+    let fixture = fixture(AgentSet::default());
     confirm_interview(&fixture);
     let unreadable = "UPDATE messages SET author=x'00'";
     fixture.core.store.db().execute(unreadable, []).unwrap();
@@ -116,7 +98,7 @@ fn an_unreadable_conversation_does_not_prevent_the_start() {
 
 #[test]
 fn what_a_stopped_consultation_delivers_late_is_rejected() {
-    let fixture = consulting("architecture", false);
+    let fixture = consulting("architecture");
     let store = &fixture.core.store;
     let query = "SELECT id FROM turns WHERE status='running'";
     let turn: String = store.db().query_row(query, [], |row| row.get(0)).unwrap();
@@ -136,7 +118,7 @@ fn what_a_stopped_consultation_delivers_late_is_rejected() {
 
 #[test]
 fn a_resumed_planner_request_whose_preparation_fails_is_not_asked_again() {
-    let fixture = fixture(Team::Feature);
+    let fixture = fixture(AgentSet::default());
     confirm_interview(&fixture);
     let store = &fixture.core.store;
     let asked = store.messages_after(&fixture.conversation, 0).unwrap();
@@ -156,7 +138,7 @@ fn a_resumed_planner_request_whose_preparation_fails_is_not_asked_again() {
 
 #[test]
 fn a_request_waiting_for_a_parked_consultation_holds_nothing() {
-    let fixture = fixture(Team::Feature);
+    let fixture = fixture(AgentSet::default());
     write_planner_cli(&fixture);
     let limit = "You've hit your usage limit\n";
     std::fs::write(beside_cli(&fixture, ".refusal"), limit).unwrap();

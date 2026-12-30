@@ -1022,7 +1022,7 @@ print(json.dumps({{'event':'result', 'result':{{'conversation_id':role, 'status'
         "tests/lean_tui_navigation_sequence.rs",
         "tests/lean_tui_recovery_sequence.rs",
         "tests/lean_tui_message_sequences.rs",
-        "tests/lean_tui_rigor_semantics.rs",
+        "tests/lean_tui_agent_choice.rs",
         "tests/lean_tui_plan_consent.rs",
     ];
     let mut specs: Vec<TaskContract> = (0..=targets.len())

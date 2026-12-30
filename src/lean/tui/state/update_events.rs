@@ -126,7 +126,6 @@ impl App {
             }
         }
         self.open_pending_plan(manual_plan);
-        self.sync_rigor_recommendation();
         self.autofocus_empty_session();
     }
 

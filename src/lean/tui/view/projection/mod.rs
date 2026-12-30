@@ -35,7 +35,10 @@ pub(super) fn apply(
             conversation::on_scope_confirmation_requested(view, payload)
         }
         "interview_question" => conversation::on_interview_question(view, payload),
-        "code_review_fix_started" => conversation::close_question(view),
+        "code_review_fix_started" => {
+            conversation::close_question(view);
+            conversation::forget_agents(view);
+        }
         "interview_reframing" => conversation::on_interview_reframing(view, payload),
         "session_started" => conversation::on_session_started(view, payload),
         "session_completed" => conversation::on_session_completed(view, event, payload),
@@ -43,7 +46,7 @@ pub(super) fn apply(
         "session_cleanup_pending" | "notice" | "runtime_activation" => {
             reviews::on_notice(view, payload)
         }
-        "team_selected" => conversation::on_team_selected(view, payload),
+        "agents_chosen" => conversation::on_agents_chosen(view, payload),
         "agent_final" => agents::on_agent_final(view, payload, turn),
         "planning_progress" => conversation::on_planning_progress(view, payload),
         "workflow" => conversation::on_workflow(view, event, payload),

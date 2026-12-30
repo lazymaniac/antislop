@@ -32,7 +32,7 @@ impl PlanView {
         self.task_rects.clear();
         self.task_area = Rect::default();
         self.button_rects = [Rect::default(); 5];
-        self.regime_rect = Rect::default();
+        self.agents_rect = Rect::default();
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme.overlay()), area);
         if let Some(navigation) = history_navigation
@@ -137,21 +137,21 @@ impl PlanView {
         } else {
             let separator = "  /  ";
             let key = if self.held { "" } else { " [M]" };
-            let regime = format!("regime: {}{key}", view.rigor_label());
+            let label = format!("{}{key}", view.agents_label());
             let prefix_w = unicode_width::UnicodeWidthStr::width(heading)
                 + unicode_width::UnicodeWidthStr::width(separator);
-            let regime_w = unicode_width::UnicodeWidthStr::width(regime.as_str());
+            let label_w = unicode_width::UnicodeWidthStr::width(label.as_str());
             if header_row.height > 0 && prefix_w < usize::from(header_row.width) {
                 let x = header_row.x.saturating_add(prefix_w as u16);
                 let avail = usize::from(header_row.right().saturating_sub(x));
-                let w = regime_w.min(avail) as u16;
-                self.regime_rect = Rect::new(x, header_row.y, w, 1);
+                let w = label_w.min(avail) as u16;
+                self.agents_rect = Rect::new(x, header_row.y, w, 1);
             }
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(heading, theme.text().add_modifier(Modifier::BOLD)),
                     Span::styled(separator, theme.dim()),
-                    Span::styled(regime, theme.accent()),
+                    Span::styled(label, theme.accent()),
                 ])),
                 header_row,
             );
@@ -165,7 +165,7 @@ impl PlanView {
                         .style(theme.accent()),
                     header_row,
                 );
-                self.regime_rect = Rect::default();
+                self.agents_rect = Rect::default();
             }
             return None;
         }

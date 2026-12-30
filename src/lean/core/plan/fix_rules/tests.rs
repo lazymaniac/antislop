@@ -4,7 +4,7 @@ use crate::lean::code_review::{
     Choices, FindingState, FixScope, NewFinding, Origin, Scope, Severity,
 };
 use crate::lean::store::{NewCodeReview, NewFix, NewReviewPart, PartDone, PartKind};
-use crate::lean::tasks::{Team, status};
+use crate::lean::tasks::{AgentSet, status};
 use serde_json::json;
 use std::slice;
 use std::sync::Arc;
@@ -83,7 +83,7 @@ fn fix_session(core: &Core, project: &str) -> String {
     let fix = NewFix {
         review: &review,
         conversation: &session,
-        team: Team::SmallChange,
+        agents: AgentSet::default(),
         findings: &[&finding],
         scope: &scope,
         base: "main",

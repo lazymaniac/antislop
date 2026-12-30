@@ -2,6 +2,7 @@
 // Every operation has a populated example; defaults lists fields accepted when absent.
 // Keep these literal expectations reviewed separately from production declarations.
 use super::*;
+use crate::lean::tasks::{AgentSet, OptionalAgent};
 pub(super) mod code_review;
 pub(super) struct Fixture {
     pub request: Request,
@@ -620,13 +621,12 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
-            request: Request::Conversation(ConversationRequest::SelectTeam {
+            request: Request::Conversation(ConversationRequest::ChooseAgents {
                 conversation: "c".into(),
-                team: "team".into(),
-                reason: "reason".into(),
+                agents: AgentSet::NONE.with(OptionalAgent::StaticChecks),
             }),
-            expected: json!({"op":"select_team","conversation":"c","team":"team","reason":"reason"}),
-            defaults: json!({"reason":""}),
+            expected: json!({"op":"choose_agents","conversation":"c","agents":["static_checks"]}),
+            defaults: json!({}),
             optional: &[],
             omitted: &[],
         },

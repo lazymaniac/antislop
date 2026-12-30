@@ -67,13 +67,15 @@ pub(super) fn finish(
             markdown,
             title,
             branch,
+            agents,
         } if context.interviewing => {
-            core.store.interview_summary_with_title(
-                conversation,
-                &markdown,
-                &title,
-                context.upto,
-            )?;
+            let requirements = store::Requirements {
+                summary: &markdown,
+                title: &title,
+                agents: &agents,
+            };
+            core.store
+                .record_requirements(conversation, &requirements, context.upto)?;
             start_session_branch(core, context, &branch)?;
         }
         TurnResult::Plan { .. } => {
@@ -126,11 +128,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn with_final_report(
-        approved: bool,
-        code_review: bool,
-        test: impl FnOnce(&Arc<Core>, &str, &str, u64, u64),
-    ) {
+    fn with_rejected_report(test: impl FnOnce(&Arc<Core>, &str, &str, u64, u64)) {
         let directory = tempfile::tempdir().unwrap();
         let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap().id;
@@ -161,7 +159,7 @@ mod tests {
                 Some(plan),
                 "audit",
                 &json!({
-                    "approved":approved,"code_review":code_review,
+                    "approved":false,
                     "findings":[{"issue":"Missing test evidence"},{"issue":"Missing outcome"}],
                     "report":"Independent report",
                 }),
@@ -176,7 +174,7 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_dispositions_in_the_same_turn_and_checks_each_forwarded_finding() {
-        with_final_report(false, false, |core, conversation, plan, audit, message| {
+        with_rejected_report(|core, conversation, plan, audit, message| {
             let turn = core
                 .store
                 .start_turn(conversation, ORCHESTRATOR, "fixture", message, Some(plan))
@@ -252,7 +250,7 @@ mod tests {
     #[test]
     fn a_question_keeps_the_bound_audit_pending_and_a_later_unpublished_audit_does_not_replace_it()
     {
-        with_final_report(false, false, |core, conversation, plan, audit, message| {
+        with_rejected_report(|core, conversation, plan, audit, message| {
             let turn = core
                 .store
                 .start_turn(conversation, ORCHESTRATOR, "fixture", message, Some(plan))
@@ -323,62 +321,6 @@ mod tests {
                     .handoff
                     .audit,
                 Some(audit)
-            );
-        });
-    }
-
-    #[test]
-    fn an_approved_code_review_can_report_defects_without_remediation() {
-        with_final_report(true, true, |core, conversation, plan, audit, message| {
-            let turn = core
-                .store
-                .start_turn(conversation, ORCHESTRATOR, "fixture", message, Some(plan))
-                .unwrap();
-            let receipt = core
-                .agent_tool(
-                    conversation,
-                    ORCHESTRATOR,
-                    &turn.id,
-                    "finish_turn",
-                    &json!({
-                        "text":"Review wykazało dwa problemy."
-                    }),
-                )
-                .unwrap();
-            let result: TurnResult = serde_json::from_value(receipt["result"].clone()).unwrap();
-            let context = prepare(core, conversation, message, None).unwrap();
-            let prompt = super::super::render_prompt(
-                core,
-                &context,
-                crate::lean::prompt_context::SessionContext {
-                    start: crate::lean::prompt_context::SessionStart::Resumed,
-                    restarted: false,
-                    switched: false,
-                },
-                &mut Default::default(),
-                false,
-            )
-            .unwrap();
-            assert!(prompt.contains("Read the final auditor report with read_audit"));
-            assert!(!prompt.contains("Use reported"));
-            finish(
-                core,
-                &context,
-                &result.encode().unwrap(),
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            assert_eq!(
-                core.store
-                    .audit_reply_received(conversation, plan, audit)
-                    .unwrap(),
-                Some(true)
-            );
-            assert!(
-                core.store
-                    .messages_by(conversation, REPLAN, 0)
-                    .unwrap()
-                    .is_empty()
             );
         });
     }

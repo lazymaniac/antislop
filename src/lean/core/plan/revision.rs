@@ -2,7 +2,6 @@
 use crate::lean::prompts;
 use crate::lean::store::{InterruptionClaim, PlanRevision};
 use crate::lean::*;
-use rusqlite::OptionalExtension;
 
 mod acceptance;
 mod resume;
@@ -58,92 +57,6 @@ impl<'a> RevisionRegistration<'a> {
 }
 
 impl Core {
-    /// Change generated checks in the existing graph without invoking planning.
-    pub(in crate::lean) fn select_rigor(
-        self: &Arc<Self>,
-        conversation: &str,
-        team: tasks::Team,
-        reason: &str,
-    ) -> Result<bool> {
-        let changing = self.locks.turn(conversation, "rigor-change");
-        let _changing = changing.lock().expect("conversation rigor change");
-        let (baseline, revision, specs, accepted) = {
-            let _graph = self.locks.graph();
-            let baseline = self.store.latest_plan(conversation)?;
-            let Some(plan) = baseline.first() else {
-                return self
-                    .store
-                    .select_team(conversation, team, reason)
-                    .map(|_| false);
-            };
-            let accepted =
-                self.store.accepted_plan(conversation)?.as_deref() == Some(&plan.plan_id);
-            let current = baseline
-                .iter()
-                .map(|task| serde_json::from_value(task.spec.clone()))
-                .collect::<std::result::Result<Vec<TaskContract>, _>>()?;
-            if team == tasks::Team::Feature
-                && tasks::validate_feature_pipeline(&current, &Default::default()).is_err()
-            {
-                if accepted {
-                    self.store.select_team(conversation, team, reason)?;
-                    self.store.add_message(
-                        conversation,
-                        REPLAN,
-                        &format!(
-                            prompts::template!(FEATURE_UPGRADE_REVISION),
-                            plan.plan_id,
-                            reason = reason
-                        ),
-                    )?;
-                    return Ok(true);
-                }
-                self.ensure_replacement_plan_allowed(conversation)?;
-                self.store.select_team(conversation, team, reason)?;
-                drop(_graph);
-                self.request_replan(
-                    conversation,
-                    &format!(prompts::template!(FEATURE_UPGRADE_REPLAN), reason = reason),
-                )?;
-                return Ok(true);
-            }
-            if self.store.team(conversation)? == team
-                || (!accepted && baseline.iter().any(|task| task.status != status::PROPOSED))
-            {
-                return self
-                    .store
-                    .select_team(conversation, team, reason)
-                    .map(|_| false);
-            }
-            let specs = super::proposal::checked_team_plan(&current, &self.config_snapshot(), team)
-                .map_err(Error::Invalid)?;
-            if current == specs {
-                return self
-                    .store
-                    .select_team(conversation, team, reason)
-                    .map(|_| false);
-            }
-            let revision = PlanRevision::new(
-                plan.plan_id.clone(),
-                self.store.plan_revision(&plan.plan_id)?,
-                format!("Rigor changed to `{}`: {reason}", team.name()),
-            );
-            (baseline, revision, specs, accepted)
-        };
-        self.apply_direct_revision(
-            conversation,
-            &revision,
-            &baseline,
-            &specs,
-            review::DirectRevision::Rigor(team, reason),
-            accepted,
-        )?;
-        if accepted {
-            self.maybe_continue_plan(conversation, &revision.plan)?;
-        }
-        Ok(false)
-    }
-
     pub(in crate::lean) fn submit_revision(
         self: &Arc<Self>,
         conversation: &str,
@@ -555,40 +468,14 @@ impl Core {
         revision: &PlanRevision,
         baseline: &[Task],
     ) -> Result<Vec<TaskContract>> {
-        let team = self
-            .store
-            .team(&self.store.plan_conversation(&revision.plan)?)?;
-        let merged = revision.merge(baseline)?;
-        let version: Option<i64> = self.store.db().query_row(
-            "SELECT json_extract(payload,'$.team_version') FROM events WHERE plan_id=?1 AND kind='plan_proposed' ORDER BY seq DESC LIMIT 1",
-            [&revision.plan], |row| row.get(0),
-        ).optional()?.flatten();
-        let specs = if team == tasks::Team::Feature && version.unwrap_or(0) >= 4 {
-            self.candidate_plan(
-                &self.store.plan_conversation(&revision.plan)?,
-                &merged,
-                team,
-                &revision.redo,
-            )?
-        } else if team == tasks::Team::NoQualityGates {
-            tasks::finalize_no_quality_gates(merged)
-        } else {
-            let specs = tasks::with_team_gates(merged, team);
-            if team.options() {
-                tasks::with_options(specs)
-            } else {
-                tasks::without_options(specs)
-            }
-        };
-        tasks::validate(&specs)?;
         let conversation = self.store.plan_conversation(&revision.plan)?;
+        let merged = revision.merge(baseline)?;
+        let specs = self.candidate_plan(&conversation, &merged, &revision.redo)?;
+        tasks::validate(&specs)?;
         self.check_fix_plan(&conversation, &specs, revision.scope.is_some())?;
         self.store
             .check_finding_actions(&conversation, revision, baseline, &specs)?;
         self.store.validate_result_inputs(&conversation, &specs)?;
-        for task in &specs {
-            self.check_planning_task_inputs(&conversation, PLANNER, "", task)?;
-        }
         Ok(specs)
     }
 
@@ -947,9 +834,6 @@ mod tests {
             .create_conversation(directory.path().to_str().unwrap())
             .unwrap()
             .id;
-        core.store
-            .select_planned_team(&conversation, tasks::Team::Feature, "feature")
-            .unwrap();
 
         let producer = |id: &str| -> TaskContract {
             serde_json::from_value(json!({
@@ -1329,7 +1213,8 @@ mod tests {
             "acceptance_criteria":[{"id":"C1","text":"The requested behavior is implemented"}]
         }))
         .unwrap();
-        let initial = tasks::with_options(tasks::with_required_agents(vec![owner]));
+        let initial =
+            tasks::with_options(tasks::with_gates(vec![owner], tasks::AgentSet::default()));
         let baseline = store
             .add_plan(
                 &conversation,
@@ -1372,185 +1257,6 @@ mod tests {
     }
 
     #[test]
-    fn small_change_revisions_keep_the_selected_gates_for_existing_and_new_writers() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = Config::example();
-        let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
-        core.store
-            .select_planned_team(&conversation, tasks::Team::SmallChange, "contained fix")
-            .unwrap();
-        let writer: TaskContract = serde_json::from_value(json!({
-            "id":"writer", "title":"Writer", "goal":"Fix contained behavior", "kind":"implementation", "change_kind":"code",
-            "acceptance_criteria":[{"id":"C1","text":"The behavior works"}]
-        })).unwrap();
-        let initial = crate::lean::core::plan::proposal::checked_team_plan(
-            std::slice::from_ref(&writer),
-            &config,
-            tasks::Team::SmallChange,
-        )
-        .unwrap();
-        // Publication's rigor check must be idempotent for a generated graph.
-        assert_eq!(
-            crate::lean::core::plan::proposal::checked_team_plan(
-                &initial,
-                &config,
-                tasks::Team::SmallChange
-            )
-            .unwrap(),
-            initial
-        );
-        let baseline = core
-            .store
-            .add_plan(
-                &conversation,
-                &initial
-                    .iter()
-                    .map(|spec| serde_json::to_value(spec).unwrap())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
-        let mut new_writer = writer.clone();
-        new_writer.id = "new-writer".into();
-        new_writer.depends_on = vec!["writer".into()];
-        let mut revision = PlanRevision {
-            tasks: vec![new_writer],
-            ..PlanRevision::new(baseline[0].plan_id.clone(), 0, "Add a follow-up fix".into())
-        };
-        for _ in 0..2 {
-            let revised = core.revised_specs(&revision, &baseline).unwrap();
-            let gates = revised
-                .iter()
-                .filter(|spec| spec.quality_gate)
-                .map(|spec| spec.kind)
-                .collect::<BTreeSet<_>>();
-            assert_eq!(
-                gates,
-                tasks::Team::SmallChange.gates().iter().copied().collect()
-            );
-            assert_eq!(
-                core.store.team(&conversation).unwrap(),
-                tasks::Team::SmallChange
-            );
-            revision.tasks[0].goal.push_str(" with updated details");
-        }
-        let writer_id = baseline
-            .iter()
-            .find(|task| task.spec["id"] == "writer")
-            .unwrap()
-            .id
-            .clone();
-        for team in [
-            tasks::Team::Feature,
-            tasks::Team::SecurityFix,
-            tasks::Team::Refactoring,
-            tasks::Team::SmallChange,
-        ] {
-            let replanning = core
-                .select_rigor(&conversation, team, "User changed quality checks")
-                .unwrap();
-            if team == tasks::Team::Feature {
-                assert!(replanning);
-                assert!(
-                    core.store
-                        .messages_by(&conversation, REPLAN, 0)
-                        .unwrap()
-                        .len()
-                        == 1
-                );
-                continue;
-            }
-            let current = core.store.plan(&revision.plan).unwrap();
-            let specs = current
-                .iter()
-                .map(|task| serde_json::from_value::<TaskContract>(task.spec.clone()).unwrap())
-                .collect::<Vec<_>>();
-            tasks::validate(&specs).unwrap();
-            assert_eq!(
-                core.store.latest_plan(&conversation).unwrap()[0].plan_id,
-                revision.plan
-            );
-            let current_writer = current.iter().find(|task| task.id == writer_id).unwrap();
-            let mut contract: TaskContract =
-                serde_json::from_value(current_writer.spec.clone()).unwrap();
-            contract.depends_on.clear();
-            assert_eq!(contract, writer);
-            assert!(current.iter().all(|task| task.status == status::PROPOSED));
-            let gates = specs
-                .iter()
-                .filter(|spec| spec.quality_gate)
-                .map(|spec| spec.kind)
-                .collect::<BTreeSet<_>>();
-            assert_eq!(gates, team.gates().iter().copied().collect());
-            assert_eq!(
-                specs
-                    .iter()
-                    .any(|spec| spec.options_for.as_deref() == Some("writer")),
-                team.options()
-            );
-        }
-        let snapshot = core.store.plan(&revision.plan).unwrap();
-        let head = core.store.plan_revision(&revision.plan).unwrap();
-        core.select_rigor(
-            &conversation,
-            tasks::Team::SmallChange,
-            "Confirm existing rigor",
-        )
-        .unwrap();
-        assert_eq!(core.store.plan(&revision.plan).unwrap(), snapshot);
-        assert_eq!(core.store.plan_revision(&revision.plan).unwrap(), head);
-        let error = core
-            .select_rigor(&conversation, tasks::Team::Research, "Switch to research")
-            .unwrap_err();
-        assert!(error.to_string().contains("changes no code"), "{error}");
-        assert_eq!(
-            core.store.team(&conversation).unwrap(),
-            tasks::Team::SmallChange
-        );
-        assert_eq!(core.store.plan(&revision.plan).unwrap(), snapshot);
-
-        // Failed persistence rolls back both the graph and the selected rigor.
-        core.store.db().execute_batch("CREATE TRIGGER fail_rigor BEFORE UPDATE ON teams BEGIN SELECT RAISE(ABORT,'rigor write failed'); END;").unwrap();
-        let events_before = core
-            .store
-            .events_since(&conversation, 0, 1000)
-            .unwrap()
-            .len();
-        let error = core
-            .select_rigor(&conversation, tasks::Team::Feature, "Full checks")
-            .unwrap_err();
-        assert!(error.to_string().contains("rigor write failed"), "{error}");
-        assert_eq!(
-            core.store.team(&conversation).unwrap(),
-            tasks::Team::SmallChange
-        );
-        assert_eq!(core.store.plan(&revision.plan).unwrap(), snapshot);
-        assert_eq!(core.store.plan_revision(&revision.plan).unwrap(), head);
-        let events = core.store.events_since(&conversation, 0, 1000).unwrap();
-        assert_eq!(events.len(), events_before);
-        assert!(events.iter().all(|event| !matches!(
-            event.kind.as_str(),
-            "plan_rejected" | "plan_invalid" | "turn_started"
-        )));
-        assert!(core.is_idle(&conversation));
-        assert_eq!(
-            core.store
-                .db()
-                .query_row(
-                    "SELECT count(*) FROM plans WHERE conversation_id=?1",
-                    [&conversation],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            1
-        );
-    }
-
-    #[test]
     fn revision_adds_multi_producer_writer_with_acyclic_options_dependency() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::example();
@@ -1561,9 +1267,6 @@ mod tests {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
-        core.store
-            .select_planned_team(&conversation, tasks::Team::Feature, "feature")
-            .unwrap();
 
         let code_task = |id: &str, depends_on: &[&str]| -> TaskContract {
             serde_json::from_value(json!({
@@ -1603,8 +1306,11 @@ mod tests {
             }))
             .unwrap(),
         ];
-        let mut initial =
-            crate::lean::core::plan::helpers::finalize_team_plan(producers, tasks::Team::Feature);
+        let mut initial = crate::lean::core::plan::helpers::finalize_plan(
+            producers,
+            tasks::AgentSet::default(),
+            &Default::default(),
+        );
         let gate_ids = initial
             .iter()
             .filter(|spec| spec.quality_gate)
@@ -1708,180 +1414,13 @@ mod tests {
                 .filter(|spec| spec.quality_gate)
                 .map(|spec| spec.kind)
                 .collect::<BTreeSet<_>>(),
-            tasks::Team::Feature.gates().iter().copied().collect()
+            tasks::GATES.iter().map(|gate| gate.kind).collect()
         );
         assert!(revised.iter().filter(|spec| spec.quality_gate).all(|gate| {
             revised
                 .iter()
                 .all(|spec| spec.options_for.as_deref() != Some(&gate.id))
         }));
-    }
-
-    #[test]
-    fn legacy_feature_graph_is_pinned_across_reopen_and_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = Config::example();
-        let state = dir.path().join("state");
-        let core = Core::open(&state, config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
-        core.store
-            .select_planned_team(&conversation, tasks::Team::Feature, "Legacy selection")
-            .unwrap();
-        core.store
-            .db()
-            .execute(
-                "UPDATE teams SET version=3 WHERE conversation_id=?1",
-                [&conversation],
-            )
-            .unwrap();
-        let specs = tasks::with_options(tasks::with_team_gates(
-            vec![contract(true, &[])],
-            tasks::Team::Feature,
-        ));
-        let baseline = core
-            .store
-            .add_plan(
-                &conversation,
-                &specs
-                    .iter()
-                    .map(|s| serde_json::to_value(s).unwrap())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
-        let plan = baseline[0].plan_id.clone();
-        core.store
-            .append_event(
-                &conversation,
-                None,
-                Some(&plan),
-                "plan_proposed",
-                &json!({"plan":plan,"team_version":3}),
-            )
-            .unwrap();
-        drop(core);
-        let core = Core::open(&state, config).unwrap();
-        assert_eq!(core.store.plan(&plan).unwrap(), baseline);
-        let version: u32 = core
-            .store
-            .db()
-            .query_row(
-                "SELECT version FROM teams WHERE conversation_id=?1",
-                [&conversation],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(version, 3);
-        let revision = PlanRevision::new(plan.clone(), 0, "Refresh legacy wording".into());
-        let revised = core.revised_specs(&revision, &baseline).unwrap();
-        assert_eq!(revised, specs);
-        core.store
-            .append_event(
-                &conversation,
-                None,
-                Some(&plan),
-                "plan_proposed",
-                &json!({"plan":plan,"team_version":5}),
-            )
-            .unwrap();
-        let revised = core.revised_specs(&revision, &baseline).unwrap();
-        assert_eq!(revised, specs);
-    }
-
-    #[test]
-    fn rigor_change_preserves_completed_authored_work_in_an_accepted_plan() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = Config::example();
-        let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
-        core.store
-            .select_planned_team(&conversation, tasks::Team::SmallChange, "Contained fix")
-            .unwrap();
-        let specs = crate::lean::core::plan::proposal::checked_team_plan(
-            &[contract(true, &[])],
-            &config,
-            tasks::Team::SmallChange,
-        )
-        .unwrap();
-        let mut baseline = core
-            .store
-            .add_plan(
-                &conversation,
-                &specs
-                    .iter()
-                    .map(|spec| serde_json::to_value(spec).unwrap())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
-        let plan = baseline[0].plan_id.clone();
-        for task in &mut baseline {
-            task.status = status::QUEUED.into();
-            core.store.update_task(task).unwrap();
-        }
-        let writer = baseline
-            .iter_mut()
-            .find(|task| task.spec["id"] == "local")
-            .unwrap();
-        writer.status = status::APPROVED.into();
-        writer.report = Some("Completed implementation".into());
-        writer.base = Some("base-checkpoint".into());
-        writer.result = Some("completed-checkpoint".into());
-        core.store.update_task(writer).unwrap();
-        let writer = core.store.task_by_id(&writer.id).unwrap().unwrap();
-        core.store
-            .db()
-            .execute(
-                "INSERT INTO plan_activations(plan_id,conversation_id) VALUES(?1,?2)",
-                rusqlite::params![plan, conversation],
-            )
-            .unwrap();
-        // Keep scheduling separate from this graph-update assertion.
-        core.activity
-            .plans
-            .lock()
-            .unwrap()
-            .insert(conversation.clone(), Arc::new(AtomicBool::new(false)));
-        core.select_rigor(&conversation, tasks::Team::Feature, "Full checks")
-            .unwrap();
-        assert_eq!(core.store.task_by_id(&writer.id).unwrap().unwrap(), writer);
-        let current = core.store.plan(&plan).unwrap();
-        assert!(
-            current
-                .iter()
-                .any(|task| task.spec["quality_gate"] == true && task.status == status::QUEUED)
-        );
-        assert!(
-            current
-                .iter()
-                .all(|task| task.status != status::PROPOSED && task.status != status::CANCELLED)
-        );
-        assert_eq!(core.store.accepted_plan(&conversation).unwrap(), Some(plan));
-        assert_eq!(
-            core.store.team(&conversation).unwrap(),
-            tasks::Team::Feature
-        );
-        assert!(
-            core.store
-                .messages_by(&conversation, REPLAN, 0)
-                .unwrap()
-                .iter()
-                .any(|message| message.text.contains("Upgrade accepted plan")
-                    && message.text.contains("revise_plan"))
-        );
-        assert!(
-            core.store
-                .events_since(&conversation, 0, 1000)
-                .unwrap()
-                .iter()
-                .all(|event| !matches!(event.kind.as_str(), "plan_rejected" | "turn_started"))
-        );
     }
 
     #[test]
@@ -1897,7 +1436,7 @@ mod tests {
             .store
             .add_plan(
                 &conversation,
-                &[serde_json::to_value(contract(false, &[])).unwrap()],
+                &[serde_json::to_value(contract(true, &[])).unwrap()],
             )
             .unwrap();
         let plan = &tasks[0].plan_id;
@@ -2017,9 +1556,6 @@ mod tests {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
-        core.store
-            .select_team(&conversation, tasks::Team::SmallChange, "Small fix")
-            .unwrap();
         let writer1: TaskContract = serde_json::from_value(json!({
             "id": "t1",
             "title": "Task 1",
@@ -2040,9 +1576,10 @@ mod tests {
             "acceptance_criteria": [{"id":"C1","text":"Task 2 verified"}]
         }))
         .unwrap();
-        let finalized = crate::lean::core::plan::helpers::finalize_team_plan(
+        let finalized = crate::lean::core::plan::helpers::finalize_plan(
             vec![writer1, writer2],
-            tasks::Team::SmallChange,
+            tasks::AgentSet::default(),
+            &Default::default(),
         );
         let raw: Vec<serde_json::Value> = finalized
             .iter()

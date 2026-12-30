@@ -34,8 +34,8 @@ pub enum PlanAction {
     CommentWholePlan,
     /// The user finished commenting: the agent may work on the drafts.
     SubmitReview,
-    /// Open the regime / rigor picker to choose how this plan executes.
-    OpenRegimePicker,
+    /// Choose the optional agents that work on this plan.
+    ChooseAgents,
     /// Remove a task from the plan.
     RemoveTask(String),
     ToggleResolveComment {
@@ -51,7 +51,7 @@ pub enum BottomButton {
     Reject,
     CommentWholePlan,
     Review,
-    Regime,
+    Agents,
 }
 
 impl BottomButton {
@@ -60,18 +60,18 @@ impl BottomButton {
             Self::Accept => Self::Reject,
             Self::Reject => Self::CommentWholePlan,
             Self::CommentWholePlan => Self::Review,
-            Self::Review => Self::Regime,
-            Self::Regime => Self::Accept,
+            Self::Review => Self::Agents,
+            Self::Agents => Self::Accept,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Self::Accept => Self::Regime,
+            Self::Accept => Self::Agents,
             Self::Reject => Self::Accept,
             Self::CommentWholePlan => Self::Reject,
             Self::Review => Self::CommentWholePlan,
-            Self::Regime => Self::Review,
+            Self::Agents => Self::Review,
         }
     }
 }
@@ -109,10 +109,10 @@ pub struct PlanView {
     pub cursor: usize,
     pub scroll: usize,
     pub button: BottomButton,
-    /// Hit-boxes for the plan accept, reject, comment, review, and regime actions.
+    /// Hit-boxes for the plan accept, reject, comment, review, and agent actions.
     pub button_rects: [Rect; 5],
-    /// Hit-box for the clickable regime badge in the Plan header.
-    pub regime_rect: Rect,
+    /// Hit-box for the clickable count of agents in the Plan header.
+    pub agents_rect: Rect,
     /// Inner document area for mouse line selection.
     pub doc_area: Rect,
     /// The document line each screen row belongs to, from the last draw.
@@ -150,7 +150,7 @@ impl PlanView {
             scroll: 0,
             button: BottomButton::CommentWholePlan,
             button_rects: [Rect::default(); 5],
-            regime_rect: Rect::default(),
+            agents_rect: Rect::default(),
             doc_area: Rect::default(),
             row_docs: Vec::new(),
             tick: 0,

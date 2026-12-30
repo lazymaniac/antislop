@@ -2,7 +2,7 @@ use super::findings;
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
 use super::validation::REFRAMING_FIELDS;
-use crate::lean::tasks::PlannedTask;
+use crate::lean::tasks::{PlannedTask, SuggestedAgent};
 use crate::{Result, invalid, require};
 use serde::Deserialize;
 use serde_json::Value;
@@ -111,10 +111,18 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
                 title: args["title"].as_str().unwrap_or_default().trim().to_owned(),
                 branch,
                 markdown: required_text(args, "markdown")?,
+                agents: suggested_agents(&args["agents"])?,
             })
         }
         _ => task_tool_result(tool, args),
     }
+}
+
+fn suggested_agents(suggested: &Value) -> Result<Vec<SuggestedAgent>> {
+    if suggested.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(suggested.clone()).map_err(|error| invalid(format!("agents: {error}")))
 }
 
 fn code_review_tool(args: &Value) -> Result<TurnResult> {

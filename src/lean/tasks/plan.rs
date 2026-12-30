@@ -52,7 +52,6 @@ impl PlannedTask {
         };
         TaskContract {
             quality_gate: false,
-            integration_batch: false,
             options_for: None,
             open_decisions: Some(self.open_decisions),
             planning_inputs: self.planning_inputs,
@@ -151,9 +150,7 @@ fn order_authored_graph(tasks: Vec<TaskContract>) -> Result<Vec<TaskContract>> {
 
 fn known_authored_dependency(tasks: &[TaskContract], dependency: &str) -> bool {
     tasks.iter().any(|task| task.id == dependency)
-        || !PREDEFINED_AGENT_POOL
-            .iter()
-            .any(|agent| GATE_KINDS.contains(&agent.kind) && agent.id == dependency)
+        || !GATES.iter().any(|gate| gate.id == dependency)
 }
 
 /// Stable topological order for edits that insert nodes before existing gates.

@@ -51,11 +51,11 @@ CREATE TABLE IF NOT EXISTS task_resume_results(
 CREATE TABLE IF NOT EXISTS approval_modes(
  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
  mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous','automatic')));
-CREATE TABLE IF NOT EXISTS teams(
+-- Replaced by session_agents. Its rows would keep their sessions from being deleted.
+DROP TABLE IF EXISTS teams;
+CREATE TABLE IF NOT EXISTS session_agents(
  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
- team TEXT NOT NULL, reason TEXT NOT NULL, version INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
- user_selected INTEGER NOT NULL DEFAULT 0 CHECK(user_selected IN (0,1)),
- origin TEXT NOT NULL CHECK(origin IN ('user','planner')));
+ suggested TEXT NOT NULL DEFAULT '[]', chosen TEXT);
 CREATE TABLE IF NOT EXISTS approvals(
  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
  turn_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL,

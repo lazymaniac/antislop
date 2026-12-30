@@ -207,7 +207,7 @@ pub(in crate::lean) struct RevisionLease<'a> {
 
 pub(in crate::lean) enum DirectRevision<'a> {
     Reviewed(&'a RevisionLease<'a>),
-    Rigor(crate::lean::tasks::Team, &'a str),
+    Agents(crate::lean::tasks::AgentSet),
 }
 
 pub(in crate::lean) struct RevisionApply<'a> {

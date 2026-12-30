@@ -445,12 +445,10 @@ operations! {
         #[serde(default)]
         request_ai_review: bool,
     },
-    // Selects the team template (rigor level) for a conversation.
-    regular Conversation(ConversationRequest) SelectTeam {
+    // Chooses which optional agents work on the goal of a conversation.
+    regular Conversation(ConversationRequest) ChooseAgents {
         conversation: String,
-        team: String,
-        #[serde(default)]
-        reason: String,
+        agents: crate::lean::tasks::AgentSet,
     },
     adapter History(HistoryRequest) Events {
         conversation: String,
@@ -582,7 +580,7 @@ operations! {
         #[serde(default)]
         operation_id: Option<String>,
         token: String,
-        team: String,
+        agents: crate::lean::tasks::AgentSet,
     },
     // The user's answer to the offer to review the whole project.
     regular Conversation(ConversationRequest) AnswerReviewOffer {

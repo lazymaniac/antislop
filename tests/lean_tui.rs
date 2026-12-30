@@ -8532,7 +8532,7 @@ fn configuration_invalid_structural_deletion_preserves_draft_and_marks_field() {
                 "{error}"
             ),
             ("routing", "testing") => assert!(
-                error.contains("rigor teams need testing work")
+                error.contains("does testing work")
                     && error.contains("add a [routing.testing] table"),
                 "{error}"
             ),
@@ -8639,7 +8639,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
         assert!(provider.command.is_none());
     }
 
-    // Required rigor routes stay configured; every optional missing route is
+    // Required routes stay configured; every optional missing route is
     // offered, including the advisory ui_design kind the config exposes.
     let expected: BTreeSet<String> = [
         "orchestration",
@@ -9186,16 +9186,14 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
         }
     }));
 
-    // 1. The orchestrator has not selected rigor yet; manual switching sends select_team over daemon socket
-    assert_eq!(
-        app.view.active_rigor(),
-        antislop::lean::tasks::Team::Feature
-    );
-    assert_eq!(app.view.rigor_label(), "orchestrator deciding");
-    app.run_workflow(Command::SelectTeam(antislop::lean::tasks::Team::Feature));
+    // 1. The user can choose the agents before the orchestrator suggested any.
+    assert_eq!(app.view.agents_label(), "agents 7/8");
+    app.run_workflow(Command::ChooseAgents);
+    app.key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let req1 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
-    assert_eq!(req1["op"], "select_team");
-    assert_eq!(req1["team"], "feature");
+    assert_eq!(req1["op"], "choose_agents");
+    assert_eq!(req1["agents"], json!([]));
 
     // 2. Visual edge linking (`l` on t1, then move to t2 and press Enter) sends Fast-Path revise_plan
     app.set_focus(Focus::Graph);

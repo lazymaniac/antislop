@@ -218,7 +218,12 @@ pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &
             .find_workflow(conversation)
             .is_ok_and(|workflow| workflow.is_some_and(|workflow| workflow.interviewing()))
         {
-            return interview_scope(core, conversation, completed);
+            // The interview of a finished session also merges its branch.
+            return if completed {
+                "phase:interview-finished".into()
+            } else {
+                "phase:interview".into()
+            };
         }
         if completed {
             return "phase:session-actions".into();
@@ -231,21 +236,6 @@ pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &
         return "phase:revision".into();
     }
     String::new()
-}
-
-/// A CLI lists its tools once, so each set of interview tools has a session
-/// of its own.
-fn interview_scope(core: &Core, conversation: &str, completed: bool) -> String {
-    // The interview of a finished session also merges its branch.
-    let mut scope = String::from(if completed {
-        "phase:interview-finished"
-    } else {
-        "phase:interview"
-    });
-    if core.offers_review_screen(conversation).unwrap_or(false) {
-        scope.push_str(":code-review");
-    }
-    scope
 }
 
 /// What is typed into the CLI: the prompt and how to hand the answer back.

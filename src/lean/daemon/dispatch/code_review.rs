@@ -6,7 +6,7 @@
 use super::*;
 use crate::lean::code_review::{Choices, FixCheck, Preview, Reviewed, Scope, Topic, inventory};
 use crate::lean::core::Wanted;
-use crate::lean::tasks::Team;
+use crate::lean::tasks::AgentSet;
 
 mod pages;
 mod view;
@@ -121,11 +121,10 @@ pub(super) fn fix(
     context: &Context<'_>,
     conversation: &str,
     token: &str,
-    team: &str,
+    agents: AgentSet,
 ) -> Result<Value> {
     context.check_conversation(conversation)?;
-    let team = Team::parse(team)?;
-    let session = context.core.fix_findings(conversation, token, team)?;
+    let session = context.core.fix_findings(conversation, token, agents)?;
     Ok(json!({"conversation": session}))
 }
 

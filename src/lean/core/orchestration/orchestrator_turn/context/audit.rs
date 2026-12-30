@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 pub(in crate::lean) struct PlanReportContext {
     pub handoff: store::PlanReportHandoff,
     pub approved: bool,
-    pub code_review: bool,
     pub findings: Vec<Value>,
     pub retained_results: Option<String>,
     pub error: Option<String>,
@@ -37,7 +36,6 @@ impl Core {
         let mut context = PlanReportContext {
             handoff,
             approved: false,
-            code_review: self.store.team(conversation)? == tasks::Team::CodeReview,
             findings: Vec::new(),
             retained_results: None,
             error: None,
@@ -54,9 +52,6 @@ impl Core {
                 });
             if let Some(event) = event {
                 context.approved = event.payload["approved"] == true;
-                context.code_review = event.payload["code_review"]
-                    .as_bool()
-                    .unwrap_or(context.code_review);
                 context.findings = event.payload["findings"]
                     .as_array()
                     .cloned()
@@ -126,20 +121,13 @@ impl Core {
                     finding.id
                 ),
             )?;
-            match finding.status {
-                AuditDisposition::Forwarded => require(
-                    forwarded.contains(&finding.id),
-                    &format!(
-                        "audit_response.findings: finding {} has no recorded request_replan handoff",
-                        finding.id
-                    ),
-                )?,
-                AuditDisposition::Reported => require(
-                    report.code_review,
-                    "audit_response.findings: reported applies to confirmed findings in Code Review only",
-                )?,
-                _ => {}
-            }
+            require(
+                finding.status != AuditDisposition::Forwarded || forwarded.contains(&finding.id),
+                &format!(
+                    "audit_response.findings: finding {} has no recorded request_replan handoff",
+                    finding.id
+                ),
+            )?;
         }
         Ok(())
     }

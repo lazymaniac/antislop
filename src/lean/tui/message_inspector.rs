@@ -104,13 +104,7 @@ impl MessageInspector {
         theme: &Theme,
     ) {
         let context = (conversation.clone(), key.to_owned(), width, *theme);
-        let messages: Vec<_> = view
-            .messages
-            .iter()
-            .rev()
-            .filter(|message| view.message_involves(message, key))
-            .take(3)
-            .collect();
+        let messages = view.recent_messages(key);
         if self.context.as_ref() == Some(&context)
             && self.messages.iter().eq(messages.iter().copied())
         {
