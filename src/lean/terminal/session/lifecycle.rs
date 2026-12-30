@@ -318,6 +318,17 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn a_slow_reader_gets_more_time_once_nobody_holds_the_terminal() {
+        let (_directory, _core, mut session) = idle_session();
+        assert!(!session.hung_up());
+        assert!(session.exit().is_none());
+        session.child.kill().unwrap();
+        session.child.wait().unwrap();
+        let (_, limit) = session.exit().unwrap();
+        assert!(limit > Instant::now() + Duration::from_secs(30));
+    }
+
     /// A CLI that stays alive and silent, so a snapshot's revision stays put.
     fn idle_session() -> (tempfile::TempDir, Arc<Core>, Session) {
         let directory = tempfile::tempdir().unwrap();

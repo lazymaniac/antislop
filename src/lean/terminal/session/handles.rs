@@ -284,22 +284,47 @@ impl Session {
         self.exit().map(|(status, _)| status)
     }
 
-    /// The CLI's exit status and when it was first seen.
+    /// The CLI's exit status and until when its last output may still come.
     pub(crate) fn exit(&mut self) -> Option<(String, std::time::Instant)> {
         let status = self.child.try_wait().ok().flatten()?;
         let seen = *self.exit_seen.get_or_insert_with(std::time::Instant::now);
-        Some((status.to_string(), seen))
+        let limit = if self.hung_up() {
+            READER_LIMIT
+        } else {
+            LEFT_BEHIND_LIMIT
+        };
+        Some((status.to_string(), seen + limit))
+    }
+
+    /// Whether no process holds the terminal any more, so its output ends.
+    pub(super) fn hung_up(&self) -> bool {
+        let Some(fd) = self.master.as_raw_fd() else {
+            return false;
+        };
+        // macOS reports the hang-up only to those who ask for input.
+        let mut terminal = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: polls the one descriptor that `master` keeps open.
+        let changed = unsafe { libc::poll(&mut terminal, 1, 0) };
+        changed == 1 && terminal.revents & libc::POLLHUP != 0
     }
 }
 
-/// How long after an exit its last output may still be on the way. Only a
-/// process the CLI left behind, still holding the terminal, uses all of it.
-const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the reader may take for the last output of an exited CLI. It needs
+/// only a moment, unless a busy machine gives it no processor time.
+const READER_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Waits until everything a CLI that exited at `exit_seen` printed is on the
+/// The same while a process the CLI left behind holds the terminal: the output
+/// may then never end.
+const LEFT_BEHIND_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits at most until `limit` for everything an exited CLI printed to be on the
 /// screen: the exit can be seen before the reader has taken in the last words.
-pub(crate) fn drain(state: &Arc<Mutex<State>>, exit_seen: std::time::Instant) {
-    while exit_seen.elapsed() < DRAIN_LIMIT && state.lock().is_ok_and(|state| !state.drained) {
+pub(crate) fn drain(state: &Arc<Mutex<State>>, limit: std::time::Instant) {
+    while std::time::Instant::now() < limit && state.lock().is_ok_and(|state| !state.drained) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

@@ -258,8 +258,8 @@ impl Session {
         // Before the screen is read: a CLI that prints its error and exits in
         // between would otherwise be reported without its cause.
         let exit = self.terminal.lock().map_err(invalid)?.exit();
-        if let Some((_, seen)) = &exit {
-            terminal::drain(&self.screen, *seen);
+        if let Some((_, limit)) = &exit {
+            terminal::drain(&self.screen, *limit);
         }
         let screen = self.redacted_tail();
         let buffer = LazyCell::new(|| self.scrollback_buffer());
