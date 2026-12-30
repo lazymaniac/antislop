@@ -35,6 +35,7 @@ SHOTS = [
     ("composer-broadcast", "large-160x50", "tui-direction.png"),
     ("interview-question", "large-160x50", "tui-question.png"),
     ("interview-scope", "large-160x50", "tui-scope.png"),
+    ("agents-of-a-scope", "large-160x50", "tui-agents.png"),
     ("plan-view", "large-160x50", "tui-plan.png"),
 ]
 
