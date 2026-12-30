@@ -1,28 +1,19 @@
 //! The popup where the user chooses the optional agents of a goal or of a fix.
 //! It holds the choice until it is confirmed; the app applies it.
 
+mod profiles;
 mod render;
+mod rows;
 #[cfg(test)]
 mod tests;
 
 use super::view::{View, clean_line};
 use crate::lean::tasks::{AgentSet, OptionalAgent, SuggestedAgent};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use profiles::{ProfileEdit, Profiles};
 use ratatui::layout::{Position, Rect};
-
-/// Both forms of the code quality check share one row.
-const ROWS: [OptionalAgent; 8] = [
-    OptionalAgent::Analysis,
-    OptionalAgent::Architecture,
-    OptionalAgent::UiDesign,
-    OptionalAgent::Options,
-    OptionalAgent::CodeQuality,
-    OptionalAgent::Testing,
-    OptionalAgent::SecurityPerformance,
-    OptionalAgent::FinalAudit,
-];
-/// The first row of an agent that works on the finished change.
-const AFTER_CODING: usize = 4;
+use rows::{ROWS, Row};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
@@ -48,6 +39,12 @@ pub struct AgentChoice {
     suggested: Vec<SuggestedAgent>,
     /// Planning has started, so nothing can prepare it any more.
     planned: bool,
+    /// Missing until the daemon has answered.
+    profiles: Option<Result<Profiles, String>>,
+    /// The configuration that is being saved.
+    saving: Option<String>,
+    /// Why the last key did nothing.
+    problem: Option<String>,
     cursor: usize,
     /// Where each visible row was drawn, for the mouse.
     hits: Vec<(usize, Rect)>,
@@ -68,8 +65,7 @@ impl AgentChoice {
             planned: !interviewing,
             ..Self::new(purpose, view.goal_agents())
         };
-        let open = ROWS.iter().position(|agent| !choice.locked(*agent));
-        choice.cursor = open.unwrap_or(0);
+        choice.cursor = choice.first_choice();
         choice
     }
 
@@ -78,17 +74,69 @@ impl AgentChoice {
     }
 
     fn new(purpose: Purpose, agents: AgentSet) -> Self {
-        Self {
+        let mut choice = Self {
             purpose,
             agents,
             suggested: Vec::new(),
             planned: false,
+            profiles: None,
+            saving: None,
+            problem: None,
             cursor: 0,
             hits: Vec::new(),
+        };
+        choice.cursor = choice.first_choice();
+        choice
+    }
+
+    /// The first row that Space changes.
+    fn first_choice(&self) -> usize {
+        let mut rows = ROWS.iter();
+        rows.position(|row| row.optional().is_some() && !self.locked(*row))
+            .unwrap_or(0)
+    }
+
+    /// The configuration as the daemon returned it.
+    pub fn show_profiles(&mut self, reply: Result<Value, String>) {
+        self.profiles = Some(reply.and_then(Profiles::read));
+    }
+
+    /// The changed configuration to save before the choice applies.
+    pub(in crate::lean::tui) fn save_profiles(&mut self) -> Option<ProfileEdit> {
+        let Some(Ok(profiles)) = &self.profiles else {
+            return None;
+        };
+        let edit = profiles.edit();
+        match edit {
+            Ok(edit) => {
+                self.saving = edit.as_ref().map(|edit| edit.toml.clone());
+                edit
+            }
+            Err(error) => {
+                self.problem = Some(error);
+                None
+            }
         }
     }
 
+    pub fn has_problem(&self) -> bool {
+        self.problem.is_some()
+    }
+
+    pub fn is_saving(&self, toml: &str) -> bool {
+        self.saving.as_deref() == Some(toml)
+    }
+
+    pub fn save_failed(&mut self, error: String) {
+        self.saving = None;
+        self.problem = Some(error);
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Outcome {
+        if self.saving.is_some() && key.code != KeyCode::Esc {
+            return Outcome::Stay;
+        }
+        self.problem = None;
         match key.code {
             KeyCode::Esc => return Outcome::Close,
             // A held Enter that opened the popup must not confirm it as well.
@@ -98,6 +146,7 @@ impl AgentChoice {
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = ROWS.len() - 1,
             KeyCode::Char(' ') => self.toggle(),
+            KeyCode::Char('p') => self.next_profile(),
             KeyCode::Char('a') => self.replace(AgentSet::all()),
             KeyCode::Char('0') => self.replace(AgentSet::NONE),
             _ => {}
@@ -121,16 +170,29 @@ impl AgentChoice {
         }
     }
 
-    fn locked(&self, agent: OptionalAgent) -> bool {
-        self.planned && agent.prepares_plan()
+    fn locked(&self, row: Row) -> bool {
+        self.planned && row.optional().is_some_and(OptionalAgent::prepares_plan)
+    }
+
+    fn next_profile(&mut self) {
+        let row = ROWS[self.cursor];
+        if self.locked(row) {
+            return;
+        }
+        self.problem = match &mut self.profiles {
+            None => Some("The configuration is still being read.".into()),
+            Some(Err(error)) => Some(error.clone()),
+            Some(Ok(profiles)) => (!profiles.next(row.seat()))
+                .then(|| "There is only one profile. Add another in the configuration (C).".into()),
+        };
     }
 
     fn toggle(&mut self) {
         use OptionalAgent::{CodeQuality, StaticChecks};
-        let agent = ROWS[self.cursor];
-        if self.locked(agent) {
+        let row = ROWS[self.cursor];
+        let Some(agent) = row.optional().filter(|_| !self.locked(row)) else {
             return;
-        }
+        };
         self.agents = if self.agents.has(agent) {
             self.agents.without(agent)
         } else if agent == CodeQuality && !self.agents.has(StaticChecks) {
@@ -141,22 +203,26 @@ impl AgentChoice {
     }
 
     fn replace(&mut self, chosen: AgentSet) {
-        let kept = self.agents.iter().filter(|agent| self.locked(*agent));
-        let new = chosen.iter().filter(|agent| !self.locked(*agent));
+        let locked = |agent: &OptionalAgent| self.locked(Row::Optional(*agent));
+        let kept = self.agents.iter().filter(locked);
+        let new = chosen.iter().filter(|agent| !locked(agent));
         self.agents = kept.chain(new).collect();
     }
 
-    /// The form in which the agent of a row works, if it does.
-    fn form(&self, row: OptionalAgent) -> Option<OptionalAgent> {
-        let forms = self.agents.iter();
-        forms.into_iter().find(|agent| agent.kind() == row.kind())
+    /// The form in which the agent of a row works, if the user chose it.
+    fn form(&self, row: Row) -> Option<OptionalAgent> {
+        let kind = row.optional()?.kind();
+        self.agents.iter().find(|agent| agent.kind() == kind)
     }
 
     /// Why the orchestrator suggests the agent of a row.
-    fn reason(&self, row: OptionalAgent) -> &str {
+    fn reason(&self, row: Row) -> &str {
+        let Some(agent) = row.optional() else {
+            return "";
+        };
         let mut suggested = self.suggested.iter();
         suggested
-            .find(|suggested| suggested.agent.kind() == row.kind())
+            .find(|suggested| suggested.agent.kind() == agent.kind())
             .map_or("", |suggested| &suggested.reason)
     }
 }

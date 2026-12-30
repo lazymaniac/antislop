@@ -562,12 +562,12 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** All agents, none, and code quality as static checks only; + `/direct`.
 - **Preconditions:** Active session whose scope waits for confirmation.
 - **User Actions:**
-  1. Confirm the scope. In the popup press `Esc`, confirm the scope again, change the choice with `Space`, `a` and `0`, and press `Enter`. While the plan is written, press `M` (or press `:` and filter for `agents`) and change the choice again.
+  1. Confirm the scope. In the popup press `Esc`, confirm the scope again, change the choice with `Space`, `a` and `0`, give an agent another profile with `p`, and press `Enter`. While the plan is written, press `M` (or press `:` and filter for `agents`) and change the choice again.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
   4. In a new session (`n`) ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/code-review` and press `Enter`.
 - **Expected Design Results:**
-  1. The popup opens with the suggested agents chosen and their reasons shown. `Esc` returns to the scope, which still waits; `Enter` confirms the scope together with the choice. Once planning has started, the agents that prepare the plan are greyed out.
+  1. The popup opens with the suggested agents chosen and their reasons shown. `Esc` returns to the scope, which still waits; Each row shows the profile of its agent. `Enter` saves changed profiles in the configuration file and then confirms the scope together with the choice; when saving fails, the popup stays and says why. Once planning has started, the agents that prepare the plan are greyed out.
   2. The plan holds the options tasks and quality gates of the chosen agents only, and the final audit runs only when chosen, also after a replay in the UI. The composer header shows `Direct execution` while `/direct` is written.
   3. `/direct` bypasses the options stage, the plan review and the quality gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
@@ -1026,10 +1026,10 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. In `profiles`, press `Ctrl+N` to add a new profile, edit its fields, and save (`Ctrl+S`).
   2. In `providers` and `routing`, press `Ctrl+N` to open the inline Add overlay (`Tab`/`↑`/`↓` choose kind, `Enter` add, `Esc` cancel).
-  3. Select an added entry and press `Ctrl+D` to delete it; attempt to delete required `routing.orchestration` when present in baseline.
+  3. Select an added entry and press `Ctrl+D` to delete it; also add the route `orchestration`, save, delete it and save again.
 - **Expected Design Results:**
   1. Adding/deleting entries updates the field list immediately and serializes cleanly on save.
-  2. Attempting to remove baseline `routing.orchestration` is rejected with a clear validation error.
+  2. A new route is saved with only the profile that it changes. Every route can be deleted; its work then follows the orchestrator's profile.
 
 ### `UI-CF-003`: Model Discovery Picker (`Ctrl+O`) — Async Loading, Caching & Error Surfacing
 - **Component / Surface:** Config Editor → Model Discovery Overlay

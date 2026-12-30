@@ -15,6 +15,10 @@ impl Config {
     pub(crate) fn example() -> Self {
         Self::from_toml(EXAMPLE_TOML).unwrap()
     }
+
+    fn every_route() -> Self {
+        Self::from_toml(EVERY_ROUTE_TOML).unwrap()
+    }
 }
 
 #[test]
@@ -87,45 +91,60 @@ fn effort_levels_reach_the_cli() {
     assert!(Config::from_toml(&example.replace("effort = \"high\"", "effort = \"typo\"")).is_err());
 }
 
+/// The profiles that do and review a kind of work.
+fn profiles_of(config: &Config, kind: WorkKind) -> [String; 2] {
+    let worker = if kind == WorkKind::Orchestration {
+        RoleKind::Orchestrator
+    } else {
+        RoleKind::Executor
+    };
+    [worker, RoleKind::Reviewer].map(|role| {
+        let resolved = config.resolve(kind, role).unwrap();
+        assert_eq!((resolved.work_kind, resolved.role), (kind, role));
+        resolved.profile
+    })
+}
+
 #[test]
-fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
-    let text = EXAMPLE_TOML;
-    let config = Config::from_toml(text).unwrap();
-    for kind in config
-        .routing
-        .keys()
-        .filter(|kind| **kind != WorkKind::Orchestration)
-    {
-        assert_eq!(
-            config.resolve(*kind, RoleKind::Executor).unwrap().work_kind,
-            *kind
-        );
-        let reviewer = config.resolve(*kind, RoleKind::Reviewer).unwrap();
-        assert_eq!(reviewer.role, RoleKind::Reviewer);
+fn work_without_a_table_goes_to_the_orchestrators_profile() {
+    let config = Config::example();
+    assert!(config.routing.is_empty());
+    assert_eq!((config.profiles.len(), config.providers.len()), (1, 6));
+    for kind in WorkKind::ALL {
+        assert_eq!(profiles_of(&config, kind), ["agent", "agent"]);
     }
-    let orchestrator = config
-        .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
-        .unwrap();
-    assert_eq!(orchestrator.provider, ProviderKind::Agy);
-    assert_eq!(orchestrator.profile, "agent");
-    assert_eq!(orchestrator.native_effort.as_deref(), Some("high"));
-    assert_eq!(config.profiles.len(), 1);
-    assert_eq!(config.providers.len(), 6);
+    let planner = config.resolve(WorkKind::Planning, RoleKind::Planner);
+    assert_eq!(planner.unwrap().profile, "agent");
 
     let repo_config = Config::from_toml(include_str!("../../antislop.toml")).unwrap();
     // Which profiles and providers it names is the maintainer's choice; that
     // every kind of work resolves to a worker and a reviewer is not.
-    assert_eq!(
-        repo_config.routing.keys().collect::<Vec<_>>(),
-        config.routing.keys().collect::<Vec<_>>()
+    for kind in WorkKind::ALL {
+        profiles_of(&repo_config, kind);
+    }
+}
+
+#[test]
+fn a_table_changes_only_the_profiles_it_names() {
+    let profile = |name| format!("[profiles.{name}]\nprovider = \"codex\"\neffort = \"high\"\n");
+    let source = format!(
+        "{EXAMPLE_TOML}\n{}{}{}\
+         [routing.orchestration]\nreviewer = \"review\"\n\
+         [routing.implementation]\nexecutor = \"coder\"\n\
+         [routing.testing]\nreviewer = \"strict\"\n\
+         [routing.writing]\n",
+        profile("review"),
+        profile("coder"),
+        profile("strict"),
     );
-    for kind in repo_config.routing.keys() {
-        if *kind == WorkKind::Orchestration {
-            repo_config.resolve(*kind, RoleKind::Orchestrator).unwrap();
-        } else {
-            repo_config.resolve(*kind, RoleKind::Executor).unwrap();
-            repo_config.resolve(*kind, RoleKind::Reviewer).unwrap();
-        }
+    let config = Config::from_toml(&source).unwrap();
+    for kind in WorkKind::ALL {
+        let expected = match kind {
+            WorkKind::Implementation => ["coder", "review"],
+            WorkKind::Testing => ["agent", "strict"],
+            _ => ["agent", "review"],
+        };
+        assert_eq!(profiles_of(&config, kind), expected, "{kind:?}");
     }
 }
 
@@ -135,7 +154,7 @@ fn profile_command_supports_platform_launchers_for_workers_and_reviewers() {
         "{}\n\
          [profiles.execution]\nprovider = \"codex\"\ncommand = \"omlx launch codex\"\neffort = \"high\"\n\
          [profiles.review]\nprovider = \"codex\"\ncommand = [\"ollama\", \"launch\", \"codex\"]\neffort = \"medium\"\n",
-        EXAMPLE_TOML.replace(
+        EVERY_ROUTE_TOML.replace(
             "[routing.implementation]\nexecutor = \"agent\"\nreviewer = \"agent\"",
             "[routing.implementation]\nexecutor = \"execution\"\nreviewer = \"review\"",
         )
@@ -221,18 +240,18 @@ fn command_resolution_preserves_precedence_and_argument_order() {
 
 #[test]
 fn a_route_to_a_missing_profile_is_rejected() {
-    let mut config = Config::example();
+    let mut config = Config::every_route();
     config
         .routing
         .get_mut(&WorkKind::Research)
         .unwrap()
-        .executor = "nobody".into();
+        .executor = Some("nobody".into());
     assert!(config.validate().is_err());
 }
 
 #[test]
 fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
-    let mut config = Config::example();
+    let mut config = Config::every_route();
     config
         .providers
         .get_mut(&ProviderKind::Codex)
@@ -243,7 +262,7 @@ fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
         .routing
         .get_mut(&WorkKind::Research)
         .unwrap()
-        .reviewer = "missing-reviewer".into();
+        .reviewer = Some("missing-reviewer".into());
 
     let issues = config.validation_issues();
     let has_issue = |path: &[&str], message: &str| {
@@ -275,19 +294,16 @@ fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
 }
 
 #[test]
-fn validation_issues_locate_missing_sections_and_routes() {
+fn validation_issues_locate_missing_sections() {
     let mut config = Config::example();
     config.providers.clear();
     config.profiles.clear();
-    config.routing.remove(&WorkKind::Options);
-    config.routing.remove(&WorkKind::Planning);
 
     let issues = config.validation_issues();
     for path in [
         vec!["providers"],
         vec!["profiles"],
-        vec!["routing", "options"],
-        vec!["routing", "planning"],
+        vec!["orchestrator", "profile"],
     ] {
         let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
         assert!(
@@ -299,7 +315,7 @@ fn validation_issues_locate_missing_sections_and_routes() {
 
 #[test]
 fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
-    let mut config = Config::example();
+    let mut config = Config::every_route();
     // Several independent failures, in traversal order: provider binary,
     // profile model, then a routing reviewer.
     config
@@ -317,7 +333,7 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
         .routing
         .get_mut(&WorkKind::Research)
         .unwrap()
-        .reviewer = "missing-reviewer".into();
+        .reviewer = Some("missing-reviewer".into());
 
     let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
     assert_eq!(
@@ -334,11 +350,10 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
         first[0].message
     );
     // A provider failed before the remaining providers, so no profile,
-    // routing or gate-route entry was visited.
+    // or routing entry was visited.
     assert!(counts.providers < config.providers.len(), "{counts:?}");
     assert_eq!(counts.profiles, 0, "{counts:?}");
     assert_eq!(counts.routing, 0, "{counts:?}");
-    assert_eq!(counts.agent_routes, 0, "{counts:?}");
     // The compatibility wrapper returns the same first error.
     assert_eq!(config.validate().unwrap_err().to_string(), first[0].message);
 
@@ -349,7 +364,6 @@ fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
     assert_eq!(full_counts.providers, config.providers.len());
     assert_eq!(full_counts.profiles, config.profiles.len());
     assert_eq!(full_counts.routing, config.routing.len());
-    assert!(full_counts.agent_routes > 0);
     assert_eq!(all, config.validation_issues());
 }
 
@@ -369,7 +383,7 @@ fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
 
 #[test]
 fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
-    let mut config = Config::example();
+    let mut config = Config::every_route();
     let mut shared = config.profiles["agent"].clone();
     shared.provider = ProviderKind::Pi;
     config.providers.insert(
@@ -383,8 +397,8 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
     config.profiles = BTreeMap::from([("shared".into(), shared)]);
     config.orchestrator.profile = "shared".into();
     for route in config.routing.values_mut() {
-        route.executor = "shared".into();
-        route.reviewer = "shared".into();
+        route.executor = Some("shared".into());
+        route.reviewer = Some("shared".into());
     }
     config.validate().unwrap();
     for kind in config.routing.keys().copied() {
@@ -401,7 +415,7 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
             assert_eq!(resolved.role, role);
         }
     }
-    // Profile reuse must not introduce implicit routes or invalid roles.
+    // Profile reuse must not introduce invalid roles.
     assert!(
         config
             .resolve(WorkKind::Implementation, RoleKind::Orchestrator)
@@ -412,22 +426,11 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
             .resolve(WorkKind::Orchestration, RoleKind::Executor)
             .is_err()
     );
-    config.routing.remove(&WorkKind::Research);
-    assert!(
-        config
-            .resolve(WorkKind::Research, RoleKind::Executor)
-            .is_err()
-    );
-    assert!(
-        config
-            .resolve(WorkKind::Research, RoleKind::Reviewer)
-            .is_err()
-    );
 }
 
 #[test]
 fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
-    let original = Config::example();
+    let original = Config::every_route();
     let mut config = original.clone();
     config.orchestrator.profile = "missing".into();
     assert!(config.validate().is_err());
@@ -437,7 +440,7 @@ fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
         .routing
         .get_mut(&WorkKind::Research)
         .unwrap()
-        .reviewer = "missing".into();
+        .reviewer = Some("missing".into());
     assert!(config.validate().is_err());
 
     let mut config = original;
@@ -447,7 +450,7 @@ fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
         .routing
         .get_mut(&WorkKind::Orchestration)
         .unwrap()
-        .executor = "other".into();
+        .executor = Some("other".into());
     let error = config.validate().unwrap_err().to_string();
     assert!(
         error.contains("routing.orchestration.executor must match orchestrator.profile"),
@@ -495,23 +498,6 @@ fn obsolete_configuration_is_rejected_without_echoing_values() {
 }
 
 #[test]
-fn the_routes_of_optional_agents_are_always_validated() {
-    let source = EXAMPLE_TOML;
-    for kind in [
-        WorkKind::Options,
-        WorkKind::Analysis,
-        WorkKind::Architecture,
-        WorkKind::CodeQuality,
-        WorkKind::Testing,
-        WorkKind::SecurityPerformance,
-    ] {
-        let mut config = Config::from_toml(source).unwrap();
-        config.routing.remove(&kind);
-        assert!(config.validate().is_err(), "accepted missing {kind:?}");
-    }
-}
-
-#[test]
 fn ui_design_round_trips_through_serde_and_work_kind_names() {
     assert_eq!(
         serde_json::to_string(&WorkKind::UiDesign).unwrap(),
@@ -528,25 +514,8 @@ fn ui_design_round_trips_through_serde_and_work_kind_names() {
 }
 
 #[test]
-fn ui_design_requires_no_routing_entry() {
-    // Example-shaped configurations never carried [routing.ui_design]; the
-    // exemption keeps them valid across the upgrade.
-    let mut config = Config::example();
-    config.routing.remove(&WorkKind::UiDesign);
-    assert!(!config.routing.contains_key(&WorkKind::UiDesign));
-    config.validate().unwrap();
-    // An on-demand ui_design consult resolves the research route's executor.
-    let research_executor = config.routing[&WorkKind::Research].executor.clone();
-    let resolved = config
-        .resolve(WorkKind::UiDesign, RoleKind::Executor)
-        .unwrap();
-    assert_eq!(resolved.profile, research_executor);
-    assert_eq!(resolved.work_kind, WorkKind::UiDesign);
-}
-
-#[test]
 fn the_planner_resolves_the_planning_executor_and_nothing_else() {
-    let mut config = Config::example();
+    let mut config = Config::every_route();
     let planner_profile = config.profiles["agent"].clone();
     config
         .profiles
@@ -555,7 +524,7 @@ fn the_planner_resolves_the_planning_executor_and_nothing_else() {
         .routing
         .get_mut(&WorkKind::Planning)
         .unwrap()
-        .executor = "planner_profile".into();
+        .executor = Some("planner_profile".into());
     let planner = config
         .resolve(WorkKind::Planning, RoleKind::Planner)
         .unwrap();
@@ -574,13 +543,6 @@ fn the_planner_resolves_the_planning_executor_and_nothing_else() {
     for kind in [WorkKind::Orchestration, WorkKind::Implementation] {
         assert!(config.resolve(kind, RoleKind::Planner).is_err());
     }
-    config.routing.remove(&WorkKind::Planning);
-    assert!(config.validate().is_err());
-    assert!(
-        config
-            .resolve(WorkKind::Planning, RoleKind::Planner)
-            .is_err()
-    );
 }
 
 #[test]
@@ -758,18 +720,6 @@ fn settings_that_change_nothing_are_warned_about() {
             "providers.gemini.binary"
         ]
     );
-}
-
-#[test]
-fn work_that_nobody_is_configured_for_names_the_table_to_add() {
-    let example = Config::example();
-    let mut config = example;
-    config.routing.remove(&WorkKind::SecurityPerformance);
-    let error = config
-        .resolve(WorkKind::SecurityPerformance, RoleKind::Executor)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("[routing.security_performance]"), "{error}");
 }
 
 #[test]

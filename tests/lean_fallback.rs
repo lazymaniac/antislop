@@ -353,7 +353,7 @@ fn route_worker(config: &mut Config, profile: &str) {
         .routing
         .get_mut(&WorkKind::Implementation)
         .unwrap()
-        .executor = profile.into();
+        .executor = Some(profile.into());
 }
 
 /// Moves `core`'s block clock past everything it remembers.
@@ -1021,7 +1021,7 @@ fn a_task_reviewer_switches_to_its_fallback() {
         .routing
         .get_mut(&WorkKind::Implementation)
         .unwrap()
-        .reviewer = "claude-primary".into();
+        .reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = conversation(&fixture, &core);
@@ -1044,13 +1044,13 @@ fn a_task_reviewer_switches_to_its_fallback() {
 fn a_consultant_and_the_plan_reviewer_switch_to_their_fallback() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     for kind in [WorkKind::Analysis, WorkKind::Architecture] {
-        config.routing.get_mut(&kind).unwrap().executor = "claude-primary".into();
+        config.routing.get_mut(&kind).unwrap().executor = Some("claude-primary".into());
     }
     config
         .routing
         .get_mut(&WorkKind::Orchestration)
         .unwrap()
-        .reviewer = "claude-primary".into();
+        .reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -1596,7 +1596,7 @@ fn orchestrated_by(chain: &[&str]) -> (Fixture, Config) {
     let (fixture, mut config) = Fixture::new(chain);
     config.orchestrator.profile = chain[0].into();
     let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.executor = chain[0].into();
+    orchestration.executor = Some(chain[0].into());
     (fixture, config)
 }
 
@@ -1880,7 +1880,7 @@ fn a_planner_turn_finishes_on_the_fallback_with_one_plan() {
         .routing
         .get_mut(&WorkKind::Planning)
         .unwrap()
-        .executor = "claude-primary".into();
+        .executor = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -2130,7 +2130,7 @@ const PLANNED_BEFORE: [&str; 4] = ["MY-DRAFT-1", "message-two", "MY-WORDS-2", "M
 fn planned_by_primary() -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
-    planning.executor = "claude-primary".into();
+    planning.executor = Some("claude-primary".into());
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
         .unwrap()
@@ -2534,7 +2534,7 @@ fn a_remembered_block_keeps_the_fallback_orchestrator_session() {
 fn a_remembered_block_keeps_the_fallback_planner_session() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
-    planning.executor = "claude-primary".into();
+    planning.executor = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -2565,7 +2565,7 @@ fn a_remembered_block_keeps_the_fallback_planner_session() {
 fn reviewed_by_primary(agents: AgentSet) -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
-    orchestration.reviewer = "claude-primary".into();
+    orchestration.reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())

@@ -1,7 +1,6 @@
 # Default configuration: a single `agent` profile using Antigravity (agy) for all roles.
 # Copy to your project as antislop.toml and adjust providers, profiles, or models as needed.
-# Supported CLIs: agy, codex, claude, gemini, opencode, pi. Each task kind names a worker profile
-# and a reviewer profile; every reviewer gets its own session even when sharing the same profile.
+# Supported CLIs: agy, codex, claude, gemini, opencode, pi.
 schema_version = 6
 
 # Every writer uses an isolated Git worktree. Reviewed changes are integrated
@@ -41,9 +40,9 @@ binary = "pi"
 
 # Profiles select the provider, optional model and required reasoning effort.
 # A profile is reusable settings, not a running agent or a workflow stage.
-# [routing.*] chooses profiles for each work kind; [orchestrator].profile selects
-# the conversation orchestrator. You can define additional profiles to use
-# different providers, models, or effort levels for specific roles.
+# [orchestrator].profile does all the work unless a [routing.*] table says
+# otherwise. Define more profiles to use other providers, models or effort
+# levels for some of the work.
 #
 # Set model in each profile, not in [providers.*]. Uncomment a model line below
 # to select it explicitly. Without model, Antislop sends no model override and
@@ -75,81 +74,43 @@ effort = "high"
 # provider = "codex"
 # effort = "high"
 
+# The orchestrator talks to you. Its profile also does and reviews all work, so
+# this file needs nothing below.
 [orchestrator]
 profile = "agent"
 
-# Routing maps a task's kind to profile names from [profiles.*]:
-# - executor selects the worker that produces the result or changes files.
-# - reviewer selects the independent reviewer that checks that result and
-#   approves it or returns findings for correction. It runs read-only in its
-#   own session, even when executor and reviewer name the same profile.
-
-# options: Compare feasible solutions and justify the choice against the requirements.
-[routing.options]
-executor = "agent"
-reviewer = "agent"
-
-# planning: Break work into tasks with clear goals, dependencies and completion criteria.
-[routing.planning]
-executor = "agent"
-reviewer = "agent"
-
-# architecture: Design module boundaries, interfaces and data flow within the existing project.
-[routing.architecture]
-executor = "agent"
-reviewer = "agent"
-
-# implementation: Implement the requested behavior and leave touched code in good shape.
-[routing.implementation]
-executor = "agent"
-reviewer = "agent"
-
-# code_quality: Improve code structure while preserving behavior and run project formatters, compiler checks and linters.
-[routing.code_quality]
-executor = "agent"
-reviewer = "agent"
-
-# testing: Implement/run tests of the real code paths and reproduce regressions.
-[routing.testing]
-executor = "agent"
-reviewer = "agent"
-
-# security_performance: Audit trust boundaries, security weaknesses, runtime/memory costs and performance bottlenecks.
-[routing.security_performance]
-executor = "agent"
-reviewer = "agent"
-
-# research: Investigate external facts, tools or approaches using relevant sources.
-[routing.research]
-executor = "agent"
-reviewer = "agent"
-
-# writing: Produce documentation, explanations or other requested written material.
-[routing.writing]
-executor = "agent"
-reviewer = "agent"
-
-# analysis: Analyze data, behavior or a problem and present supported conclusions.
-[routing.analysis]
-executor = "agent"
-reviewer = "agent"
-
-# delivery: Prepare the handoff: results, usage instructions, limitations and open risks.
-[routing.delivery]
-executor = "agent"
-reviewer = "agent"
-
-# ui_design: Design user-interface layouts, interaction flows and visual structure for the brief.
-[routing.ui_design]
-executor = "agent"
-reviewer = "agent"
-
-# orchestration: Coordinate the conversation/team and propose the overall task plan.
-# Special case: executor must match [orchestrator].profile. The reviewer
-# profile selects the separate plan reviewer; this is not an ordinary worker task.
-[routing.orchestration]
-executor = "agent"
-reviewer = "agent"
+# Exceptions (optional). A table names the profiles for one kind of work; what it
+# leaves out stays as it is without the table.
+# - executor produces the result or changes files.
+# - reviewer checks that result and approves it or returns findings. It runs
+#   read-only in its own session, even when both name the same profile.
+#
+# The reviewer of orchestration reviews plans and all work whose table names no
+# other reviewer:
+#
+# [routing.orchestration]
+# reviewer = "review"
+#
+# Another profile writes the code:
+#
+# [routing.implementation]
+# executor = "coder"
+#
+# The kinds of work:
+# - options: compare feasible solutions and justify the choice.
+# - planning: break work into tasks with goals, dependencies and completion criteria.
+# - architecture: design modules, interfaces and data flow within the project.
+# - implementation: write the requested behavior.
+# - code_quality: improve structure, keep behavior, run formatters and linters.
+# - testing: write and run tests of the real code paths.
+# - security_performance: look for security weaknesses and runtime costs.
+# - research: investigate external facts, tools or approaches.
+# - writing: produce documentation or other written material.
+# - analysis: examine data, behavior or a problem and draw supported conclusions.
+# - delivery: hand over results, usage instructions, limitations and open risks.
+# - ui_design: design layouts, interaction flows and visual structure.
+#
+# In the app, M shows who works on a goal, and p there changes the profile.
 
 # Reviewer risk catalog overrides (optional). The binary ships 109 checks
 # across the work kinds; omit a kind here and it inherits its shipped

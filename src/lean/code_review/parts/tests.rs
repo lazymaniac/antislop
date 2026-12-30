@@ -7,11 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 fn profile_per_kind() -> Config {
     let mut config = Config::example();
     let shared = config.profiles["agent"].clone();
-    for (kind, route) in &mut config.routing {
-        route.reviewer = format!("{kind:?}");
-        config
-            .profiles
-            .insert(route.reviewer.clone(), shared.clone());
+    for kind in WorkKind::ALL {
+        let name = format!("{kind:?}");
+        config.profiles.insert(name.clone(), shared.clone());
+        config.routing.entry(kind).or_default().reviewer = Some(name);
     }
     config
 }

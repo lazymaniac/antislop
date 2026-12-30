@@ -6,7 +6,7 @@
 
 use super::{Config, Profile, ProviderKind, WorkKind, resolve_command};
 use crate::{Error, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// One actionable configuration problem, located by its canonical TOML path.
@@ -48,7 +48,6 @@ pub(crate) struct VisitCounts {
     pub providers: usize,
     pub profiles: usize,
     pub routing: usize,
-    pub agent_routes: usize,
 }
 
 /// One shared traversal behind both the fail-fast and the full collection.
@@ -499,69 +498,21 @@ fn validate_routing(config: &Config, collector: &mut Collector) {
             return;
         }
         collector.counts.routing += 1;
-        let kind_name = crate::lean::tasks::work_kind_name(*kind).to_owned();
-        if *kind == WorkKind::Orchestration && route.executor != config.orchestrator.profile {
+        let kind_name = crate::lean::tasks::work_kind_name(*kind);
+        if *kind == WorkKind::Orchestration
+            && (route.executor.as_ref()).is_some_and(|name| *name != config.orchestrator.profile)
+        {
             collector.push(
-                vec!["routing".into(), kind_name.clone(), "executor".into()],
-                "routing.orchestration.executor must match orchestrator.profile; set both fields to the same configured profile",
+                vec!["routing".into(), kind_name.into(), "executor".into()],
+                "routing.orchestration.executor must match orchestrator.profile; remove it, or set both fields to the same configured profile",
             );
         }
-        if collector.stopped() {
-            return;
-        }
-        require_profile(
-            config,
-            collector,
-            vec!["routing".into(), kind_name.clone(), "executor".into()],
-            &route.executor,
-        );
-        if collector.stopped() {
-            return;
-        }
-        require_profile(
-            config,
-            collector,
-            vec!["routing".into(), kind_name, "reviewer".into()],
-            &route.reviewer,
-        );
-    }
-    if collector.stopped() {
-        return;
-    }
-    if !config.routing.contains_key(&WorkKind::Planning) {
-        collector.push(
-            vec!["routing".into(), "planning".into()],
-            "routing.planning is required: the planner drafts every plan with its executor profile",
-        );
-    }
-    if !collector.stopped() {
-        require_optional_agent_routes(config, collector);
-    }
-}
-
-fn require_optional_agent_routes(config: &Config, collector: &mut Collector) {
-    use crate::lean::tasks::{OPTIONAL_ROUTES, OptionalAgent};
-    let kinds: BTreeSet<_> = OptionalAgent::ALL
-        .into_iter()
-        .filter_map(OptionalAgent::kind)
-        .collect();
-    for kind in kinds {
-        if OPTIONAL_ROUTES.contains(&kind) {
-            continue;
-        }
-        if collector.stopped() {
-            return;
-        }
-        collector.counts.agent_routes += 1;
-        if !config.routing.contains_key(&kind) {
-            let name = crate::lean::tasks::work_kind_name(kind);
-            collector.push(
-                vec!["routing".into(), name.to_owned()],
-                format!(
-                    "an agent that can be chosen for a goal does {name} work; \
-                     add a [routing.{name}] table with an executor and a reviewer"
-                ),
-            );
+        for (role, name) in [("executor", &route.executor), ("reviewer", &route.reviewer)] {
+            let Some(name) = name.as_ref().filter(|_| !collector.stopped()) else {
+                continue;
+            };
+            let path = vec!["routing".into(), kind_name.into(), role.into()];
+            require_profile(config, collector, path, name);
         }
     }
 }

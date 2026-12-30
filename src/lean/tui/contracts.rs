@@ -86,6 +86,13 @@ pub enum Update {
         save: bool,
         reply: std::result::Result<Value, String>,
     },
+    /// The configuration as the popup of agents asked for it, or the reply to
+    /// its save of `saved`.
+    AgentProfiles {
+        conversation: ConversationKey,
+        saved: Option<String>,
+        reply: std::result::Result<Value, String>,
+    },
     /// Models discovered for a profile's provider: a live CLI listing or the
     /// built-in catalog fallback, with the raw failure reason when the live
     /// path did not produce it. Tagged with the owning project's

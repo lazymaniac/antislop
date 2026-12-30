@@ -182,11 +182,11 @@ pub fn install_probe_cli(path: &Path, source: &str) {
     interactive(path);
 }
 
-/// Adapts `examples/antislop.toml` for integration tests that supply a fake
+/// Adapts the configuration with every route for integration tests that supply a fake
 /// `codex` CLI for orchestration/planning and an optional fake `agy` CLI for
 /// workers and reviewers.
 pub fn fixture_config_toml(codex: &Path, agy: Option<&Path>) -> String {
-    let mut text = include_str!("../../examples/antislop.toml").replace(
+    let mut text = include_str!("../fixtures/every-route.toml").replace(
         "binary = \"codex\"",
         &format!("binary = {:?}", codex.to_string_lossy()),
     );

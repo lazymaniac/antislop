@@ -110,20 +110,21 @@ impl ConfigEditor {
                 return;
             }
             "routing" => {
-                let Some(profile) = self.first_entry_name("profiles") else {
+                let Some(first) = self.first_entry_name("profiles") else {
                     self.status = "Cannot add a route: no profile is configured.".into();
                     return;
                 };
-                let executor = if name == "orchestration" {
-                    self.fields
-                        .iter()
-                        .find(|field| field.path == ["orchestrator", "profile"])
-                        .map(|field| field.input.text.clone())
-                        .unwrap_or_else(|| profile.clone())
+                let mut fields = self.fields.iter();
+                let default = fields
+                    .find(|field| field.path == ["orchestrator", "profile"])
+                    .map_or(first, |field| field.input.text.clone());
+                // The user changes the default they see here; the other field
+                // stays empty, which follows the default.
+                if name == "orchestration" {
+                    serde_json::json!({"executor": null, "reviewer": default})
                 } else {
-                    profile.clone()
-                };
-                serde_json::json!({"executor": executor, "reviewer": profile})
+                    serde_json::json!({"executor": default, "reviewer": null})
+                }
             }
             _ => {
                 self.status = format!("Add actions are not available for the {section} card.");

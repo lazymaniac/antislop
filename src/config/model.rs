@@ -159,11 +159,14 @@ pub struct Profile {
     pub fallback: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The exceptions for one kind of work. What it leaves out follows the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleRouting {
-    pub executor: String,
-    pub reviewer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +265,8 @@ pub struct Config {
     pub providers: BTreeMap<ProviderKind, ProviderConfig>,
     pub profiles: BTreeMap<String, Profile>,
     pub orchestrator: OrchestratorConfig,
+    /// The kinds of work whose profiles are not the default ones.
+    #[serde(default)]
     pub routing: BTreeMap<WorkKind, RoleRouting>,
     pub policy: Policy,
     #[serde(default, skip_serializing_if = "Verification::is_empty")]

@@ -6357,7 +6357,7 @@ mod config_editor_acceptance {
         time::Instant,
     };
 
-    const SOURCE: &str = include_str!("../examples/antislop.toml");
+    const SOURCE: &str = include_str!("fixtures/every-route.toml");
 
     struct Daemon {
         child: common::ChildGuard,
@@ -6730,7 +6730,7 @@ mod config_editor_acceptance {
             assert!(
                 std::fs::read_to_string(target)
                     .unwrap()
-                    .contains("# Copy to your project")
+                    .contains("# The example with a table")
             );
             assert!(
                 std::fs::read_to_string(target)
@@ -8436,7 +8436,7 @@ fn vim_details_navigation_isolated_from_search_and_other_commands() {
 fn configuration_provider_and_route_structural_edits_round_trip() {
     use antislop::lean::tui::config::ConfigEditor;
     for (section, name) in [("providers", "claude"), ("routing", "research")] {
-        let mut config = include_str!("../examples/antislop.toml")
+        let mut config = include_str!("fixtures/every-route.toml")
             .parse::<toml_edit::DocumentMut>()
             .unwrap();
         if section == "providers" {
@@ -8472,15 +8472,8 @@ fn configuration_provider_and_route_structural_edits_round_trip() {
             assert!(provider.command.is_none());
         } else {
             let route = &config.routing[&antislop::config::WorkKind::Research];
-            let first_profile = editor
-                .fields
-                .iter()
-                .find(|f| f.path[0] == "profiles")
-                .unwrap()
-                .path[1]
-                .clone();
-            assert_eq!(route.executor, first_profile);
-            assert_eq!(route.reviewer, first_profile);
+            assert_eq!(route.executor.as_ref(), Some(&config.orchestrator.profile));
+            assert_eq!(route.reviewer, None, "it follows the default");
         }
         let mut loaded = ConfigEditor::new(&saved, "antislop.toml".into()).unwrap();
         loaded.selected = loaded
@@ -8501,72 +8494,53 @@ fn configuration_provider_and_route_structural_edits_round_trip() {
 }
 
 #[test]
-fn configuration_invalid_structural_deletion_preserves_draft_and_marks_field() {
+fn configuration_provider_in_use_cannot_be_deleted_and_the_draft_stays() {
     use antislop::lean::tui::config::ConfigEditor;
-    for (section, name) in [
-        ("providers", "agy"),
-        ("routing", "testing"),
-        ("routing", "orchestration"),
-    ] {
-        let mut editor = ConfigEditor::new(
-            include_str!("../examples/antislop.toml"),
-            "antislop.toml".into(),
-        )
-        .unwrap();
-        editor.selected = editor
-            .fields
-            .iter()
-            .position(|f| f.path[0] == section && f.path[1] == name)
-            .unwrap();
-        editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
-        let draft: Vec<_> = editor
-            .fields
-            .iter()
-            .map(|f| (f.path.clone(), f.input.text.clone()))
-            .collect();
-        assert!(editor.source().is_none());
-        let error = editor.fields[editor.selected].error.as_deref().unwrap();
-        match (section, name) {
-            ("providers", _) => assert!(
-                error.contains("profile refers to an unconfigured provider"),
-                "{error}"
-            ),
-            ("routing", "testing") => assert!(
-                error.contains("does testing work")
-                    && error.contains("add a [routing.testing] table"),
-                "{error}"
-            ),
-            ("routing", "orchestration") => {
-                assert_eq!(error, "Cannot remove routing.orchestration.")
-            }
-            _ => unreachable!(),
-        }
-        assert_eq!(
-            editor.fields.iter().filter(|f| f.error.is_some()).count(),
-            1
-        );
-        assert!(editor.is_dirty());
-        assert_eq!(
-            draft,
-            editor
-                .fields
-                .iter()
-                .map(|f| (f.path.clone(), f.input.text.clone()))
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            !editor
-                .fields
-                .iter()
-                .any(|f| f.path[0] == section && f.path[1] == name)
-        );
-    }
+    let source = include_str!("../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let of_provider =
+        |f: &antislop::lean::tui::config::Field| f.path[0] == "providers" && f.path[1] == "agy";
+    editor.selected = editor.fields.iter().position(of_provider).unwrap();
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    let draft = editor.inputs();
+    assert!(editor.source().is_none());
+    let error = editor.fields[editor.selected].error.as_deref().unwrap();
+    assert!(
+        error.contains("profile refers to an unconfigured provider"),
+        "{error}"
+    );
+    let marked = editor.fields.iter().filter(|f| f.error.is_some()).count();
+    assert_eq!(marked, 1);
+    assert!(editor.is_dirty());
+    assert_eq!(draft, editor.inputs());
+    assert!(!editor.fields.iter().any(of_provider));
+}
+
+#[test]
+fn configuration_every_route_can_be_deleted() {
+    use antislop::lean::tui::config::ConfigEditor;
+    let source = include_str!("fixtures/every-route.toml");
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let mut route = || {
+        let mut fields = editor.fields.iter();
+        let selected = fields.position(|field| field.path[0] == "routing");
+        selected.is_some_and(|selected| {
+            editor.selected = selected;
+            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            true
+        })
+    };
+    while route() {}
+    let saved = editor.source().unwrap();
+    assert!(!saved.contains("[routing."), "{saved}");
+    let config = antislop::config::Config::from_toml(&saved).unwrap();
+    assert!(config.routing.is_empty());
 }
 
 #[test]
 fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
     use antislop::lean::tui::config::ConfigEditor;
-    let mut doc = include_str!("../examples/antislop.toml")
+    let mut doc = include_str!("fixtures/every-route.toml")
         .parse::<toml_edit::DocumentMut>()
         .unwrap();
     for kind in ["orchestration", "research", "implementation", "writing"] {
@@ -8584,8 +8558,11 @@ fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
     editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let restored = antislop::config::Config::from_toml(&editor.source().unwrap()).unwrap();
     let route = &restored.routing[&antislop::config::WorkKind::Orchestration];
-    assert_eq!(route.executor, restored.orchestrator.profile);
-    assert!(restored.profiles.contains_key(&route.reviewer));
+    assert_eq!(route.executor, None, "the orchestrator's profile says it");
+    assert_eq!(
+        route.reviewer.as_ref(),
+        Some(&restored.orchestrator.profile)
+    );
     editor.fields.retain(|f| f.path[0] != "providers");
     editor.selected = 0;
     editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
@@ -8600,7 +8577,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
     use antislop::lean::tui::config::ConfigEditor;
     use std::collections::BTreeSet;
 
-    let source = include_str!("../examples/antislop.toml");
+    let source = include_str!("fixtures/every-route.toml");
     let mut provider_doc = source.parse::<toml_edit::DocumentMut>().unwrap();
     for missing in ["claude", "gemini", "opencode", "pi"] {
         provider_doc["providers"]
@@ -8639,8 +8616,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
         assert!(provider.command.is_none());
     }
 
-    // Required routes stay configured; every optional missing route is
-    // offered, including the advisory ui_design kind the config exposes.
+    // Every missing route is offered.
     let expected: BTreeSet<String> = [
         "orchestration",
         "research",
@@ -9142,13 +9118,16 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     let (tx, requests) = mpsc::channel::<Value>();
 
     let handle = thread::spawn(move || {
-        for _ in 0..3 {
+        // The list of agents also reads their profiles.
+        for _ in 0..4 {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let parsed: Value = serde_json::from_str::<Value>(&line).unwrap()["request"].clone();
-            tx.send(parsed).unwrap();
+            if parsed["op"] != "get_config" {
+                tx.send(parsed).unwrap();
+            }
 
             let mut writer = stream;
             let _ = writer.write_all(b"{\"data\":{\"status\":\"applied\"},\"error\":null}\n");

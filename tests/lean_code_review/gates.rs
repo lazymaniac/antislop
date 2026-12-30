@@ -86,8 +86,8 @@ fn assert_own_turns_and_reviewers(agents: &Agents, review: &CodeReview) {
         WorkKind::SecurityPerformance,
     ];
     for (part, kind) in parts.iter().zip(kinds) {
-        let reviewer = project.config.routing[&kind].reviewer.clone();
-        assert_eq!(part.reviewer.as_ref().unwrap().profile, reviewer);
+        let reviewer = project.config.routing[&kind].reviewer.as_ref();
+        assert_eq!(part.reviewer.as_ref().map(|used| &used.profile), reviewer);
     }
 }
 

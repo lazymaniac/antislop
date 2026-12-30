@@ -144,7 +144,7 @@ fn two_lists(files: &[(&str, String)]) -> Agents {
         let profiles = config.profiles.values_mut();
         profiles.for_each(|profile| profile.provider = ProviderKind::Claude);
         let routed = config.routing.values_mut();
-        routed.for_each(|routing| routing.reviewer = "agent".into());
+        routed.for_each(|routing| routing.reviewer = Some("agent".into()));
         let kind = WorkKind::Implementation;
         let risks = config.review_risks.get_mut(&kind).unwrap();
         let more = (1..PART_CHECKS).map(|number| RiskCheck {

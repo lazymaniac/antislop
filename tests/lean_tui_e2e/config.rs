@@ -23,14 +23,14 @@ const F2: &[u8] = b"\x1b[12~";
 
 cases! {
     ui_cf_001_navigation_and_save => ("UI-CF-001", "nav_gemini_hint_comment_save", ui_cf_001);
-    ui_cf_002_structural_edits => ("UI-CF-002", "add_delete_and_orchestration_guard", ui_cf_002);
+    ui_cf_002_structural_edits => ("UI-CF-002", "add_delete_profile_and_route", ui_cf_002);
     ui_cf_003_model_discovery => ("UI-CF-003", "async_cache_invalidation_and_error", ui_cf_003);
     ui_cf_004_validation_conflict_reload => ("UI-CF-004", "validation_conflict_and_reload", ui_cf_004);
     ui_cf_005_compact_and_help => ("UI-CF-005", "compact_pager_help_and_picker", ui_cf_005);
 }
 
 /// The UI-CF-001 workspace TOML: comments to preserve, a Gemini profile with
-/// model and effort fields, and the routing baseline the guard needs.
+/// model and effort fields, and a table for most kinds of work.
 const CUSTOM_TOML: &str = r#"# User preserved comment
 schema_version = 6
 
@@ -278,7 +278,6 @@ fn ui_cf_001() {
 fn ui_cf_002() {
     let mut fixture = Fixture::new(|_, _| {});
     let profile_fields = fixture_field_count(&fixture, "profiles");
-    let routing_fields = fixture_field_count(&fixture, "routing");
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
     leave_autofocused_composer(&mut fg);
     fg.assert_active();
@@ -304,26 +303,30 @@ fn ui_cf_002() {
     // point to send the next navigation keys.
     fg.wait_text("Saved and applied live.");
 
-    // Navigate to the baseline orchestration route by its friendly control.
+    // A route names only what differs from the default.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text(&format!("> Routing ({routing_fields})"));
-    navigate_to(&mut fg, "Orchestration: Executor profile");
-
-    // Deleting the entry removes it from the field list...
-    fg.key(CTRL_D_BYTE);
-    fg.wait_text(&format!("> Routing ({})", routing_fields - 2));
-
-    // ...but saving is rejected by the baseline routing.orchestration guard,
-    // and the file on disk keeps the entry.
+    fg.wait_text("> Routing (0)");
+    fg.key(CTRL_N_BYTE);
+    fg.wait_text("Add routing: orchestration");
+    fg.key(ENTER);
+    fg.wait_text("> Routing (2)");
     fg.key(CTRL_S);
-    fg.wait_text("Cannot remove routing.orchestration.");
+    // The template names the table in a comment as well.
+    wait_for_file(
+        &fixture,
+        &["\n[routing.orchestration]\nreviewer = \"agent\"\n"],
+    );
+    fg.wait_text("Saved and applied live.");
+
+    // Without its table the work follows the default again.
+    fg.key(CTRL_D_BYTE);
+    fg.wait_text("> Routing (0)");
+    fg.key(CTRL_S);
+    fg.wait_text("Saved and applied live.");
     settle(&mut fg);
     let on_disk = std::fs::read_to_string(fixture.project.join("antislop.toml")).unwrap();
-    assert!(
-        on_disk.contains("[routing.orchestration]"),
-        "the rejected save must not modify the file"
-    );
+    assert!(!on_disk.contains("\n[routing"), "{on_disk}");
 }
 
 /// A two-profile workspace whose every provider resolves to the fixture's

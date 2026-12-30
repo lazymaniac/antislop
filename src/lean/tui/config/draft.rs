@@ -1,5 +1,6 @@
 use super::model::toml_value;
 use super::*;
+use crate::config::RoleRouting;
 use toml_edit::{Array, RawString};
 impl ConfigEditor {
     pub fn source(&mut self) -> Option<String> {
@@ -80,13 +81,44 @@ impl ConfigEditor {
     }
 }
 
+/// `source` with the profiles of `wanted` where they differ from `saved`.
+pub(in crate::lean::tui) fn with_routing(
+    source: &str,
+    saved: &BTreeMap<WorkKind, RoleRouting>,
+    wanted: &BTreeMap<WorkKind, RoleRouting>,
+) -> Result<String, String> {
+    let mut doc = source
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| error.to_string())?;
+    for kind in WorkKind::ALL {
+        let [old, new] = [saved, wanted].map(|routes| routes.get(&kind).cloned());
+        if old == new {
+            continue;
+        }
+        let name = crate::lean::tasks::work_kind_name(kind);
+        let Some(new) = new else {
+            doc["routing"].as_table_like_mut().map(|it| it.remove(name));
+            continue;
+        };
+        for (role, profile) in [("executor", new.executor), ("reviewer", new.reviewer)] {
+            let path = ["routing", name, role].map(str::to_owned);
+            let table = locate_field(doc.as_item_mut(), &path);
+            write_field(table, role, profile.map_or(Value::Null, Value::String))?;
+        }
+    }
+    Ok(doc.to_string())
+}
+
 fn locate_field<'a>(
     mut cursor: &'a mut toml_edit::Item,
     path: &[String],
 ) -> &'a mut toml_edit::Item {
     for component in &path[..path.len().saturating_sub(1)] {
         if cursor.get(component).is_none() {
-            cursor[component] = toml_edit::Item::Table(toml_edit::Table::new());
+            let mut table = toml_edit::Table::new();
+            // No `[routing]` line above the first `[routing.<kind>]`.
+            table.set_implicit(true);
+            cursor[component] = toml_edit::Item::Table(table);
         }
         cursor = &mut cursor[component];
     }

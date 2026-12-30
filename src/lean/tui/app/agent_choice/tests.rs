@@ -9,7 +9,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-/// An app whose daemon passes on every request it answers.
+/// An app whose daemon passes on every request but the reading of profiles.
 fn connected() -> (tempfile::TempDir, App, Receiver<Value>) {
     let state = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
@@ -19,6 +19,9 @@ fn connected() -> (tempfile::TempDir, App, Receiver<Value>) {
             let mut reader = BufReader::new(stream.unwrap());
             let request: Value = crate::transport::read(&mut reader).unwrap().unwrap();
             crate::transport::write(reader.get_mut(), &json!({"data": {}})).unwrap();
+            if request["request"]["op"] == "get_config" {
+                continue;
+            }
             if requests.send(request["request"].clone()).is_err() {
                 return;
             }
@@ -51,6 +54,53 @@ fn only_a_changed_choice_for_the_goal_is_sent() {
     assert_eq!(request["op"], "choose_agents");
     assert_eq!(request["conversation"], app.conversation);
     assert_eq!(request["agents"], json!(["final_audit"]));
+}
+
+/// The popup of an app with two profiles, after `p` and Enter.
+fn save_a_profile(app: &mut App) {
+    let backup = "[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n";
+    let toml = format!("{}\n{backup}", crate::config::EXAMPLE_TOML);
+    let reply = Ok(json!({"toml": toml, "path": "/project/antislop.toml"}));
+    app.apply_agent_profiles(app.active_conversation_key(), None, reply);
+    let keys = [' ', 'p'].map(KeyCode::Char);
+    press(app, &keys);
+    press(app, &[KeyCode::Enter]);
+}
+
+#[test]
+fn the_choice_applies_only_after_its_profiles_are_saved() {
+    let (_state, mut app, received) = connected();
+    app.view.chosen_agents = Some(AgentSet::NONE);
+    press(&mut app, &[KeyCode::Char('M')]);
+    save_a_profile(&mut app);
+    let save = received.recv_timeout(Duration::from_secs(120)).unwrap();
+    assert_eq!(save["op"], "set_config");
+    let toml = save["toml"].as_str().unwrap().to_owned();
+    assert!(toml.contains("[routing.analysis]\nexecutor = \"backup\"\n"));
+    let here = app.active_conversation_key();
+    let failed = Err("changed elsewhere".into());
+    app.apply_agent_profiles(here.clone(), Some(toml.clone()), failed);
+    assert!(app.agent_choice.is_some(), "the choice waits for a new try");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(120)).unwrap(),
+        save
+    );
+    app.apply_agent_profiles(here, Some(toml), Ok(json!({"warnings": []})));
+    assert!(app.agent_choice.is_none());
+    let request = received.recv_timeout(Duration::from_secs(120)).unwrap();
+    assert_eq!(request["op"], "choose_agents");
+    assert_eq!(request["agents"], json!(["analysis"]));
+}
+
+#[test]
+fn a_save_that_fails_after_the_popup_closed_is_told() {
+    let mut app = test_app();
+    let here = app.active_conversation_key();
+    let failed = Err("changed elsewhere".into());
+    app.apply_agent_profiles(here, Some(String::new()), failed);
+    let notice = "The profiles were not saved: changed elsewhere";
+    assert_eq!(app.notice.as_deref(), Some(notice));
 }
 
 #[test]

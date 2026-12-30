@@ -3,7 +3,8 @@
 
 use super::super::theme::Theme;
 use super::super::view::wrap;
-use super::{AFTER_CODING, AgentChoice, Purpose, ROWS};
+use super::rows::{PARTS, ROWS, Row};
+use super::{AgentChoice, Purpose};
 use crate::lean::tasks::OptionalAgent;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -12,7 +13,6 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-const ALWAYS: &str = "Always: planner, plan reviewer, workers, task reviewers";
 const PLANNED: &str = "planning has started";
 const WIDTH: u16 = 78;
 /// `[x] ` and the longest title, with a gap.
@@ -65,9 +65,12 @@ impl AgentChoice {
 
     fn keys(&self) -> &'static str {
         match self.purpose {
-            Purpose::Scope(_) => "Space toggle · a all · 0 none · Enter start · Esc back",
+            _ if self.saving.is_some() => "Saving the profiles… · Esc close",
+            Purpose::Scope(_) => {
+                "Space toggle · p profile · a all · 0 none · Enter start · Esc back"
+            }
             Purpose::Goal | Purpose::Fix => {
-                "Space toggle · a all · 0 none · Enter apply · Esc cancel"
+                "Space toggle · p profile · a all · 0 none · Enter apply · Esc cancel"
             }
         }
     }
@@ -89,41 +92,54 @@ impl AgentChoice {
 
     fn lines(&self, width: usize, theme: &Theme) -> Lines {
         let text = |text: String, style| (Line::styled(format!(" {text}"), style), None);
-        let mut lines = vec![text(theme.fit(ALWAYS, width), theme.dim())];
-        for (row, agent) in ROWS.into_iter().enumerate() {
-            if row == 0 {
-                lines.push(text("Before coding".into(), theme.accent()));
-            } else if row == AFTER_CODING {
-                lines.push(text("After coding".into(), theme.accent()));
-            }
-            lines.push((self.row(row, agent, width, theme), Some(row)));
+        let mut lines = Lines::new();
+        for (at, row) in ROWS.into_iter().enumerate() {
+            let part = PARTS.iter().find(|(first, _)| *first == at);
+            lines.extend(part.map(|(_, heading)| text((*heading).into(), theme.accent())));
+            lines.push((self.row(at, row, width, theme), Some(at)));
         }
-        lines.push((Line::default(), None));
-        let notes = ROWS.map(|agent| self.note(agent, width));
+        lines.push(text(theme.fit(&self.saves(), width), theme.dim()));
+        let notes = ROWS.map(|row| self.note(row, width));
         // The popup keeps its height while the cursor moves.
         let height = notes.iter().map(Vec::len).max().unwrap_or(0);
-        let note = notes[self.cursor].iter().cloned();
-        let note = note.chain(std::iter::repeat(String::new())).take(height);
-        lines.extend(note.map(|line| text(line, theme.text())));
+        let (note, style) = match &self.problem {
+            Some(problem) => (wrap(problem, width), theme.warning()),
+            None => (notes[self.cursor].clone(), theme.text()),
+        };
+        let note = note.into_iter().chain(std::iter::repeat(String::new()));
+        lines.extend(note.take(height).map(|line| text(line, style)));
         lines
     }
 
-    fn row(&self, row: usize, agent: OptionalAgent, width: usize, theme: &Theme) -> Line<'static> {
-        let mark = match self.form(agent) {
-            None => "[ ]",
-            Some(OptionalAgent::StaticChecks) => "[~]",
-            Some(_) => "[x]",
+    /// Where a changed profile will be saved.
+    fn saves(&self) -> String {
+        let Some(Ok(profiles)) = &self.profiles else {
+            return String::new();
         };
-        let title = format!("{mark} {}", agent.title());
-        let label = format!("{title:TITLE_WIDTH$}{}", theme.chrome(&self.detail(agent)));
+        let changed = ROWS.iter().any(|row| profiles.is_changed(row.seat()));
+        if changed {
+            format!("Enter saves the profiles in {}", profiles.path)
+        } else {
+            String::new()
+        }
+    }
+
+    fn row(&self, at: usize, row: Row, width: usize, theme: &Theme) -> Line<'static> {
+        let mark = match self.form(row) {
+            None if row.optional().is_some() => "[ ]",
+            Some(OptionalAgent::StaticChecks) => "[~]",
+            _ => "[x]",
+        };
+        let title = format!("{mark} {}", row.title());
+        let label = format!("{title:TITLE_WIDTH$}{}", theme.chrome(&self.detail(row)));
         let label = theme.fit(label.trim_end(), width);
         let padded = format!(" {label}{} ", " ".repeat(width - label.width()));
-        let style = if self.locked(agent) {
+        let style = if self.locked(row) || row.optional().is_none() {
             theme.dim()
         } else {
             theme.text()
         };
-        if row == self.cursor {
+        if at == self.cursor {
             Line::styled(
                 padded,
                 theme.selected().patch(style.remove_modifier(Modifier::DIM)),
@@ -133,22 +149,38 @@ impl AgentChoice {
         }
     }
 
-    fn detail(&self, agent: OptionalAgent) -> String {
-        if self.locked(agent) {
+    fn detail(&self, row: Row) -> String {
+        if self.locked(row) {
             return PLANNED.into();
         }
-        let light = self.form(agent) == Some(OptionalAgent::StaticChecks);
+        let light = self.form(row) == Some(OptionalAgent::StaticChecks);
         let light = if light { "static checks only" } else { "" };
-        let parts = [light, self.reason(agent)];
+        let profile = self.profile(row);
+        let parts = [profile.as_str(), light, self.reason(row)];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         parts.join(" · ")
     }
 
+    /// The profile that the agent of a row uses, marked when it is a new one.
+    fn profile(&self, row: Row) -> String {
+        let Some(Ok(profiles)) = &self.profiles else {
+            return String::new();
+        };
+        let name = profiles.of(row.seat());
+        if profiles.is_changed(row.seat()) {
+            format!("→ {name}")
+        } else {
+            name.to_owned()
+        }
+    }
+
     /// What the agent of a row does, and the reason that its row cuts off.
-    fn note(&self, agent: OptionalAgent, width: usize) -> Vec<String> {
-        let mut note = wrap(self.form(agent).unwrap_or(agent).purpose(), width);
-        if TITLE_WIDTH + self.detail(agent).width() > width {
-            note.extend(wrap(&format!("Suggested: {}", self.reason(agent)), width));
+    fn note(&self, row: Row, width: usize) -> Vec<String> {
+        let form = self.form(row).map(OptionalAgent::purpose);
+        let mut note = wrap(form.unwrap_or(row.purpose()), width);
+        let reason = self.reason(row);
+        if !reason.is_empty() && TITLE_WIDTH + self.detail(row).width() > width {
+            note.extend(wrap(&format!("Suggested: {reason}"), width));
         }
         note
     }

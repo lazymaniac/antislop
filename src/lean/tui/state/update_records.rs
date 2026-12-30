@@ -381,14 +381,7 @@ fn save_config(
     reply: std::result::Result<Value, String>,
 ) -> String {
     match reply.and_then(|value| apply_saved_config(editor, submitted, value.clone())) {
-        Ok(value)
-            if value["warnings"]
-                .as_array()
-                .is_some_and(|warnings| !warnings.is_empty()) =>
-        {
-            format!("Applied live with warnings: {}", value["warnings"])
-        }
-        Ok(_) => "Saved and applied live.".into(),
+        Ok(value) => config::saved_status(&value),
         Err(error) => error,
     }
 }

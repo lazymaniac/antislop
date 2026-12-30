@@ -2,7 +2,7 @@ use super::model::kind_names;
 use crate::lean::tui::tests::terminal_text;
 
 use super::*;
-use crate::config::ListingSource;
+use crate::config::{EVERY_ROUTE_TOML, ListingSource};
 use crate::lean::tui::{App, Help};
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
@@ -32,7 +32,7 @@ fn kind_names_reports_other_deserialization_errors() {
 fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
     use std::path::Path;
 
-    let source = crate::config::EXAMPLE_TOML;
+    let source = EVERY_ROUTE_TOML;
     let editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let panel = editor.panel_with_locations(
         Some(Path::new("/global/antislop.toml")),
@@ -319,8 +319,7 @@ fn malformed_args_and_command_state_the_expected_json_array() {
 
 #[test]
 fn same_field_semantic_issues_keep_every_raw_diagnostic() {
-    let mut editor =
-        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
+    let mut editor = ConfigEditor::new(EVERY_ROUTE_TOML, "antislop.toml".into()).unwrap();
     let index = editor
         .fields
         .iter()
@@ -576,7 +575,7 @@ fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
 
 #[test]
 fn friendly_panel_walks_every_leaf_through_the_viewport() {
-    let source = crate::config::EXAMPLE_TOML;
+    let source = EVERY_ROUTE_TOML;
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let mut labels = std::collections::BTreeSet::new();
     for index in 0..editor.fields.len() {
@@ -1732,8 +1731,7 @@ fn compact_long_error_visible_for_deep_and_last_fields_at_39x12() {
     // Regression: late fields used to panic on wrapped-error insertion
     // (insertion index > len) and deep fields hid the error continuation
     // because the window placed the selected row last.
-    let mut editor =
-        ConfigEditor::new(crate::config::EXAMPLE_TOML, "/project/antislop.toml".into()).unwrap();
+    let mut editor = ConfigEditor::new(EVERY_ROUTE_TOML, "/project/antislop.toml".into()).unwrap();
     for index in [40usize, 45, 50, 51, 52] {
         editor.selected = index;
         editor.fields[index].error = Some(
@@ -1999,7 +1997,7 @@ fn compact_empty_card_and_unicode_value_stay_intact() {
 
 #[test]
 fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
-    let base = crate::config::EXAMPLE_TOML;
+    let base = EVERY_ROUTE_TOML;
     let count_visits = |editor: &mut ConfigEditor| {
         view::FIELD_VISITS.set(0);
         let stops = editor.presentation_stops();
@@ -2079,7 +2077,7 @@ fn log_count(path: &std::path::Path) -> usize {
 }
 
 fn relative_wrapper_source() -> String {
-    crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"")
+    EVERY_ROUTE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"")
 }
 
 #[test]
@@ -2814,7 +2812,7 @@ fn end_cursor_follows_a_typed_value_of_every_length() {
 
 #[test]
 fn long_entry_names_keep_the_setting_name_in_a_stacked_label() {
-    let source = crate::config::EXAMPLE_TOML
+    let source = EVERY_ROUTE_TOML
         .replace("profiles.agent", "profiles.quality-reviewer")
         .replace("\"agent\"", "\"quality-reviewer\"");
     let mut editor = ConfigEditor::new(&source, "/project/antislop.toml".into()).unwrap();

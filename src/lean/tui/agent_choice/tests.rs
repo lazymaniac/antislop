@@ -55,8 +55,12 @@ fn a_and_0_choose_everybody_and_nobody() {
 fn once_planning_has_started_its_agents_stay_as_they_are() {
     let started = AgentSet::NONE.with(Architecture).with(Testing);
     let mut choice = goal(started, "planning");
-    assert_eq!(ROWS[choice.cursor], Options, "the first open row");
-    choice.key(key_press(KeyCode::Home));
+    assert_eq!(
+        ROWS[choice.cursor],
+        Row::Optional(Options),
+        "the first open row"
+    );
+    press(&mut choice, "kkk");
     press(&mut choice, " ");
     assert_eq!(choice.agents, started);
     press(&mut choice, "0");
@@ -97,8 +101,8 @@ fn a_scope_starts_from_the_suggestions_and_their_reasons() {
 fn a_click_toggles_the_row_under_it_and_nothing_else() {
     let mut choice = goal(AgentSet::NONE, "interview");
     drawn(&mut choice, (90, 30));
-    let (row, area) = choice.hits[5];
-    assert_eq!(ROWS[row], Testing);
+    let (row, area) = choice.hits[8];
+    assert_eq!(ROWS[row], Row::Optional(Testing));
     choice.click(Position::new(area.x, area.y));
     assert_eq!(choice.agents, AgentSet::NONE.with(Testing));
     for outside in [(area.x - 2, area.y), (area.x, area.y + 5), (0, 0)] {
@@ -111,10 +115,13 @@ fn a_click_toggles_the_row_under_it_and_nothing_else() {
 fn the_focused_row_stays_visible_on_every_terminal() {
     for size in [(90, 30), (80, 24), (30, 12), (12, 5), (12, 4)] {
         let mut choice = goal(AgentSet::NONE, "interview");
+        choice.key(key_press(KeyCode::Home));
         for (row, agent) in ROWS.into_iter().enumerate() {
             let start: String = agent.title().chars().take(3).collect();
+            let mark = if agent.optional().is_some() { ' ' } else { 'x' };
             let text = drawn(&mut choice, size);
-            assert!(text.contains(&format!("[ ] {start}")), "{size:?} {text}");
+            let shown = format!("[{mark}] {start}");
+            assert!(text.contains(&shown), "{size:?} {text}");
             assert!(choice.hits.iter().any(|(hit, _)| *hit == row), "{size:?}");
             press(&mut choice, "j");
         }
@@ -136,4 +143,111 @@ fn a_held_enter_does_not_confirm() {
     assert_eq!(choice.key(held), Outcome::Stay);
     assert_eq!(choice.key(enter), Outcome::Confirm);
     assert_eq!(choice.key(key_press(KeyCode::Esc)), Outcome::Close);
+}
+
+/// A choice for which the daemon returned the example and these profiles.
+fn with_profiles(names: &[&str], routes: &str) -> AgentChoice {
+    let mut toml = crate::config::EXAMPLE_TOML.to_owned();
+    for name in names {
+        toml += &format!("[profiles.{name}]\nprovider = \"codex\"\neffort = \"high\"\n");
+    }
+    toml += routes;
+    let mut choice = goal(AgentSet::NONE, "interview");
+    let reply = json!({"toml": toml, "path": "/project/antislop.toml"});
+    choice.show_profiles(Ok(reply));
+    choice
+}
+
+/// The configuration that Enter saves.
+fn saved(choice: &mut AgentChoice) -> crate::config::Config {
+    let edit = choice.save_profiles().expect("a changed profile");
+    crate::config::Config::from_toml(&edit.toml).unwrap()
+}
+
+#[test]
+fn p_gives_an_agent_the_next_profile_and_enter_saves_only_that() {
+    let mut choice = with_profiles(&["coder", "strict"], "");
+    let text = drawn(&mut choice, (90, 30));
+    assert_eq!(text.matches("agent ").count(), ROWS.len(), "{text}");
+    assert!(!text.contains("Enter saves"), "{text}");
+    choice.key(key_press(KeyCode::Home));
+    press(&mut choice, "jp");
+    let text = drawn(&mut choice, (90, 30));
+    assert!(
+        text.contains("[x] Workers                    → coder"),
+        "{text}"
+    );
+    let place = "Enter saves the profiles in /project/antislop.toml";
+    assert!(text.contains(place), "{text}");
+    let config = saved(&mut choice);
+    assert_eq!(config.routing.len(), 1);
+    let route = &config.routing[&crate::config::WorkKind::Implementation];
+    assert_eq!(route.executor.as_deref(), Some("coder"));
+    assert_eq!(route.reviewer, None);
+}
+
+#[test]
+fn going_through_all_profiles_leaves_the_configuration_as_it_was() {
+    let named = "[routing.testing]\nexecutor = \"agent\"\n";
+    for routes in ["", named] {
+        let mut choice = with_profiles(&["coder", "strict"], routes);
+        choice.key(key_press(KeyCode::End));
+        press(&mut choice, "kkppp");
+        assert_eq!(ROWS[choice.cursor], Row::Optional(Testing));
+        assert_eq!(choice.save_profiles(), None, "{routes}");
+    }
+}
+
+#[test]
+fn the_audit_shares_the_profile_of_the_plan_reviewer() {
+    let mut choice = with_profiles(&["strict"], "");
+    choice.key(key_press(KeyCode::End));
+    press(&mut choice, "p");
+    let text = drawn(&mut choice, (90, 30));
+    assert_eq!(text.matches("→ strict").count(), 2, "{text}");
+    let config = saved(&mut choice);
+    let reviewer = config.reviewer_profile(crate::config::WorkKind::Writing);
+    assert_eq!(reviewer, "strict");
+}
+
+#[test]
+fn an_agent_that_always_works_stays_when_space_is_pressed() {
+    let mut choice = goal(AgentSet::NONE, "interview");
+    choice.key(key_press(KeyCode::Home));
+    press(&mut choice, " ");
+    assert_eq!(choice.agents, AgentSet::NONE);
+    assert!(drawn(&mut choice, (90, 30)).contains("[x] Planner"));
+}
+
+#[test]
+fn p_says_why_it_changes_nothing() {
+    let mut choice = goal(AgentSet::NONE, "interview");
+    let mut said = |reply: Option<Result<Value, String>>| {
+        if let Some(reply) = reply {
+            choice.show_profiles(reply);
+        }
+        press(&mut choice, "p");
+        assert_eq!(choice.save_profiles(), None);
+        drawn(&mut choice, (90, 30))
+    };
+    assert!(said(None).contains("is still being read"));
+    let failed = said(Some(Err("the daemon is gone".into())));
+    assert!(failed.contains("the daemon is gone"));
+    let example = json!({"toml": crate::config::EXAMPLE_TOML, "path": "antislop.toml"});
+    assert!(said(Some(Ok(example))).contains("only one profile"));
+}
+
+#[test]
+fn while_the_profiles_are_saved_only_esc_works() {
+    let mut choice = with_profiles(&["strict"], "");
+    press(&mut choice, "p");
+    let toml = choice.save_profiles().unwrap().toml;
+    assert!(choice.is_saving(&toml) && !choice.is_saving("another"));
+    press(&mut choice, "a");
+    assert_eq!(choice.agents, AgentSet::NONE);
+    assert_eq!(choice.key(key_press(KeyCode::Enter)), Outcome::Stay);
+    assert!(drawn(&mut choice, (90, 30)).contains("Saving the profiles"));
+    choice.save_failed("changed elsewhere".into());
+    assert!(drawn(&mut choice, (90, 30)).contains("changed elsewhere"));
+    assert_eq!(choice.key(key_press(KeyCode::Enter)), Outcome::Confirm);
 }

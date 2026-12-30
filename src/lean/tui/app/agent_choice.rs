@@ -2,7 +2,7 @@
 
 use super::super::agent_choice::{AgentChoice, Outcome, Purpose};
 use super::super::*;
-use crate::lean::daemon::ConversationRequest;
+use crate::lean::daemon::{ControlRequest, ConversationRequest};
 use crate::lean::store::AGENTS_ANSWER;
 use crate::lean::tasks::AgentSet;
 
@@ -12,18 +12,64 @@ mod tests;
 impl App {
     /// The agents of the goal this session works on.
     pub(super) fn open_goal_agents(&mut self) {
-        self.agent_choice = Some(AgentChoice::of_goal(Purpose::Goal, &self.view));
+        self.show_agents(AgentChoice::of_goal(Purpose::Goal, &self.view));
     }
 
     /// The scope is confirmed together with the agents, so that no work starts
     /// before both are known.
     pub(in crate::lean::tui) fn open_scope_agents(&mut self, answer: String) {
-        self.agent_choice = Some(AgentChoice::of_goal(Purpose::Scope(answer), &self.view));
+        self.show_agents(AgentChoice::of_goal(Purpose::Scope(answer), &self.view));
     }
 
     pub(super) fn open_fix_agents(&mut self) {
         let agents = self.review.as_ref().and_then(|screen| screen.fix_agents());
-        self.agent_choice = agents.map(AgentChoice::of_fix);
+        if let Some(agents) = agents {
+            self.show_agents(AgentChoice::of_fix(agents));
+        }
+    }
+
+    fn show_agents(&mut self, choice: AgentChoice) {
+        self.agent_choice = Some(choice);
+        self.ask_for_profiles(ControlRequest::GetConfig, None);
+    }
+
+    fn ask_for_profiles(&self, request: ControlRequest, saved: Option<String>) {
+        let client = self.client.clone();
+        let updates = self.updates.clone();
+        let conversation = self.active_conversation_key();
+        std::thread::spawn(move || {
+            let reply = client.call(&Request::Control(request));
+            let _ = updates.send(Update::AgentProfiles {
+                conversation,
+                saved,
+                reply: reply.map_err(|error| error.to_string()),
+            });
+        });
+    }
+
+    pub(in crate::lean::tui) fn apply_agent_profiles(
+        &mut self,
+        conversation: ConversationKey,
+        saved: Option<String>,
+        reply: std::result::Result<Value, String>,
+    ) {
+        let here = conversation == self.active_conversation_key();
+        let choice = self.agent_choice.as_mut().filter(|_| here);
+        match (choice, saved) {
+            (Some(choice), None) => choice.show_profiles(reply),
+            (None, None) => {}
+            (Some(choice), Some(toml)) if choice.is_saving(&toml) => match reply {
+                Ok(reply) => {
+                    self.notice = Some(config::saved_status(&reply));
+                    self.apply_agents();
+                }
+                Err(error) => choice.save_failed(error),
+            },
+            (_, Some(_)) => {
+                let failed = |error| format!("The profiles were not saved: {error}");
+                self.notice = reply.err().map(failed).or(self.notice.take());
+            }
+        }
     }
 
     pub(in crate::lean::tui) fn agent_choice_key(&mut self, key: event::KeyEvent) {
@@ -51,7 +97,24 @@ impl App {
         }
     }
 
+    /// Changed profiles are saved first, so that no agent starts with the old one.
     fn confirm_agents(&mut self) {
+        let Some(choice) = self.agent_choice.as_mut() else {
+            return;
+        };
+        if let Some(edit) = choice.save_profiles() {
+            let toml = edit.toml.clone();
+            let request = ControlRequest::SetConfig {
+                toml: edit.toml,
+                expected_revision: edit.revision,
+            };
+            self.ask_for_profiles(request, Some(toml));
+        } else if !choice.has_problem() {
+            self.apply_agents();
+        }
+    }
+
+    fn apply_agents(&mut self) {
         let Some(AgentChoice {
             purpose, agents, ..
         }) = self.agent_choice.take()

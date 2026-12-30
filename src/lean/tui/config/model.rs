@@ -230,7 +230,7 @@ fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
             .parse::<bool>()
             .map(Value::Bool)
             .map_err(|e| e.to_string())?,
-        "command" | "model" if text.is_empty() => Value::Null,
+        "command" | "model" | "executor" | "reviewer" if text.is_empty() => Value::Null,
         "binary" if text.is_empty() && path.first().map(String::as_str) == Some("profiles") => {
             Value::Null
         }
@@ -314,6 +314,11 @@ impl ConfigEditor {
                     table.entry("fallback").or_insert(serde_json::json!([]));
                 }
             }
+        }
+        for route in value["routing"].as_object_mut().unwrap().values_mut() {
+            let table = route.as_object_mut().unwrap();
+            table.entry("executor").or_insert(Value::Null);
+            table.entry("reviewer").or_insert(Value::Null);
         }
         if value["verification"].is_null() {
             value["verification"] = serde_json::json!({"commands": []});
@@ -713,29 +718,7 @@ impl ConfigEditor {
                 format!("Invalid configuration draft: {error}"),
             )
         })?;
-        let mut issues = config.validation_issues();
-        if self.removes_orchestration() {
-            issues.insert(
-                0,
-                crate::config::ValidationIssue::new(
-                    vec![String::from("routing"), String::from("orchestration")],
-                    "Cannot remove routing.orchestration.",
-                ),
-            );
-        }
-        Ok(issues)
-    }
-
-    fn removes_orchestration(&self) -> bool {
-        let existed = self.baseline.keys().any(|path| {
-            path.first().map(String::as_str) == Some("routing")
-                && path.get(1).map(String::as_str) == Some("orchestration")
-        });
-        existed
-            && !self.fields.iter().any(|field| {
-                field.path.first().map(String::as_str) == Some("routing")
-                    && field.path.get(1).map(String::as_str) == Some("orchestration")
-            })
+        Ok(config.validation_issues())
     }
 
     fn record_issues(&mut self, issues: Vec<crate::config::ValidationIssue>) {
@@ -876,7 +859,7 @@ fn placeholder_value(path: &[String], choices: &[String]) -> Value {
     match key {
         "local_commits" | "single_agent" => Value::Bool(false),
         "args" | "fallback" => serde_json::json!([]),
-        "command" | "model" => Value::Null,
+        "command" | "model" | "executor" | "reviewer" => Value::Null,
         "binary" if path.first().map(String::as_str) == Some("profiles") => Value::Null,
         "binary" if path.len() > 1 => Value::String(path[1].clone()),
         "provider" | "effort" => choices

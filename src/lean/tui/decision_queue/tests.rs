@@ -4092,12 +4092,17 @@ fn confirming_scope_from_the_queue_starts_planning() {
     let state = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
     let daemon = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let envelope = crate::transport::read::<Value>(&mut BufReader::new(&stream))
-            .unwrap()
-            .unwrap();
-        crate::transport::write(&mut stream, &json!({"data": 2})).unwrap();
-        envelope["request"].clone()
+        loop {
+            let (mut stream, _) = listener.accept().unwrap();
+            let envelope = crate::transport::read::<Value>(&mut BufReader::new(&stream))
+                .unwrap()
+                .unwrap();
+            crate::transport::write(&mut stream, &json!({"data": 2})).unwrap();
+            // The list of agents also reads their profiles.
+            if envelope["request"]["op"] != "get_config" {
+                return envelope["request"].clone();
+            }
+        }
     });
 
     let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));

@@ -138,10 +138,6 @@ pub struct SuggestedAgent {
     pub reason: String,
 }
 
-/// Work that may lack a `[routing.<kind>]` table of its own: it then takes the
-/// route of research or analysis.
-pub const OPTIONAL_ROUTES: &[WorkKind] = &[WorkKind::UiDesign];
-
 /// The chosen agents. Never holds both forms of the code quality check, nor a
 /// design without the analysis it builds on.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

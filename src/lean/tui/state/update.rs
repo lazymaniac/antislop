@@ -84,6 +84,7 @@ impl App {
             PlanHistory { conversation, generation, offset, reply } => apply_plan_history,
             AgentMessage { conversation, recipient, operation, text, result } => apply_agent_message,
             Config { project, save, reply } => apply_config,
+            AgentProfiles { conversation, saved, reply } => apply_agent_profiles,
             ModelCandidates { project, editor_path, profile_path, target, generation, result } =>
                 apply_model_candidates,
             Doing { conversation, generation, roles, quiet_since } => apply_doing,

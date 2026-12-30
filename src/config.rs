@@ -30,6 +30,9 @@ pub(crate) use review_risks::{
 
 /// The shipped template used by `init` and by the test fixtures.
 pub(crate) const EXAMPLE_TOML: &str = include_str!("../examples/antislop.toml");
+/// The template with a table for every kind of work.
+#[cfg(test)]
+pub(crate) const EVERY_ROUTE_TOML: &str = include_str!("../tests/fixtures/every-route.toml");
 
 /// Only configuration format accepted by this build.
 pub const SCHEMA_VERSION: u32 = 6;
@@ -194,23 +197,27 @@ impl Config {
             role != RoleKind::Planner || work_kind == WorkKind::Planning,
             "planner role requires planning work",
         )?;
-        let mut route = self.routing.get(&work_kind);
-        // Such a kind takes the profiles of the research or analysis route, so
-        // that existing configurations stay valid.
-        if crate::lean::tasks::OPTIONAL_ROUTES.contains(&work_kind) {
-            let others = [WorkKind::Research, WorkKind::Analysis].into_iter();
-            route = route.or_else(|| others.into_iter().find_map(|kind| self.routing.get(&kind)));
-        }
-        let route = route.ok_or_else(|| {
-            let kind = crate::lean::tasks::work_kind_name(work_kind);
-            Error::Invalid(format!(
-                "nobody is configured for {kind} work; add a [routing.{kind}] table with an executor and a reviewer"
-            ))
-        })?;
         Ok(if role == RoleKind::Reviewer {
-            &route.reviewer
+            self.reviewer_profile(work_kind)
         } else {
-            &route.executor
+            self.executor_profile(work_kind)
         })
+    }
+
+    /// The profile that does this kind of work: its exception, or else the
+    /// orchestrator's.
+    pub(crate) fn executor_profile(&self, kind: WorkKind) -> &str {
+        let own = self.routing.get(&kind);
+        own.and_then(|route| route.executor.as_deref())
+            .unwrap_or(&self.orchestrator.profile)
+    }
+
+    /// The profile that reviews this kind of work: its exception, or else the
+    /// one that reviews plans.
+    pub(crate) fn reviewer_profile(&self, kind: WorkKind) -> &str {
+        [kind, WorkKind::Orchestration]
+            .iter()
+            .find_map(|kind| self.routing.get(kind)?.reviewer.as_deref())
+            .unwrap_or(&self.orchestrator.profile)
     }
 }

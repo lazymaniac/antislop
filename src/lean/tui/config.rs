@@ -19,8 +19,19 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+pub(super) use draft::with_routing;
 pub use model::{ConfigEditor, DIAGNOSTIC_HISTORY_LIMIT, DiscoveryFetch, DiscoveryTarget, Field};
 pub use view::{ApplicationField, FieldDescriptor, FieldKey, Group, Origin, Panel, Section};
+
+/// What the user reads once the daemon has saved a configuration.
+pub(super) fn saved_status(reply: &Value) -> String {
+    let warnings = &reply["warnings"];
+    if warnings.as_array().is_some_and(|list| !list.is_empty()) {
+        format!("Applied live with warnings: {warnings}")
+    } else {
+        "Saved and applied live.".into()
+    }
+}
 
 /// The daemon envelope differs between the legacy read response and the
 /// write response. Keep the operation in one validator so a read cannot be

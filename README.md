@@ -154,6 +154,10 @@ goes back to the scope without confirming it.
 `Space` switches an agent on or off, `a` chooses all and `0` none. The planner,
 the plan reviewer, the workers and a reviewer for every task always work.
 
+The list also shows which profile each agent uses, and `p` gives it the next one.
+`Enter` saves that in the configuration file, which the list names, so it holds
+for later goals too. Agents that are already at work finish with the old profile.
+
 `M` opens the list again at any time. Agents that prepare the plan cannot be
 changed once planning has started. A plan that is already there gains or loses
 the tasks of the other agents, except tasks that have started. The next goal of
@@ -233,9 +237,9 @@ plans, research or an agent's report never run here, and checks that compare
 something with an earlier version run only for a commit, a range or uncommitted
 changes. A review that holds only documents starts no gate.
 
-Agents judge the risks, the hygiene checks and the gates, with the reviewer
-profiles of your `[routing.*]`. A review keeps the profiles and limits it started
-with.
+Agents judge the risks, the hygiene checks and the gates, with the profiles that
+[your configuration](#configuration) gives to reviewers. A review keeps the
+profiles and limits it started with.
 
 A finding that an agent reports counts only after a second agent has confirmed
 it. That agent works in a new session, in a separate checkout of the reviewed
@@ -490,7 +494,7 @@ A directory without Git can still be [reviewed](#projects-without-git).
 
 `antislop init` gives the work to the first CLI it finds and the reviews to the
 second one, if there is one. A plan does not start while
-a route has no profile that can be launched, counting its
+some work has no profile that can be launched, counting its
 [fallbacks](#provider-fallback): the refusal names what was tried.
 
 Then just type what you want:
@@ -506,7 +510,7 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has six required
+[examples/antislop.toml](examples/antislop.toml)). It has five required
 parts and a few optional ones:
 
 - **`schema_version`** — configuration format version; currently `6`.
@@ -515,13 +519,12 @@ parts and a few optional ones:
   reasoning effort (`low` to `xhigh`; Gemini has no such setting, so there it
   changes nothing). A profile is just settings; the same profile can serve
   different roles. `command`, the whole command line, replaces `binary`.
-- **`[orchestrator]`** — `profile` picks the agent that talks to you.
-- **`[routing.*]`** — which profile does which kind of work. Each kind names an
-  `executor` (produces the result) and a `reviewer` (checks it, always in its own
-  session).
+- **`[orchestrator]`** — `profile` picks the agent that talks to you. The same
+  profile does and reviews all other work, unless `[routing.*]` says otherwise.
 - **`[policy]`** — `local_commits = true` commits each approved change
   to the session's branch, `false` leaves it uncommitted there;
   `single_agent = true` runs agents one at a time, for local models.
+- **`[routing.*]`** *(optional)* — [other profiles for some of the work](#profiles-for-some-of-the-work-routing).
 - **`[verification]`** *(optional)* — `commands`, a list of shell commands
   antislop runs itself, in order, on every committed code result. A failure goes
   back to the worker before review, unless the command also fails on the task's
@@ -557,16 +560,19 @@ effort = "medium"
 [orchestrator]
 profile = "orchestrator"
 
+# Another profile reviews everything, and a third one writes the code.
+[routing.orchestration]
+reviewer = "review"
+
 [routing.implementation]
 executor = "execution"
-reviewer = "review"
-# ... one [routing.*] table per work kind; see the example file for the full set.
 ```
 
 You can also configure from inside the TUI: open the configuration editor with
 `C`, edit fields, validate and apply without leaving your session.
 The execution mode (concurrent, or one agent at a time for local model backends)
-is edited there too; the optional agents are chosen with `M` in the conversation.
+is edited there too. The optional agents and the profiles they use are chosen
+with `M` in the conversation.
 Below 40 columns or 9 rows the editor
 switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
@@ -575,6 +581,24 @@ keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
 refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F2 detail pages,
 `?` help from a detail page or a list) and pointer use is optional. Terminals
 below 12×5 show a minimum-size guard instead of the panel.
+
+### Profiles for some of the work (`[routing.*]`)
+
+Every kind of work can have a table with an `executor`, which produces the
+result, and a `reviewer`, which checks it in a session of its own. Both are
+optional:
+
+- without an `executor`, the profile of `[orchestrator]` does the work;
+- without a `reviewer`, the one of `[routing.orchestration]` reviews it, which also
+  reviews plans; without that too, it is the profile of `[orchestrator]`.
+
+The kinds are `orchestration`, `options`, `planning`, `architecture`,
+`implementation`, `code_quality`, `testing`, `security_performance`, `research`,
+`writing`, `analysis`, `delivery` and `ui_design`. The
+[example](examples/antislop.toml) says what each of them is.
+
+Versions of antislop that expect a table for every kind of work, each with both
+profiles, reject a file that leaves one out.
 
 ### Project checks (`[verification]`)
 

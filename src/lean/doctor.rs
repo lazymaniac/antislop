@@ -95,9 +95,7 @@ fn chain_problem(config: &Config, chain: &[String]) -> Option<String> {
 }
 
 pub(in crate::lean) fn preflight(config: &Config) -> Result<()> {
-    let mut problems = launch_problems(config, config.routing.keys().copied());
-    let orchestrator = config.resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator)?;
-    problems.extend(chain_problem(config, &chain_names(orchestrator)));
+    let problems = launch_problems(config, WorkKind::ALL);
     crate::require(problems.is_empty(), &problems.join("; "))
 }
 
@@ -109,7 +107,11 @@ pub(crate) fn launch_problems(
 ) -> Vec<String> {
     let mut chains = BTreeSet::new();
     for kind in kinds {
-        for role in [RoleKind::Executor, RoleKind::Reviewer] {
+        for role in [
+            RoleKind::Orchestrator,
+            RoleKind::Executor,
+            RoleKind::Reviewer,
+        ] {
             if let Ok(chain) = config.resolve_chain(kind, role) {
                 chains.insert(chain_names(chain));
             }
@@ -272,6 +274,12 @@ const KNOWN: [(&str, ProviderKind); 6] = [
     ("pi", ProviderKind::Pi),
 ];
 
+/// The part of the example that hands all reviews to a profile named `review`.
+const REVIEW_BY_ANOTHER: &str = "\
+# [routing.orchestration]
+# reviewer = \"review\"
+";
+
 /// A configuration that sends work to `worker` and reviews to `reviewer`,
 /// built from the documented example so routing and policy stay current.
 fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
@@ -323,11 +331,13 @@ fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
             }
             // Model examples name other providers' models.
             line if !profile.is_empty() && line.starts_with("# model = ") => continue,
-            "reviewer = \"agent\"" if separate_reviewer => "reviewer = \"review\"".to_owned(),
             line => line.to_owned(),
         };
         text.push_str(&line);
         text.push('\n');
+    }
+    if separate_reviewer {
+        text = text.replace(REVIEW_BY_ANOTHER, &REVIEW_BY_ANOTHER.replace("# ", ""));
     }
     Config::from_toml(&text)?;
     Ok(text)
@@ -554,6 +564,7 @@ mod tests {
                 .unwrap();
             assert_eq!(super::super::agent::name(implementation.provider), worker);
             assert_eq!(super::super::agent::name(review.provider), reviewer);
+            assert_eq!(config.routing.is_empty(), worker == reviewer);
             assert_eq!(config.providers.len(), 1 + usize::from(worker != reviewer));
         }
     }

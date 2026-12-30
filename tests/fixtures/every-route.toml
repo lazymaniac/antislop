@@ -1,0 +1,83 @@
+# The example with a table for every kind of work, for tests that edit routes.
+schema_version = 6
+
+[policy]
+local_commits = true
+single_agent = false
+
+[providers.agy]
+binary = "agy"
+
+[providers.codex]
+binary = "codex"
+
+[providers.claude]
+binary = "claude"
+
+[providers.gemini]
+binary = "gemini"
+
+[providers.opencode]
+binary = "opencode"
+
+[providers.pi]
+binary = "pi"
+
+[profiles.agent]
+provider = "agy"
+effort = "high"
+
+[orchestrator]
+profile = "agent"
+
+[routing.options]
+executor = "agent"
+reviewer = "agent"
+
+[routing.planning]
+executor = "agent"
+reviewer = "agent"
+
+[routing.architecture]
+executor = "agent"
+reviewer = "agent"
+
+[routing.implementation]
+executor = "agent"
+reviewer = "agent"
+
+[routing.code_quality]
+executor = "agent"
+reviewer = "agent"
+
+[routing.testing]
+executor = "agent"
+reviewer = "agent"
+
+[routing.security_performance]
+executor = "agent"
+reviewer = "agent"
+
+[routing.research]
+executor = "agent"
+reviewer = "agent"
+
+[routing.writing]
+executor = "agent"
+reviewer = "agent"
+
+[routing.analysis]
+executor = "agent"
+reviewer = "agent"
+
+[routing.delivery]
+executor = "agent"
+reviewer = "agent"
+
+[routing.ui_design]
+executor = "agent"
+reviewer = "agent"
+
+[routing.orchestration]
+executor = "agent"
+reviewer = "agent"

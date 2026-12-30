@@ -25,6 +25,11 @@ agents that check the whole result once it is written. The *hygiene checks*
 comments and duplicates. The *risks* (numbers with R) are failures to rule out for
 one kind of work, and a project can replace them.
 
+- `antislop.toml` needs no `[routing.*]` tables any more. The profile of
+  `[orchestrator]` does and reviews all work, and a table names only what differs
+  from that, for example `[routing.orchestration]` with a `reviewer` for
+  everything. A table for every kind of work still works. The list of agents (`M`)
+  now shows which profile each agent uses, and `p` changes it.
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The

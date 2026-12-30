@@ -363,7 +363,7 @@ fn section_metadata(name: &str) -> (String, String, Group) {
     let (label, description, group) = match name {
         "orchestrator" => (
             "Orchestrator",
-            "Profile used to coordinate this conversation.",
+            "The profile that talks to you, and does all work without a route.",
             Group::Primary,
         ),
         "policy" => (
@@ -383,7 +383,7 @@ fn section_metadata(name: &str) -> (String, String, Group) {
         ),
         "routing" => (
             "Routing",
-            "Executor and independent reviewer profiles for each work kind.",
+            "Exceptions: work that another profile than the orchestrator's does or reviews.",
             Group::Advanced,
         ),
         "verification" => (
@@ -448,10 +448,10 @@ fn field_description(section: &str, leaf: &str) -> String {
         ("profiles", "fallback") => "Profiles to try in order; Enter edits the list.",
         ("profiles", "effort") => "Choose low, medium, high, or xhigh; Enter cycles the choices.",
         ("routing", "executor") => {
-            "Choose the profile that executes this work, or type a profile name."
+            "The profile that does this work; empty takes the orchestrator's profile."
         }
         ("routing", "reviewer") => {
-            "Choose the independent reviewing profile, or type a profile name."
+            "The profile that reviews this work; empty takes the one that reviews plans."
         }
         ("verification", "commands") => {
             "Shell commands as a JSON array, run in order; empty runs nothing."

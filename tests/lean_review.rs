@@ -80,7 +80,7 @@ if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(os.path
         .routing
         .get_mut(&antislop::config::WorkKind::Planning)
         .unwrap()
-        .executor = "orchestrator".into();
+        .executor = Some("orchestrator".into());
     Core::open(&dir.join("state"), configuration).unwrap()
 }
 
