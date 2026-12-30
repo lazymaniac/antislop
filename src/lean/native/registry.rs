@@ -193,8 +193,14 @@ impl Registry {
             }
             std::mem::take(&mut *sessions)
         };
-        drop(retired);
-        Ok(())
+        // Another thread may still be reading a session, so dropping it here
+        // could leave its CLI to outlive the daemon.
+        let mut result = Ok(());
+        for session in retired.values() {
+            let terminal = session.terminal.lock().map_err(invalid);
+            result = result.and(terminal.and_then(|mut terminal| terminal.terminate()));
+        }
+        result
     }
 
     /// The role's running session, or a new one when its specification
