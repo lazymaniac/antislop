@@ -861,14 +861,20 @@ fn single_agent_is_optional_and_rejects_non_boolean_values() {
     assert!(error.contains("expected a boolean"), "{error}");
 }
 
+/// Another process writes the script: Linux runs no file that is open for
+/// writing, and a child that another test starts meanwhile would hold the file
+/// open if this process wrote it.
 fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let written = Command::new("sh")
+        .args([
+            "-c",
+            "printf '#!/bin/sh\\n%s' \"$1\" > \"$0\" && chmod 755 \"$0\"",
+        ])
+        .arg(&path)
+        .arg(body)
+        .status();
+    assert!(written.unwrap().success());
     path
 }
 
@@ -1570,7 +1576,7 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
         }
     }
 
-    fn read_pid(path: &Path) -> i32 {
+    fn read_pid(path: &Path, listing: &ModelListing) -> i32 {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(text) = fs::read_to_string(path)
@@ -1580,7 +1586,7 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
             }
             assert!(
                 Instant::now() < deadline,
-                "detached descendant never recorded its pid at {}",
+                "detached descendant never recorded its pid at {}: {listing:?}",
                 path.display()
             );
             thread::sleep(Duration::from_millis(10));
@@ -1729,7 +1735,7 @@ else:
         let start = Instant::now();
         let listing = discover_models(&ProviderKind::Agy, &wrapper, &[], timeout, None);
         let elapsed = start.elapsed();
-        let pid = read_pid(&pid_file);
+        let pid = read_pid(&pid_file, &listing);
         guard.0.push(pid);
         assert!(
             elapsed < max_elapsed,

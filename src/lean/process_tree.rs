@@ -129,9 +129,34 @@ pub(crate) fn processor_times(root: i32) -> Option<HashMap<i32, Duration>> {
     family.push(root);
     let family = table.iter().filter(|process| family.contains(&process.pid));
     let times: Option<HashMap<_, _>> = family
-        .map(|process| Some((process.pid, processor_time(process.line.trim())?)))
+        .map(|process| {
+            let listed = || processor_time(process.line.trim());
+            Some((process.pid, exact_time(process.pid).or_else(listed)?))
+        })
         .collect();
     times.filter(|times| times.contains_key(&root))
+}
+
+/// `ps` tells only whole seconds on Linux, which hides the work of a build made
+/// of many short processes; the kernel itself counts finer.
+#[cfg(target_os = "linux")]
+fn exact_time(process: i32) -> Option<Duration> {
+    let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+    // The name of the program comes before these fields and may hold spaces.
+    let (_, fields) = stat.rsplit_once(')')?;
+    let mut fields = fields.split_whitespace().skip(11);
+    let mut ticks = || fields.next()?.parse::<u64>().ok();
+    let used = ticks()? + ticks()?;
+    // SAFETY: sysconf only reads a constant of the system.
+    let in_a_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    Some(Duration::from_millis(
+        (used * 1000).checked_div(in_a_second)?,
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn exact_time(_: i32) -> Option<Duration> {
+    None
 }
 
 /// Reads `[days-][hours:]minutes:seconds[.fraction]`.

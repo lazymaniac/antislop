@@ -46,6 +46,26 @@ fn state() -> TempDir {
     directory
 }
 
+/// Whether copies share their disk blocks where the tests run. They do not on
+/// ext4, for example, and then no output is copied.
+fn shares_blocks(state: &TempDir) -> bool {
+    let (from, to) = (state.path().join("block"), state.path().join("shared"));
+    fs::write(&from, "block").unwrap();
+    copy::clone_file(&from, &to).is_ok()
+}
+
+/// Asserts that a checkout gets a reason and no output, not even a part of it.
+fn gets_nothing(state: &TempDir) {
+    let reviewer = state.path().join(REVIEWER);
+    let before = modified(&reviewer, "src/main.c");
+    let reason = copy::give_output(&reviewer).unwrap_err().to_string();
+    assert!(reason.contains(BASELINE), "{reason}");
+    assert!(git::ignored(&reviewer).unwrap().is_empty());
+    let changed = git::ok(&reviewer, &["status", "--porcelain"]).unwrap();
+    assert_eq!(changed, "");
+    assert_eq!(modified(&reviewer, "src/main.c"), before);
+}
+
 fn modified(root: &Path, path: &str) -> std::time::SystemTime {
     root.join(path).metadata().unwrap().modified().unwrap()
 }
@@ -53,6 +73,9 @@ fn modified(root: &Path, path: &str) -> std::time::SystemTime {
 #[test]
 fn a_reviewers_checkout_gets_the_build_output_and_builds_the_project_itself_again() {
     let state = state();
+    if !shares_blocks(&state) {
+        return gets_nothing(&state);
+    }
     let (baseline, reviewer) = (state.path().join(BASELINE), state.path().join(REVIEWER));
     write(&reviewer, "src/tried.c", "int tried;\n");
 
@@ -76,6 +99,11 @@ fn what_a_checkout_has_built_itself_stays() {
     let state = state();
     let reviewer = state.path().join(REVIEWER);
     write(&reviewer, "out/own", "mine");
+    if !shares_blocks(&state) {
+        copy::give_output(&reviewer).unwrap_err();
+        assert_eq!(read(&reviewer, "out/own"), "mine");
+        return;
+    }
     let source = modified(&reviewer, "src/main.c");
     copy::give_output(&reviewer).unwrap();
     assert!(!reviewer.join("out/deep").exists());
@@ -104,6 +132,7 @@ fn other_directories_get_nothing() {
 #[test]
 fn only_a_checkout_without_output_waits_for_the_projects_own_commands() {
     let state = state();
+    let shares_blocks = shares_blocks(&state);
     let reviewer = state.path().join(REVIEWER);
     let commands = File::open(state.path().join("verification")).unwrap();
     commands.lock().unwrap();
@@ -114,8 +143,11 @@ fn only_a_checkout_without_output_waits_for_the_projects_own_commands() {
         assert_eq!(early, Err(RecvTimeoutError::Timeout));
         assert!(!reviewer.join("out").exists());
         commands.unlock().unwrap();
-        assert_eq!(copied.recv_timeout(SOON), Ok(true));
+        assert_eq!(copied.recv_timeout(SOON), Ok(shares_blocks));
     });
+    if !shares_blocks {
+        return;
+    }
     assert_eq!(read(&reviewer, "out/deep/library"), "built");
 
     commands.lock().unwrap();

@@ -14,8 +14,8 @@ src
   catalog +catalog_models
   diagnostics +toml_error
   discovery/rows
-  discovery.rs DiscoveryControl,DiscoveryRun(C) +discover_models
-  model CodeReviewUse(E) Profile,ProviderConfig(C)
+  discovery.rs DiscoveryControl,DiscoveryRun(C)
+  model CodeReviewUse(E) ProviderConfig(C)
   resolution +resolve_command
   review_risks +account_selection,shipped
   risk_tests
@@ -111,7 +111,7 @@ src
   content.rs Content(C) +valid_png_fixture
   core
    code_review
-    by_file/listing Wanted(C) +titles
+    by_file/listing Wanted(C) +page
     by_file.rs ByFile(C)
     command +ran,run
     desks Desk(C)
@@ -209,6 +209,7 @@ src
     request_context.rs Origin,RequestContext(C)
     unanswered PendingOrchestration(C) +includes_comment
    plan
+    agents
     answer PlanAnswer(C)
     fix_rules
     helpers +legacy_base_name,writer_base_scratch
@@ -323,7 +324,7 @@ src
     conversation +route
     history +route,session
     mod Context(C) +handle
-    planning/mod +check_plan,choose_agents
+    planning/mod +check_{plan,revision}
     terminal +route
    lease +scope
    lifecycle/completion_actions
@@ -397,7 +398,7 @@ src
     wait +poll_wait,take_finish
    gateway.rs Gateway(C) +is_terminal
    judged +contract,tool_list
-   schema +revision,selection
+   schema +planned_task,selection
    tools +scoped_{tool_list,tools}
    transport +forward,serve
   mod Core(C) +task_role
@@ -530,6 +531,7 @@ src
     task_names +allocate_task,unnamed_tasks
    runtime_names.rs NameRequest(C) +register
    session
+   session_agents +{choose,forget}_agents
    session_names +session_branch_identity
    sessions_and_plans
     carry +capture,one
@@ -549,6 +551,7 @@ src
   store.rs Store(C) +now_ms
   task_failure +append_integration_report_entry
   tasks
+   agent_set AgentSet(C) OptionalAgent(E)
    agents/gates Gate(C) +with_gates
    agents.rs +{refresh_existing,with}_options
    artifact_outputs +validate_artifact_output
@@ -579,9 +582,12 @@ src
     temporary Temporary(C) +shared
   terminal.rs
   tui
+   agent_choice/render
+   agent_choice.rs AgentChoice(C)
    agent_menu Ink(C)
    app
     address
+    agent_choice
     attention_jump
     attention_jump_tests
     commands/recovery
@@ -591,7 +597,7 @@ src
      send CommentSend(C) +address
     compose.rs
     confirm/destructive_keys_confirm
-    confirm.rs
+    confirm.rs +linked
     conversation/poller Poller(C)
     conversation.rs
     diff
@@ -622,7 +628,7 @@ src
    away_card
    buffer InputBuffer(C) +around_cursor
    capture +apply_fixture
-   check_output CheckOutput(C)
+   check_output
    clipboard +copy_text,read_image
    config
     app
@@ -930,32 +936,32 @@ src
      mod +apply,arrival_seq
      plan +on_plan_review,update_contract
      review_work +ends_with_its_turn,on_review_work
-     reviews +on_{audit,notice}
-     tasks +on_{check,task}
+     reviews +on_audit
+     tasks +on_task
     rounds Story(C)
     session_time
-    switch AgentSwitch(C) +profile_label
+    switch AgentSwitch(C)
    view.rs TaskRow,View(C)
-   work_units WorkUnit,WorkUnits(C)
-   workbench +sidebar,tabs_for
-   workbench_summary +project,unchanged
-   workspace ProjectConn(C) +new_session
+   work_units WorkUnits(C)
+   workbench +sidebar
+   workbench_summary +project
+   workspace ProjectConn(C)
   turn_result
-   findings/decisions +confirm_tool,require_decisions
+   findings/decisions +require_decisions
    findings.rs +report_tool
    review +task_tool_result
-   tool_results +required_text,tool_result
-   types Selection(C) TurnResult(E)
+   tool_results +required_text
+   types TurnResult(E)
    validation +validate_session_branch_name
   workflow/reframing +retire_claimed_reframing
-  workflow.rs Workflow(C) +begin_interview
- lib +invalid,require
+  workflow.rs Workflow(C)
+ lib +require
  main
  transport
   frame
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 391,697 LOC · input 3,613,759 · output 5,986 tokens · state ff0909f13f97 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 393,170 LOC · input 3,627,149 · output 5,986 tokens · state 49d8f4b35469 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

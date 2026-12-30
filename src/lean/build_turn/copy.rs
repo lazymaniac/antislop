@@ -123,7 +123,7 @@ fn clone(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let name = |path: &Path| CString::new(path.as_os_str().as_bytes());
@@ -136,7 +136,7 @@ fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let (source, copy) = (File::open(from)?, File::create_new(to)?);
     // SAFETY: this frame owns both descriptors.
@@ -149,7 +149,7 @@ fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn clone_file(_: &Path, _: &Path) -> io::Result<()> {
+pub(super) fn clone_file(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
