@@ -63,7 +63,11 @@ fn plan_view_q() {
     tui.assert_active();
     tui.key(b"p");
     tui.wait_text("Foreground plan witness");
+    // `q` quits elsewhere, so here it only says how to go back.
     tui.key(b"q");
+    tui.wait_text("Esc closes this");
+    tui.wait_text("Foreground plan witness");
+    tui.key(helpers::ESC);
     tui.wait_for("Plan View dismissed", |display| {
         display.find("Foreground plan witness").is_none()
             && display.find("Shell fixture task").is_some()
@@ -741,7 +745,7 @@ fn keybar_chords_and_click() {
     let (hx, hy) = tui.wait_text("h history");
     tui.click(hx, hy);
     tui.wait_text("History");
-    tui.key(b"q");
+    tui.key(helpers::ESC);
     tui.wait_text("h history");
     tui.key(b"i");
     tui.wait_text("ctrl enter send");

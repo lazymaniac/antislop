@@ -1444,7 +1444,7 @@ fn attention_jump_stopped_task_returns_the_overlay_only_on_leaving_the_workbench
         "round": 2,
         "_rounds": [{"round": 1}, {"round": 2}]
     }));
-    press(&mut app, KeyCode::Char(','));
+    press(&mut app, KeyCode::Char('['));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     assert!(app.plan_view.is_none(), "another round is not leaving");
     app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));

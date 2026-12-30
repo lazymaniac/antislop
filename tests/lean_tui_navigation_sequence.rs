@@ -512,7 +512,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         app.navigation.presentation().tab,
         antislop::lean::tui::WorkbenchTab::Conversation
     );
-    app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+    app.run_workflow(antislop::lean::tui::Command::ZoomPanel);
     draw(&mut app);
     assert!(app.navigation.presentation().zoomed);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);

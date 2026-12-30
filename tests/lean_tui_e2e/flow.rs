@@ -180,9 +180,9 @@ else:
     tui.wait_text("Alpha Step");
     tui.assert_active();
 
-    // Select t2 and open Flow Editor (`e`).
+    // Select t2 and open Flow Editor (`m`, `e`).
     select_task_card(&mut tui, "Beta Step");
-    tui.key(b"e");
+    tui.key(b"me");
     tui.wait_text("Flow Editor");
     tui.wait_text("edit task t2");
 
@@ -262,9 +262,9 @@ else:
         "Immediate save mode must not invoke LLM replanning/review"
     );
 
-    // Reopen `e`, mutate Title, then cancel with Esc -> must NOT mutate plan!
+    // Reopen `m`, `e`, mutate Title, then cancel with Esc -> must NOT mutate plan!
     select_task_card(&mut tui, "Beta Renamed");
-    tui.key(b"e");
+    tui.key(b"me");
     tui.wait_text("edit task t2");
     replace_field(&mut tui, "Should Not Save");
     helpers::escape(&mut tui);
@@ -276,8 +276,8 @@ else:
         "Esc must close Flow Editor without mutating the plan"
     );
 
-    // Reopen `e`, update Title, switch Save mode (field 8) to `AI plan review`, and submit (`Enter`).
-    tui.key(b"e");
+    // Reopen `m`, `e`, update Title, switch Save mode (field 8) to `AI plan review`, and submit (`Enter`).
+    tui.key(b"me");
     tui.wait_text("edit task t2");
     replace_field(&mut tui, "Beta AI Reviewed");
     // Jump directly to Save mode (field 8) via UP (wraps from 0 -> 8).
@@ -304,7 +304,7 @@ else:
 }
 
 // ---------------------------------------------------------------------------
-// UI-FL-002: Add Dependent (`A`), Split (`S`), HoldTask (`⏸ HELD`), Retire (`D`)
+// UI-FL-002: Add Dependent (`m`, `A`), Split (`m`, `S`), HoldTask (`⏸ HELD`), Retire (`m`, `D`)
 // ---------------------------------------------------------------------------
 
 fn fl_002_add_split_hold_retire_dag() {
@@ -328,9 +328,9 @@ fn fl_002_add_split_hold_retire_dag() {
     tui.wait_text("Task Beta");
     tui.assert_active();
 
-    // 1. Add Dependent (`A`) on Task Alpha.
+    // 1. Add Dependent (`m`, `A`) on Task Alpha.
     select_task_card(&mut tui, "Task Alpha");
-    tui.key(b"A");
+    tui.key(b"mA");
     tui.wait_text("add task after t1");
     // Verify auto-suggested unique Task ID (`t3`) and inherited criterion.
     tui.wait_text("t3");
@@ -348,9 +348,9 @@ fn fl_002_add_split_hold_retire_dag() {
     assert_eq!(t3_spec["title"], "Task Gamma");
     assert_eq!(t3_spec["depends_on"], json!(["t1"]));
 
-    // 2. Split (`S`) Task Beta into Step A -> Step B.
+    // 2. Split (`m`, `S`) Task Beta into Step A -> Step B.
     select_task_card(&mut tui, "Task Beta");
-    tui.key(b"S");
+    tui.key(b"mS");
     tui.wait_text("split task t2 into two steps");
     // Field 0: Step A title
     replace_field(&mut tui, "Beta Part One");
@@ -410,9 +410,9 @@ fn fl_002_add_split_hold_retire_dag() {
     });
     helpers::gone(&mut tui, "⏸ HELD");
 
-    // 4. Retire (`D`) middle task `t2_a` -> confirm -> `t2_b` rewires to `t1`!
+    // 4. Retire (`m`, `D`) middle task `t2_a` -> confirm -> `t2_b` rewires to `t1`!
     select_task_card(&mut tui, "Beta Part One");
-    tui.key(b"D");
+    tui.key(b"mD");
     tui.wait_text("retire task t2_a");
     tui.key(ENTER);
     helpers::gone(&mut tui, "retire task t2_a");
@@ -480,9 +480,9 @@ fn fl_003_validation_guardrails_and_scroll() {
     tui.wait_text("Editable Task");
     tui.assert_active();
 
-    // Select `Editable Task` and open Flow Editor (`e`).
+    // Select `Editable Task` and open Flow Editor (`m`, `e`).
     select_task_card(&mut tui, "Editable Task");
-    tui.key(b"e");
+    tui.key(b"me");
     tui.wait_text("edit task t-edit");
 
     // Edit Goal first so we can verify every validation error preserves edited fields.
@@ -535,10 +535,10 @@ fn fl_003_validation_guardrails_and_scroll() {
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "edit task t-edit");
 
-    // (b) Duplicate Task ID on Add (`A`) + PgUp/PgDn error scrolling at compact 40x12!
+    // (b) Duplicate Task ID on Add (`m`, `A`) + PgUp/PgDn error scrolling at compact 40x12!
     tui.resize(40, 12);
     helpers::settle(&mut tui);
-    tui.key(b"A");
+    tui.key(b"mA");
     tui.wait_text("Flow Editor");
     // Field 1 (Title): type a marker to verify preservation.
     tui.key(b"Dup Title");
@@ -575,7 +575,7 @@ fn fl_003_validation_guardrails_and_scroll() {
     tui.wait_text("The task is already approved.");
 
     // Split on approved task -> rejected with error.
-    tui.key(b"S");
+    tui.key(b"mS");
     tui.wait_text("split task");
     tui.key(ENTER);
     tui.wait_text("Approved tasks cannot be split");
@@ -583,7 +583,7 @@ fn fl_003_validation_guardrails_and_scroll() {
     helpers::gone(&mut tui, "split task");
 
     // Retire on approved task -> rejected with error.
-    tui.key(b"D");
+    tui.key(b"mD");
     tui.wait_text("retire task");
     tui.key(ENTER);
     tui.wait_text("An approved task cannot be retired.");
@@ -617,7 +617,7 @@ fn fl_003_retire_last_task_blocked() {
     tui.assert_active();
 
     select_task_card(&mut tui, "Sole Task");
-    tui.key(b"D");
+    tui.key(b"mD");
     tui.wait_text("retire task t-only");
     tui.key(ENTER);
     tui.wait_text("A plan must contain at least one task.");

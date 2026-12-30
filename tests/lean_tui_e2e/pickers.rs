@@ -556,7 +556,7 @@ fn ui_pk_005() {
         display.find("find agent").is_none()
     });
     // The selection is real: the Flow editor edits the selected stage.
-    fg.key(b"e");
+    fg.key(b"me");
     fg.wait_text("Flow Editor");
     fg.wait_text("pk-search-task");
     fg.key(ESC);

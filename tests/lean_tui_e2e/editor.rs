@@ -1051,7 +1051,7 @@ fn copy_isolation() {
         !reversed_cells(display).is_empty()
     });
     tui.key(b"?"); // ? opens the Help modal over the selection.
-    tui.wait_text("show / hide task and agent list");
+    tui.wait_text("side panel: show, hide");
     let before = tui.display.raw.len();
     tui.key(b"y");
     assert_no_copy(&mut tui, before);

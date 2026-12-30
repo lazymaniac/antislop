@@ -38,6 +38,20 @@ one kind of work, and a project can replace them.
   for quality, security or both in one go. Questions that both would ask are asked
   once. `/code-review` and `/security-review` still work; the actions menu has one
   entry instead of two.
+- A letter now means the same on every screen, and there are fewer to know. Some
+  actions moved, and a key that went away says where its action is now:
+  - you edit the graph from the menu of a card (`m`), no longer with `e`, `A`, `S`,
+    `D` and `l` directly;
+  - `[` and `]` go to the previous and next round, page, file or plan, instead of
+    `,` and `.`;
+  - `b` shows and hides the side panel everywhere, also the list of changed files,
+    which was `f`; with that list on the screen, `[` and `]` change the file;
+  - `s` writes to the agent in the Workbench, too; `Ctrl+S` sends your comments on a
+    plan, which was `V`, and `Ctrl+R` refreshes the changes, which was `r`;
+  - `Esc` closes the plan and the plan history, `q` no longer does;
+  - in the actions menu (`:`) you now find following the agents (`a`), grouping the
+    graph (`g`), the split view (`s`) and the zoom (`z`) of the Workbench, and the
+    comment on the whole plan (`W`).
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The
@@ -298,7 +312,7 @@ one kind of work, and a project can replace them.
   their part is and why the plan needs it, what was ready before and what that
   brought, what the review sent back, and what happens now or came of it. The
   orchestrator and the planner tell what the session is about and how the plan
-  gets there. The pages turn by themselves at reading pace, `,` and `.` turn them
+  gets there. The pages turn by themselves at reading pace, `[` and `]` turn them
   for you, and whoever needs you says so at once.
 - The summary of a finished task begins with a paragraph for you: what is
   possible now and what that gives the rest of the plan, in plain words. The
@@ -352,8 +366,9 @@ one kind of work, and a project can replace them.
   that did not hold first. It works in every graph style.
 - The agent graph goes to the first agent at work on its own, to the next one
   when that one is through, and to whoever asks you something new. It stays put
-  once you select a card or scroll, and while you type. `a` lets it follow again;
-  pressed again, it goes round everybody who needs you or works.
+  once you select a card or scroll, and while you type. "Follow the agents" in the
+  actions menu lets it follow again; run again, it goes to the next one who needs
+  you or works.
 - Arrow keys in the agent graph go to the nearest card in the row, then to the
   nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own

@@ -1343,6 +1343,11 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                 app.view.workflow_phase = Some("implementation".into());
                 app.run_workflow(Command::ChooseAgents);
             }
+            let review = "[profiles.review]\nprovider = \"codex\"\neffort = \"high\"\n\
+                          [routing.orchestration]\nreviewer = \"review\"\n";
+            let toml = format!("{}\n{review}", crate::config::EXAMPLE_TOML);
+            let reply = Ok(json!({"toml": toml, "path": "/project/antislop.toml"}));
+            app.apply_agent_profiles(app.active_conversation_key(), None, reply);
         }
         "native-pty-empty-history" => {
             apply_fixture(app, "native-pty");

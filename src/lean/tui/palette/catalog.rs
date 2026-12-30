@@ -52,6 +52,11 @@ pub enum Command {
     SecurityReview,
     /// Goes to the next agent who needs the user or works, or of one kind.
     FocusNext(Option<crate::lean::tui::graph::Attention>),
+    /// Orders the cards by their dependencies or by their state.
+    GroupGraph,
+    CommentPlan,
+    SplitView,
+    ZoomPanel,
     Palette,
     Compose,
     SearchHere,

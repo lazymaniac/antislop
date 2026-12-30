@@ -7,7 +7,7 @@
 
 use crate::support::helpers::{
     DOWN, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP, escape, gone,
-    leave_autofocused_composer, open_writable, quit, select_orchestrator, settle,
+    leave_autofocused_composer, open_writable, quit, run_action, select_orchestrator, settle,
 };
 use crate::support::{Display, Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use antislop::lean::store::Store;
@@ -724,22 +724,22 @@ fn grouping_modes_and_relation_toggles() {
         );
     });
 
-    // 1. Standard UTF-8 mode: test `g` grouping toggle and `1`..`4` relation toggles.
+    // 1. Standard UTF-8 mode: test the grouping toggle and `1`..`4` relation toggles.
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
     tui.wait_text("Task Alpha");
     tui.wait_text("Task Beta");
     settle(&mut tui);
 
     // Toggle grouping to `state`.
-    tui.key(b"g");
+    run_action(&mut tui, "group the cards");
     tui.wait_text("state");
     let state_grouped = tui.display.text();
     assert!(
         state_grouped.contains("state"),
-        "pressing g must switch grouping indicator to state:\n{state_grouped}"
+        "grouping must switch grouping indicator to state:\n{state_grouped}"
     );
     // Toggle grouping back to `dependencies`.
-    tui.key(b"g");
+    run_action(&mut tui, "group the cards");
     settle(&mut tui);
 
     // Default relations are DRM (1=D, 2=R, 3=M on; 4=S off).
@@ -1373,10 +1373,10 @@ fn expanded_task_card_details_and_historical_diff_guardrail() {
     tui.wait_text("4 Conversation");
     settle(&mut tui);
 
-    // Step to historical Round 1 with `,` on Summary (live goal replaced by Round 1 snapshot),
+    // Step to historical Round 1 with `[` on Summary (live goal replaced by Round 1 snapshot),
     // then switch to Diff tab (`Shift+Right` twice) and verify the historical-round diff guardrail.
     tui.wait_text("Implement feature across two rounds");
-    tui.key(b",");
+    tui.key(b"[");
     gone(&mut tui, "Implement feature across two rounds");
     tui.key(SHIFT_RIGHT);
     tui.key(SHIFT_RIGHT);
@@ -1391,10 +1391,10 @@ fn expanded_task_card_details_and_historical_diff_guardrail() {
         "historical round must never silently attach a live PTY"
     );
 
-    // Step back to live Round 2 with `.` and resize cleanly.
+    // Step back to live Round 2 with `]` and resize cleanly.
     tui.key(b"1");
     settle(&mut tui);
-    tui.key(b".");
+    tui.key(b"]");
     tui.wait_text("Implement feature across two rounds");
     tui.resize(80, 24);
     settle(&mut tui);
@@ -1497,9 +1497,9 @@ fn dependency_linking_cancel_vs_toggle() {
     tui.wait_text("Alpha Source");
     tui.wait_text("Beta Target");
 
-    // 1. Select task-a, enter link mode (`l`), verify banner, then cancel (`Esc`) without mutating DAG.
+    // 1. Select task-a, enter link mode (`m`, `l`), verify banner, then cancel (`Esc`) without mutating DAG.
     click_text(&mut tui, "Alpha Source");
-    tui.key(b"l");
+    tui.key(b"ml");
     tui.wait_text("LINKING FROM task-a");
     escape(&mut tui);
     gone(&mut tui, "LINKING FROM task-a");
@@ -1508,8 +1508,8 @@ fn dependency_linking_cancel_vs_toggle() {
         "cancelling link mode with Esc must not mutate depends_on"
     );
 
-    // 2. Enter link mode (`l`) on task-a again, click task-b to toggle the dependency edge.
-    tui.key(b"l");
+    // 2. Enter link mode (`m`, `l`) on task-a again, click task-b to toggle the dependency edge.
+    tui.key(b"ml");
     tui.wait_text("LINKING FROM task-a");
     click_text(&mut tui, "Beta Target");
     gone(&mut tui, "LINKING FROM task-a");
@@ -1522,9 +1522,9 @@ fn dependency_linking_cancel_vs_toggle() {
             .any(|dep| dep == "task-a")
     });
 
-    // 3. Toggle again (`l` on task-a, click task-b) to unlink and verify durable removal.
+    // 3. Toggle again (`m`, `l` on task-a, click task-b) to unlink and verify durable removal.
     click_text(&mut tui, "Alpha Source");
-    tui.key(b"l");
+    tui.key(b"ml");
     tui.wait_text("LINKING FROM task-a");
     click_text(&mut tui, "Beta Target");
     tui.wait_text("y confirm");
@@ -1655,11 +1655,11 @@ fn large_dag_bounded_viewport_and_wide_glyph_clipping() {
         assert_cell_integrity(&tui, 80, &format!("pan step {step}"));
     }
 
-    // Collapse a card (`z`) and toggle grouping (`g`), then resize to 160x50.
+    // Collapse a card (`z`) and toggle grouping from the palette, then resize to 160x50.
     tui.key(b"z");
     settle(&mut tui);
     assert_cell_integrity(&tui, 80, "after collapse");
-    tui.key(b"g");
+    run_action(&mut tui, "group the cards");
     tui.wait_text("state");
     assert_cell_integrity(&tui, 80, "state grouping");
     tui.resize(160, 50);

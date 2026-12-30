@@ -850,10 +850,10 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b"2");
     tui.wait_text("PASTE:pasted-pty-marker");
 
-    // 5. `z` zooms/unzooms cleanly without losing the attached terminal.
-    tui.key(b"z");
+    // 5. The palette zooms/unzooms cleanly without losing the attached terminal.
+    helpers::run_action(&mut tui, "zoom");
     settle(&mut tui);
-    tui.key(b"z");
+    helpers::run_action(&mut tui, "zoom");
     tui.wait_text("PASTE:pasted-pty-marker");
 
     // Stop through the real PTY input path. The fixture writes its event log
@@ -1229,13 +1229,13 @@ fn historical_rounds_readonly_and_pty_guards() {
     click_card_and_enter(&mut tui, "Three Round Task");
     tui.wait_text("Deliver across three rounds");
 
-    // Step back from live Round 3 -> Round 2 -> Round 1 via `,`.
-    tui.key(b",");
+    // Step back from live Round 3 -> Round 2 -> Round 1 via `[`.
+    tui.key(b"[");
     settle(&mut tui);
-    tui.key(b",");
+    tui.key(b"[");
     settle(&mut tui);
-    // Extra `,` must never expose Round 0.
-    tui.key(b",");
+    // Extra `[` must never expose Round 0.
+    tui.key(b"[");
     settle(&mut tui);
     assert!(
         tui.display.find("round 0").is_none() && tui.display.find("Round 0").is_none(),
@@ -1252,10 +1252,10 @@ fn historical_rounds_readonly_and_pty_guards() {
     settle(&mut tui);
     assert_eq!(fixture.sent_count("should not send"), 0);
 
-    // Step forward `.` twice to return to live Round 3.
-    tui.key(b".");
+    // Step forward `]` twice to return to live Round 3.
+    tui.key(b"]");
     settle(&mut tui);
-    tui.key(b".");
+    tui.key(b"]");
     gone(
         &mut tui,
         "Historical PTY is read-only; no retained terminal snapshot is available.",

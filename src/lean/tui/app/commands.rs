@@ -55,6 +55,18 @@ impl App {
             Command::SecurityReview => self.open_security_review(),
             Command::FocusNext(kind) => self.focus_next(kind),
             Command::Attention => self.toggle_attention(),
+            Command::CommentPlan => self.open_plan_comment(None),
+            Command::GroupGraph => {
+                self.graph_grouping = self.graph_grouping.next();
+                self.notice = Some(format!("Cards by {}", self.graph_grouping.name()));
+            }
+            Command::SplitView | Command::ZoomPanel
+                if self.navigation.screen != Screen::Workbench =>
+            {
+                self.notice = Some("✗ that is for the Workbench: press w to open it".into());
+            }
+            Command::SplitView => self.toggle_split_view(),
+            Command::ZoomPanel => self.toggle_zoom(),
             _ => {}
         }
     }
@@ -162,7 +174,7 @@ impl App {
             self.set_focus(Focus::Graph);
             self.graph_link_source = Some(target.id.clone());
             self.notice = Some(format!(
-                "Link from {}: select a target and press Enter/l (Esc cancels)",
+                "Link from {}: select a target and press Enter (Esc cancels)",
                 target.id
             ));
         }

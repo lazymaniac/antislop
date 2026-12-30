@@ -744,7 +744,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     app.key(key_press(KeyCode::Enter));
     // The reference split keeps the PTY visible. Expand content to inspect the
     // complete completion result, including the text below its action list.
-    app.key(key_press(KeyCode::Char('z')));
+    app.run_workflow(antislop::lean::tui::Command::ZoomPanel);
     let final_panel = capture(&mut app);
     assert!(final_panel.contains("Session completion"), "{final_panel}");
     assert!(final_panel.contains("Final branch:"), "{final_panel}");

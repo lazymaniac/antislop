@@ -138,6 +138,14 @@ pub fn leave_autofocused_composer(tui: &mut Foreground) {
 }
 
 /// Wait until `needle` disappears from the decoded terminal screen.
+/// Runs the action of the command palette that `words` name.
+pub fn run_action(tui: &mut Foreground, words: &str) {
+    tui.key(b":");
+    tui.wait_text("Actions");
+    tui.key(words.as_bytes());
+    tui.key(ENTER);
+}
+
 pub fn gone(tui: &mut Foreground, needle: &str) {
     tui.wait_for(&format!("{needle} gone"), |display| {
         display.find(needle).is_none()

@@ -237,10 +237,10 @@ fn wide_and_compact_file_picker() {
     tui.click(fx, fy);
     tui.wait_text("new_delta_marker");
 
-    // `f` hides the side file list; `f` again restores it.
-    tui.key(b"f");
+    // `b` hides the side file list; `b` again restores it.
+    tui.key(b"b");
     gone(&mut tui, "src/epsilon.rs");
-    tui.key(b"f");
+    tui.key(b"b");
     tui.wait_text("src/epsilon.rs");
 
     // Resize to compact (< 90 cols): single-pane with file-picker header button.
@@ -295,8 +295,8 @@ fn states_and_long_unicode_wrap() {
         let mut tui = fixture.foreground(120, 35, Keyboard::Enhanced);
         open_task_diff(&mut tui, "Broken diff task");
         tui.wait_text("Error loading changes:");
-        // Retry with `r` keeps surfacing the raw daemon error cleanly.
-        tui.key(b"r");
+        // Retry with `Ctrl+R` keeps surfacing the raw daemon error cleanly.
+        tui.key(helpers::CTRL_R);
         settle(&mut tui);
         tui.wait_text("Error loading changes:");
         quit(tui, &mut fixture);
@@ -533,8 +533,8 @@ fn comment_anchors_draft_and_review() {
     drop(stmt);
     drop(db);
 
-    // Refresh diff with `r` and trigger code review with `V`.
-    tui.key(b"r");
+    // Refresh diff with `Ctrl+R` and trigger code review with `V`.
+    tui.key(helpers::CTRL_R);
     settle(&mut tui);
     tui.key(b"V");
     tui.wait_for(
@@ -591,16 +591,17 @@ fn historical_round_diff_guardrails() {
     open_task_diff(&mut tui, "Multi-round diff task");
     tui.wait_text("round_two");
 
-    // Step back to historical Round 1 using `,`.
+    // Beside the changes `[` is for their files, so step back to historical
+    // Round 1 on Summary and return.
     helpers::press_until(
         &mut tui,
-        b",",
+        b"1[3",
         "No historical diff is retained for this round.",
         "there is no other round to show",
     );
 
-    // `c`, `r`, and `V` must all be blocked with an explanatory notice and send nothing.
-    for key in [b"c".as_slice(), b"r".as_slice(), b"V".as_slice()] {
+    // `c`, `Ctrl+R`, and `V` must all be blocked with an explanatory notice and send nothing.
+    for key in [b"c".as_slice(), helpers::CTRL_R, b"V".as_slice()] {
         tui.key(key);
         tui.wait_text("No historical diff is retained for the selected round.");
         assert!(

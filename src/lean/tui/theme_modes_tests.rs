@@ -635,7 +635,7 @@ fn separator_owner_states(theme: &Theme) {
     let buffer = draw(&mut graph, (200, 60));
     application_cells(&buffer, theme, "expanded graph round");
     assert!(text(&buffer).contains(&format!(
-        "Round 2 (2/3) {separator} , previous {separator} . next"
+        "Round 2 (2/3) {separator} [ previous {separator} ] next"
     )));
 
     for mode in 0..4 {

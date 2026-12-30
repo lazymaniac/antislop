@@ -484,11 +484,11 @@ fn modal_adapter_matrix() {
     // A modal that accepts paste shows it in its own surface; the others
     // swallow it. None of them leaks it into the composer draft.
     for (open, accepts_paste, marker, close) in [
-        (b'c', true, EDITOR_MARKER, "comment editor"),
-        (b'A', false, FLOW_MARKER, "flow editor"),
-        (b'f', false, FILTER_MARKER, "filter menu"),
+        (b"c".as_slice(), true, EDITOR_MARKER, "comment editor"),
+        (b":add dependent\r", false, FLOW_MARKER, "flow editor"),
+        (b"f", false, FILTER_MARKER, "filter menu"),
     ] {
-        tui.key(&[open]);
+        tui.key(open);
         tui.wait_text(marker);
         tui.paste("leak-paste");
         settle(&mut tui);
@@ -710,7 +710,7 @@ fn queue_behind_config_flow_and_consent() {
     gone(&mut tui, CONFIG_MARKER);
 
     // Flow editor over the wait.
-    tui.key(b"A");
+    helpers::run_action(&mut tui, "add dependent");
     tui.wait_text(FLOW_MARKER);
     settle(&mut tui);
     assert!(queue_indicated(&tui, "2"), "flow hides the queue");
@@ -844,7 +844,7 @@ fn indicator_under_overlay_editors() {
     gone(&mut tui, EDITOR_MARKER);
 
     // The Flow editor and the Config editor keep the indicator too.
-    tui.key(b"A");
+    helpers::run_action(&mut tui, "add dependent");
     tui.wait_text(FLOW_MARKER);
     settle(&mut tui);
     assert!(
@@ -1750,12 +1750,12 @@ fn workbench_pointer_matrix() {
     tui.wait_text("Workbench primary task");
     tui.wait_text("running ·");
 
-    // Enter Workbench on wb-1 and toggle split PTY (`s`).
+    // Enter Workbench on wb-1 and toggle split PTY.
     helpers::select_orchestrator(&mut tui);
     tui.key(DOWN);
     tui.key(ENTER);
     tui.wait_text("1 Summary");
-    tui.key(b"s");
+    helpers::run_action(&mut tui, "split view");
     tui.wait_text("⋯");
     // The long prompt can scroll the PTY-READY banner out of the pane; the
     // line that follows the prompt stays.

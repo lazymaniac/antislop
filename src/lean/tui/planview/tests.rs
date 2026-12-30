@@ -233,8 +233,9 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     let mut view = proposed("# Plan\nbody\nmore");
     view.plan = Some("p".into());
     let mut plan = PlanView::new("p".into());
+    let send = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('V')),
+        plan.key(send, &view),
         PlanAction::Unavailable("there are no draft comments to send")
     );
     plan.button = BottomButton::Review;
@@ -243,10 +244,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     view.comments.insert(1, comment(1, "draft", 2));
     view.comments.insert(2, comment(2, "open", 3));
     assert_eq!(view.draft_plan_comments().len(), 1);
-    assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('V')),
-        PlanAction::SubmitReview
-    );
+    assert_eq!(plan.key(send, &view), PlanAction::SubmitReview);
     assert_eq!(
         press(&mut plan, &view, KeyCode::Enter),
         PlanAction::SubmitReview
@@ -258,7 +256,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     term.draw(|f| plan.draw(f, f.area(), &view, &theme))
         .unwrap();
     let text = screen(&term).join("\n");
-    assert!(text.contains("V send review"), "{text}");
+    assert!(text.contains("Ctrl+S send"), "{text}");
     assert!(text.contains("1 draft comment(s)"), "{text}");
     assert!(text.contains("1 unresolved comment(s)"), "{text}");
     assert!(
@@ -451,13 +449,7 @@ fn a_phone_screen_stacks_the_panes_and_keeps_every_label_whole() {
     let rows = screen(&term);
     assert!(rows[rows.len() - 2].trim_end().ends_with("Esc back"));
     let buttons = &rows[rows.len() - 3];
-    for label in [
-        "a accept",
-        "x reject",
-        "W comment",
-        "V no drafts",
-        "M agents",
-    ] {
+    for label in ["a accept", "x reject", "comment", "Ctrl+S send", "M agents"] {
         assert!(buttons.contains(label), "{buttons}");
     }
     assert!(!rows.iter().any(|row| row.contains('…')), "{rows:#?}");

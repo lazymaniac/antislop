@@ -60,7 +60,7 @@ pub(super) fn round_label(details: &Details, selected: u64) -> String {
     } else {
         "history · return to current to send"
     };
-    format!("Round {selected} · {availability}{mode} · ,/. choose · Shift+←/→ tabs")
+    format!("Round {selected} · {availability}{mode} · [/] choose · Shift+←/→ tabs")
 }
 
 pub(super) fn detail_block(details: &Details, body: Rect, theme: &Theme) -> Block<'static> {
@@ -71,7 +71,7 @@ pub(super) fn detail_block(details: &Details, body: Rect, theme: &Theme) -> Bloc
             .border_style(theme.separator(false));
     }
     let title = if details.show_info {
-        " Task info · m session "
+        " Task info "
     } else if details.follow {
         " Session · LIVE "
     } else {
@@ -202,7 +202,7 @@ pub(super) fn overview_split_hint(
             "i message",
             "e all",
             "Shift+←/→ tabs",
-            ",/. rounds",
+            "[/] rounds",
             "W stage",
             "Esc back",
         ],
@@ -219,7 +219,6 @@ pub(super) fn overview_hint(searching: bool, query: &str, width: u16, theme: &Th
         &[
             "t terminal",
             "i message",
-            "m task info",
             "L resume earlier round",
             "Ctrl+] release",
             "Esc back",
@@ -237,11 +236,10 @@ pub(super) fn dashboard_hint(searching: bool, query: &str, width: u16, theme: &T
         &[
             "↑/↓ card",
             "Enter fold/expand",
-            "m terminals",
             "e all",
             "c comment",
             "/ search",
-            ",/. rounds",
+            "[/] rounds",
             "PgUp/PgDn scroll",
             "Esc back",
         ],

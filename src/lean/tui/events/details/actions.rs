@@ -31,7 +31,7 @@ impl App {
             return true;
         }
         let missing = match key.code {
-            KeyCode::Char('L' | 'T' | 'm') => true,
+            KeyCode::Char('L' | 'T') => true,
             KeyCode::Char('e') => !self
                 .details
                 .as_ref()
@@ -127,7 +127,6 @@ impl App {
         self.details_resume_round(key, plain)
             || self.details_retry_native(key, plain)
             || self.details_start_composer(key, plain)
-            || self.details_toggle_info(key, plain)
     }
 
     fn details_resume_round(&mut self, key: KeyEvent, plain: bool) -> bool {
@@ -138,7 +137,7 @@ impl App {
             return false;
         }
         if details.selected_round.is_none() {
-            self.notice = Some("✗ select an earlier round with , before resuming it".into());
+            self.notice = Some("✗ select an earlier round with [ before resuming it".into());
         } else {
             details.resume_round = true;
         }
@@ -175,27 +174,6 @@ impl App {
         details.drafts.borrow_mut().entry(key).or_default();
         self.enter_composer();
         self.rearm_dismissed_decision();
-        true
-    }
-
-    fn details_toggle_info(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        // The conversation has no session to swap its information for.
-        let session = details.key != "conversation";
-        if key.code != KeyCode::Char('m')
-            || !details.overview()
-            || details.is_workbench_summary()
-            || !plain
-            || details.split
-            || !session
-        {
-            return false;
-        }
-        details.show_info = !details.show_info;
-        details.scroll = 0;
-        details.follow = !details.show_info;
         true
     }
 

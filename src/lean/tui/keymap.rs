@@ -1,4 +1,4 @@
-use super::palette::Command;
+use super::palette::{Command, Help};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, Copy)]
@@ -56,35 +56,96 @@ pub(super) const GLOBAL: [Binding; 21] = [
     bind('q', Command::Quit, "quit; daemon work continues"),
 ];
 
-/// Keys that did something in an earlier version, and what does it now.
-const MOVED: [(char, &str); 1] = [('R', "Space resumes a plan")];
+/// Keys that did something in an earlier version: where, which, and what does
+/// it now.
+const MOVED: &[(&[Help], &str, &str)] = &[
+    (
+        &[Help::Chat, Help::Graph, Help::Details, Help::Diff],
+        "R",
+        "Space resumes a plan",
+    ),
+    (
+        &[Help::Graph],
+        "eASDl",
+        "m opens the menu of the card, which edits the graph",
+    ),
+    (
+        &[Help::Graph],
+        "a",
+        "To follow the agents, press : and type follow",
+    ),
+    (
+        &[Help::Graph],
+        "g",
+        "To group the cards, press : and type group",
+    ),
+    (&[Help::Graph], ",.", "[ and ] turn the pages of a story"),
+    (&[Help::Details], ",.", "[ and ] change the round"),
+    (
+        &[Help::Details],
+        "m",
+        "The Summary tab shows the task info: press 1",
+    ),
+    (
+        &[Help::Details, Help::Diff],
+        "z",
+        "To zoom the panel, press : and type zoom",
+    ),
+    (&[Help::Diff], ",.", "[ and ] change the file"),
+    (&[Help::Diff], "f", "b shows or hides the list of files"),
+    (&[Help::Diff], "r", "Ctrl+R refreshes the changes"),
+    (
+        &[Help::Plan],
+        "W",
+        "To comment on the whole plan, press : and type whole plan",
+    ),
+    (&[Help::Plan], "V", "Ctrl+S sends your comments for review"),
+    (&[Help::Plan, Help::History], "q", "Esc closes this"),
+];
 
-/// What replaced a key that does nothing any more.
-pub(super) fn moved(key: KeyEvent) -> Option<&'static str> {
+/// What replaced a key that does nothing any more on the surface of `help`.
+pub(super) fn moved(help: Help, key: KeyEvent) -> Option<&'static str> {
     let ch = plain_char(key)?;
-    let moved = MOVED.iter().find(|(key, _)| *key == ch);
-    moved.map(|(_, now)| *now)
+    let mut moved = MOVED.iter();
+    let moved = moved.find(|(places, keys, _)| places.contains(&help) && keys.contains(ch));
+    moved.map(|(_, _, now)| *now)
 }
 
 pub(super) type Keys = &'static [(char, &'static str)];
 
+/// A key means the same wherever it works, so a label two surfaces share is
+/// written once.
+const COMMENT: (char, &str) = ('c', "comment: agent, check, line or file");
+const TERMINAL: (char, &str) = ('t', "terminal (Ctrl+] returns)");
+const CHANGES: (char, &str) = ('v', "changes");
+const MESSAGE: (char, &str) = ('s', "message to the agent");
+const PANEL: (char, &str) = ('b', "side panel: show, hide or focus");
+const PREVIOUS: (char, &str) = ('[', "previous round, page, file or plan");
+const NEXT: (char, &str) = (']', "next round, page, file or plan");
+const RESOLVE: (char, &str) = ('r', "resolve / reopen comment");
+const DELETE: (char, &str) = ('d', "delete comment");
+const TOP: (char, &str) = ('g', "gg: top");
+const BOTTOM: (char, &str) = ('G', "bottom, where a live view follows");
+
+/// The global keys that work on the plan, too.
+const fn everywhere(key: char) -> (char, &'static str) {
+    let mut index = 0;
+    while GLOBAL[index].key != key {
+        index += 1;
+    }
+    (key, GLOBAL[index].label)
+}
+
 pub(super) const GRAPH: Keys = &[
-    ('e', "edit task"),
-    ('A', "add dependent task"),
-    ('S', "split task"),
-    ('D', "retire task"),
-    ('l', "link dependency"),
-    ('s', "steer agent"),
-    ('v', "changes"),
-    ('t', "terminal"),
-    ('c', "comment"),
-    ('b', "show / hide inspector"),
-    ('g', "grouping (dependencies / state)"),
+    MESSAGE,
+    CHANGES,
+    TERMINAL,
+    COMMENT,
+    PANEL,
     ('f', "filters"),
-    ('m', "menu of the selected card"),
-    ('a', "follow who works; again: the next one"),
-    (',', "office: the agent's story, previous page"),
-    ('.', "office: the agent's story, next page"),
+    ('m', "menu of the selected card, also to edit the graph"),
+    PREVIOUS,
+    NEXT,
     ('z', "fold / unfold card"),
     ('1', "dependencies (or first card tab)"),
     ('2', "review (or second card tab)"),
@@ -93,61 +154,50 @@ pub(super) const GRAPH: Keys = &[
 ];
 
 pub(super) const WORKBENCH: Keys = &[
-    ('b', "show / hide task and agent list"),
+    PANEL,
     ('W', "switch worker / reviewer"),
     ('P', "pin terminal owner"),
-    ('s', "split view"),
-    ('z', "zoom panel"),
-    ('t', "terminal (Ctrl+] returns)"),
+    MESSAGE,
+    TERMINAL,
     ('T', "retry terminal attach"),
-    ('m', "task info"),
-    ('v', "changes"),
-    ('r', "resolve / reopen comment"),
-    ('d', "delete comment"),
+    CHANGES,
+    RESOLVE,
+    DELETE,
     ('L', "resume earlier round"),
-    ('c', "comment"),
-    (',', "previous round"),
-    ('.', "next round"),
-    ('g', "gg: first entry"),
-    ('G', "last entry, follow live"),
+    COMMENT,
+    PREVIOUS,
+    NEXT,
+    TOP,
+    BOTTOM,
     ('e', "expand all cards"),
 ];
 
 pub(super) const DIFF: Keys = &[
-    ('c', "comment on line or file"),
+    COMMENT,
     ('V', "code review of this change"),
-    ('r', "refresh"),
-    ('f', "hide / show file list"),
-    ('[', "previous file"),
-    (']', "next file"),
+    PANEL,
+    PREVIOUS,
+    NEXT,
 ];
 
 pub(super) const PLAN: Keys = &[
     ('a', "accept plan"),
-    ('x', "reject plan"),
-    ('c', "comment on line"),
-    ('W', "comment on whole plan"),
-    ('V', "submit review"),
-    ('M', "optional agents"),
-    ('r', "resolve / reopen comment"),
-    ('d', "delete comment"),
+    everywhere('x'),
+    COMMENT,
+    everywhere('M'),
+    RESOLVE,
+    DELETE,
     ('D', "retire task"),
-    ('b', "graph panel"),
-    ('J', "attention: jump to what needs you in any session"),
-    ('y', "copy selection (drag or double click)"),
-    ('g', "gg: top"),
-    ('G', "bottom"),
+    PANEL,
+    everywhere('J'),
+    everywhere('y'),
+    TOP,
+    BOTTOM,
     ('j', "down"),
     ('k', "up"),
 ];
 
-pub(super) const HISTORY: Keys = &[
-    ('b', "graph panel"),
-    ('[', "older plan"),
-    (']', "newer plan"),
-    ('?', "help"),
-    ('q', "close"),
-];
+pub(super) const HISTORY: Keys = &[PANEL, PREVIOUS, NEXT, everywhere('?')];
 
 /// Ctrl+Y, which copies also where plain `y` is text.
 pub(super) fn copy_chord(key: KeyEvent) -> bool {
@@ -184,4 +234,44 @@ pub(super) fn key_of(command: Command) -> Option<String> {
         .iter()
         .find(|binding| binding.command == command)
         .map(|binding| name(binding.key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    const SURFACES: [(Help, Keys); 5] = [
+        (Help::Graph, GRAPH),
+        (Help::Details, WORKBENCH),
+        (Help::Diff, DIFF),
+        (Help::Plan, PLAN),
+        (Help::History, HISTORY),
+    ];
+
+    #[test]
+    fn a_key_means_the_same_wherever_it_works() {
+        let global = GLOBAL.iter().map(|binding| (binding.key, binding.label));
+        let own = SURFACES.iter().flat_map(|(_, keys)| keys.iter().copied());
+        let mut meanings: BTreeMap<char, &str> = BTreeMap::new();
+        for (key, label) in global.chain(own) {
+            let known = *meanings.entry(key).or_insert(label);
+            assert_eq!(known, label, "{key:?} has two meanings");
+        }
+    }
+
+    #[test]
+    fn a_key_that_moved_does_nothing_else_where_it_was() {
+        for (places, keys, now) in MOVED {
+            for key in keys.chars() {
+                assert!(
+                    !GLOBAL.iter().any(|binding| binding.key == key) || key == 'q',
+                    "{key:?}: {now}"
+                );
+                for (_, own) in SURFACES.iter().filter(|(help, _)| places.contains(help)) {
+                    assert!(own.iter().all(|(other, _)| *other != key), "{key:?}: {now}");
+                }
+            }
+        }
+    }
 }

@@ -234,7 +234,7 @@ fn keys_without_a_target_send_no_request() {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(directory.path())).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for key in "XxuRpIeASDlvc ".chars() {
+    for key in "XxuRpIeASDlvcag ".chars() {
         let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
         app.set_focus(Focus::Graph);
         app.notice = None;
@@ -253,7 +253,7 @@ fn keys_without_a_target_on_a_surface_say_so() {
     let cases = [
         (Surface::Graph, "z"),
         (Surface::Workbench, "P"),
-        (Surface::Diff, "rf[]"),
+        (Surface::Diff, "[]"),
         (Surface::Plan, "Db"),
         (Surface::History, "[]b"),
     ];
@@ -302,7 +302,7 @@ fn keys_without_a_target_on_a_surface_say_so() {
 #[test]
 fn replaced_chords_are_inert() {
     let chord = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
-    let replaced: Vec<KeyEvent> = "pktfnoglrxmybwudi"
+    let replaced: Vec<KeyEvent> = "pktfnoglxmybwudi"
         .chars()
         .map(chord)
         .chain((1..=8).map(|n| key_press(KeyCode::F(n))))
@@ -326,6 +326,97 @@ fn replaced_chords_are_inert() {
     let before = observe(&mut app);
     app.key(key_press(KeyCode::Char('a')));
     assert!(observe(&mut app) == before, "`a` still acts in details");
+}
+
+#[test]
+fn a_key_that_moved_says_where_and_does_nothing() {
+    let cases = [
+        (Surface::Graph, "ReASDlag,."),
+        (Surface::Workbench, "Rmz,."),
+        (Surface::Diff, "Rfrz,."),
+        (Surface::Plan, "WVq"),
+        (Surface::History, "q"),
+    ];
+    for (surface, keys) in cases {
+        for key in keys.chars() {
+            let mut app = test_app();
+            on(surface, &mut app);
+            app.notice = None;
+            let before = observe(&mut app);
+            app.key(key_press(KeyCode::Char(key)));
+            assert!(app.notice.take().is_some(), "{surface:?} {key:?}");
+            assert!(observe(&mut app) == before, "{surface:?} {key:?} acts");
+        }
+    }
+}
+
+#[test]
+fn b_and_the_brackets_go_to_the_changes_only_while_they_show_files() {
+    let mut app = test_app();
+    on(Surface::Diff, &mut app);
+    let files = |app: &mut App| draw(app, 160, 50).matches("b.rs").count();
+    let shown = files(&mut app);
+    assert!(draw(&mut app, 160, 50).contains("b files"));
+    app.key(key_press(KeyCode::Char('b')));
+    assert!(files(&mut app) < shown);
+    assert!(app.navigation.presentation().list_visible);
+    // From the list of agents, and once an older round is chosen, `b` is for
+    // the list of agents again.
+    app.navigation.focus = NavigationFocus::WorkbenchList;
+    assert!(draw(&mut app, 160, 50).contains("b tasks"));
+    app.key(key_press(KeyCode::Char('b')));
+    assert!(!app.navigation.presentation().list_visible);
+    app.navigation.focus = NavigationFocus::WorkbenchContent;
+    let details = app.details.as_mut().unwrap();
+    details.available_rounds = vec![1, 2];
+    app.view.tasks[0].round = 2;
+    details.selected_round = Some(1);
+    app.key(key_press(KeyCode::Char('b')));
+    assert!(app.navigation.presentation().list_visible);
+    app.key(key_press(KeyCode::Char(']')));
+    assert_eq!(app.details.as_ref().unwrap().selected_round, None);
+}
+
+#[test]
+fn what_left_the_keys_works_from_the_palette() {
+    let mut app = test_app();
+    on(Surface::Graph, &mut app);
+    let run = |app: &mut App, words: &str| {
+        app.key(key_press(KeyCode::Char(':')));
+        for letter in words.chars() {
+            app.key(key_press(KeyCode::Char(letter)));
+        }
+        app.key(key_press(KeyCode::Enter));
+    };
+    let grouping = app.graph_grouping;
+    run(&mut app, "group the cards");
+    assert_ne!(app.graph_grouping, grouping);
+    for words in ["split view", "zoom"] {
+        app.notice = None;
+        run(&mut app, words);
+        assert!(app.notice.take().unwrap().contains("Workbench"), "{words}");
+    }
+    run(&mut app, "whole plan");
+    assert_eq!(app.editor.take().unwrap().target, "plan:p1");
+
+    on(Surface::Workbench, &mut app);
+    run(&mut app, "split view");
+    assert!(app.navigation.presentation().split);
+    run(&mut app, "split view");
+    run(&mut app, "zoom");
+    assert!(app.navigation.presentation().zoomed);
+}
+
+#[test]
+fn s_writes_to_the_agent_on_the_graph_and_in_the_workbench() {
+    for surface in [Surface::Graph, Surface::Workbench] {
+        let mut app = test_app();
+        on(surface, &mut app);
+        app.key(key_press(KeyCode::Char('s')));
+        let details = app.details.as_ref().unwrap();
+        assert!(details.editing && details.key == "worker:t1", "{surface:?}");
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+    }
 }
 
 #[test]

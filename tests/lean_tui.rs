@@ -8703,11 +8703,11 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
         "reviewer draft"
     );
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
-    app.key(KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     app.open_details("worker:t1".into());
@@ -9174,9 +9174,10 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     assert_eq!(req1["op"], "choose_agents");
     assert_eq!(req1["agents"], json!([]));
 
-    // 2. Visual edge linking (`l` on t1, then move to t2 and press Enter) sends Fast-Path revise_plan
+    // 2. Visual edge linking (`m`, `l` on t1, then move to t2 and press Enter) sends Fast-Path revise_plan
     app.set_focus(Focus::Graph);
     app.selected = "worker:t1".into();
+    app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
     assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     app.selected = "worker:t2".into();

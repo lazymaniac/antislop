@@ -73,7 +73,7 @@ impl Browser {
 
     pub fn key(&mut self, key: event::KeyEvent) -> bool {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => return false,
+            KeyCode::Esc => return false,
             KeyCode::Char('[') => self.page_older(),
             KeyCode::Char(']') => self.page_newer(),
             KeyCode::Char('b') if key.modifiers.is_empty() && !self.view.tasks.is_empty() => {

@@ -208,7 +208,7 @@ impl DiffView {
                     self.files_hidden = false;
                 }
             }
-            KeyCode::Char('f') => {
+            KeyCode::Char('b') => {
                 self.files_hidden = !self.files_hidden;
                 if self.files_hidden {
                     self.on_files = false;
@@ -288,7 +288,7 @@ mod tests {
         assert!(narrow_text.contains("+10 −5"));
 
         // Footer hints
-        assert!(diff_footer_hint(100).contains("code review"));
+        assert!(diff_footer_hint(104).contains("code review"));
         assert!(!diff_footer_hint(40).contains("code review"));
         assert!(diff_footer_hint(40).contains("Esc"));
         for width in 13..140 {
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn long_diff_lines_wrap_and_f_hides_the_file_list() {
+    fn long_diff_lines_wrap_and_b_hides_the_file_list() {
         let view = View::default();
         let mut diff = DiffView::new("t2".into());
         let long = format!("let x = \"{}\"; // tail-marker", "żółw🧑‍💻".repeat(30));
@@ -341,7 +341,7 @@ mod tests {
         let first = rows.iter().position(|row| row.contains("+│")).unwrap();
         assert!(rows[first + 1].trim_start().starts_with('│'), "{rows:#?}");
 
-        diff.key(crossterm::event::KeyCode::Char('f'));
+        diff.key(crossterm::event::KeyCode::Char('b'));
         let hidden = screen(&mut diff).concat();
         assert!(!hidden.contains("M src/main.rs"), "{hidden}");
         assert!(hidden.contains("marker"), "{hidden}");

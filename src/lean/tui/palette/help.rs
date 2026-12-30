@@ -290,8 +290,7 @@ fn help_graph() -> &'static [&'static str] {
     &[
         "arrows           select a work card",
         "right click      menu of the card under the pointer",
-        "a                focus who needs you, then who works; it follows them",
-        "                 until you select a card or scroll",
+        ": follow, group  command palette: follow who works, or order the cards",
         "Enter            open selected or remembered stage in Workbench",
         "Tab/Shift+Tab    select a stage in the inspector",
         "PgUp/PgDn, wheel scroll the graph (Shift+wheel sideways)",
@@ -306,6 +305,7 @@ fn help_details() -> &'static [&'static str] {
         "Left/Right, Shift+Left/Right  previous / next Workbench tab",
         "Shift+Up/Down    previous / next agent from any Workbench pane",
         "Tab/Shift+Tab    sidebar / content / terminal focus",
+        ": split, zoom    command palette: split view, or one panel alone",
         "Alt+Up/Down      resize terminal in split view",
         "Alt+Left/Right   previous / next result document",
         "u                task recovery actions",
@@ -322,9 +322,8 @@ fn help_diff() -> &'static [&'static str] {
         "←/→              previous / next file",
         "Workbench: Tab   sidebar / content / terminal (Shift+Tab reverses)",
         "Shift+Left/Right  previous / next Workbench tab",
-        "b / z            Workbench list / zoom focused panel",
+        "Ctrl+R           refresh",
         "Alt+Up/Down / P  resize split / pin terminal owner",
-        ", / .            Workbench round; . on newest follows live",
         "t                focus and enter native PTY; Ctrl+] returns",
         "Esc              Workbench Summary / back from graph inspector",
     ]
@@ -335,10 +334,11 @@ fn help_plan() -> &'static [&'static str] {
         "↑/↓ PgUp/PgDn    move",
         "Home / End       top / bottom",
         "←/→, Tab, Enter  choose and press a button",
+        "Ctrl+S           send your comments for review",
         "Shift+PgUp/PgDn  scroll the selected task (graph panel)",
         ":                command palette",
         "?                help",
-        "Esc, q           close",
+        "Esc              close",
     ]
 }
 

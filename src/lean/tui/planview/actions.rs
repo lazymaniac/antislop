@@ -15,6 +15,13 @@ impl PlanView {
     /// Handle keyboard navigation and actions in the full-screen plan view.
     pub fn key(&mut self, key: KeyEvent, view: &View) -> PlanAction {
         let lines = self.description_lines(view);
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('s') {
+            return if view.draft_plan_comments().is_empty() {
+                PlanAction::Unavailable("there are no draft comments to send")
+            } else {
+                PlanAction::SubmitReview
+            };
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -74,7 +81,7 @@ impl PlanView {
         state: KeyState,
     ) -> PlanAction {
         match code {
-            KeyCode::Esc | KeyCode::Char('q') => PlanAction::Close,
+            KeyCode::Esc => PlanAction::Close,
             KeyCode::Up | KeyCode::Char('k') => self.move_cursor(self.cursor.saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') => {
                 self.move_cursor((self.cursor + 1).min(state.max_cursor))
@@ -87,17 +94,14 @@ impl PlanView {
             KeyCode::BackTab | KeyCode::Left => self.move_button(false),
             KeyCode::Char('a' | '1') if state.acceptable => PlanAction::Accept,
             KeyCode::Char('x' | '2') if state.decidable => PlanAction::Reject,
-            KeyCode::Char('W' | '3') => PlanAction::CommentWholePlan,
+            KeyCode::Char('3') => PlanAction::CommentWholePlan,
             KeyCode::Char('a') => PlanAction::Unavailable(if state.decidable {
                 "send the draft comments (Review) and resolve the rest first"
             } else {
                 "there is no plan to accept"
             }),
             KeyCode::Char('x') => PlanAction::Unavailable("there is no plan to reject"),
-            KeyCode::Char('V') if state.drafts == 0 => {
-                PlanAction::Unavailable("there are no draft comments to send")
-            }
-            KeyCode::Char('V' | '4') => self.activate(BottomButton::Review, state),
+            KeyCode::Char('4') => self.activate(BottomButton::Review, state),
             KeyCode::Char('M' | '5') => PlanAction::ChooseAgents,
             KeyCode::Char('D') | KeyCode::Backspace => self.remove_selected_task(view, lines),
             KeyCode::Char('c') if self.graph_focused => self

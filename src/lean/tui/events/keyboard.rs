@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod graph_keys;
 #[cfg(test)]
 mod tests;
+mod workbench;
 
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
@@ -110,11 +111,13 @@ impl App {
         if let Some(binding) = keymap::global(key) {
             return self.run_global(binding.command);
         }
-        if let Some(now) = keymap::moved(key) {
-            self.notice = Some(now.into());
-            return true;
-        }
-        self.route_base_movement(key)
+        self.says_what_moved(key) || self.route_base_movement(key)
+    }
+
+    fn says_what_moved(&mut self, key: KeyEvent) -> bool {
+        let moved = keymap::moved(self.help_here(), key);
+        self.notice = moved.map(Into::into).or(self.notice.take());
+        moved.is_some()
     }
 
     fn step_agent_key(&mut self, key: KeyEvent) -> bool {
@@ -187,7 +190,9 @@ impl App {
             Some('?') => self.run_global(Command::Help),
             Some('y') => self.run_global(Command::Copy),
             _ => {
-                self.route_plan_view(key);
+                if !self.says_what_moved(key) {
+                    self.route_plan_view(key);
+                }
                 true
             }
         }
@@ -197,6 +202,7 @@ impl App {
         match keymap::plain_char(key) {
             Some(':') => return self.run_global(Command::Palette),
             Some('?') => return self.run_global(Command::Help),
+            _ if self.says_what_moved(key) => return true,
             _ => {}
         }
         let Some(browser) = self.plan_history.as_mut() else {
@@ -358,23 +364,7 @@ impl App {
             return true;
         }
         if !control && !alt && key.code == KeyCode::Char('s') {
-            self.navigation.update_presentation(|presentation| {
-                presentation.split = !presentation.split;
-                presentation.zoomed = false;
-                if !presentation.split {
-                    presentation.native_input = false;
-                    presentation.focus = NavigationFocus::WorkbenchContent;
-                }
-            });
-            if self.navigation.presentation().split {
-                self.fetch_workbench_sessions();
-            } else {
-                self.navigation.focus = NavigationFocus::WorkbenchContent;
-                if let Some(details) = &mut self.details {
-                    details.native_focus = false;
-                }
-            }
-            return true;
+            return self.start_composer();
         }
         if !control && !alt && key.code == KeyCode::Char('P') {
             let current = match &self.navigation.target {
@@ -426,25 +416,11 @@ impl App {
             return true;
         }
         if !control && !alt && key.code == KeyCode::Char('b') {
-            let compact = self.terminal_area.width < 120;
-            self.navigation.update_presentation(|presentation| {
-                if compact {
-                    presentation.list_requested = !presentation.list_requested;
-                } else {
-                    presentation.list_visible = !presentation.list_visible;
-                }
-            });
-            if compact {
-                self.navigation.focus = if self.navigation.presentation().list_requested {
-                    NavigationFocus::WorkbenchList
-                } else {
-                    NavigationFocus::WorkbenchContent
-                };
-                let focus = self.navigation.focus;
-                self.navigation
-                    .update_presentation(|presentation| presentation.focus = focus);
+            let files = self.files_are_the_side_panel();
+            if !files {
+                self.toggle_sidebar();
             }
-            return true;
+            return !files;
         }
         if (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
             && matches!(key.code, KeyCode::Left | KeyCode::Right)
@@ -469,27 +445,12 @@ impl App {
             self.open_details(next);
             return true;
         }
-        if matches!(key.code, KeyCode::Char(',') | KeyCode::Char('.')) && !control && !alt {
-            let direction = if key.code == KeyCode::Char('.') {
-                1
-            } else {
-                -1
-            };
-            if let Some(details) = &mut self.details {
-                self.result_fetch.cancel_document_fetch();
-                details.change_round(&self.view, direction);
-                self.navigation
-                    .update_presentation(|presentation| presentation.native_input = false);
-                self.navigation.update_presentation(|presentation| {
-                    presentation.round = details.selected_round;
-                });
-                self.fetch_task();
-                self.schedule_output_document_fetch();
-                if details_without_rounds(self.details.as_ref()) {
-                    self.notice = Some("✗ there is no other round to show".into());
-                }
-                return true;
-            }
+        if let KeyCode::Char(step @ ('[' | ']')) = key.code
+            && !control
+            && !alt
+            && !self.shows_changed_files()
+        {
+            return self.workbench_change_round(step == ']');
         }
         if (key.code == KeyCode::Tab || key.code == KeyCode::BackTab)
             && !(self.navigation.presentation().tab == WorkbenchTab::Diff
@@ -525,14 +486,6 @@ impl App {
             }
             if let Some(details) = &mut self.details {
                 details.native_focus = self.navigation.presentation().native_input;
-            }
-            return true;
-        }
-        if !control && !alt && key.code == KeyCode::Char('z') {
-            let zoomed = !self.navigation.presentation().zoomed;
-            self.navigation.zoom(zoomed);
-            if zoomed && self.navigation.focus == NavigationFocus::WorkbenchTerminal {
-                self.navigation.focus = NavigationFocus::WorkbenchTerminal;
             }
             return true;
         }
@@ -886,15 +839,9 @@ fn passes_a_prompt(key: KeyEvent) -> Option<Command> {
         })
 }
 
-fn details_without_rounds(details: Option<&Details>) -> bool {
-    details.is_some_and(|details| details.available_rounds.len() < 2)
-}
-
 fn embedded_diff_graph_key(key: KeyEvent, allow_selection: bool) -> bool {
-    matches!(
-        key.code,
-        KeyCode::Char('1'..='4' | ',' | '.') | KeyCode::Enter
-    ) || (allow_selection && matches!(key.code, KeyCode::Left | KeyCode::Right))
+    matches!(key.code, KeyCode::Char('1'..='4') | KeyCode::Enter)
+        || (allow_selection && matches!(key.code, KeyCode::Left | KeyCode::Right))
 }
 
 #[cfg(test)]

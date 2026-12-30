@@ -49,15 +49,15 @@ fn extended_command_items() -> Vec<(String, Action)> {
             Action::Run(Command::ChooseAgents),
         ),
         (
-            "Flow editor: edit selected task contract in-place (e on graph)".into(),
+            "Flow editor: edit selected task contract in-place (menu m of its card)".into(),
             Action::Run(Command::EditTask),
         ),
         (
-            "Flow editor: add dependent task after selected (A on graph)".into(),
+            "Flow editor: add dependent task after selected (menu m of its card)".into(),
             Action::Run(Command::AddDependentTask),
         ),
         (
-            "Flow editor: split selected task into two steps (S on graph)".into(),
+            "Flow editor: split selected task into two steps (menu m of its card)".into(),
             Action::Run(Command::SplitTask),
         ),
         (
@@ -65,16 +65,36 @@ fn extended_command_items() -> Vec<(String, Action)> {
             Action::Run(Command::HoldTask),
         ),
         (
-            "Flow editor: retire / remove selected task (D on graph)".into(),
+            "Flow editor: retire / remove selected task (menu m of its card)".into(),
             Action::Run(Command::RetireTask),
         ),
         (
-            "Flow editor: link / unlink dependency edge on graph (l)".into(),
+            "Flow editor: link / unlink dependency edge (menu m of its card)".into(),
             Action::Run(Command::LinkTask),
         ),
         (
-            "Steer selected task's agent (queue / steer / interrupt) (s on graph)".into(),
+            "Steer selected task's agent (queue / steer / interrupt) · s".into(),
             Action::Run(Command::SteerAgent),
+        ),
+        (
+            "Graph: follow the agents who work; again: the next one".into(),
+            Action::Run(Command::FocusNext(None)),
+        ),
+        (
+            "Graph: group the cards by dependencies / state".into(),
+            Action::Run(Command::GroupGraph),
+        ),
+        (
+            "Workbench: split view with the terminal".into(),
+            Action::Run(Command::SplitView),
+        ),
+        (
+            "Workbench: zoom the panel in focus".into(),
+            Action::Run(Command::ZoomPanel),
+        ),
+        (
+            "Plan: comment on the whole plan".into(),
+            Action::Run(Command::CommentPlan),
         ),
         (
             "Plan: accept proposed plan and start execution · /accept".into(),

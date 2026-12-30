@@ -268,6 +268,11 @@ fn draw_workbench_dock(
         );
         return;
     }
+    let panel = if app.files_are_the_side_panel() {
+        "b files"
+    } else {
+        "b tasks"
+    };
     super::chrome::keybar(
         app,
         frame,
@@ -275,13 +280,12 @@ fn draw_workbench_dock(
         &[
             (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
             ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
-            ("b tasks", KeyCode::Char('b'), KeyModifiers::NONE),
+            (panel, KeyCode::Char('b'), KeyModifiers::NONE),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
             ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
             ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
             ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
-            ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
             ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
         ],
@@ -462,12 +466,6 @@ impl App {
         if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
             hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
             hints.insert(2, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
-            let follow = if self.follows_work() {
-                "a next agent"
-            } else {
-                "a follow agents"
-            };
-            hints.insert(3, (follow, KeyCode::Char('a'), KeyModifiers::NONE));
         }
         // A narrow row drops its last keys, and this one matters most.
         if let Some((_, step)) = self.next_step() {

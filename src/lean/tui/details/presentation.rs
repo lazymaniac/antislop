@@ -25,10 +25,7 @@ fn footer_hint_for(
     let shown = |width: usize| {
         let mut hint = hint(width).to_owned();
         if !rounds {
-            hint = hint.replace(",/. rounds · ", "");
-        }
-        if key == "conversation" {
-            hint = hint.replace("m dashboard · ", "").replace("m info · ", "");
+            hint = hint.replace("[/] rounds · ", "");
         }
         hint
     };
@@ -76,22 +73,20 @@ pub fn details_footer_hint(tab: usize, width: usize) -> &'static str {
 fn overview_hint(width: usize) -> &'static str {
     match width {
         90.. => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ PgUp/PgDn · gg/G top/live · m dashboard · / search · c comment · Esc back"
+            "Shift+←/→ tabs · [/] rounds · ↑/↓ PgUp/PgDn · gg/G top/live · / search · c comment · Esc back"
         }
-        65..=89 => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ scroll · gg/G top/live · m dashboard · / search · Esc back"
-        }
-        45..=64 => "Shift+←/→ tabs · ,/. rounds · gg/G top/live · m dashboard · Esc",
-        _ => "gg/G · m info · Esc back",
+        65..=89 => "Shift+←/→ tabs · [/] rounds · ↑/↓ scroll · gg/G top/live · / search · Esc back",
+        45..=64 => "Shift+←/→ tabs · [/] rounds · gg/G top/live · Esc",
+        _ => "gg/G · Esc back",
     }
 }
 
 fn checks_hint(width: usize) -> &'static str {
     match width {
         80.. => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ select check · c comment on check · / search · Shift+→ changes · ? help · Esc back"
+            "Shift+←/→ tabs · [/] rounds · ↑/↓ select check · c comment on check · / search · Shift+→ changes · ? help · Esc back"
         }
-        45..=79 => "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · c comment · Esc",
+        45..=79 => "Shift+←/→ tabs · [/] rounds · ↑/↓ select · c comment · Esc",
         _ => "c com · Esc back",
     }
 }
@@ -109,10 +104,10 @@ fn findings_hint(width: usize) -> &'static str {
 fn content_hint(width: usize) -> &'static str {
     match width {
         90.. => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ PgUp/PgDn · gg/G top/end · / search · c comment · Shift+→ changes · Esc back"
+            "Shift+←/→ tabs · [/] rounds · ↑/↓ PgUp/PgDn · gg/G top/end · / search · c comment · Shift+→ changes · Esc back"
         }
-        65..=89 => "Shift+←/→ tabs · ,/. rounds · ↑/↓ scroll · gg/G top/end · / search · Esc back",
-        45..=64 => "Shift+←/→ tabs · ,/. rounds · gg/G top/end · Esc",
+        65..=89 => "Shift+←/→ tabs · [/] rounds · ↑/↓ scroll · gg/G top/end · / search · Esc back",
+        45..=64 => "Shift+←/→ tabs · [/] rounds · gg/G top/end · Esc",
         _ => "gg/G · ↑/↓ · Esc back",
     }
 }

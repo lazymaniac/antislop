@@ -198,24 +198,25 @@ fn with_linked_tasks(app: &mut App) {
 fn unlink_from_keys_and_palette_but_linking_is_immediate() {
     let (mut app, requests, _directory) = daemon_app();
     with_linked_tasks(&mut app);
-    press(&mut app, KeyCode::Char('l'));
+    app.run_workflow(Command::LinkTask);
     app.selected = "worker:t2".into();
     let unlink = ConfirmAction::UnlinkDependency {
         source: "t1".into(),
         target: "t2".into(),
     };
-    let key = |app: &mut App| {
+    let menu = |app: &mut App| {
+        press(app, KeyCode::Char('m'));
         press(app, KeyCode::Char('l'));
     };
     let enter = |app: &mut App| {
         press(app, KeyCode::Enter);
     };
     let palette = |app: &mut App| app.run_workflow(Command::LinkTask);
-    for open in [key, enter, palette] {
+    for open in [menu, enter, palette] {
         swallows_and_dismisses(&mut app, open, &requests);
         assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     }
-    key(&mut app);
+    enter(&mut app);
     asks(&app, &unlink);
     press(&mut app, KeyCode::Char('y'));
     let request = one_sent(&requests);
@@ -225,9 +226,9 @@ fn unlink_from_keys_and_palette_but_linking_is_immediate() {
 
     app.view.tasks[1].depends_on.clear();
     app.selected = "worker:t1".into();
-    press(&mut app, KeyCode::Char('l'));
+    app.run_workflow(Command::LinkTask);
     app.selected = "worker:t2".into();
-    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Enter);
     assert!(app.confirm.is_none());
     assert_eq!(one_sent(&requests)["op"], "revise_plan");
 }

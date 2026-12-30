@@ -341,13 +341,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.key(KeyEvent::from(KeyCode::Char('p')));
     assert!(app.plan_view.is_some());
     draw(&mut app);
-    let action = app
-        .plan_view
-        .as_mut()
-        .unwrap()
-        .key(key(KeyCode::Char('W')), &app.view);
-    assert_eq!(action, PlanAction::CommentWholePlan);
-    app.handle_plan_action(action);
+    app.run_workflow(antislop::lean::tui::Command::CommentPlan);
     assert_eq!(
         app.editor.as_ref().unwrap().target,
         format!("plan:{original_plan}")
@@ -376,12 +370,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         app.view.plan.as_deref() == Some(original_plan.as_str())
     });
     app.key(KeyEvent::from(KeyCode::Char('p')));
-    let action = app
-        .plan_view
-        .as_mut()
-        .unwrap()
-        .key(key(KeyCode::Char('W')), &app.view);
-    app.handle_plan_action(action);
+    app.run_workflow(antislop::lean::tui::Command::CommentPlan);
     assert_eq!(
         app.editor.as_ref().unwrap().input.text,
         "Clarify the acceptance evidence"
@@ -401,7 +390,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
             .iter()
             .all(|s| s == "proposed")
     );
-    app.key(key(KeyCode::Char('V')));
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view.plan.as_deref() != Some(original_plan.as_str())
             && app.view.plan_proposed()

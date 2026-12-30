@@ -27,13 +27,14 @@ impl App {
         }
     }
 
-    fn open_plan_comment(&mut self, line: Option<usize>) {
+    pub(super) fn open_plan_comment(&mut self, line: Option<usize>) {
         let Some(plan) = self
             .view
             .plan
             .clone()
             .or_else(|| self.plan_view.as_ref().map(|p| p.plan_id.clone()))
         else {
+            self.notice = Some("✗ there is no plan to comment on".into());
             return;
         };
         let target = line.map_or_else(

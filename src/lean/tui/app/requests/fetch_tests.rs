@@ -499,7 +499,7 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
     details.available_rounds = vec![1, 2];
     details.prepare_workbench_details(None, WorkbenchTab::Conversation);
     app.details = Some(details);
-    for (key, round) in [(',', 1), ('.', 2)] {
+    for (key, round) in [('[', 1), (']', 2)] {
         app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
         let update = updates
             .recv_timeout(std::time::Duration::from_secs(120))
@@ -1702,7 +1702,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     );
 
     // ',' steps to round 0.
-    app.key(KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     let req_round_0 = app.task_request_id;
     let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
@@ -1737,7 +1737,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     );
 
     // '.' visits round 1, then '.' reaches the new attempt (round 2 / current).
-    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
     let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
@@ -1746,7 +1746,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
         "turn-1"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
     let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(update);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);

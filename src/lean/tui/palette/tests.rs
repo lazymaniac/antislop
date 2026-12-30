@@ -99,6 +99,11 @@ fn typed_commands_are_selectable_from_the_palette() {
         ("retire", Command::RetireTask),
         ("link", Command::LinkTask),
         ("steer", Command::SteerAgent),
+        ("follow", Command::FocusNext(None)),
+        ("group", Command::GroupGraph),
+        ("split view", Command::SplitView),
+        ("zoom", Command::ZoomPanel),
+        ("whole plan", Command::CommentPlan),
         ("plan document", Command::Plan),
         ("plan history", Command::Plans),
         ("accept", Command::AcceptPlan),
@@ -658,7 +663,7 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
                 .map(|cell| cell.symbol()),
         );
     }
-    assert!(rendered_graph.contains("show / hide"));
+    assert!(rendered_graph.contains("side panel"));
     assert!(rendered_graph.contains("dependencies"));
     assert!(rendered_graph.contains("review"));
     assert!(rendered_graph.contains("messages"));
@@ -685,7 +690,7 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
     for entry in [
         "Shift+Left/Right",
         "Tab/Shift+Tab",
-        "show / hide task and agent list",
+        "side panel: show, hide",
         "Alt+Up/Down",
         "pin terminal owner",
         "Alt+Left/Right",

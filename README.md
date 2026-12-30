@@ -63,11 +63,12 @@ antislop turns that into a small supervised team:
 ## What it looks like
 
 The canvas shows the running job: orchestration, planning and each task with its
-worker and reviewer stages. It follows who works until you select a card; `a` goes
-on to the next one who needs you or works. `m` or a right click opens the menu of
-a card. In the palette (`:`), "Graph style" turns the cards into the rooms of an
+worker and reviewer stages. It follows who works until you select a card; "Follow
+the agents" in the palette (`:`) lets it follow again. `m` or a right click opens
+the menu of a card, from which you also edit the graph: change, add, split, link, hold
+or retire a task. In the palette, "Graph style" turns the cards into the rooms of an
 office building, and antislop starts with that look from then on. Whoever you select
-there tells their story from the start, page by page; `,` and `.` turn the pages.
+there tells their story from the start, page by page; `[` and `]` turn the pages.
 The pictures use the finest pixels where the terminal draws them itself. Inside
 Zellij, tmux or screen they use coarser ones, which every font has, because a phone
 may attach to the same session. "Pixels" in the palette switches between the two, for
@@ -1071,6 +1072,23 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 | `O` | open projects | `C` | configuration |
 | `y` | copy selection | `J` | what needs you, in every session |
 | `q` | quit; daemon work continues | | |
+
+Each screen adds a few keys, and a letter means the same on all of them:
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `s` | write to the agent | `b` | side panel: agents, tasks or changed files |
+| `t` | its terminal | `[` `]` | previous / next round, page, file or plan |
+| `v` | its changes | `m` | menu of a card on the graph |
+| `c` | comment on what is selected | `W` | switch worker / reviewer |
+| `r` | resolve or reopen a comment | `V` | review of the change on screen |
+| `d` | delete a comment | `a` | accept the plan on screen |
+
+`Ctrl+S` in the plan sends your comments for review. What has no key is in the
+palette, such as splitting or zooming the Workbench, grouping the graph and a comment
+on the whole plan. A key that did something in an earlier version and is free now says
+where its action went. Windows such as the settings, the list of agents and the code review have
+keys of their own, which `?` or their bottom row shows.
 
 `Space` takes the session one step on. It pauses work that runs, and continues
 paused work. When nothing runs, it opens the question or the plan that waits for

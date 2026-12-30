@@ -42,7 +42,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
 
-Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` next step (pause, continue, resume, or open what waits), `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` next step (pause, continue, resume, or open what waits), `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`; a key has the same meaning on every surface. A key that did something in an earlier version shows a notice that names where the action is now.
 
 ---
 
@@ -167,9 +167,9 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Press `q` in navigation mode outside Plan View; verify exit.
   2. Relaunch, enter Composer editing mode, press `q` (must insert `q`, not exit), then press `Ctrl+C`.
-  3. Relaunch, open Plan View, press `q` (must close Plan View, not exit the application).
+  3. Relaunch, open Plan View, press `q` (must name `Esc` and leave Plan View open), then press `Esc` (must close Plan View, not exit the application).
 - **Expected Design Results:**
-  1. `q` exits only from top-level navigation mode (confirming first when unsent drafts exist); in Composer/Editor it types `q`; in modals/Plan View it closes that surface.
+  1. `q` exits only from top-level navigation mode (confirming first when unsent drafts exist); in Composer/Editor it types `q`; in modals it closes that surface; in Plan View and Plan History it says that `Esc` does.
   2. `Ctrl+C` exits at once from non-PTY surfaces, without asking first: an unsent draft is lost.
   3. On exit, the terminal is fully restored: raw mode disabled, alternate screen exited, mouse reporting disabled, bracketed paste disabled, keyboard enhancement popped, cursor visible.
 
@@ -228,10 +228,10 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24`; `ANTISLOP_ASCII=1`.
 - **Preconditions:** Active DAG with dependencies, review edges, recent inter-agent mail, and supervision links.
 - **User Actions:**
-  1. Press `g` to toggle grouping between `dependencies` (DAG topology) and `state` (grouped by health/status).
+  1. Run `Graph: group the cards` from the Command Palette (`:`) to toggle grouping between `dependencies` (DAG topology) and `state` (grouped by health/status).
   2. Press `1`, `2`, `3`, `4` individually to toggle Dependencies (`D`), Reviews (`R`), Messages (`M`), and Supervision (`S`) edges.
 - **Expected Design Results:**
-  1. `g` immediately re-layouts cards into status groups and toggles back to dependency topology cleanly.
+  1. The action immediately re-layouts cards into status groups and toggles back to dependency topology cleanly.
   2. `1`–`4` toggle their respective edge layers and update the active relation indicator (`DRMS` / `none`).
   3. Mail edges (`M`) highlight messages relevant to the selected unit plus recent messages without cluttering the entire canvas.
   4. Edge routing avoids overlapping card text and uses clean ASCII connectors under `ANTISLOP_ASCII=1`.
@@ -288,7 +288,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Select the card of the code-delivery task and press `Enter`; cycle the tabs with `←`/`→` and `1`–`4`.
   2. Scroll the content of each tab (`↑`/`↓`, `PgUp`/`PgDn`, mouse wheel).
-  3. On `Diff`, step to an earlier round with `,` and back with `.`.
+  3. On `Summary`, step to an earlier round with `[`, open `Diff`, and return to the live round with `]`.
   4. Return to the canvas with `Esc` and open the report-only task in the same way.
   5. Resize the terminal while the Workbench is open.
 - **Expected Design Results:**
@@ -296,17 +296,17 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. An earlier round on `Diff` says that its diff is not retained instead of showing the one of the live round.
   3. Resizing reflows the content without text outside its area.
 
-### `UI-CV-008`: Direct Dependency Linking Mode (`l`)
+### `UI-CV-008`: Direct Dependency Linking Mode (`m`, `l`)
 - **Component / Surface:** Canvas Dependency Linking
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Active plan with Task A and Task B (unlinked).
 - **User Actions:**
-  1. Select Task A on Canvas and press `l`.
-  2. Navigate to Task B (via arrows or mouse click) and press `Enter` or `l` (or click Task B).
-  3. Press `l` on Task A again, then press `Esc` to cancel.
+  1. Select Task A on Canvas and press `m`, then `l`.
+  2. Navigate to Task B (via arrows or mouse click) and press `Enter` (or click Task B).
+  3. Press `m`, `l` on Task A again, then press `Esc` to cancel.
 - **Expected Design Results:**
-  1. Entering linking mode shows a prominent warning banner naming the source task and instructions (`Enter`/`l` toggle edge, `Esc` cancel); removing an existing edge asks for `y` confirmation first.
+  1. Entering linking mode shows a prominent warning banner naming the source task and instructions (`Enter` toggles the edge, `Esc` cancels); removing an existing edge asks for `y` confirmation first.
   2. Confirming on Task B toggles the dependency edge between A and B and updates the DAG layout.
   3. Pressing `Esc` cancels linking mode cleanly without modifying any edges.
 
@@ -380,13 +380,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Type normal characters, `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`, `t`, `i`, and paste text while PTY is focused.
   3. Press `Ctrl+]` to release native input.
   4. Press `P` to pin the terminal owner, then switch to another task's `Summary` tab.
-  5. Press `z` to zoom/unzoom the active pane.
+  5. Run `Workbench: zoom` from the Command Palette to zoom/unzoom the active pane.
 - **Expected Design Results:**
   1. `t` switches to `2 PTY` and activates native input; hardware cursor renders inside the PTY bounds.
   2. While native input is active, **every key (including `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`) and paste** is forwarded exclusively to the underlying CLI — never intercepted by TUI shortcuts.
   3. **Only `Ctrl+]`** (plus clicking a chrome keybar/tab or `Shift+↑/↓` agent step) releases native input.
   4. Pinning (`P`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and sidebar footer reflects the pinned owner.
-  5. Zooming (`z`) expands the active pane to full work area and remembers the previous split ratio on unzoom.
+  5. Zooming expands the active pane to full work area and remembers the previous split ratio on unzoom.
   6. Clicking another Workbench tab exits native input cleanly.
 
 ### `UI-WB-005`: Workbench Split Pane Resizing & Dynamic Dock Height
@@ -412,7 +412,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Open `Conversation` tab; scroll with `↑`/`↓`, `PgUp`/`PgDn`, `gg` (top), `G`/`End` (bottom).
   2. Press `/` and type a search query (including Unicode characters); press `Backspace` and `Enter`; press `/` then `Esc` to clear.
   3. Select a comment and test resolve (`r`), reopen (`r` again), and delete (`d`, then `y`).
-  4. Cycle attached result documents with `Alt+←` / `Alt+→` (`,`/`.` change rounds instead).
+  4. Cycle attached result documents with `Alt+←` / `Alt+→` (`[`/`]` change rounds instead).
 - **Expected Design Results:**
   1. Entries render chronologically as clear, width-responsive cards (timestamps adapt from full datetime → `HH:MM:SS` → `HH:MM`).
   2. Live search filters records case-insensitively with grapheme-safe backspace; non-matching query displays a clear `"No messages match the search"` state instead of a blank screen.
@@ -420,15 +420,15 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   4. Switching result documents displays each document's content cleanly without losing scroll/tab state.
 
 ### `UI-WB-007`: Historical Rounds Inspection & Read-Only Safeguards
-- **Component / Surface:** Workbench Round Selector (`,` / `.`)
+- **Component / Surface:** Workbench Round Selector (`[` / `]`)
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Task with 3 rounds (Rounds 1 and 2 completed/rejected; Round 3 live).
 - **User Actions:**
-  1. Press `,` to step back to Round 2, then Round 1.
+  1. Press `[` to step back to Round 2, then Round 1.
   2. Attempt to open composer (`i`) to send a message while viewing Round 1.
   3. View `2 PTY` on Round 1. Go to `1 Summary`, press `L` to explicitly resume the session of that round (if retained), and open `2 PTY` again.
-  4. Press `.` until returning to the live round (Round 3).
+  4. Press `]` until returning to the live round (Round 3).
 - **Expected Design Results:**
   1. Header clearly indicates the historical round (`Round 1 · history · return to current to send`); Round 0 is never shown once Round ≥ 1 exists.
   2. Sending messages is blocked on historical rounds with a clear notice (`Select the live round to send a message.`), never silently routed to the live agent.
@@ -474,11 +474,11 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** Task that modified 5+ files (additions, deletions, renames).
 - **User Actions:**
   1. Open Diff View at `160×50`; navigate files via `Tab` (focus file list) + `↑`/`↓`, via `]` and `[` from anywhere, and via mouse click/wheel on the file list.
-  2. Press `f` to hide/show the file list.
+  2. Press `b` to hide/show the file list.
   3. Resize to `80×24`; click the compact file-picker header button (or press `Tab`) to switch files.
   4. Press `Esc` to close Diff View.
 - **Expected Design Results:**
-  1. At `≥ 90` cols, file list and diff lines render side-by-side; `f` toggles file list visibility cleanly and moves focus to diff lines when hidden.
+  1. At `≥ 90` cols, file list and diff lines render side-by-side; `b` toggles file list visibility cleanly and moves focus to diff lines when hidden.
   2. At `< 90` cols, full width is given to diff lines with a clickable file-picker header when multiple files exist; focusing files switches to full-width file list.
   3. Closing Diff View from Workbench returns cleanly to the `Summary` tab (or Canvas if opened standalone).
 
@@ -492,7 +492,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Scroll with `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
 - **Expected Design Results:**
   1. Loading state displays `"Loading task diff from daemon…"` without freezing UI controls.
-  2. Fetch error displays the raw daemon error clearly and allows retry (`r`).
+  2. Fetch error displays the raw daemon error clearly and allows retry (`Ctrl+R`).
   3. Empty diff displays `"No changes in this task. The task did not modify any files."`.
   4. Long lines wrap strictly on grapheme boundaries with continuation gutter markers (`│` / `|` in ASCII), and additions/removals remain distinguishable in both color and `NO_COLOR=1` modes.
 
@@ -505,7 +505,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Move cursor to an added line and press `c`; type a comment and press `Esc` (save draft), reopen `c` and verify draft restored, then submit (`Enter`).
   2. Move cursor to a deleted line and press `c`; submit comment.
   3. Focus the file list (`Tab`), select a file, and press `c`; submit file-level comment.
-  4. Press `V` to trigger a code review, and `r` to refresh diff.
+  4. Press `V` to trigger a code review, and `Ctrl+R` to refresh diff.
 - **Expected Design Results:**
   1. Comments anchor accurately to new line (`path:new_line`), old line (`path:old_line`), or file (`path`) depending on selection.
   2. Dismissing the comment editor with `Esc` preserves the draft keyed to that exact diff anchor; reopening restores it.
@@ -517,7 +517,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Task viewing a non-live historical round in Diff View.
 - **User Actions:**
-  1. Press `c` (comment), `r` (refresh), and `V` (trigger code review).
+  1. Press `c` (comment), `Ctrl+R` (refresh), and `V` (trigger code review).
 - **Expected Design Results:**
   1. All three mutating/live actions are blocked with a clear explanatory notice indicating the user is on a historical round; no comment or review request is sent to the daemon.
 
@@ -711,7 +711,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** A decision is waiting in the queue (`1 of N`).
 - **User Actions:**
-  1. Open Plan View (`p`), Comment Editor (`c`), and Flow Editor (`e`) in turn.
+  1. Open Plan View (`p`), Comment Editor (`c`), and Flow Editor (`m`, `e`) in turn.
   2. Press `Enter` inside each of those editors/views.
 - **Expected Design Results:**
   1. While Plan View, Comment Editor, or Flow Editor is open, each keeps its own `Enter` and keybindings (never stolen by the decision queue).
@@ -745,22 +745,22 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Move cursor to a plan line and press `c`; verify line text is quoted (truncated cleanly on grapheme boundaries if > 200 graphemes); type comment and press `Esc` to save draft; switch sessions (`o`) and return.
   2. Attempt to press `a` (Accept Plan) while an open/draft plan comment exists.
-  3. Press `W` to add a whole-plan comment; submit comments; test toggling open/resolved (`r`), reopening (`r` again), and deleting a comment (`d` or `Delete`, then `y`).
+  3. Run `Plan: comment on the whole plan` from the Command Palette; submit comments; test toggling open/resolved (`r`), reopening (`r` again), and deleting a comment (`d` or `Delete`, then `y`).
 - **Expected Design Results:**
   1. Plan comment drafts persist across `Esc` and across conversation switches (`o`).
   2. Accepting the plan (`a`) is **blocked** while open/draft plan comments exist (preventing accidental approval of a plan the user is critiquing), with clear banner feedback showing open/draft counts.
   3. Resolving/deleting all open comments re-enables `Accept`.
 
 ### `UI-PL-003`: Submitting Plan Review for Revision & Accepting Revised Plan
-- **Component / Surface:** Plan Revision Cycle (`V` → `a`)
+- **Component / Surface:** Plan Revision Cycle (`Ctrl+S` → `a`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Proposed plan with at least 1 submitted draft comment.
 - **User Actions:**
-  1. Press `V` (or click `Review`) to submit the review and trigger plan revision.
+  1. Press `Ctrl+S` (or click `send review`) to submit the review and trigger plan revision.
   2. Wait for the revised plan to arrive; inspect updated tasks/prose; press `a` (or click `Accept`).
 - **Expected Design Results:**
-  1. `V` submits all draft comments, triggers a revision producing a new plan revision, and updates the banner status.
+  1. `Ctrl+S` submits all draft comments, triggers a revision producing a new plan revision, and updates the banner status.
   2. Once the revised plan arrives with no open comments, `a` accepts it and transitions cleanly into task execution.
 
 ### `UI-PL-004`: Plan Rejection With Optional Reason & Re-Planning
@@ -785,7 +785,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Press `b` to focus reconstructed task graph; select different tasks (`↑`/`↓`/`←`/`→`) and pan (`Shift+Arrows`).
   3. Attempt editing/commenting keys (`c`, `a`, `x`, `e`, `D`) while inside Plan History.
   4. Test with 0 historical plans and with a simulated daemon fetch error.
-  5. Close (`Esc` or `q`).
+  5. Close (`Esc`).
 - **Expected Design Results:**
   1. Plan History is strictly **read-only**: editing/commenting keys are ignored and not advertised; live drafts and live Canvas state are completely isolated and untouched on close.
   2. Selecting a task in the historical graph immediately updates the report view; missing retained fields (original doc, report, verdict, base/result revisions) display explicit `"not retained"` placeholders rather than blank or fabricated text.
@@ -796,13 +796,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 
 ## 8. Direct DAG Flow Editor
 
-### `UI-FL-001`: Edit Task (`e`) — All Field Types & Save Modes
-- **Component / Surface:** Direct DAG Flow Editor (`e`)
+### `UI-FL-001`: Edit Task (`m`, `e`) — All Field Types & Save Modes
+- **Component / Surface:** Direct DAG Flow Editor (`m`, `e`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Active plan with an editable (non-approved) task.
 - **User Actions:**
-  1. Select task on Canvas and press `e` (or open the Command Palette with `:` and pick the `edit selected task` entry).
+  1. Select task on Canvas and press `m`, then `e` (or open the Command Palette with `:` and pick the `edit selected task` entry).
   2. Navigate all 9 fields (`Tab`/`↓`, `BackTab`/`↑`): Title, Goal, Kind (`←`/`→`/`Space` across all work kinds), Delivery (`None` / `Code` / `Artifact`), Dependencies, Output paths, Acceptance Criteria, Status (`Active` / `Paused-deferred`), Save mode (`Immediate` / `AI plan review`).
   3. Save with `Enter` / `Ctrl+S` in `Immediate` mode; repeat in `AI plan review` mode.
   4. Reopen and cancel with `Esc`.
@@ -811,16 +811,16 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. `AI plan review` mode routes the revision through plan review.
   3. Pressing `Esc` closes the editor cleanly without mutating the plan.
 
-### `UI-FL-002`: Add Dependent (`A`), Split (`S`), Hold & Retire (`D`)
+### `UI-FL-002`: Add Dependent (`m`, `A`), Split (`m`, `S`), Hold & Retire (`m`, `D`)
 - **Component / Surface:** Direct DAG Flow Editor & Quick Flow Actions
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Active plan with at least 2 tasks (Task A → Task B, neither approved).
 - **User Actions:**
-  1. Select Task A and press `A` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
-  2. Select Task B and press `S` (Split); enter Step A and Step B titles/goals and submit.
+  1. Select Task A and press `m`, `A` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
+  2. Select Task B and press `m`, `S` (Split); enter Step A and Step B titles/goals and submit.
   3. Trigger `HoldTask` via the Command Palette (`:`, `hold`) on a task; verify `⏸ HELD` badge appears; toggle again to resume.
-  4. Select a middle task and press `D` (Retire); confirm retirement.
+  4. Select a middle task and press `m`, `D` (Retire); confirm retirement.
 - **Expected Design Results:**
   1. Add Dependent creates a new task depending on Task A and updates DAG edges.
   2. Split replaces Task B with Step A → Step B preserving downstream dependents.

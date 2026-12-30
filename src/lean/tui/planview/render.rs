@@ -233,7 +233,7 @@ impl PlanView {
             move_hint(theme, room, true)
         } else {
             theme.chrome(&fit_hint(
-                &["V review drafts", "d delete draft", "r resolve/reopen"],
+                &["Ctrl+S review drafts", "d delete draft", "r resolve/reopen"],
                 room,
                 true,
             ))

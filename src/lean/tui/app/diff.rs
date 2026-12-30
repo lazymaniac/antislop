@@ -100,9 +100,11 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn diff_key(&mut self, key: event::KeyEvent) -> bool {
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        let refresh = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('r');
+        if !refresh
+            && key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             return false;
         }
@@ -144,6 +146,7 @@ impl App {
                     self.notice = Some("✗ there is no line to comment on".into());
                 }
             }
+            KeyCode::Char('r') if !refresh => return false,
             KeyCode::Char('r') if historical_diff => {
                 self.notice = Some("No historical diff is retained for the selected round.".into());
             }
@@ -151,7 +154,7 @@ impl App {
                 self.notice = Some("✗ there is no change to refresh".into());
             }
             KeyCode::Char('r') => self.fetch_diff(),
-            KeyCode::Char('f' | '[' | ']') if !diff.has_files() => {
+            KeyCode::Char('b' | '[' | ']') if !diff.has_files() => {
                 self.notice = Some("✗ this diff has no files".into());
             }
             KeyCode::Char('V') => {
@@ -182,7 +185,7 @@ impl App {
             | KeyCode::PageDown
             | KeyCode::Home
             | KeyCode::End
-            | KeyCode::Char('f' | '[' | ']') => diff.key(key.code),
+            | KeyCode::Char('b' | '[' | ']') => diff.key(key.code),
             _ => return false,
         }
         true

@@ -237,11 +237,9 @@ impl App {
                 _ => self.notice = Some("✗ no task is selected to show changes for".into()),
             },
             KeyCode::Char('z') => self.toggle_selected_collapse(),
-            KeyCode::Char('g') => self.graph_grouping = self.graph_grouping.next(),
             KeyCode::Char('f') => self.open_graph_filters(),
             KeyCode::Char('m') => self.open_agent_menu(),
-            KeyCode::Char('a') => self.focus_next(None),
-            KeyCode::Char(step @ (',' | '.')) => self.turn_page(step == '.'),
+            KeyCode::Char(step @ ('[' | ']')) => self.turn_page(step == ']'),
             KeyCode::Char(digit @ '1'..='3') if self.graph_expanded.is_some() => {
                 self.set_graph_tab(usize::from(digit as u8 - b'1'));
             }
@@ -249,11 +247,6 @@ impl App {
                 self.relations.toggle(usize::from(digit as u8 - b'1'));
             }
             KeyCode::Char('c') => self.open_graph_comment(),
-            KeyCode::Char('e') => self.open_flow_edit(),
-            KeyCode::Char('A') => self.open_flow_add_dependent(),
-            KeyCode::Char('S') => self.open_flow_split(),
-            KeyCode::Char('D') | KeyCode::Delete | KeyCode::Backspace => self.open_flow_retire(),
-            KeyCode::Char('l') => self.toggle_flow_link(),
             KeyCode::Char('s') => self.open_live_steer(),
             KeyCode::Enter => {
                 if self.graph_link_source.is_some() {

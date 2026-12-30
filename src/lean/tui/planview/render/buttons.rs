@@ -100,28 +100,23 @@ impl PlanView {
         theme: &Theme,
         state: ButtonState,
     ) {
-        let (mut label, mut short, tone) = self.button_label_tone(button, view, state);
-        if self.held {
-            let key_prefix = "1 ".len();
-            label = label.split_off(key_prefix);
-            short = &short[key_prefix..];
-        }
+        let (key, label, short, tone) = self.button_label_tone(button, view, state);
+        let keyed = |label: &str| match key {
+            "" => label.to_owned(),
+            _ if self.held => label.to_owned(),
+            key => format!("{key} {label}"),
+        };
+        let (label, short) = (keyed(&label), keyed(short));
         let active = self.button == button;
         let style = self.button_style(theme, tone, active);
         frame.render_widget(Block::default().style(style), rect);
         let room = usize::from(rect.width.saturating_sub(2));
         let label = if label.width() <= room {
             label.as_str()
-        } else if self.held || short.width() <= room {
-            short
+        } else if self.held || key.is_empty() || short.width() <= room {
+            short.as_str()
         } else {
-            match button {
-                BottomButton::Accept => "a",
-                BottomButton::Reject => "x",
-                BottomButton::CommentWholePlan => "W",
-                BottomButton::Review => "V",
-                BottomButton::Agents => "M",
-            }
+            key
         };
         frame.render_widget(
             Paragraph::new(theme.fit(label, room))
@@ -131,30 +126,28 @@ impl PlanView {
         );
     }
 
-    /// The full label and the short one for a narrow button.
+    /// The key, the full label and the short one for a narrow button.
     fn button_label_tone(
         &self,
         button: BottomButton,
         view: &View,
         state: ButtonState,
-    ) -> (String, &'static str, Tone) {
+    ) -> (&'static str, String, &'static str, Tone) {
         match button {
-            BottomButton::Accept if state.acceptable => ("a accept".into(), "a accept", Tone::Done),
-            BottomButton::Accept => ("a accept".into(), "a accept", Tone::Queued),
+            BottomButton::Accept if state.acceptable => {
+                ("a", "accept".into(), "accept", Tone::Done)
+            }
+            BottomButton::Accept => ("a", "accept".into(), "accept", Tone::Queued),
             BottomButton::Reject if state.decidable => {
-                ("x reject".into(), "x reject", Tone::Failed)
+                ("x", "reject".into(), "reject", Tone::Failed)
             }
-            BottomButton::Reject => ("x reject".into(), "x reject", Tone::Queued),
-            BottomButton::CommentWholePlan => ("W comment plan".into(), "W comment", Tone::Active),
+            BottomButton::Reject => ("x", "reject".into(), "reject", Tone::Queued),
+            BottomButton::CommentWholePlan => ("", "comment plan".into(), "comment", Tone::Active),
             BottomButton::Review if state.drafts > 0 => {
-                ("V send review".into(), "V review", Tone::Done)
+                ("Ctrl+S", "send review".into(), "send", Tone::Done)
             }
-            BottomButton::Review => ("V no drafts".into(), "V review", Tone::Queued),
-            BottomButton::Agents => (
-                format!("M {}", view.agents_label()),
-                "M agents",
-                Tone::Active,
-            ),
+            BottomButton::Review => ("Ctrl+S", "no drafts".into(), "send", Tone::Queued),
+            BottomButton::Agents => ("M", view.agents_label(), "agents", Tone::Active),
         }
     }
 

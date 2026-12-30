@@ -518,7 +518,7 @@ impl App {
         let fill = theme.overlay();
         let title = if let Some(src) = &self.graph_link_source {
             truncate(
-                &format!(" 🔗 LINKING FROM {src} (Enter/l: toggle edge, Esc: cancel) "),
+                &format!(" 🔗 LINKING FROM {src} (Enter: toggle edge, Esc: cancel) "),
                 usize::from(area.width.saturating_sub(4)),
             )
         } else {
@@ -785,10 +785,10 @@ fn round_label(details: Option<&Details>, latest: u64, theme: &Theme) -> String 
         + 1;
     let mut label = format!("Round {selected} ({position}/{})", rounds.len());
     if position > 1 {
-        label.push_str(&theme.chrome(" · , previous"));
+        label.push_str(&theme.chrome(" · [ previous"));
     }
     if position < rounds.len() {
-        label.push_str(&theme.chrome(" · . next"));
+        label.push_str(&theme.chrome(" · ] next"));
     }
     label
 }

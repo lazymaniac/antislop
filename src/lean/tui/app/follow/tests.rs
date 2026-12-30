@@ -126,7 +126,7 @@ fn a_new_question_takes_the_focus_once() {
     later(&mut app);
     assert_eq!(app.selected, "worker:t4");
     // Whoever goes on from there is not brought back by the same question.
-    press(&mut app, KeyCode::Char('a'));
+    app.run_workflow(Command::FocusNext(None));
     assert_eq!(app.selected, "worker:t1");
     later(&mut app);
     assert_eq!(app.selected, "worker:t1");
@@ -136,7 +136,7 @@ fn a_new_question_takes_the_focus_once() {
 }
 
 #[test]
-fn the_user_decides_what_to_look_at_until_a_brings_the_graph_back() {
+fn the_user_decides_what_to_look_at_until_the_command_brings_the_graph_back() {
     type Choice = (&'static str, fn(&mut App));
     let choices: [Choice; 4] = [
         ("arrow", |app| press(app, KeyCode::Down)),
@@ -155,12 +155,11 @@ fn the_user_decides_what_to_look_at_until_a_brings_the_graph_back() {
         draw(&mut app);
         let (chosen, offset) = (app.selected.clone(), app.offset);
         set(&mut app, "t2", "approved");
-        let shown = later(&mut app);
-        assert!(shown.contains("a follow agents"), "{case}: {shown}");
+        later(&mut app);
         assert_eq!((&app.selected, app.offset), (&chosen, offset), "{case}");
-        press(&mut app, KeyCode::Char('a'));
+        app.run_workflow(Command::FocusNext(None));
         assert_eq!(app.selected, "worker:t4", "{case}");
-        assert!(later(&mut app).contains("a next agent"), "{case}");
+        later(&mut app);
         set(&mut app, "t4", "approved");
         set(&mut app, "t5", "working");
         later(&mut app);
@@ -169,11 +168,11 @@ fn the_user_decides_what_to_look_at_until_a_brings_the_graph_back() {
 }
 
 #[test]
-fn a_goes_round_everybody_who_matters_the_most_urgent_first() {
+fn the_command_goes_round_everybody_who_matters_the_most_urgent_first() {
     let mut app = crew();
     later(&mut app);
     run(&mut app, ORCHESTRATOR, false);
-    press(&mut app, KeyCode::Char('a'));
+    app.run_workflow(Command::FocusNext(None));
     assert!(app.notice.take().unwrap().contains("Nobody works"));
     run(&mut app, ORCHESTRATOR, true);
     for (id, status) in [
@@ -188,7 +187,7 @@ fn a_goes_round_everybody_who_matters_the_most_urgent_first() {
     app.select_node("worker:t5".into());
     let round: Vec<_> = (0..5)
         .map(|_| {
-            press(&mut app, KeyCode::Char('a'));
+            app.run_workflow(Command::FocusNext(None));
             app.selected.clone()
         })
         .collect();

@@ -1,8 +1,9 @@
 //! The menu of one work card, as the dialogue of an adventure game: who works
-//! on it, how it goes, and everything the user can do about it. An entry runs
-//! the command its key runs on the graph; the menu adds no second way.
+//! on it, how it goes, and everything the user can do about it. The graph is
+//! edited from here; the other entries do what their key does on the graph.
 
 use super::graph::{Resident, resident};
+use super::palette::Command;
 use super::theme::Theme;
 use super::view::{View, clean, clean_line};
 use super::work_units::{WorkUnit, WorkUnitId, WorkUnits};
@@ -19,7 +20,7 @@ use unicode_width::UnicodeWidthStr;
 enum Action {
     /// What this key does on the graph.
     Key(KeyCode),
-    Hold,
+    Run(Command),
     /// Answers the dialog `request` of the agent's CLI.
     Approve {
         request: String,
@@ -64,6 +65,14 @@ fn entry(key: &'static str, label: &str, code: KeyCode) -> Entry {
         key,
         label: label.into(),
         action: Action::Key(code),
+    }
+}
+
+fn edit(key: &'static str, label: &str, command: Command) -> Entry {
+    Entry {
+        key,
+        label: label.into(),
+        action: Action::Run(command),
     }
 }
 
@@ -127,16 +136,16 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
         push(
             "GRAPH",
             vec![
-                entry("e", "Edit task", KeyCode::Char('e')),
-                entry("A", "Add dependent task", KeyCode::Char('A')),
-                entry("S", "Split task", KeyCode::Char('S')),
-                entry("l", "Link / unlink", KeyCode::Char('l')),
-                Entry {
-                    key: "H",
-                    label: if held { "Release" } else { "Hold" }.into(),
-                    action: Action::Hold,
-                },
-                entry("D", "Retire task", KeyCode::Char('D')),
+                edit("e", "Edit task", Command::EditTask),
+                edit("A", "Add dependent task", Command::AddDependentTask),
+                edit("S", "Split task", Command::SplitTask),
+                edit("l", "Link / unlink", Command::LinkTask),
+                edit(
+                    "H",
+                    if held { "Release" } else { "Hold" },
+                    Command::HoldTask,
+                ),
+                edit("D", "Retire task", Command::RetireTask),
             ],
         );
     }
@@ -597,7 +606,7 @@ impl App {
             Action::Key(code) => {
                 self.graph_key(KeyEvent::new(code, KeyModifiers::NONE));
             }
-            Action::Hold => self.toggle_flow_hold(),
+            Action::Run(command) => self.run_workflow(command),
             Action::Approve { request, choice } => self.send_approval_decision(request, &choice),
             Action::Answer => self.prompt_focus = decision_queue::PromptFocus::Focused,
         }

@@ -61,7 +61,7 @@ fn the_user_turns_pages_and_begins_again_after_the_last() {
 }
 
 #[test]
-fn comma_and_dot_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
+fn brackets_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
     let mut app = App::test_app();
     app.view.apply(
         &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
@@ -94,12 +94,12 @@ fn comma_and_dot_turn_the_pages_of_the_agent_in_focus_in_the_office_only() {
     screen(&mut app, None);
     app.select_node("worker:t".into());
     assert!(screen(&mut app, None).contains("There are lamps."));
-    assert!(screen(&mut app, Some('.')).contains("A wall stands."));
-    assert!(screen(&mut app, Some('.')).contains("3/3"));
-    assert!(screen(&mut app, Some(',')).contains("A wall stands."));
+    assert!(screen(&mut app, Some(']')).contains("A wall stands."));
+    assert!(screen(&mut app, Some(']')).contains("3/3"));
+    assert!(screen(&mut app, Some('[')).contains("A wall stands."));
     // The cards tell no story; the keys say where it is told, and turn nothing.
     app.office_view = false;
-    screen(&mut app, Some(','));
+    screen(&mut app, Some('['));
     let notice = app.notice.take().unwrap();
     assert!(notice.contains("in the office"), "{notice}");
     app.office_view = true;
@@ -116,7 +116,7 @@ fn without_a_plan_there_are_no_pages_to_turn() {
     terminal
         .draw(|frame| app.draw_with_theme(frame, &theme))
         .unwrap();
-    app.key(key_press(KeyCode::Char('.')));
+    app.key(key_press(KeyCode::Char(']')));
     assert_eq!(
         app.notice.as_deref(),
         Some("There are no pages to turn here")

@@ -43,34 +43,14 @@ impl App {
             details.switch_role();
             return true;
         }
-        if details.on_tab(WorkbenchTab::Conversation)
-            && details
-                .visible_result_keys()
-                .iter()
-                .any(|key| key.starts_with("result_document:"))
-        {
-            match key.code {
-                KeyCode::Char(',') => {
-                    details.change_result_document(-1);
-                    self.schedule_output_document_fetch();
-                    return true;
-                }
-                KeyCode::Char('.') => {
-                    details.change_result_document(1);
-                    self.schedule_output_document_fetch();
-                    return true;
-                }
-                _ => {}
-            }
-        }
         match key.code {
             KeyCode::Char(c @ '1'..='7') => {
                 if let Some(tab) = details.nth_tab((c as usize) - ('1' as usize)) {
                     details.switch_tab(tab);
                 }
             }
-            KeyCode::Tab | KeyCode::Char(']') => details.switch_tab(details.neighbour_tab(1)),
-            KeyCode::BackTab | KeyCode::Char('[') => details.switch_tab(details.neighbour_tab(-1)),
+            KeyCode::Tab => details.switch_tab(details.neighbour_tab(1)),
+            KeyCode::BackTab => details.switch_tab(details.neighbour_tab(-1)),
             _ => return false,
         }
         self.schedule_output_document_fetch();

@@ -1287,12 +1287,13 @@ mod tests {
         // Self-loop is rejected
         assert!(toggle_dependency_edge_revision(&view, "t1", "t1").is_err());
 
-        // Interactive keyboard flow on Graph (`l` -> Esc, and `l` -> navigate -> Enter)
+        // From the menu of the card, and Esc on the graph.
         let mut app = App::test_app();
         app.view = sample_view_with_plan();
         app.set_focus(Focus::Graph);
         app.selected = "worker:t1".into();
 
+        app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
         app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
 

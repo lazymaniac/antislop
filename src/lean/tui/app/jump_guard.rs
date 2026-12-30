@@ -140,7 +140,7 @@ impl App {
             | Command::RetireTask => InputOwner::Flow,
             Command::Filter => InputOwner::Filters,
             Command::TaskActions => InputOwner::Recovery,
-            Command::Comment | Command::Reject => InputOwner::Editor,
+            Command::Comment | Command::CommentPlan | Command::Reject => InputOwner::Editor,
             Command::CodeReview | Command::SecurityReview => InputOwner::Review,
             _ => return,
         };

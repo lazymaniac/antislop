@@ -457,8 +457,8 @@ fn pl_002_comments_and_accept_guard() {
         "plan must stay proposed while open/draft comments exist"
     );
 
-    // Add a whole-plan comment via `W`.
-    tui.key(b"W");
+    // Add a whole-plan comment.
+    helpers::run_action(&mut tui, "whole plan");
     tui.wait_text("Enter send");
     tui.paste("Whole plan critique");
     tui.key(ENTER);
@@ -601,15 +601,15 @@ else:
     tui.wait_text("Initial Plan");
     tui.assert_active();
 
-    // Add a draft comment in Plan View and press `V` to submit review.
-    tui.key(b"W");
+    // Add a draft comment in Plan View and press `Ctrl+S` to submit review.
+    helpers::run_action(&mut tui, "whole plan");
     tui.wait_text("Enter send");
     tui.paste("Please add indexing details");
     tui.key(ENTER);
     tui.wait_text("1 draft comment(s)");
 
-    // Submit review with `V`.
-    tui.key(b"V");
+    // Submit review with `Ctrl+S`.
+    tui.key(helpers::CTRL_S);
 
     // Wait for the revised plan to arrive visibly and durably.
     tui.wait_text("Revised Storage Design");
@@ -857,8 +857,8 @@ fn pl_005_readonly_paging_and_stale_discard() {
     );
     assert!(tui.display.find("Middle First Task").is_none());
 
-    // Close with `q`, verify opening via Command Palette (`Plans`), then close and verify live draft intact.
-    tui.key(b"q");
+    // Close, verify opening via Command Palette (`Plans`), then close and verify live draft intact.
+    helpers::escape(&mut tui);
     helpers::gone(&mut tui, "Plan History");
     tui.key(b":");
     tui.wait_text("Actions");

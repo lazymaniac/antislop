@@ -389,7 +389,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
     app.details = Some(details);
 
     // The Workbench key path selects a retained round and fetches its snapshot.
-    app.key(key_press(KeyCode::Char(',')));
+    app.key(key_press(KeyCode::Char('[')));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     let details = app.details.as_mut().unwrap();
     details.task = Some(serde_json::json!({
@@ -495,10 +495,10 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
     // A new live round does not dislodge the historical selection. Advancing
     // through the newest retained round returns to follow mode.
     app.view.tasks[0].round = 3;
-    app.key(key_press(KeyCode::Char('.')));
+    app.key(key_press(KeyCode::Char(']')));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(2));
     assert_eq!(app.navigation.presentation().round, Some(2));
-    app.key(key_press(KeyCode::Char('.')));
+    app.key(key_press(KeyCode::Char(']')));
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
 }
 
@@ -542,10 +542,10 @@ fn workbench_historical_diff_does_not_render_the_current_diff() {
             .unwrap()
             .contains("No historical diff")
     );
-    for key in [KeyCode::Char('r'), KeyCode::Char('V')] {
+    for key in [key_ctrl('r'), key_press(KeyCode::Char('V'))] {
         app.notice = None;
         let request_id = app.diff_request_id;
-        app.key(key_press(key));
+        app.key(key);
         assert_eq!(app.diff_request_id, request_id);
         assert_eq!(
             app.notice.as_deref(),
@@ -1146,7 +1146,7 @@ fn expanded_card_panels_stay_inside_the_card_when_the_graph_scrolls() {
         assert_eq!(app.offset, offset);
         assert_eq!(app.selected, "worker:t2");
     }
-    app.key(key_press(KeyCode::Char('z')));
+    app.run_workflow(Command::ZoomPanel);
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(app.workbench_areas.terminal.is_empty());
     app.key(key_press(KeyCode::Esc));
@@ -1768,7 +1768,7 @@ fn escape_restores_zoom_split_while_workbench_terminal_has_focus() {
     app.key(key_press(KeyCode::Enter));
     app.workbench_select_tab(WorkbenchTab::Pty);
     app.key(key_press(KeyCode::Tab));
-    app.key(key_press(KeyCode::Char('z')));
+    app.run_workflow(Command::ZoomPanel);
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
     assert!(!app.native_focused(), "terminal starts in preview");
     app.key(key_press(KeyCode::Esc));
@@ -1776,7 +1776,7 @@ fn escape_restores_zoom_split_while_workbench_terminal_has_focus() {
     assert!(!app.navigation.presentation().split);
     assert_eq!(app.navigation.screen, Screen::Workbench);
 
-    app.key(key_press(KeyCode::Char('z')));
+    app.run_workflow(Command::ZoomPanel);
     let received = app.bind_native_input_for_test();
     app.key(key_press(KeyCode::Char('t')));
     assert!(app.native_focused());
@@ -2069,7 +2069,7 @@ fn workbench_navigation_keeps_role_tab_round_focus_and_split_preferences_per_tar
     assert!(app.key_inner(event::KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
     assert!(app.key_inner(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)));
-    assert!(app.key_inner(key_press(KeyCode::Char('.'))));
+    assert!(app.key_inner(key_press(KeyCode::Char(']'))));
     assert_eq!(app.navigation.presentation().round, None);
 
     assert!(app.key_inner(key_press(KeyCode::Char('W'))));
@@ -3357,7 +3357,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
                 .map(|cell| cell.symbol()),
         );
     }
-    assert!(text_graph.contains("show / hide"));
+    assert!(text_graph.contains("side panel"));
     assert!(text_graph.contains("dependencies"));
     assert!(text_graph.contains("review"));
     assert!(text_graph.contains("messages"));
@@ -3460,7 +3460,7 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let text = terminal_text(&terminal);
     assert!(text.contains("> antislop") && text.contains("feature/plan-ui"));
-    assert!(text.contains("W comment plan") && text.contains("Esc back"));
+    assert!(text.contains("comment plan") && text.contains("Esc back"));
     assert_eq!(app.input.text, "x");
 
     app.handle_plan_action(PlanAction::Reject);
