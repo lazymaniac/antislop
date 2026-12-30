@@ -1,7 +1,7 @@
 //! The daemon's replies about a code review, as far as the screen reads them.
 
 use super::findings::{FindingText, Page};
-use crate::lean::code_review::{Check, CheckStatus, Choices, Scope, Source};
+use crate::lean::code_review::{Check, CheckStatus, Choices, Scope, Source, Topic};
 use crate::lean::store::{PartKind, PartState, ReviewState};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -13,6 +13,9 @@ pub use fix::{Advice, FixCheck, FixShown, Fresh};
 /// What a review of the checked scope would cover.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Preview {
+    /// Left out by a daemon that knows no other than the usual one.
+    #[serde(default)]
+    pub topic: Topic,
     pub commit: String,
     pub files: u64,
     pub lines: u64,
@@ -62,6 +65,13 @@ pub struct ReviewInfo {
     /// Raised by every change of the review.
     #[serde(default)]
     pub revision: u64,
+}
+
+impl ReviewInfo {
+    pub fn topic(&self) -> Topic {
+        self.choices
+            .map_or(Topic::Everything, |choices| choices.topic)
+    }
 }
 
 /// A part of the review, as far as the screen reads it.

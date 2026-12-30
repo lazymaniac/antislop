@@ -12,7 +12,8 @@ The agent that writes the summary leaves its prompt in `.summary`; `.fail` and
 `.hold` steer it like the others.
 
 A gate always writes into its checkout, looks for planted problems in every
-file and says it could not run when `.notrun` matches."""
+file and says it could not run when `.notrun` matches. One that asks about
+dependencies does the same with the manifests it is given."""
 import json
 import os
 import re
@@ -112,7 +113,7 @@ def report():
     known = schemas["report_findings"]["checks"]["properties"]
     checks = [check for check in re.findall(r"^- (\S+): ", prompt, re.M) if check in known]
     paths = [path for path, _, _ in files]
-    if gate:
+    if gate and not dependency:
         paths = subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.splitlines()
     found = [(path, planted(path)) for path in paths]
     findings = [
@@ -157,8 +158,9 @@ schemas = tool_schemas()
 summary = kind == "code-review-summary"
 # Without the findings of the other lane, which a confirm agent is told as well.
 own = "\n".join(line for line in prompt.splitlines() if not re.match(r"- F\d+ \[", line))
-gate = not summary and "gate:" in own
-lane = "summary" if summary else "gate" if gate else "risk" if "R900" in own else "hygiene"
+dependency = not summary and re.search(r"^- D\d+: ", own, re.M) is not None
+gate = dependency or not summary and "gate:" in own
+lane = "summary" if summary else "dependency" if dependency else "gate" if gate else "risk" if "R900" in own else "hygiene"
 files = re.findall(r"^- (\S+) lines (\d+)-(\d+)$", prompt, re.M)
 mark("start")
 if not gate and not summary:

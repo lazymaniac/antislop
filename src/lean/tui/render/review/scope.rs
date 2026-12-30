@@ -1,13 +1,15 @@
 //! The scope step: the form, what the check found and the next step.
 
 use super::super::super::buffer::around_cursor;
-use super::super::super::review::{Failure, Field, Held, Hit, Kind, ReviewScreen, ScopeCheck};
+use super::super::super::review::{
+    CHOICES, Failure, Field, Held, Hit, Kind, ReviewScreen, ScopeCheck,
+};
 use super::super::super::theme::Theme;
 use super::preview::preview_rows;
 use super::row::NARROW;
 use super::rows::{Row, Rows};
 use super::text::cursor_style;
-use crate::lean::code_review::Choices;
+use crate::lean::code_review::{Choices, Topic};
 use unicode_width::UnicodeWidthStr;
 
 /// Columns of the labels, where there is room for them.
@@ -22,7 +24,7 @@ pub(super) fn rows(rows: &mut Rows, screen: &ReviewScreen, theme: &Theme) {
     for field in screen.form.kind.fields() {
         rows.push(field_row(rows.width, screen, *field, theme));
     }
-    for field in [Field::Reviewers, Field::Trifles] {
+    for field in CHOICES {
         rows.push(choice_row(rows.width, screen, field, theme));
     }
     match &screen.check {
@@ -113,6 +115,16 @@ fn choice_row(width: usize, screen: &ReviewScreen, field: Field, theme: &Theme) 
 
 /// The value of a choice and what it means.
 fn chosen(choices: Choices, field: Field) -> (String, &'static str) {
+    if field == Field::Topic {
+        let (value, note) = match choices.topic {
+            Topic::Everything => ("everything", "correct, clear, tested and safe code"),
+            Topic::Security => (
+                "security",
+                "weaknesses in the code, and dependencies that are behind or unsafe",
+            ),
+        };
+        return (value.to_owned(), note);
+    }
     if field == Field::Reviewers {
         return (
             choices.reviewers.to_string(),

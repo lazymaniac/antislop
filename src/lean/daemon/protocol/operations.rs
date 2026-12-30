@@ -3,7 +3,7 @@
 //! Start, Events and Recover alone need explicit application adapters.
 
 use super::request::SessionActionKind;
-use crate::lean::code_review::{CheckStatus, Choices, Scope};
+use crate::lean::code_review::{CheckStatus, Choices, Scope, Topic};
 
 // This local grammar handles unit/record operations, field serde attributes,
 // and the three adapters below. It generates whole enums and exhaustive matches:
@@ -483,6 +483,9 @@ operations! {
     regular Conversation(ConversationRequest) ResolveReviewScope {
         conversation: String,
         scope: Scope,
+        // What the review would look for.
+        #[serde(default, skip_serializing_if = "Topic::is_everything")]
+        topic: Topic,
     },
     // The session's review without its findings, or null.
     regular Conversation(ConversationRequest) CodeReview {

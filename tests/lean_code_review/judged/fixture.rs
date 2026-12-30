@@ -89,15 +89,14 @@ impl Agents {
 
     /// Reviews `scope` to its end.
     pub fn reviewed(&self, scope: &Scope) -> CodeReview {
+        self.reviewed_with(scope, Choices::for_scope(scope))
+    }
+
+    pub fn reviewed_with(&self, scope: &Scope, choices: Choices) -> CodeReview {
         let project = &self.project;
         let resolved = resolve(&project.root, scope).unwrap();
         let core = &project.core;
-        let started = core.start_code_review(
-            &project.conversation,
-            scope,
-            &resolved,
-            Choices::for_scope(scope),
-        );
+        let started = core.start_code_review(&project.conversation, scope, &resolved, choices);
         started.unwrap();
         let finished = self.finished();
         assert_eq!(finished.state, ReviewState::Complete);

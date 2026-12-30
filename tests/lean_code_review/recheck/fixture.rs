@@ -6,7 +6,7 @@ use crate::freshness::{mark_finished, preview};
 use crate::project::{LONG, Project, control_file};
 use antislop::config::{Config, WorkKind};
 use antislop::lean::code_review::{Outcome, Scope};
-use antislop::lean::store::ReviewFinding;
+use antislop::lean::store::{ReviewFinding, ReviewState};
 use antislop::lean::tasks::Team;
 use serde_json::{Value, json};
 use std::fs;
@@ -140,16 +140,30 @@ impl Fixture {
         fs::remove_file(self.file(control)).unwrap();
     }
 
-    /// Starts a fix of the marked findings and waits for its plan.
+    /// Starts a fix of the marked findings and waits for its plan. Returns the
+    /// session of the fix, which is that of the review.
     pub fn planned(&self, team: Team) -> String {
-        let token = preview(&self.project).token.clone();
         let core = &self.project.core;
-        let session = core.fix_findings(&self.project.conversation, &token, team);
-        let session = session.unwrap();
+        let conversation = &self.project.conversation;
+        let before = self.events(conversation, "plan_proposed").len();
+        let token = preview(&self.project).token.clone();
+        let session = core.fix_findings(conversation, &token, team).unwrap();
+        assert_eq!(&session, conversation);
         common::wait_until("the plan is proposed", || {
-            self.has_event(&session, "plan_proposed") && core.is_idle(&session)
+            let proposed = self.events(&session, "plan_proposed").len() > before;
+            proposed && (core.is_idle(&session) || self.reviewing())
         });
         session
+    }
+
+    /// Whether parts of the review still run.
+    fn reviewing(&self) -> bool {
+        let review = self
+            .project
+            .core
+            .store
+            .code_review(&self.project.conversation);
+        review.unwrap().unwrap().state == ReviewState::Running
     }
 
     /// Accepts the plan, or resumes it.
@@ -163,11 +177,16 @@ impl Fixture {
         self.event(session, kind).is_some()
     }
 
+    /// The newest event of this kind.
     pub fn event(&self, session: &str, kind: &str) -> Option<Value> {
+        self.events(session, kind).pop()
+    }
+
+    fn events(&self, session: &str, kind: &str) -> Vec<Value> {
         let events = self.project.core.store.events_since(session, 0, 10_000);
-        let mut events = events.unwrap().into_iter();
-        let found = events.find(|event| event.kind == kind);
-        found.map(|event| event.payload)
+        let events = events.unwrap().into_iter();
+        let found = events.filter(|event| event.kind == kind);
+        found.map(|event| event.payload).collect()
     }
 
     /// The outcome and note of each of the three findings.
@@ -200,6 +219,14 @@ impl Fixture {
             outcomes.iter().all(settled) && self.project.core.is_idle(&self.project.conversation)
         });
         self.outcomes()
+    }
+
+    /// Waits until the recheck of one finding has ended and the session is idle.
+    pub fn settled_as(&self, finding: usize, outcome: Outcome) {
+        common::wait_until("the finding is settled", || {
+            self.outcomes()[finding].0 == Some(outcome)
+                && self.project.core.is_idle(&self.project.conversation)
+        });
     }
 
     /// How often the command ran on `commit` in the checkout of checks.

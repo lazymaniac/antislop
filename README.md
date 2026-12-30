@@ -43,6 +43,9 @@ antislop turns that into a small supervised team:
 - **Code review with selective fixes.** Review the whole project, a part of it
   or a change, read the findings on their own screen, mark the ones you want
   fixed and have a plan fix them. See [Code review](#code-review).
+- **Security review with upgrades.** Look for weaknesses in the code and for
+  dependencies that are behind or unsafe, and have a plan bring them up to date.
+  See [Security review](#security-review).
 - **A live canvas of the whole job.** Every orchestration stage, task, worker and
   reviewer stage appears as a card with its state, timing and evidence. Zoom into
   any stage to follow the agent's real terminal, diffs, checks, reports and
@@ -173,7 +176,7 @@ work on it at once](#who-works-on-it).
 the screen shows how many files and lines it holds, which checks will run, which
 are switched off and which files are left out. A second `Enter` starts the
 review; an `Enter` held down does not. Below the scope you choose how many
-reviewers work at once and which severities they report, see
+reviewers work at once, which severities they report and what they look for, see
 [Who works on it](#who-works-on-it).
 
 Whole project, path, symbol and uncommitted changes are reviewed as the files are
@@ -260,11 +263,12 @@ Building costs far more time and memory than reading, so it works like this:
 The build output in such a copy is deleted when it passes 20 GB, and when the
 review ends or stops.
 
-Two things are up to you, before the review starts and while it runs:
+Three things are up to you, two of them also while the review runs:
 
 | Choice | On the scope step | On the other tabs |
 |---|---|---|
 | How many reviewers work at once. It starts at 16 and has no upper limit. Each one runs a program of its own, which takes memory and the quota of your provider. | "Reviewers", `←`/`→` | `+` and `-` |
+| What the review looks for: everything, or [security](#security-review) only. It stays as it was when the review starts. | "Looks for", `←`/`→` | |
 | Whether agents report findings of low severity. A review of the whole project, a path or a symbol leaves them out at first, because there they bury what matters; a review of a change reports them. | "Severity", `←`/`→` | `s` |
 
 A higher number seats more reviewers at once. After a lower one, each reviewer
@@ -318,38 +322,89 @@ session, to run what is missing.
 
 ### Fixing what you marked
 
-The Fix tab compares each marked finding with the local `main`:
+The Fix tab compares each marked finding with where a fix starts. That is the
+local `main`, or the branch of the session while it holds work that is not on
+`main` yet:
 
-- **Ready** — the code is on `main` (its lines may have moved).
+- **Ready** — the code is there (its lines may have moved).
 - **Outdated** — the code changed since the review. The finding is still taken,
   and the planner is told to check first whether the problem still exists.
 - **Not on main** — the code is only in uncommitted changes or on another branch.
   The fix leaves it out; commit it and merge it into `main` first.
 
-"Create fix plan" starts a new session from `main`. antislop recommends a rigor
-(`t` changes it), the planner drafts a plan in which every finding is an
-acceptance criterion, and you accept it like any other plan. `p` opens that
-session.
+"Create fix plan" starts the fix in the session of the review, also while the
+review still runs. antislop recommends a rigor (`t` changes it), the planner
+drafts a plan in which every finding is an acceptance criterion, and you accept
+it like any other plan. `p` hides the review and shows that plan. The fix becomes
+what the session works on: a question that is still open is closed, and an
+unfinished plan of other work is replaced, which the tab says before you confirm.
 
-You can fix in several batches: mark more findings and create another plan, also
-while one is running. Each fix is a session with its own branch, started from
-`main` as it is then. Two fixes that change the same file can conflict when you
-merge them.
+You can fix in several batches, one after another: when the findings of a fix
+are checked, mark more and create the next plan. It goes on from what the last
+fix left, on the same branch, or from `main` once you merged that. While a plan
+or an agent of the session works, no fix can start. `Ctrl+R` cannot continue a
+stopped review while the plan of a fix runs.
 
-When a fix session ends, each of its findings is checked again on its branch, by
-the check that found it: sizes are measured again, the command runs again, and an
-agent's finding goes to a new confirming agent.
+When a fix ends, each of its findings is checked again on the branch of the
+session, by the check that found it: sizes are measured again, the command runs
+again, and an agent's finding goes to a new confirming agent.
 
 | Outcome | Meaning |
 |---|---|
-| waiting, in fix | A fix session holds it, or it is being checked again. |
+| waiting, in fix | A fix holds it, or it is being checked again. |
 | fixed | The check no longer reports it on the fix branch. It leaves the findings list. `main` has the fix only after you merge that branch. |
 | still failing | The check still reports it on the fix branch. It can be marked again. |
-| left | It was not fixed or not checked, for example because the fix session was cancelled or deleted, the plan had no task for it, or the check was stopped. It can be marked again. |
+| left | It was not fixed or not checked, for example because the fix was cancelled, the plan had no task for it, or the check was stopped. It can be marked again. |
 
 `Ctrl+R` repeats a check that was stopped or gave no answer. A fix plan that
-stops before it is done keeps its findings "in fix"; cancel or delete that
-session to release them.
+stops before it is done keeps its findings "in fix"; cancel the work of the
+session to release them, which also stops a running review. Fixes that an earlier
+version started in sessions of their own go on there.
+
+### Security review
+
+A security review works like a code review and has the same screen, but asks two
+other questions: is there a weakness in the code, and is a dependency behind or
+unsafe? Type `/security-review`, or choose "Security review: find weaknesses and
+bring dependencies up to date" in the actions menu (`:`). The whole project is
+checked at once; press `Enter` to start, or choose another scope first. A session
+that already holds a finished code review keeps it, and the security review starts
+in a new session.
+
+| Checks | What they look for |
+|---|---|
+| `S001`–`S014` | Weaknesses in the code: access rights, sign-in and sessions, injection, web pages, files and paths, outgoing requests, parsing, secrets, cryptography, races, limits, memory, unsafe defaults and language models. Documents are searched for secrets only. |
+| Security audit | One agent follows data from outside, and secrets, through the whole scope across its files. |
+| Your own risks | Entries that you added to `[review_risks.security_performance]`. |
+| `D001` | A dependency, build tool, base image or build action that is behind its newest stable release. |
+| `D002` | A dependency with a published security advisory, or one that was withdrawn or is no longer maintained. Those that other dependencies bring in count as well. |
+| `D003` | A dependency that can change unnoticed: no lock file, an open version, an unusual source, a build action named by something that can move. |
+
+The dependency checks read the manifests of Cargo, npm, pnpm and Yarn, Python,
+Go, Maven, Gradle, Bundler, Composer, NuGet, Swift, Dart, Hex, container images
+and GitHub Actions. An agent asks the package manager of each one what is new,
+and otherwise the registry itself. Whether its commands may use the network is up
+to the settings of your agent CLI. Without a network, or without an answer, the
+check is "not reached" with the reason, and `Ctrl+R` tries it again.
+
+> **What leaves your computer:** the names and versions of your dependencies go to
+> their public registries and to advisory databases such as
+> [osv.dev](https://osv.dev), because nobody else knows the newest version. The
+> agents are told to send nothing else and to leave out packages from private
+> sources.
+
+Every confirmed finding of `D001` and `D002` is marked from the start. To bring
+the dependencies up to date, open the Fix tab, choose "Create fix plan" and accept
+the plan. Remove the mark of what you want to keep, and mark the weaknesses that
+should be fixed too. The plan takes the newest stable release at that time, adapts
+the code where a new version works differently, changes lock files with the package
+manager only and runs your project's checks. An upgrade that is not possible yet
+stays undone, and the report says what holds it back. Nothing is upgraded before
+you accept the plan, and the result stays on the branch of the session until you
+merge it.
+
+A review can overlook a weakness. Read it as help, not as proof that the project
+is safe.
 
 ### Projects without Git
 

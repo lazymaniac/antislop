@@ -41,6 +41,7 @@ pub(in crate::lean) use review_snapshot::{
     TreeFile, review_snapshot, tree_files, tree_line_counts, tree_regular_paths,
 };
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
+pub(in crate::lean) use session_merge::{advance_branch, is_ancestor};
 pub use snapshots::*;
 pub use untracked::deliver_untracked;
 pub(crate) use untracked::require_added_files;

@@ -5,7 +5,7 @@ use super::super::super::theme::Theme;
 use super::super::super::*;
 use super::rows::{Row, count, grouped};
 use super::scope::severities;
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Scope, Topic};
 use crate::lean::store::ReviewState;
 use unicode_width::UnicodeWidthStr;
 
@@ -49,7 +49,7 @@ fn title(screen: &ReviewScreen, paused: bool, room: usize, theme: &Theme) -> Str
         Held::Review(review) if !screen.renewing => {
             let after = theme.chrome(&state(review, paused));
             let room = room.saturating_sub(after.width());
-            let mut name = theme.chrome(" Code review / ");
+            let mut name = theme.chrome(&format!(" {} / ", topic_name(review.topic())));
             if room < name.width() + SCOPE_ROOM {
                 name = " ".into();
             }
@@ -57,7 +57,14 @@ fn title(screen: &ReviewScreen, paused: bool, room: usize, theme: &Theme) -> Str
             let scope = theme.fit(&scope, room.saturating_sub(name.width()));
             name + &scope + &after
         }
-        _ => theme.chrome(" Code review / scope"),
+        _ => theme.chrome(&format!(" {} / scope", topic_name(screen.form.topic))),
+    }
+}
+
+fn topic_name(topic: Topic) -> &'static str {
+    match topic {
+        Topic::Everything => "Code review",
+        Topic::Security => "Security review",
     }
 }
 

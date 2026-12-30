@@ -86,19 +86,25 @@ control of the conversation and return at once. A session holds one review.
 `files` and `lines`, the first 50 reviewed `paths`, how many of the reviewed
 files are `uncommitted` (changed since HEAD) and `new` (not in HEAD), both
 null for a commit or range and without Git, the `skipped` files, the number of
-enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`) and
-the `switched_off` checks. The daemon keeps this preview in memory for the
+enabled `checks` per source (`size`, `command`, `risk`, `hygiene`, `gate`,
+`security`, `dependency`) and the `switched_off` checks. With
+`"topic":"security"` it answers for a review that looks for weaknesses and
+dependencies instead of `"everything"`, and names that `topic`; a daemon that
+does not know the field answers without one. The daemon keeps this preview in memory for the
 frontend and the repository that holds `commit`. `start_code_review` with its
 `scope` and `commit` uses exactly that value, also in another session of a Git
 project, and returns `{"review": <id>}`. Any other pair, or a restarted daemon,
-is refused with `check the scope again`. Without Git every session has its own
+is refused with `check the scope again`. Its optional `choices` hold how many
+`reviewers` work at once, whether findings of low severity are reported
+(`trifles`) and the `topic`. `choose_for_code_review` changes the first two while
+the review runs. Without Git every session has its own
 repository, so only the session that previewed can start.
 
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of
 their files and checks), `results` (one per check, with its findings counted by
 state; a fixed one counts as `fixed` instead, and with `files_left`, the files
-a size, risk or hygiene check has not reached), `missing` (parts and failed or
+a check that judges files has not reached), `missing` (parts and failed or
 stopped rechecks a continue would run), the number of reviewed `files`, of
 `skipped` and of `unreadable` files, the number of `marked` findings and
 `revision`. Read it again after each `code_review_progress` event.
@@ -140,34 +146,41 @@ still runs. Stop ends such a recheck as well and leaves its findings `left`.
 Continue repeats a failed or stopped recheck of a finding that was neither
 marked again nor taken by a newer fix.
 
-`preview_fix` says what a fix of the marked findings would do; a fix starts from
-the local branch `main`. It returns `findings` (`id`, `number` and `group`:
-`ready` with the `line` on `main`, null for a finding that names no line, such
+`preview_fix` says what a fix of the marked findings would do. A fix starts from
+the local branch `main`, or from the session's branch while that holds work not
+on `main` or is checked out elsewhere. It returns `findings` (`id`, `number` and `group`:
+`ready` with the `line` at the start, null for a finding that names no line, such
 as a command failure without a path; `not_on_main` for code only in uncommitted
 changes or on another branch; or `outdated` with a `reason`), `fixes` (how many
 are `ready` or `outdated`), `recommendation` (`team` and `reason`, null without
-a marked finding) and a `token` that changes with a mark, a marked finding or
-`main`. When no fix can start in the repository, or the file of a marked finding
+a marked finding), `start` (the branch it starts from), `replaces_plan` (its
+plan takes the place of an unfinished one) and a `token` that changes with a
+mark, a marked finding or the start. When no fix can start in the repository, or the file of a marked finding
 cannot be read, it returns only `blocked`, the reason. The request makes a snapshot of the working tree and changes nothing.
 The daemon keeps the last preview of each review in memory.
 
-`fix_findings` (`token` of the last `preview_fix`, `team`) starts the fixes in a
-new session with a normal plan and returns its `conversation`. `team` is
+`fix_findings` (`token` of the last `preview_fix`, `team`) starts the fix in the
+session of the review with a normal plan and returns that `conversation`. The
+review may still run. `team` is
 `small-change`, `feature`, `refactoring`, `security-fix` or `no-quality-gates`
 and is stored as the user's choice. The request is refused when nothing is
 marked, no marked finding can be fixed, or `token` no longer matches the marked
-findings and `main`; then preview again. The findings it takes lose their mark
-and get the outcome `waiting`; those not on `main` stay marked.
+findings and the start; then preview again. It is also refused while an earlier
+fix of the session has findings without a final outcome, and while a plan, a plan
+revision or an agent of the session works. The findings it takes lose their mark
+and get the outcome `waiting`; those not at the start stay marked. The event
+`code_review_fix_started` closes an open question of the session, and a proposal
+the user has not accepted is cancelled.
 
 The `outcome` of such a finding is `fixing` while the plan of its fix runs and
-`checking` from the end of the fix session until the runtime has run the check
-that found it again, on the result of the session and under the session of the
-review. It ends as `fixed`, `failing` or `left`; `outcome_note` names the branch,
-where the problem still is, or why nothing was checked. A fix session ends with
+`checking` from the end of the fix until the runtime has run the check that found
+it again, on the result of the session. It ends as `fixed`, `failing` or `left`; `outcome_note` names the branch,
+where the problem still is, or why nothing was checked. A fix ends with
 `session_completed`, or, for a plan without final audit, with the published
-report of its approved tasks. A plan that stopped, also at a rejected or failed
-final audit, keeps its findings `fixing` with a note until the session is
-resumed, cancelled or deleted.
+report of its approved tasks. While the review still runs, which holds back
+`session_completed`, a passed final audit is enough. A plan that stopped, also at
+a rejected or failed final audit, keeps its findings `fixing` with a note until
+it is resumed or the session is cancelled.
 
 ## Review offer
 

@@ -23,7 +23,7 @@ fn holding(held: Held) -> ReviewScreen {
 fn checked() -> (ReviewScreen, Instant) {
     let mut screen = holding(Held::Nothing);
     let start = Instant::now();
-    let Act::Check { request, scope } = enter(&mut screen, start) else {
+    let Act::Check { request, scope, .. } = enter(&mut screen, start) else {
         panic!("the first Enter did not check");
     };
     assert_eq!(scope, Scope::Project);

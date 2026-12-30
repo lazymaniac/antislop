@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::shipped_review_risks;
-use crate::lean::code_review::{Scope, ScopeFile};
+use crate::lean::code_review::{Scope, ScopeFile, Topic};
 use std::collections::BTreeSet;
 
 fn config_with(extra: &str) -> Config {
@@ -258,4 +258,49 @@ fn a_check_stored_without_its_use_still_judges_every_file() {
     assert!(stored.as_object_mut().unwrap().remove("used").is_some());
     let read: Check = serde_json::from_value(stored).unwrap();
     assert_eq!(read.used, CodeReviewUse::All);
+}
+
+fn security_checks_of(config: &Config, paths: &[&str]) -> Vec<Check> {
+    let reviewed = Reviewed::new(&Scope::Project, &files(paths));
+    inventory(config, reviewed.about(Topic::Security)).unwrap()
+}
+
+#[test]
+fn a_security_review_asks_about_weaknesses_and_dependencies_only() {
+    let config = config_with("[verification]\ncommands = [\"cargo test\"]\n");
+    let checks = security_checks_of(&config, &["a.rs", "Cargo.toml", "README.md"]);
+    let weaknesses: BTreeSet<String> = (1..=14).map(|number| format!("S{number:03}")).collect();
+    let dependencies = BTreeSet::from(["D001", "D002", "D003"].map(str::to_owned));
+    let gate = BTreeSet::from(["gate:security".to_owned()]);
+    assert_eq!(ids(&checks, |s| s == Source::Security), weaknesses);
+    assert_eq!(ids(&checks, |s| s == Source::Dependency), dependencies);
+    assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gate);
+    assert_eq!(checks.len(), 14 + 3 + 1, "nothing else is asked");
+    assert_eq!(Topic::of(&checks), Topic::Security);
+    assert_eq!(Topic::of(&checks_of(&config)), Topic::Everything);
+    for check in checks.iter().filter(|check| check.id != "gate:security") {
+        let title = check_title(&check.id, Some(check.source), &check.text);
+        assert!(
+            title.len() < check.text.len(),
+            "how to look is no title: {title}"
+        );
+    }
+}
+
+#[test]
+fn dependencies_are_asked_about_only_where_a_file_names_some() {
+    let checks = security_checks_of(&config_with(""), &["a.rs", "Cargo.lock"]);
+    assert!(ids(&checks, |source| source == Source::Dependency).is_empty());
+    // A document can hold a secret and nothing else that is asked about.
+    let checks = security_checks_of(&config_with(""), &["README.md"]);
+    let all: Vec<&str> = checks.iter().map(|check| check.id.as_str()).collect();
+    assert_eq!(all, ["S008"]);
+}
+
+#[test]
+fn a_security_review_asks_what_the_project_itself_wants_to_know() {
+    let own = custom_risk("security_performance", "R950");
+    let checks = security_checks_of(&config_with(&own), &["a.rs"]);
+    let own = ids(&checks, |source| matches!(source, Source::Risk(_)));
+    assert_eq!(own, BTreeSet::from(["R950".to_owned()]));
 }

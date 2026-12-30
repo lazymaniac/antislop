@@ -1,5 +1,6 @@
 //! Immutable plan scope and original sources; acceptance checks live on tasks.
 use crate::lean::prompts;
+use crate::lean::store::fix_started_ms;
 use crate::lean::{Core, Store, store};
 use crate::{Result, require};
 use rusqlite::{OptionalExtension, params};
@@ -221,11 +222,18 @@ impl Core {
 }
 
 impl Store {
-    /// Whether the user accepted a changed scope in a session that started
-    /// without an interview: as a revision of the plan's scope, or confirmed
-    /// in a later interview, the only kind that records `scope_confirmed` there.
-    pub(in crate::lean) fn scope_change_accepted(&self, conversation: &str) -> Result<bool> {
-        Ok(self.db().query_row("SELECT EXISTS(SELECT 1 FROM scope_revision_proposals p JOIN plan_revision_jobs j ON j.id=p.request WHERE j.conversation_id=?1 AND p.state='accepted') OR EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='scope_confirmed')",[conversation],|r|r.get(0))?)
+    /// Whether the user accepted a changed scope of the fix this session works
+    /// on, as a revision of its plan. A later interview ends the fix.
+    pub(in crate::lean) fn fix_scope_changed(&self, conversation: &str) -> Result<bool> {
+        let db = self.db();
+        let since = fix_started_ms(&db, conversation)?;
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scope_revision_proposals s
+             JOIN plan_revision_jobs j ON j.id=s.request JOIN plans p ON p.id=j.plan_id
+             WHERE j.conversation_id=?1 AND s.state='accepted' AND p.created_ms>=?2)",
+            rusqlite::params![conversation, since],
+            |row| row.get(0),
+        )?)
     }
 
     pub(in crate::lean) fn pending_scope_revision(&self, plan: &str) -> Result<Option<String>> {

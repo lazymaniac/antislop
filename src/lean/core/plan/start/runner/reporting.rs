@@ -13,7 +13,7 @@ impl Core {
             Ok(has_blocked_tasks(&tasks) || revision.is_some() || !reached)
         });
         match stopped {
-            Ok(true) => self.note_fix_step(conversation, FixStep::Stopped),
+            Ok(true) => self.note_fix_plan(conversation, plan_id, FixStep::Stopped),
             Ok(false) => {}
             Err(error) => self.show_review_failure(conversation, &error),
         }

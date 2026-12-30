@@ -1,6 +1,6 @@
 //! Fixing marked findings while an agent of the review still works.
 
-use super::{check, slash_code_review, slash_command, store, switch_to};
+use super::{check, slash_code_review, slash_command, store};
 use crate::common;
 use crate::support::helpers::{DOWN, ENTER, escape, git, gone, quit};
 use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard};
@@ -65,12 +65,13 @@ fn mark_two(fixture: &mut Fixture) -> Foreground {
     tui
 }
 
-/// Confirms the fix and approves the plan of its session.
+/// Confirms the fix and approves its plan, which the same session shows.
 fn fix_marked(tui: &mut Foreground) {
     tui.key(b"3");
     tui.wait_text("[ Create fix plan for 2 findings ]");
     tui.key(ENTER);
     tui.wait_text("~ waiting");
+    tui.wait_text("the fix plan waits for you");
     tui.key(b"p");
     tui.wait_text("Fix the findings");
     tui.key(b"a");
@@ -86,10 +87,10 @@ fn held(fixture: &Fixture) -> PathBuf {
     fixture.project.parent().unwrap().join("provider.hold-gate")
 }
 
-/// Back in the review's session, the screen shows what became of each.
+/// Opened again, the review screen shows what became of each.
 fn outcomes(tui: &mut Foreground) {
     escape(tui);
-    switch_to(tui, "reviewed-session");
+    tui.key(b"i");
     slash_command(tui);
     tui.wait_text("3 Fix");
     tui.key(b"3");

@@ -19,6 +19,8 @@ pub enum GroupKey {
     Commands,
     Risks(&'static str),
     Hygiene,
+    Security,
+    Dependencies,
     Gates,
     Other,
     /// The checks whose result is not tied to one file.
@@ -34,6 +36,8 @@ impl GroupKey {
             Some(Source::Risk(kind)) => Self::Risks(work_kind_name(kind)),
             Some(Source::Hygiene) => Self::Hygiene,
             Some(Source::Gate(_)) => Self::Gates,
+            Some(Source::Security) => Self::Security,
+            Some(Source::Dependency) => Self::Dependencies,
             None => Self::Other,
         }
     }
@@ -278,7 +282,13 @@ fn file_rows(groups: &mut Groups, view: View<'_>, tab: &Coverage) {
 fn of_no_file(view: View<'_>, check: &CheckInfo) -> bool {
     let judges_files = matches!(
         check.source,
-        Some(Source::Size | Source::Risk(_) | Source::Hygiene)
+        Some(
+            Source::Size
+                | Source::Risk(_)
+                | Source::Hygiene
+                | Source::Security
+                | Source::Dependency
+        )
     );
     let unplaced = || {
         let mut found = view.findings.iter();

@@ -3,10 +3,14 @@
 
 use super::findings::{letter, named_review, press};
 use super::*;
-use crate::lean::code_review::{Choices, DEFAULT_REVIEWERS};
+use crate::lean::code_review::{Choices, DEFAULT_REVIEWERS, Topic};
 
 fn choices(reviewers: u32, trifles: bool) -> Choices {
-    Choices { reviewers, trifles }
+    Choices {
+        reviewers,
+        trifles,
+        topic: Topic::Everything,
+    }
 }
 
 fn reviewing() -> ReviewScreen {
@@ -47,6 +51,8 @@ fn the_form_starts_with_the_usual_choices_and_keeps_those_of_the_user() {
     };
     assert_eq!(screen.form.choices(), choices(DEFAULT_REVIEWERS, false));
 
+    press(&mut screen, KeyCode::Tab);
+    assert_eq!(screen.form.focus, Some(Field::Topic));
     press(&mut screen, KeyCode::Tab);
     assert_eq!(screen.form.focus, Some(Field::Reviewers));
     press(&mut screen, KeyCode::Right);

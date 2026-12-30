@@ -5,6 +5,7 @@ const SCREEN: &[&str] = &[
     "Tab / Shift+Tab  next / previous field",
     "←/→              change the kind of scope or a choice; move in a text field",
     "Enter            check the scope; press again to start the review",
+    "Looks for        everything, or security with dependencies (/security-review)",
     "↑/↓, PgUp/PgDn   scroll",
     "1 / 2 / 3        Findings / Coverage / Fix",
 ];
@@ -34,7 +35,7 @@ const FIX: &[&str] = &[
     "Space            mark or unmark a finding, also one that failed again or was left",
     "Enter            on the button create the fix plan; on a finding open the detail",
     "t                next rigor, for this fix only",
-    "p                open the session of the fix under the cursor, or of the newest",
+    "p                show the plan and work of the fix under the cursor, or of the newest",
     "r                read again after a failed read",
     "Esc              close the detail",
     "Ctrl+X / Ctrl+R  any tab: stop the review / continue what is missing, recheck a fix",

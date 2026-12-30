@@ -117,7 +117,11 @@ impl Core {
     }
 
     fn continue_code_review_with(self: &Arc<Self>, review: &str, dispatch: Dispatch) -> Result<()> {
-        let conversation = self.store.review_head(review)?.conversation;
+        let head = self.store.review_head(review)?;
+        if head.state != ReviewState::Running {
+            self.await_stopped_job(review);
+        }
+        let conversation = head.conversation;
         let paused = self.store.paused(&conversation)?;
         if paused {
             self.require_only_review_held(&conversation)?;

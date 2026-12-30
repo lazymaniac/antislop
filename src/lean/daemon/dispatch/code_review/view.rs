@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::lean::Core;
-use crate::lean::code_review::{Check, CheckResult, Pending, Resolved, Skipped, Source};
+use crate::lean::code_review::{Check, CheckResult, Pending, Resolved, Skipped, Source, Topic};
 use crate::lean::store::{CodeReview, FindingCounts, FindingDetail, ReviewFinding, ReviewPart};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -15,10 +15,11 @@ pub(super) fn preview(
     core: &Core,
     resolved: &Resolved,
     pending: Option<Pending>,
-    checks: &[Check],
+    (topic, checks): (Topic, &[Check]),
 ) -> Value {
     let switched_off: Vec<&Check> = checks.iter().filter(|check| !check.enabled).collect();
     json!({
+        "topic": topic,
         "commit": resolved.commit,
         "base": resolved.base,
         "files": resolved.files.len(),

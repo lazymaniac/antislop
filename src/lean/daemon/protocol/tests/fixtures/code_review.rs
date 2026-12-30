@@ -1,7 +1,7 @@
 //! Frozen messages of the code review requests.
 
 use super::Fixture;
-use crate::lean::code_review::{CheckStatus, Choices, Scope};
+use crate::lean::code_review::{CheckStatus, Choices, Scope, Topic};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
 use serde_json::{Value, json};
 
@@ -46,15 +46,22 @@ fn change(request: Q, expected: Value) -> Fixture {
     }
 }
 
+/// A frontend from before names no topic, and none is sent for the usual one.
 fn resolve_scope() -> Fixture {
     let (from, to) = ("main".into(), "topic".into());
-    required(
-        Q::ResolveReviewScope {
-            conversation: "c".into(),
-            scope: Scope::Range { from, to },
-        },
-        json!({"op":"resolve_review_scope","conversation":"c","scope":{"range":{"from":"main","to":"topic"}}}),
-    )
+    Fixture {
+        defaults: json!({"topic":"everything"}),
+        omitted: &["topic"],
+        ..required(
+            Q::ResolveReviewScope {
+                conversation: "c".into(),
+                scope: Scope::Range { from, to },
+                topic: Topic::Security,
+            },
+            json!({"op":"resolve_review_scope","conversation":"c","scope":{"range":{"from":"main","to":"topic"}},
+                "topic":"security"}),
+        )
+    }
 }
 
 fn code_review() -> Fixture {
@@ -134,7 +141,7 @@ fn start() -> Fixture {
             choices: Some(CHOICES),
         },
         json!({"op":"start_code_review","conversation":"c","operation_id":"o","scope":{"paths":["src"]},"commit":"abc",
-            "choices":{"reviewers":24,"trifles":true}}),
+            "choices":{"reviewers":24,"trifles":true,"topic":"security"}}),
     );
     // Earlier clients send no choices.
     Fixture {
@@ -147,6 +154,7 @@ fn start() -> Fixture {
 const CHOICES: Choices = Choices {
     reviewers: 24,
     trifles: true,
+    topic: Topic::Security,
 };
 
 fn choose() -> Fixture {
@@ -157,7 +165,7 @@ fn choose() -> Fixture {
             choices: CHOICES,
         },
         json!({"op":"choose_for_code_review","conversation":"c","operation_id":"o",
-            "choices":{"reviewers":24,"trifles":true}}),
+            "choices":{"reviewers":24,"trifles":true,"topic":"security"}}),
     )
 }
 

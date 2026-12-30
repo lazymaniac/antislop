@@ -77,6 +77,8 @@ mod tests {
             findings: Vec::new(),
             fixes: 0,
             recommendation: None,
+            start: "main".into(),
+            replaces_plan: false,
             token: token.into(),
         })
     }

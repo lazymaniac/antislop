@@ -224,7 +224,8 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
         ResolveReviewScope {
             conversation,
             scope,
-        } => code_review::preview(context, &conversation, scope)?,
+            topic,
+        } => code_review::preview(context, &conversation, scope, topic)?,
         StartCodeReview {
             conversation,
             scope,

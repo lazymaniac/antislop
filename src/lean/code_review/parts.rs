@@ -111,7 +111,8 @@ fn judging_kind(source: Source) -> Option<WorkKind> {
     match source {
         Source::Risk(kind) => Some(kind),
         Source::Hygiene => Some(WorkKind::CodeQuality),
-        Source::Size | Source::Command | Source::Gate(_) => None,
+        Source::Security => Some(WorkKind::SecurityPerformance),
+        Source::Size | Source::Command | Source::Gate(_) | Source::Dependency => None,
     }
 }
 

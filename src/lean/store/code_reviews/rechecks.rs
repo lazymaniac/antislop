@@ -18,20 +18,20 @@ impl Store {
     /// finding or it no longer waits for the check.
     pub(in crate::lean) fn conclude_recheck(
         &self,
-        session: &str,
+        fix: &FixId,
         id: &str,
         end: Rechecked<'_>,
     ) -> Result<()> {
         let _content_write = self.lock_content();
         let mut db = self.db();
         let tx = db.transaction()?;
-        let Some(review) = checking(&tx, session, id)? else {
+        let Some(review) = checking(&tx, fix, id)? else {
             return Ok(());
         };
         let outcome = match end {
             Rechecked::Answered(outcome, note) => (outcome, note),
             Rechecked::Unanswered(reason) => {
-                record_unanswered(&tx, session, id)?;
+                record_unanswered(&tx, &fix.session, id)?;
                 (Outcome::Left, reason)
             }
         };
@@ -55,16 +55,18 @@ impl Store {
     }
 
     /// The findings of `review` that wait to be checked again, each after its
-    /// fix session, in the order of their numbers.
-    pub(in crate::lean) fn waiting_rechecks(&self, review: &str) -> Result<Vec<(String, String)>> {
-        self.pairs(
+    /// fix, in the order of their numbers.
+    pub(in crate::lean) fn waiting_rechecks(&self, review: &str) -> Result<Vec<(FixId, String)>> {
+        query_rows(
+            &self.db(),
             &format!(
-                "SELECT x.conversation_id,x.finding FROM code_review_fixes x
+                "SELECT x.conversation_id,x.started,x.finding FROM code_review_fixes x
                  JOIN code_review_findings f ON f.id=x.finding
                  WHERE x.review=?1 AND x.conversation_id IS NOT NULL AND {NEWEST}
                  AND f.outcome=?2 ORDER BY f.number"
             ),
             params![review, word(Outcome::Checking)?],
+            |row| Ok((FixId::from_row(row)?, row.get(2)?)),
         )
     }
 
@@ -102,13 +104,13 @@ pub(super) fn repeatable_rechecks(db: &Connection, review: &str) -> Result<Vec<S
 }
 
 /// The review of the finding, while it waits for the recheck of this fix.
-fn checking(tx: &Transaction<'_>, session: &str, id: &str) -> Result<Option<String>> {
+fn checking(tx: &Transaction<'_>, fix: &FixId, id: &str) -> Result<Option<String>> {
     let sql = format!(
         "SELECT x.review FROM code_review_fixes x
          JOIN code_review_findings f ON f.id=x.finding
-         WHERE x.conversation_id=?1 AND x.finding=?2 AND {NEWEST} AND f.outcome=?3"
+         WHERE x.conversation_id=?1 AND x.started=?2 AND x.finding=?3 AND {NEWEST} AND f.outcome=?4"
     );
-    let checking = params![session, id, word(Outcome::Checking)?];
+    let checking = params![fix.session, fix.started, id, word(Outcome::Checking)?];
     let review = tx.query_row(&sql, checking, |row| row.get(0));
     Ok(review.optional()?)
 }

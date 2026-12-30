@@ -336,3 +336,36 @@ fn check_and_gate_agents_report_one_defect_once() {
         assert!(prompt.contains(prompts::FINDING_RULES), "{prompt}");
     }
 }
+
+#[test]
+fn both_agents_of_a_dependency_check_are_told_how_to_ask_its_registry() {
+    let manifests = ["Cargo.toml", "crates/a/Cargo.toml"].map(|path| PartFile {
+        path: path.into(),
+        first_line: 1,
+        last_line: 20,
+    });
+    let checks = [Check {
+        source: Source::Dependency,
+        ..check("D001")
+    }];
+    let brief = Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files: &manifests,
+        checks: &checks,
+        sizes: None,
+        trifles: true,
+    };
+    let looks = gate_check_prompt(&brief, &[], &mut TurnInputs::default());
+    let tests = confirm_prompt(&brief, &[], &[], &mut TurnInputs::default());
+    for prompt in [looks, tests] {
+        assert_eq!(
+            prompt.matches("cargo update --dry-run").count(),
+            1,
+            "{prompt}"
+        );
+        assert!(!prompt.contains("npm outdated"), "{prompt}");
+        assert!(prompt.contains("api.osv.dev"), "{prompt}");
+        assert!(!prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+    }
+}

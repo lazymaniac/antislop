@@ -11,6 +11,7 @@ use super::findings::{Detail, Finding};
 use super::{Act, FixCheck, ReviewScreen, Tab};
 use crate::lean::tasks::Team;
 use std::collections::BTreeSet;
+use std::mem;
 
 /// The marked findings, by id.
 type Marked = BTreeSet<String>;
@@ -97,6 +98,10 @@ pub struct FixTab {
     pub detail: Detail,
     /// Fix sessions that wait for the user.
     pub waiting: BTreeSet<String>,
+    /// The session of the review, which its next fix runs in too.
+    pub session: String,
+    /// A fix ran there at the last look.
+    running: bool,
 }
 
 impl ReviewScreen {
@@ -133,9 +138,24 @@ impl ReviewScreen {
         }
     }
 
+    /// Whether a fix in the session of the review is not finished. One at a
+    /// time runs there.
+    fn fix_running(&self) -> bool {
+        let mut rows = self.findings.listing.rows.iter();
+        rows.any(|row| {
+            let fix = row.fix.as_ref();
+            row.in_fix() && fix.is_some_and(|fix| fix.conversation == self.fix.session)
+        })
+    }
+
     /// Asks for the preview of changed marks, else for the texts of the
-    /// opened finding.
+    /// opened finding. The next fix may start from what the last one left, so
+    /// the end of a fix asks for the preview again.
     pub(super) fn fix_next_request(&mut self) -> Act {
+        let running = self.fix_running();
+        if mem::replace(&mut self.fix.running, running) && !running {
+            self.fix.preview.forget();
+        }
         let marked = self.marked_ids();
         let settled = self.findings.listing.loaded && self.findings.marks.all_answered();
         if marked.is_empty() {

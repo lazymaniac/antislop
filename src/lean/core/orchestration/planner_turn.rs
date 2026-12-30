@@ -139,7 +139,10 @@ impl Core {
                     .lock()
                     .expect("revision views mutex")
                     .insert(conversation.into(), None);
-                (latest_id.map(str::to_owned), None)
+                // A fix of review findings does not continue the plan that the
+                // session had before it.
+                let own = !self.store.fix_awaits_plan(conversation)?;
+                (latest_id.filter(|_| own).map(str::to_owned), None)
             }
         };
         let asked = RequestContext::load(

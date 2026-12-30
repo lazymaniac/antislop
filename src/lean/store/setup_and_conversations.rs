@@ -1,4 +1,4 @@
-use super::code_reviews::{FixStep, advance_fix_in};
+use super::code_reviews::release_deleted_fixes;
 use super::*;
 use crate::lean::CODE_REVIEW;
 use rusqlite::Transaction;
@@ -7,8 +7,8 @@ mod completion_actions;
 mod goal;
 mod schema;
 use schema::{
-    add_repeated_findings, add_review_choices, initialize_base_tables, initialize_plan_tables,
-    initialize_recovery_tables, widen_approval_modes,
+    add_fix_starts, add_repeated_findings, add_review_choices, initialize_base_tables,
+    initialize_plan_tables, initialize_recovery_tables, widen_approval_modes,
 };
 use std::path::PathBuf;
 
@@ -42,6 +42,7 @@ impl Store {
         migration.execute_batch(include_str!("code_reviews.sql"))?;
         add_repeated_findings(&migration)?;
         add_review_choices(&migration)?;
+        add_fix_starts(&migration)?;
         widen_approval_modes(&migration)?;
         runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;
@@ -182,7 +183,7 @@ impl Store {
     }
 
     /// Permanently removes a stopped conversation and its persisted history.
-    /// Returns the code review whose findings it released as a fix session.
+    /// Returns the code review of another session whose findings it released.
     pub fn delete_session(&self, conversation: &str) -> Result<Option<String>> {
         // Match add_message's lock order: content writes acquire this before
         // the database mutex and keep it until their reference is committed.
@@ -202,7 +203,7 @@ impl Store {
             |row| row.get(0),
         )?;
         crate::require(!running, "stop this session's work before deleting it")?;
-        let released = advance_fix_in(&tx, conversation, FixStep::Deleted)?;
+        let released = release_deleted_fixes(&tx, conversation)?;
         let images = tx
             .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
             .query_map([conversation], |row| row.get::<_, String>(0))?

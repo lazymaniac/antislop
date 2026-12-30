@@ -119,7 +119,8 @@ impl Store {
 
     /// The decision put to the user now: the newest one, until an answer
     /// names it. A newer decision supersedes an unanswered older one, which
-    /// the interface no longer shows either. `None` when none was ever asked.
+    /// the interface no longer shows either, and so does the start of a fix.
+    /// `None` when none was asked since.
     pub(in crate::lean) fn latest_user_decision(
         &self,
         conversation: &str,
@@ -127,7 +128,9 @@ impl Store {
         let latest: Option<String> = self
             .db()
             .query_row(
-                "SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' ORDER BY seq DESC LIMIT 1",
+                "SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested'
+                   AND seq>COALESCE((SELECT MAX(started) FROM code_review_fixes WHERE conversation_id=?1),0)
+                 ORDER BY seq DESC LIMIT 1",
                 [conversation],
                 |row| row.get(0),
             )
@@ -491,9 +494,9 @@ fn confirm_and_promote_interview(
     Ok(false)
 }
 
-/// Enters planning without an interview: asking for the work with `request`
-/// confirmed `summary`. The planner, the plan review and the user's approval
-/// follow as after an interview.
+/// Enters planning without an interview, whatever the session did before: asking
+/// for the work with `request` confirmed `summary`. The planner, the plan review
+/// and the user's approval follow as after an interview.
 pub(super) fn begin_planning(
     tx: &Transaction<'_>,
     conversation: &str,
@@ -502,7 +505,9 @@ pub(super) fn begin_planning(
 ) -> Result<()> {
     let seq = insert_message(tx, conversation, "user", request)?;
     tx.execute(
-        "INSERT INTO session_workflow(conversation_id,phase,summary,upto_message) VALUES(?1,'planning',?2,?3)",
+        "INSERT INTO session_workflow(conversation_id,phase,summary,upto_message) VALUES(?1,'planning',?2,?3)
+         ON CONFLICT(conversation_id) DO UPDATE SET
+           phase=excluded.phase,summary=excluded.summary,upto_message=excluded.upto_message",
         params![conversation, summary, seq as i64],
     )?;
     record_event(tx, conversation, "workflow", json!({"phase":"planning"}))?;

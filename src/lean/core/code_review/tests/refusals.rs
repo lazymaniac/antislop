@@ -1,6 +1,8 @@
 //! When a review is not started, and that a refusal leaves nothing behind.
 
 use super::*;
+use crate::lean::code_review::FixCheck;
+use crate::lean::tasks::Team;
 use std::fs;
 
 pub(super) fn refused(fixture: &Fixture) -> String {
@@ -40,6 +42,57 @@ fn a_start_is_refused_while_a_plan_or_an_agent_review_runs() {
     drop(agents);
     assert_eq!(refused(&fixture), "a review is running in this session");
     assert_nothing_stored(&fixture);
+}
+
+/// Marks every finding of the held review and previews their fix.
+fn previewed_fix(fixture: &Fixture, review: &str) -> String {
+    let found = fixture.findings(review).into_iter();
+    let ids: Vec<String> = found.map(|finding| finding.id).collect();
+    fixture
+        .core
+        .mark_review_findings(review, &ids, true)
+        .unwrap();
+    match fixture.core.preview_fix(&fixture.conversation).unwrap() {
+        FixCheck::Shown(preview) => preview.token.clone(),
+        FixCheck::Blocked(reason) => panic!("{reason}"),
+    }
+}
+
+#[test]
+fn a_fix_starts_beside_its_running_review_and_beside_no_other_work() {
+    let fixture = Fixture::new();
+    let (review, _) = held_review(&fixture);
+    let (core, conversation) = (&fixture.core, &fixture.conversation);
+    let token = previewed_fix(&fixture, &review);
+    let fix = || core.fix_findings(conversation, &token, Team::SmallChange);
+    let refused = || fix().unwrap_err().to_string();
+    let flag = || Arc::new(AtomicBool::new(false));
+
+    core.activity.set_plan_running_for_test(conversation, true);
+    assert_eq!(refused(), "a plan is running in this session");
+    core.activity.set_plan_running_for_test(conversation, false);
+    let answering = "an agent is still answering in this session; wait for it or cancel it";
+    let busy = [
+        (
+            &core.activity.agent_reviews,
+            "a review is running in this session",
+        ),
+        (&core.activity.running, answering),
+        (&core.revisions.jobs, answering),
+    ];
+    for (work, reason) in busy {
+        work.lock().unwrap().insert(conversation.clone(), flag());
+        assert_eq!(refused(), reason);
+        work.lock().unwrap().remove(conversation);
+    }
+    assert!(!core.store.has_current_fix(conversation).unwrap());
+
+    assert_eq!(&fix().unwrap(), conversation);
+
+    assert!(core.activity.review_running(conversation));
+    assert!(core.store.fix_open(conversation).unwrap());
+    core.cancel(conversation);
+    fixture.finished();
 }
 
 #[test]

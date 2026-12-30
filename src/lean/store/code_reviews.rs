@@ -23,9 +23,9 @@ mod tests;
 mod texts;
 mod work;
 
-pub(in crate::lean) use fixes::NewFix;
+pub(in crate::lean) use fixes::{FixId, NewFix, fix_started_ms};
 pub use model::*;
-pub(in crate::lean::store) use outcomes::advance_fix_in;
+pub(in crate::lean::store) use outcomes::release_deleted_fixes;
 pub(in crate::lean) use outcomes::{FixEnd, FixStep};
 pub use read::PartResults;
 pub(in crate::lean) use read::not_reached;

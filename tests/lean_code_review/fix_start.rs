@@ -1,4 +1,4 @@
-//! Starting the fix of the marked findings in a session of its own.
+//! Starting the fix of the marked findings in the session of their review.
 
 #[path = "fix_start/plan.rs"]
 mod plan;
@@ -67,6 +67,13 @@ fn sessions(project: &Project) -> usize {
     project.core.store.conversations().unwrap().len()
 }
 
+/// Whether the session was asked for nothing but its review.
+fn is_unplanned(project: &Project) -> bool {
+    let store = &project.core.store;
+    let asked = store.messages_after(&project.conversation, 0).unwrap();
+    asked.is_empty() && !store.workflow(&project.conversation).unwrap().planning()
+}
+
 fn scope(project: &Project, session: &str) -> String {
     project.core.store.workflow(session).unwrap().summary
 }
@@ -95,6 +102,8 @@ fn only_the_marked_findings_enter_the_confirmed_scope() {
 
     let session = fix(&project, &token).unwrap();
 
+    assert_eq!(session, project.conversation);
+    assert_eq!(sessions(&project), 1);
     let confirmed = scope(&project, &session);
     assert_eq!(named(&confirmed), ["src/b.rs", "src/d.rs"], "{confirmed}");
     let number = finding(&project, &review, "src/b.rs").number;
@@ -115,11 +124,10 @@ fn only_the_marked_findings_enter_the_confirmed_scope() {
     assert_eq!(chosen.len(), 1);
     assert_eq!(chosen[0]["team"], "small-change");
     assert_eq!(chosen[0]["origin"], "user");
-    assert!(rigors(&project, &project.conversation).is_empty());
 }
 
 #[test]
-fn nothing_marked_or_a_rigor_without_code_creates_no_session() {
+fn nothing_marked_or_a_rigor_without_code_starts_nothing() {
     let project = five();
     let review = marked(&project, |_| false);
     let token = preview(&project).token.clone();
@@ -141,7 +149,7 @@ fn nothing_marked_or_a_rigor_without_code_creates_no_session() {
                 .contains("a fix changes code")
         );
     }
-    assert_eq!(sessions(&project), 1);
+    assert!(is_unplanned(&project));
 }
 
 #[test]
@@ -162,7 +170,7 @@ fn a_changed_mark_or_a_moved_main_needs_a_new_preview() {
     write(&project.root, "src/later.rs", "// later\n");
     commit(&project.root, "later");
     assert!(refused(&project, &before_commit).contains("preview the fix again"));
-    assert_eq!(sessions(&project), 1);
+    assert!(is_unplanned(&project));
 }
 
 #[test]
@@ -216,10 +224,11 @@ fn a_command_that_ends_after_the_preview_leaves_the_token_valid() {
 }
 
 #[test]
-fn a_second_fix_takes_only_what_is_marked_while_the_first_runs() {
+fn a_second_fix_waits_until_the_first_is_done_or_cancelled() {
     let project = five();
     let review = marked(&project, in_files(&["src/a.rs", "src/b.rs"]));
-    let first = fix(&project, &preview(&project).token.clone()).unwrap();
+    let core = &project.core;
+    let session = fix(&project, &preview(&project).token.clone()).unwrap();
 
     let taken = ["src/a.rs", "src/b.rs"].map(|file| finding(&project, &review, file));
     for found in &taken {
@@ -228,20 +237,21 @@ fn a_second_fix_takes_only_what_is_marked_while_the_first_runs() {
             (false, Some(Outcome::Waiting))
         );
         let again = [found.id.clone()];
-        let marking = project.core.mark_review_findings(&review, &again, true);
-        assert!(marking.is_err());
+        assert!(core.mark_review_findings(&review, &again, true).is_err());
     }
-
     let next = ["src/c.rs", "src/e.rs"].map(|file| finding(&project, &review, file).id);
-    project
-        .core
-        .mark_review_findings(&review, &next, true)
-        .unwrap();
+    core.mark_review_findings(&review, &next, true).unwrap();
     let shown = preview(&project);
     assert_eq!((shown.findings.len(), shown.fixes), (2, 2));
-    let second = fix(&project, &shown.token).unwrap();
+    let open = "an earlier fix in this session is not finished";
+    assert_eq!(refused(&project, &shown.token), open);
+    assert_eq!(named(&scope(&project, &session)), ["src/a.rs", "src/b.rs"]);
 
-    assert_ne!(first, second);
-    assert_eq!(named(&scope(&project, &first)), ["src/a.rs", "src/b.rs"]);
-    assert_eq!(named(&scope(&project, &second)), ["src/c.rs", "src/e.rs"]);
+    core.cancel(&session);
+    common::wait_until("the session is idle", || core.is_idle(&session));
+
+    assert_eq!(fix(&project, &shown.token).unwrap(), session);
+    assert_eq!(named(&scope(&project, &session)), ["src/c.rs", "src/e.rs"]);
+    let first = finding(&project, &review, "src/a.rs");
+    assert_eq!(first.outcome, Some(Outcome::Left));
 }

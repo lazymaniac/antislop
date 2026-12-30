@@ -1,7 +1,7 @@
-//! The session that fixes marked findings: its confirmed scope and what every
-//! plan in it must hold.
+//! The fix of marked findings: its confirmed scope and what every plan of it
+//! must hold.
 
-use super::{FindingState, Freshness, finding_label, place_text};
+use super::{FindingState, Freshness, UPGRADE_CHECKS, finding_label, place_text};
 use crate::lean::prompt_context::{markdown, untrusted};
 use crate::lean::prompts;
 use crate::lean::store::{FindingDetail, ReviewFinding};
@@ -9,16 +9,16 @@ use crate::lean::tasks::TaskContract;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// What the new session is asked and what is confirmed for it.
+/// What the session is asked and what is confirmed for it.
 pub struct FixScope {
     /// The user's request, which names the findings to fix.
     pub request: String,
     pub summary: String,
 }
 
-/// The scope of a fix of the previewed findings. Those whose code is not on
-/// `main` are only named.
-pub fn confirmed_fix(findings: &[(FindingDetail, Freshness)]) -> FixScope {
+/// The scope of a fix of the previewed findings, which starts from the branch
+/// `start`. Those whose code is not there are only named.
+pub fn confirmed_fix(findings: &[(FindingDetail, Freshness)], start: &str) -> FixScope {
     let (taken, left): (Vec<_>, Vec<_>) = findings.iter().partition(|(_, at)| at.fixable());
     let taken_labels = labels(taken.iter().map(|(detail, _)| detail.finding.number));
     let request = format!(prompts::template!(FIX_REQUEST), findings = taken_labels);
@@ -28,10 +28,20 @@ pub fn confirmed_fix(findings: &[(FindingDetail, Freshness)]) -> FixScope {
         request = request,
         findings = entries.join("\n\n")
     );
+    let upgrades = taken.iter().map(|(detail, _)| &detail.finding);
+    let upgrades = upgrades.filter(|finding| UPGRADE_CHECKS.contains(&&*finding.check));
+    let upgrades = labels(upgrades.map(|finding| finding.number));
+    if !upgrades.is_empty() {
+        summary.push_str(&format!(
+            prompts::template!(FIX_UPGRADES),
+            findings = upgrades
+        ));
+    }
     if !left.is_empty() {
         let numbers = left.iter().map(|(detail, _)| detail.finding.number);
         summary.push_str(&format!(
             prompts::template!(FIX_NOT_INCLUDED),
+            start = start,
             findings = labels(numbers)
         ));
     }
@@ -72,7 +82,7 @@ fn entry(detail: &FindingDetail, freshness: Freshness) -> String {
     }
 }
 
-/// `path:line`, with the line on `main` where the preview found it.
+/// `path:line`, with the line where the preview found it.
 fn location(finding: &ReviewFinding, freshness: Freshness) -> Option<String> {
     let line = match freshness {
         Freshness::Ready { line } => line,
@@ -81,7 +91,7 @@ fn location(finding: &ReviewFinding, freshness: Freshness) -> Option<String> {
     Some(place_text(finding.path.as_deref()?, line))
 }
 
-/// What the planner of such a session is told about its plans.
+/// What the planner of a fix is told about its plans.
 /// `code_tasks_bound` asks that each code task names a finding.
 pub fn fix_planning_rules(findings: &[u32], code_tasks_bound: bool) -> String {
     let code = match code_tasks_bound {

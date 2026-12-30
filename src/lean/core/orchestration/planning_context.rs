@@ -8,6 +8,8 @@ pub(in crate::lean) fn planning_scope_context(
     let latest;
     let plan = match plan {
         Some(plan) => Some(plan),
+        // The latest plan is of what the session did before the fix.
+        None if core.store.fix_awaits_plan(conversation)? => None,
         None => {
             latest = core.store.latest_plan(conversation)?;
             latest.first().map(|task| task.plan_id.as_str())

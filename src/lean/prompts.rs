@@ -499,6 +499,10 @@ pub(crate) const CODE_QUALITY_GATE_CHECK: &str = "Static analysis is clean for t
 
 pub(crate) const TESTING_GATE_CHECK: &str = "The automated tests pass when you run them, every test in the project is run by its commands, and together they exercise the real code paths, failures and edge cases of the scope. Where the scope reads stored data or configuration or is called from outside, they also use data, configuration and calls from an earlier version";
 
+pub(crate) const SECURITY_AUDIT_TITLE: &str = "Security Audit";
+
+pub(crate) const SECURITY_GATE_CHECK: &str = "Nobody outside can make the program do what it must not. List every way in and what each trusts, follow outside data from there across files to every place where it has an effect, and follow secrets to every place where they are kept or written. Look for what the checks of single parts do not see: a protection that one way in has and another lacks, a check in one module that another module relies on without knowing whether it ran, and weaknesses that are harmful only together. A finding names the way in, the path and what somebody gains";
+
 pub(crate) const SECURITY_PERFORMANCE_GATE_CHECK: &str = "No path through the scope allows injection, unsafe input handling, a leak of secrets or a way around a privilege or trust boundary, and none repeats needless work, grows quadratically, blocks its callers or lets memory, files or logs grow without a limit. Follow the paths across files, which the checks of single parts do not";
 
 pub(crate) const OPTIONS_TASK_SUMMARY: &str =
@@ -802,10 +806,13 @@ pub(crate) const RECHECK_UNPLANNED: &str = "the plan finished without a task for
 pub(crate) const RECHECK_STOPPED: &str = "recheck stopped by you";
 
 // store/code_reviews/outcomes.rs
-pub(crate) const FIX_CANCELLED: &str = "the fix session was cancelled";
+pub(crate) const FIX_CANCELLED: &str = "the fix was cancelled";
 pub(crate) const FIX_DELETED: &str = "the fix session was deleted";
 pub(crate) const FIX_STOPPED: &str =
-    "the plan stopped before it was done; cancel or delete the fix session to release the finding";
+    "the plan stopped before it was done; cancel the work of its session to release the finding";
+
+// core/code_review/fix.rs
+pub(crate) const REPLACED_BY_FIX: &str = "replaced by a fix of review findings";
 
 // code_review/size.rs
 pub(crate) const SIZE_NO_SOURCE: &str = "No file of the scope is source code.";
@@ -1102,9 +1109,16 @@ macro_rules! template {
     // code_review/fix.rs
     (FIX_REQUEST) => { "Fix the code review findings {findings}." };
     (FIX_SCOPE) => { "{request}\n\nThe findings to fix, each under its id:\n\n{findings}\n\nChange nothing beyond what these findings require." };
+    (FIX_UPGRADES) => { "\n\n{findings} ask for newer versions of dependencies:\n\
+         - Take the newest stable release at the time of the work, also when it is newer than the finding says. Ask the registry; what you remember is out of date.\n\
+         - Read what changed between the two versions and adapt the code, the configuration and the tests to it. Neither suppress a warning about something outdated nor keep an old copy beside the new one.\n\
+         - Change lock files with the package manager, never by hand. Tasks that change the same manifest or lock file depend on each other, so that they run one after another.\n\
+         - Upgrades of one package manager that need no change of code are one task. An upgrade that breaks callers is a task of its own, and packages that have to move together stay together.\n\
+         - An upgrade that is not possible now, for example because another dependency forbids it, stays undone: say in the report what holds it back.\n\
+         - Afterwards the project builds and its tests pass." };
     (FIX_OUTDATED) => { "{label} is Outdated: {reason}. First check whether the problem still exists.\n{block}" };
     (FIX_NOT_CONFIRMED) => { "The review could not test {label}. First check whether the problem exists.\n{block}" };
-    (FIX_NOT_INCLUDED) => { "\n\nNot included, because their code is not on `main`: {findings}." };
+    (FIX_NOT_INCLUDED) => { "\n\nNot included, because their code is not on `{start}`: {findings}." };
     (FIX_PLANNING_RULES) => { "\nThis session fixes code review findings. Every plan and revision is refused unless:\n- each finding to fix ({findings}) is the id of an acceptance criterion in at least one task;\n- no criterion id of the form F<number> names another finding.\n{code}Generated options, quality gates and the integration task are exempt.\n" };
     (FIX_PLAN_REFUSED) => { "this session fixes the findings {findings}:\n{problems}" };
     (FIX_FINDING_MISSING) => { "- {id} is not the id of an acceptance criterion in any task" };
@@ -1152,6 +1166,8 @@ macro_rules! template {
          Status of the check:\n- `failed`: the code violates it; report at least one finding.\n- `passed`: you examined it, with the tools it needs, and found no violation.\n- `not_applicable`: the files hold nothing this check can judge; `note` gives the reason from the files.\n- `not_run`: you could not run the tools the check needs; `note` gives the error as the tool gave it. Never report `passed` for what you could not run.\n\
          A finding may name any file of the reviewed commit, also one outside the scope. Give its path relative to this directory, its lines, the problem, the evidence you read or ran, and a suggestion. {FINDING_RULES}{trifles}\n\
          End with `report_findings`." };
+    (DEPENDENCY_TOOLS) => { "The files listed above are the ones that name the dependencies; read the lock files beside them as well. How to ask what is newest and what is unsafe:\n{tools}\n\
+         These commands need the network and may change files, which is fine in this checkout. Install no tool for this. Where one is missing or fails, ask the registry itself over HTTPS, and for advisories ask https://api.osv.dev/v1/query with the package, its ecosystem and the version. Send nothing but names and versions of packages, and skip packages that come from a private source: name them in `evidence` instead. Give the source of every version and advisory in `evidence`. A finding belongs to the line of the manifest that names the dependency, or the direct one that brings it in. A dependency that several manifests name is one finding, which lists the other places. `suggestion` says which version to take and what of the code has to change for it. A release that came out after a finding was written does not count against its fix." };
     (CONFIRM_AGENT_PROMPT) => { "You are an independent code confirmer in {dir}. Another agent reported the candidate findings below. {read_only}\n\n\
          Files of this part (paths and line ranges only; read them yourself in this checkout):\n{files}\n\n{target}\n\n\
          Checks the candidates belong to. Where a check speaks of a worker or a report, judge the code itself.\n{checks}\n{size}\n\

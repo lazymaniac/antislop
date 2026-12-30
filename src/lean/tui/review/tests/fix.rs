@@ -137,7 +137,7 @@ fn unmark_the_second(screen: &mut ReviewScreen) {
     assert_eq!(ids, ["id2"]);
     assert_eq!(screen.follow(), Act::None, "the mark is not stored yet");
     let text = drawn(&mut app(screen.clone()), SCREEN);
-    assert!(text.contains("13 marked: checking against main"), "{text}");
+    assert!(text.contains("13 marked: checking the code"), "{text}");
     assert!(!text.contains("Create fix plan"), "{text}");
     let result = Ok(());
     screen.apply(Reply::Marked { request, result });

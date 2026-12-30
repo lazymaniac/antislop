@@ -3,7 +3,7 @@
 
 use super::super::input_owner::Mode;
 use super::super::keymap;
-use super::super::review::{Act, FixReply, Held, Reply, ReviewScreen, Started, daemon};
+use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crate::lean::code_review::Choices;
 use crossterm::event::{KeyEvent, MouseEvent};
@@ -49,6 +49,15 @@ impl App {
         self.open_code_review();
         let screen = self.review.get_or_insert_default();
         let act = screen.check_entire_project(Instant::now());
+        self.perform_review(act);
+    }
+
+    /// The review screen for `/security-review`.
+    pub(in crate::lean::tui) fn open_security_review(&mut self) {
+        self.open_code_review();
+        let paused = self.view.paused;
+        let screen = self.review.get_or_insert_default();
+        let act = screen.look_for_security(Instant::now(), paused);
         self.perform_review(act);
     }
 
@@ -163,8 +172,12 @@ impl App {
     /// Checks the scope on the form, or starts a review of it.
     fn send_form(&mut self, act: Act) {
         match act {
-            Act::Check { request, scope } => self.ask_review(move |client, conversation| {
-                let result = daemon::check(client, conversation, scope);
+            Act::Check {
+                request,
+                scope,
+                topic,
+            } => self.ask_review(move |client, conversation| {
+                let result = daemon::check(client, conversation, scope, topic);
                 Reply::Checked { request, result }
             }),
             Act::Start {
@@ -261,9 +274,6 @@ impl App {
     pub(in crate::lean::tui) fn apply_review(&mut self, origin: ConversationKey, reply: Reply) {
         if let Reply::Started(Ok(started)) = reply {
             return self.review_started(origin, started);
-        }
-        if let Reply::Fix(FixReply::Started(Ok(session))) = &reply {
-            self.list_fix_session(&origin, session);
         }
         let Some(review) = self.review_of(&origin) else {
             return;

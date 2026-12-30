@@ -23,7 +23,7 @@ src
  config.rs ProfileChain(C)
  lean
   agent
-   errors +clip_tail,{persisted,redact}_error
+   errors +clip_tail,persisted_error
    shell_group ShellGroup(C)
   agent.rs Spec(C) +name,provider
   agent_tools
@@ -47,12 +47,12 @@ src
   build_turn.rs +run
   cli
    activation +activate
-   bootstrap/files Identity(C) +copy_synced,sync_file
+   bootstrap/files Identity(C) +copy_synced
    bootstrap.rs +bootstrap
    chat +run
    presentation +describe,print
    setup +setup
-  cli.rs Options(C) +chat,resolve_config
+  cli.rs Options(C) +resolve_config
   code_review
    agent_work AgentWork(C)
    brief
@@ -466,10 +466,10 @@ src
    code_reviews
     create
     findings +decode_finding
-    fixes NewFix(C)
+    fixes NewFix(C) +fix_started_ms
     model PartChange,PartDone(C)
     offers
-    outcomes +advance_fix_in
+    outcomes FixEnd(C) +release_deleted_fixes
     parts
      judged
       reads
@@ -537,7 +537,7 @@ src
    setup_and_conversations
     completion_actions
     goal
-    schema +add_review_choices,widen_approval_modes
+    schema +add_{fix_starts,review_choices}
    setup_and_conversations.rs +insert_{message,message_at}
    task_progress
    turn_results +keep_first_result
@@ -920,7 +920,7 @@ src
      agents +on_{agent_final,turn_parked}
      approvals +on_approval_{escalated,resolved}
      check_tests
-     conversation +on_{team_selected,workflow}
+     conversation +close_question,on_workflow
      graph +on_graph_{task,updated}
      mail +on_{comment,mail}
      mod +apply,arrival_seq
@@ -952,6 +952,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 396,600 LOC · input 3,661,400 · output 5,987 tokens · state 9536f900c75f · features constants,private · targets AGENTS.md · budget 6000 A9
+· 397,759 LOC · input 3,673,079 · output 5,987 tokens · state ad9e88530a7b · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

@@ -4,7 +4,7 @@
 //! lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{Choices, FixCheck, Preview, Reviewed, Scope, inventory};
+use crate::lean::code_review::{Choices, FixCheck, Preview, Reviewed, Scope, Topic, inventory};
 use crate::lean::core::Wanted;
 use crate::lean::tasks::Team;
 
@@ -69,16 +69,21 @@ pub(super) fn review_id(context: &Context<'_>, conversation: &str) -> Result<Str
     context.core.stored_code_review_id(conversation)
 }
 
-pub(super) fn preview(context: &Context<'_>, conversation: &str, scope: Scope) -> Result<Value> {
+pub(super) fn preview(
+    context: &Context<'_>,
+    conversation: &str,
+    scope: Scope,
+    topic: Topic,
+) -> Result<Value> {
     context.check_conversation(conversation)?;
     let resolved = context.core.resolve_review_scope(conversation, &scope)?;
     let pending = context
         .core
         .pending_review_changes(conversation, &scope, &resolved)?;
     let repository = shown_in(context, conversation, &resolved.commit)?;
-    let reviewed = Reviewed::new(&scope, &resolved.files);
+    let reviewed = Reviewed::new(&scope, &resolved.files).about(topic);
     let checks = inventory(&context.core.config_snapshot(), reviewed)?;
-    let reply = view::preview(context.core, &resolved, pending, &checks);
+    let reply = view::preview(context.core, &resolved, pending, (topic, &checks));
     let shown = Preview { scope, resolved };
     context
         .core

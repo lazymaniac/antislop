@@ -1,7 +1,7 @@
-//! Checks the findings of a fix session that ended, each again with the check
-//! that found it. What waits is read from the stored state, so a restart loses
-//! nothing. A recheck holds the review slot of the original review: as a track
-//! of its running job, or else in a job of its own.
+//! Checks the findings of a fix that ended, each again with the check that found
+//! it. What waits is read from the stored state, so a restart loses nothing. A
+//! recheck holds the review slot of the original review: as a track of its
+//! running job, or else in a job of its own.
 
 mod confirm;
 mod outcome;
@@ -10,7 +10,7 @@ mod track;
 use super::job::announce_progress;
 use super::slot::Slot;
 use crate::lean::code_review::{Outcome, Pin};
-use crate::lean::store::{CodeReview, FixEnd, FixStep, Rechecked};
+use crate::lean::store::{CodeReview, FixEnd, FixId, FixStep, Rechecked};
 use crate::lean::*;
 use outcome::Shared;
 use std::collections::HashSet;
@@ -19,14 +19,14 @@ pub(super) const CHECKOUT: &str = "recheck";
 
 struct Recheck<'a> {
     slot: &'a Slot,
-    session: String,
+    id: FixId,
     end: FixEnd,
     /// The review as the recheck found it: what to check and how.
     review: CodeReview,
     project: PathBuf,
 }
 
-/// The result of a fix session, as it is checked.
+/// The result of a fix, as it is checked.
 struct Fix {
     branch: String,
     commit: String,
@@ -46,30 +46,38 @@ impl Core {
         log_unchecked(started);
     }
 
-    /// Lets the findings of every fix session that has ended wait to be checked
-    /// again.
+    /// Lets the findings of every fix that has ended wait to be checked again.
     pub(in crate::lean) fn note_ended_fixes(&self) {
         let noted = self.store.fixes_awaiting_outcome().map(|fixes| {
-            for (session, _) in fixes {
-                log_unchecked(self.note_ended_fix(&session));
+            for fix in fixes {
+                log_unchecked(self.note_ended_fix(&fix));
             }
         });
         log_unchecked(noted);
     }
 
-    /// Takes a step with the findings of `session`, if it is a fix session, and
-    /// says so on their review. What fails is shown in the session.
-    pub(in crate::lean) fn note_fix_step(&self, session: &str, step: FixStep) {
-        if let Err(error) = self.advance_fix_session(session, step) {
-            self.show_review_failure(session, &error);
+    /// Takes a step with the fix that `plan` belongs to, if it is one. What
+    /// fails is shown in the session.
+    pub(in crate::lean) fn note_fix_plan(&self, session: &str, plan: &str, step: FixStep) {
+        match self.store.is_fix_plan(session, plan) {
+            Ok(true) => self.note_fix_step(session, step),
+            Ok(false) => {}
+            Err(error) => self.show_review_failure(session, &error),
         }
     }
 
-    /// Releases the findings of a cancelled fix session. A forced shutdown
-    /// cancels every session, which is no cancel of the user.
+    /// Releases the findings of the fix a cancelled session works on. A forced
+    /// shutdown cancels every session, which is no cancel of the user.
     pub(in crate::lean) fn release_cancelled_fix(&self, session: &str) {
         if !self.fenced() {
             self.note_fix_step(session, FixStep::Cancelled);
+        }
+    }
+
+    fn note_fix_step(&self, session: &str, step: FixStep) {
+        let noted = self.store.advance_fix(session, step);
+        if let Err(error) = noted.and_then(|review| self.announce_changed(review)) {
+            self.show_review_failure(session, &error);
         }
     }
 
@@ -81,23 +89,16 @@ impl Core {
         }
     }
 
-    fn advance_fix_session(&self, session: &str, step: FixStep) -> Result<()> {
-        if let Some(review) = self.store.advance_fix(session, step)? {
-            announce_progress(self, &review)?;
-        }
-        Ok(())
+    fn announce_changed(&self, review: Option<String>) -> Result<()> {
+        review.map_or(Ok(()), |review| announce_progress(self, &review))
     }
 
-    fn note_ended_fix(&self, session: &str) -> Result<()> {
-        let Some(end) = self.fix_end(session)? else {
-            return Ok(());
-        };
+    fn note_ended_fix(&self, fix: &FixId) -> Result<()> {
         // An older end says nothing about a plan that came after it.
-        let newest = self.store.latest_plan(session)?;
-        if newest.first().is_some_and(|task| task.plan_id == end.plan) {
-            self.advance_fix_session(session, FixStep::Ended)?;
+        match self.fix_end(fix)? {
+            Some(end) if !end.superseded => self.announce_changed(self.store.end_fix(fix)?),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Starts a job for the waiting rechecks of a review. While its session is
@@ -112,14 +113,33 @@ impl Core {
         Ok(())
     }
 
-    /// Whether a fix session has ended, and where.
-    fn fix_end(&self, session: &str) -> Result<Option<FixEnd>> {
-        let Some(end) = self.store.last_fix_end(session)? else {
-            return Ok(None);
+    /// Whether a fix has ended, and where.
+    fn fix_end(&self, fix: &FixId) -> Result<Option<FixEnd>> {
+        let Some(end) = self.store.last_fix_end(fix)? else {
+            return self.fix_end_beside_review(fix);
         };
         let revision_waits =
             end.result.is_none() && self.store.pending_scope_revision(&end.plan)?.is_some();
         Ok((!revision_waits).then_some(end))
+    }
+
+    /// Where a fix ended whose session is completed only once its review is
+    /// done. Its findings are checked next to the review, not after it.
+    fn fix_end_beside_review(&self, fix: &FixId) -> Result<Option<FixEnd>> {
+        if !self.activity.review_running(&fix.session) {
+            return Ok(None);
+        }
+        let conversation = self.store.conversation(&fix.session)?;
+        let Some((plan, _)) = self.pending_session_completion(&conversation)? else {
+            return Ok(None);
+        };
+        let ended = self.store.is_fix_plan(&fix.session, &plan)?
+            && self.final_audit_current(&fix.session, &plan)?;
+        Ok(ended.then_some(FixEnd {
+            plan,
+            superseded: false,
+            result: None,
+        }))
     }
 }
 
@@ -130,11 +150,11 @@ fn log_unchecked(outcome: Result<()>) {
 }
 
 impl<'a> Recheck<'a> {
-    fn new(slot: &'a Slot, session: String, end: FixEnd) -> Result<Self> {
+    fn new(slot: &'a Slot, id: FixId, end: FixEnd) -> Result<Self> {
         let review = slot.core.stored_code_review(&slot.conversation)?;
         let project = slot.core.code_review_project(&slot.conversation)?;
         Ok(Self {
-            session,
+            id,
             slot,
             end,
             review,
@@ -171,7 +191,7 @@ impl<'a> Recheck<'a> {
             None => self.session_tip()?,
         };
         Ok(Fix {
-            base: self.slot.core.store.fix_base(&self.session)?,
+            base: self.slot.core.store.fix_base(&self.id)?,
             branch,
             commit,
         })
@@ -182,9 +202,9 @@ impl<'a> Recheck<'a> {
     fn session_tip(&self) -> Result<(String, String)> {
         let core = &self.slot.core;
         let _integration = core.locks.integration();
-        core.preserve_session_result(&self.session)?;
-        let missing = || Error::Invalid("the fix session has no branch".into());
-        let branch = core.persisted_session_branch(&self.session)?;
+        core.preserve_session_result(&self.id.session)?;
+        let missing = || Error::Invalid("the session of the fix has no branch".into());
+        let branch = core.persisted_session_branch(&self.id.session)?;
         let branch = branch.ok_or_else(missing)?;
         let reference = format!("refs/heads/{branch}");
         let commit = git::ok(&self.project, &["rev-parse", "--verify", &reference])?;
@@ -193,7 +213,7 @@ impl<'a> Recheck<'a> {
 
     fn settle(&self, id: &str, checked: Result<(Outcome, String)>) -> Result<()> {
         let core = &self.slot.core;
-        let conclude = |end| core.store.conclude_recheck(&self.session, id, end);
+        let conclude = |end| core.store.conclude_recheck(&self.id, id, end);
         match checked {
             Ok((outcome, note)) => conclude(Rechecked::Answered(outcome, &note))?,
             Err(error) => conclude(Rechecked::Unanswered(&error.to_string()))?,

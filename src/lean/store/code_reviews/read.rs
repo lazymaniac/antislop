@@ -1,5 +1,7 @@
 use super::*;
-use crate::lean::code_review::{CheckResult, CheckStatus, Choices, Scope, Skipped, fold};
+use crate::lean::code_review::{
+    Check, CheckResult, CheckStatus, Choices, Scope, Skipped, Topic, fold,
+};
 use crate::lean::tasks::{DETAIL_LIMIT, bound};
 use std::collections::BTreeMap;
 
@@ -90,6 +92,7 @@ fn review_row(db: &Connection, conversation: &str) -> Result<Option<CodeReview>>
 }
 
 fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
+    let inventory: Vec<Check> = json(row, 7)?;
     Ok(CodeReview {
         id: row.get(0)?,
         conversation: row.get(1)?,
@@ -98,12 +101,13 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
         base: row.get(4)?,
         state: named(row, 5)?,
         reason: row.get(6)?,
-        inventory: json(row, 7)?,
         limits: json(row, 8)?,
         choices: Choices {
             reviewers: row.get(13)?,
             trifles: row.get(14)?,
+            topic: Topic::of(&inventory),
         },
+        inventory,
         revision: row.get::<_, i64>(9)? as u64,
         created_ms: row.get(10)?,
         updated_ms: row.get(11)?,

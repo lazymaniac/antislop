@@ -1,6 +1,8 @@
 //! What the agent is told that tests the findings of a check agent.
 
-use super::{Brief, check_list, indexed_file_list, size_text, target_text, trying_rules};
+use super::{
+    Brief, check_list, dependency_text, indexed_file_list, size_text, target_text, trying_rules,
+};
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::code_review::{FindingState, NewFinding, finding_label, place_text};
 use crate::lean::store::ReviewFinding;
@@ -36,7 +38,7 @@ pub(in crate::lean) fn confirm_prompt(
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),
-        size = size_text(brief),
+        size = dependency_text(brief).unwrap_or_else(|| size_text(brief)),
         candidates = candidates,
         known = known.unwrap_or_default(),
         trifles = match brief.trifles {

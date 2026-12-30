@@ -3,7 +3,7 @@
 use super::*;
 use crate::lean::tui::InputBuffer;
 
-fn submit(app: &mut App, text: &str) {
+pub(super) fn submit(app: &mut App, text: &str) {
     app.input = InputBuffer::with_text(text);
     app.submit();
 }

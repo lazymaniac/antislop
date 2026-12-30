@@ -1,11 +1,11 @@
 //! The recheck track of the job that holds a review's slot: one thread, which
-//! takes one fix session after another, so it adds at most one agent, until no
+//! takes one fix after another, so it adds at most one agent, until no
 //! finding waits and no parts run.
 
 use super::super::job::announce_progress;
 use super::super::slot::{Slot, WAIT};
 use super::Recheck;
-use crate::lean::store::{FixEnd, Rechecked};
+use crate::lean::store::{FixEnd, FixId, Rechecked};
 use crate::lean::*;
 use std::collections::HashSet;
 use std::thread;
@@ -16,9 +16,9 @@ struct Rechecks<'a> {
     unsaved: HashSet<String>,
 }
 
-/// The findings of one fix session that wait to be checked.
+/// The findings of one fix that wait to be checked.
 pub(super) struct Batch {
-    session: String,
+    fix: FixId,
     end: FixEnd,
     findings: Vec<String>,
 }
@@ -93,7 +93,7 @@ impl<'a> Rechecks<'a> {
     }
 
     fn check(&mut self, batch: Batch) {
-        match Recheck::new(self.slot, batch.session, batch.end) {
+        match Recheck::new(self.slot, batch.fix, batch.end) {
             Ok(recheck) => self.unsaved.extend(recheck.run(&batch.findings)),
             Err(error) => {
                 self.slot.report(Err(error));
@@ -110,16 +110,16 @@ impl<'a> Rechecks<'a> {
         if waiting.is_empty() || core.fenced() {
             return Ok(());
         }
-        for (session, id) in waiting {
+        for (fix, id) in waiting {
             let stopped = Rechecked::Unanswered(prompts::RECHECK_STOPPED);
-            core.store.conclude_recheck(&session, &id, stopped)?;
+            core.store.conclude_recheck(&fix, &id, stopped)?;
         }
         announce_progress(core, &self.slot.review)
     }
 }
 
 impl Core {
-    /// The first fix session with findings of `review` that can be checked now.
+    /// The first fix with findings of `review` that can be checked now.
     pub(super) fn next_batch(
         &self,
         review: &str,
@@ -127,13 +127,13 @@ impl Core {
     ) -> Result<Option<Batch>> {
         let mut waiting = self.store.waiting_rechecks(review)?;
         waiting.retain(|(_, id)| !passed_over.contains(id));
-        for (session, _) in &waiting {
-            let Some(end) = self.fix_end(session)? else {
+        for (fix, _) in &waiting {
+            let Some(end) = self.fix_end(fix)? else {
                 continue;
             };
-            let own = waiting.iter().filter(|(other, _)| other == session);
+            let own = waiting.iter().filter(|(other, _)| other == fix);
             return Ok(Some(Batch {
-                session: session.clone(),
+                fix: fix.clone(),
                 end,
                 findings: own.map(|(_, id)| id.clone()).collect(),
             }));

@@ -504,6 +504,7 @@ fn draws_no_surface(command: Command) -> bool {
     matches!(
         command,
         Command::CodeReview
+            | Command::SecurityReview
             | Command::ApprovalsSupervised
             | Command::ApprovalsAutonomous
             | Command::ApprovalsAutomatic

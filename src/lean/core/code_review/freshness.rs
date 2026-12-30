@@ -1,11 +1,13 @@
-//! Reads what a preview of a fix compares: the reviewed commit, the local
-//! `main` and the working tree as it is now.
+//! Reads what a preview of a fix compares: the reviewed commit, the one the fix
+//! starts from and the working tree as it is now.
 
-use crate::lean::code_review::{File, FixCheck, Origin, Resolved, ScopeFile, SizeReview};
+use crate::lean::code_review::{File, FixCheck, FixStart, Origin};
+use crate::lean::code_review::{Resolved, ScopeFile, SizeReview};
 use crate::lean::code_review::{Version, Versions, fix_preview, unread};
 use crate::lean::code_review::{measure_sizes, size_review};
 use crate::lean::code_size::Limits;
 use crate::lean::store::{CodeReview, ReviewFinding};
+use crate::lean::tasks::status;
 use crate::lean::*;
 use std::collections::{HashMap, HashSet};
 
@@ -21,9 +23,9 @@ impl Core {
         if self.snapshot_repository(conversation, &review.snapshot)? != project {
             return Ok(FixCheck::Blocked(FIX_NEEDS_GIT.into()));
         }
-        // A fix starts where every plan does.
-        let main = match Self::validate_session_project(&project) {
-            Ok(main) => main,
+        // A fix starts where every plan of the session does.
+        let start = match self.next_plan_start(conversation, &project) {
+            Ok(start) => start,
             Err(error) => return Ok(FixCheck::Blocked(error.to_string())),
         };
         let marked = self.store.fix_candidates(&review.id)?;
@@ -34,18 +36,30 @@ impl Core {
             let reason = format!("marked files cannot be read:{errors}");
             return Ok(FixCheck::Blocked(reason));
         }
-        let versions = versions(&project, &review, &marked, [&main, &work.commit])?;
-        let preview = Arc::new(fix_preview(&marked, &review.inventory, &versions, &main));
+        let versions = versions(&project, &review, &marked, [&start.commit, &work.commit])?;
+        let start = FixStart {
+            branch: &start.branch,
+            commit: &start.commit,
+            replaces_plan: is_unfinished(&self.store.latest_plan(conversation)?),
+        };
+        let preview = Arc::new(fix_preview(&marked, &review.inventory, &versions, &start));
         self.previews.keep_fix(&review.id, preview.clone());
         Ok(FixCheck::Shown(preview))
     }
+}
+
+/// Whether a plan has work left that nobody cancelled.
+fn is_unfinished(plan: &[Task]) -> bool {
+    let done = [status::APPROVED, status::CANCELLED, status::SKIPPED];
+    plan.iter()
+        .any(|task| !done.contains(&task.status.as_str()))
 }
 
 fn versions(
     project: &Path,
     review: &CodeReview,
     marked: &[ReviewFinding],
-    [main, work]: [&str; 2],
+    [start, work]: [&str; 2],
 ) -> Result<Versions> {
     let measured = |commit: &str| -> Result<Version> {
         Ok(Version {
@@ -59,7 +73,7 @@ fn versions(
     };
     Ok(Versions {
         reviewed,
-        main: measured(main)?,
+        start: measured(start)?,
         work: measured(work)?,
     })
 }

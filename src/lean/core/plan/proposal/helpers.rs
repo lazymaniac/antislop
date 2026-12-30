@@ -127,14 +127,7 @@ impl Core {
             .plan_scope_id(&plan.id)?
             .ok_or_else(|| Error::Invalid("plan has no scope".into()))?;
         let scope = self.store.scope(conversation, &scope_id)?;
-        let previous = self
-            .store
-            .accepted_plan(conversation)?
-            .map(|id| self.store.plan_scope_id(&id))
-            .transpose()?
-            .flatten()
-            .map(|id| self.store.scope(conversation, &id))
-            .transpose()?;
+        let previous = self.scope_before(conversation)?;
         let document = match previous.as_ref().filter(|old| old.id != scope.id) {
             Some(old) => format!(
                 "# Scope change\n\n## Previously accepted\n{}\nOriginal documents: {}\n\n## Proposed scope\n{}\nOriginal documents: {}\n\n{}",
@@ -161,6 +154,25 @@ impl Core {
             .publish_reviewed_plan(conversation, &plan.id, &payload, plan.answered, ids)
     }
 }
+
+impl Core {
+    /// The accepted scope that a new plan changes. A fix of review findings is
+    /// another goal, not a change of what was accepted before it.
+    fn scope_before(&self, conversation: &str) -> Result<Option<scope::Scope>> {
+        let Some(accepted) = self.store.accepted_plan(conversation)? else {
+            return Ok(None);
+        };
+        if self.store.has_current_fix(conversation)?
+            && !self.store.is_fix_plan(conversation, &accepted)?
+        {
+            return Ok(None);
+        }
+        let scope = self.store.plan_scope_id(&accepted)?;
+        let scope = scope.map(|id| self.store.scope(conversation, &id));
+        scope.transpose()
+    }
+}
+
 pub(super) struct PreparedPlan {
     pub(super) id: String,
     pub(super) tasks: Vec<Task>,

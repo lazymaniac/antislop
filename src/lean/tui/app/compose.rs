@@ -8,11 +8,16 @@ use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_r
 
 impl App {
     pub fn submit(&mut self) {
-        // It opens a screen and sends nothing; attached images stay.
-        if self.input.text.trim() == "/code-review" {
+        // They open a screen and send nothing; attached images stay.
+        let opens = match self.input.text.trim() {
+            "/code-review" => Some(Command::CodeReview),
+            "/security-review" => Some(Command::SecurityReview),
+            _ => None,
+        };
+        if let Some(command) = opens {
             self.input.text.clear();
             self.reset_input_cursor();
-            return self.run_workflow(Command::CodeReview);
+            return self.run_workflow(command);
         }
         if self.reject_duplicate_send()
             || (self.input.text.trim().is_empty() && !self.has_pending_images())

@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::code_review::{Choices, DEFAULT_REVIEWERS};
+use crate::lean::code_review::{Choices, DEFAULT_REVIEWERS, Topic};
 use crate::lean::tasks::{DETAIL_LIMIT, EFFECT_LIMIT};
 use rusqlite::types::ValueRef;
 use std::fs;
@@ -53,6 +53,7 @@ fn a_review_from_before_goes_on_with_the_usual_reviewers_and_all_severities() {
     let usual = Choices {
         reviewers: DEFAULT_REVIEWERS,
         trifles: true,
+        topic: Topic::Everything,
     };
     assert_eq!(fixture.store.code_review_choices(&review).unwrap(), usual);
     assert_eq!(fixture.read().choices, usual);

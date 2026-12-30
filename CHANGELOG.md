@@ -47,11 +47,19 @@ one kind of work, and a project can replace them.
   files, the hygiene checks and the quality gates, and a second agent confirms
   what they report. Every check says whether it failed, passed, is not
   applicable, was not reached or is switched off. Mark the findings you want
-  fixed and antislop plans the fix from `main`, in as many batches as you like,
-  then checks each finding again. A review can be stopped and continued, also
-  after a daemon restart, and a review of a change ends with a written summary.
+  fixed and antislop plans the fix in the session of the review, in as many
+  batches as you like, then checks each finding again. A review can be stopped
+  and continued, also after a daemon restart, and a review of a change ends with a
+  written summary.
   Agent findings can be wrong or incomplete, and a full review of a large project
   starts many agent turns and can take long. See "Code review" in the README.
+- A security review, opened with `/security-review`. Agents look for weaknesses in
+  the code and ask the package registries which dependencies are behind, have a
+  security advisory or can change unnoticed. What needs a newer version is marked
+  from the start, so that creating the fix plan and accepting it brings the
+  dependencies up to date, with the code adapted and the project's checks run. The
+  names and versions of your dependencies go to public registries and advisory
+  databases. See "Security review" in the README.
 - The agents of a code review stay from its start to its end. Each reviewer takes
   one portion of the files after another, reads it once for all lists of checks,
   and has a fact checker beside it. Before, every part and every list started

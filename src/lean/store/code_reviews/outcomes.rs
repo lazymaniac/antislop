@@ -1,6 +1,7 @@
-//! What becomes of the findings a fix session owns, those whose newest fix
-//! names it, and whether that session has ended.
+//! What becomes of the findings a fix owns, those whose newest fix it is, and
+//! whether it has ended.
 
+use super::fixes::{current_fix, span};
 use super::*;
 use crate::lean::code_review::Outcome;
 use crate::lean::prompts;
@@ -10,7 +11,7 @@ use crate::lean::tasks::status;
 pub(super) const NEWEST: &str =
     "x.rowid=(SELECT MAX(n.rowid) FROM code_review_fixes n WHERE n.finding=x.finding)";
 
-/// A step that the findings of a fix session take at once.
+/// A step that the findings of a fix take at once.
 #[derive(Clone, Copy)]
 pub(in crate::lean) enum FixStep {
     /// Its plan starts or is resumed.
@@ -20,6 +21,7 @@ pub(in crate::lean) enum FixStep {
     Stopped,
     /// It ended, so its findings wait to be checked again.
     Ended,
+    /// The session of its fixes is deleted.
     Deleted,
 }
 
@@ -57,27 +59,39 @@ impl FixStep {
     }
 }
 
-/// Where a fix session ended.
+/// Where a fix ended.
 pub(in crate::lean) struct FixEnd {
     pub plan: String,
+    /// Whether the fix has a plan that came after this one.
+    pub superseded: bool,
     /// The branch and commit its completion records. A plan without final
     /// audit is never completed and records none.
     pub result: Option<(String, String)>,
 }
 
 impl Store {
-    /// Returns the review, if the step changed a finding of it.
+    /// Takes a step with the fix the session works on. Returns the review, if
+    /// the step changed a finding of it.
     pub(in crate::lean) fn advance_fix(
         &self,
         session: &str,
         step: FixStep,
     ) -> Result<Option<String>> {
-        self.transaction(|tx| advance_fix_in(tx, session, step))
+        self.transaction(|tx| match current_fix(tx, session)? {
+            Some(fix) => advance(tx, (session, Some(fix.started)), step),
+            None => Ok(None),
+        })
     }
 
-    /// Each fix session with a finding that may still get another outcome,
-    /// with the review of that finding.
-    pub(in crate::lean) fn fixes_awaiting_outcome(&self) -> Result<Vec<(String, String)>> {
+    /// Lets the findings of a fix that ended wait to be checked again. Returns
+    /// the review, if that changed one of them.
+    pub(in crate::lean) fn end_fix(&self, fix: &FixId) -> Result<Option<String>> {
+        let own = (fix.session.as_str(), Some(fix.started));
+        self.transaction(|tx| advance(tx, own, FixStep::Ended))
+    }
+
+    /// Each fix with a finding that may still get another outcome.
+    pub(in crate::lean) fn fixes_awaiting_outcome(&self) -> Result<Vec<FixId>> {
         use Outcome::{Checking, Fixing, Left, Waiting};
         let open = params![
             word(Waiting)?,
@@ -86,34 +100,53 @@ impl Store {
             word(Left)?,
             prompts::FIX_CANCELLED
         ];
-        self.pairs(
+        query_rows(
+            &self.db(),
             &format!(
-                "SELECT DISTINCT x.conversation_id,x.review FROM code_review_fixes x
+                "SELECT DISTINCT x.conversation_id,x.started FROM code_review_fixes x
                  JOIN code_review_findings f ON f.id=x.finding
                  WHERE x.conversation_id IS NOT NULL AND {NEWEST}
                  AND (f.outcome IN (?1,?2,?3) OR (f.outcome=?4 AND f.outcome_note=?5))"
             ),
             open,
+            FixId::from_row,
         )
     }
 
-    /// The last completion of a session or, for a plan without final audit,
-    /// the last report of a plan whose tasks are all approved.
-    pub(in crate::lean) fn last_fix_end(&self, session: &str) -> Result<Option<FixEnd>> {
-        let found = self.db().query_row(
-            "SELECT e.plan_id,json_extract(e.payload,'$.branch'),json_extract(e.payload,'$.commit')
-             FROM events e WHERE e.conversation_id=?1 AND (e.kind='session_completed'
-               OR (e.kind='plan_report_published' AND json_extract(e.payload,'$.audit') IS NULL
+    /// The last completion of the session with a plan of the fix or, for a plan
+    /// without final audit, its last report once all its tasks are approved. So
+    /// ends an audited plan as well when the session turned to something else
+    /// before it was completed.
+    pub(in crate::lean) fn last_fix_end(&self, fix: &FixId) -> Result<Option<FixEnd>> {
+        let db = self.db();
+        let span = span(&db, fix)?;
+        let found = db.query_row(
+            "SELECT e.plan_id,json_extract(e.payload,'$.branch'),json_extract(e.payload,'$.commit'),
+               EXISTS(SELECT 1 FROM plans n WHERE n.conversation_id=?1 AND n.created_ms<?4
+                 AND (n.created_ms,n.rowid)>(p.created_ms,p.rowid))
+             FROM events e JOIN plans p ON p.id=e.plan_id
+             WHERE e.conversation_id=?1 AND p.created_ms>=?3 AND p.created_ms<?4
+               AND (e.kind='session_completed' OR (e.kind='plan_report_published'
+                 AND (json_extract(e.payload,'$.audit') IS NULL
+                   OR (?5 AND (SELECT json_extract(a.payload,'$.approved') FROM events a
+                     WHERE a.seq=json_extract(e.payload,'$.audit'))))
                  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.plan_id=e.plan_id
                    AND t.status<>'superseded'
                    AND (t.status<>?2 OR json_extract(t.spec,'$.deferred')))))
              ORDER BY e.seq DESC LIMIT 1",
-            params![session, status::APPROVED],
+            params![
+                fix.session,
+                status::APPROVED,
+                span.from_ms,
+                span.until_ms,
+                span.closed
+            ],
             |row| {
                 let branch: Option<String> = row.get(1)?;
                 let commit: Option<String> = row.get(2)?;
                 Ok(FixEnd {
                     plan: row.get(0)?,
+                    superseded: row.get(3)?,
                     result: branch.zip(commit),
                 })
             },
@@ -134,39 +167,43 @@ impl Store {
         );
         Ok(passed.optional()?.unwrap_or(false))
     }
-
-    /// The commit the fix of this session started from.
-    pub(in crate::lean) fn fix_base(&self, session: &str) -> Result<String> {
-        let base = self.db().query_row(
-            "SELECT json_extract(payload,'$.base') FROM events
-             WHERE conversation_id=?1 AND kind='code_review_fix_started'",
-            [session],
-            |row| row.get(0),
-        );
-        let missing = || Error::Invalid("the fix session records no commit it started from".into());
-        base.optional()?.ok_or_else(missing)
-    }
 }
 
-/// [`Store::advance_fix`] as part of a larger change.
-pub(in crate::lean::store) fn advance_fix_in(
+/// Releases what every fix in a session that is deleted holds. Returns the
+/// review, unless it goes with the session.
+pub(in crate::lean::store) fn release_deleted_fixes(
     tx: &Transaction<'_>,
     session: &str,
-    step: FixStep,
 ) -> Result<Option<String>> {
+    let released = advance(tx, (session, None), FixStep::Deleted)?;
+    let Some(review) = released else {
+        return Ok(None);
+    };
+    let stays: bool = tx.query_row(
+        "SELECT conversation_id<>?2 FROM code_reviews WHERE id=?1",
+        [&review, session],
+        |row| row.get(0),
+    )?;
+    Ok(stays.then_some(review))
+}
+
+/// A fix of a session, by the event that started it, or all of them.
+type Own<'a> = (&'a str, Option<i64>);
+
+fn advance(tx: &Transaction<'_>, own: Own<'_>, step: FixStep) -> Result<Option<String>> {
     let fixed: Option<String> = tx
         .query_row(
             "SELECT review FROM code_review_fixes WHERE conversation_id=?1 LIMIT 1",
-            [session],
+            [own.0],
             |row| row.get(0),
         )
         .optional()?;
     let Some(review) = fixed else {
         return Ok(None);
     };
-    let mut changed = take_step(tx, (session, &review), step.rule())?;
+    let mut changed = take_step(tx, own, &review, step.rule())?;
     if matches!(step, FixStep::Deleted) {
-        changed += list_again(tx, (session, &review))?;
+        changed += list_again(tx, own.0, &review)?;
     }
     if changed == 0 {
         return Ok(None);
@@ -175,10 +212,10 @@ pub(in crate::lean::store) fn advance_fix_in(
     Ok(Some(review))
 }
 
-/// Stamps every finding of the session with the revision [`advance_fix_in`]
-/// then raises the review to, so that those that keep their outcome are listed
-/// again without the session. Returns how many.
-fn list_again(tx: &Transaction<'_>, (session, review): (&str, &str)) -> Result<usize> {
+/// Stamps every finding of the session with the revision [`advance`] then
+/// raises the review to, so that those that keep their outcome are listed again
+/// without the session. Returns how many.
+fn list_again(tx: &Transaction<'_>, session: &str, review: &str) -> Result<usize> {
     let sql = format!(
         "UPDATE code_review_findings SET revision=(SELECT revision+1 FROM code_reviews WHERE id=?2)
          WHERE id IN (SELECT x.finding FROM code_review_fixes x WHERE x.conversation_id=?1 AND {NEWEST})"
@@ -186,15 +223,21 @@ fn list_again(tx: &Transaction<'_>, (session, review): (&str, &str)) -> Result<u
     Ok(tx.execute(&sql, params![session, review])?)
 }
 
-/// Moves the findings and stamps them with the revision [`advance_fix_in`] then
-/// raises the review to. Returns how many moved.
-fn take_step(tx: &Transaction<'_>, (session, review): (&str, &str), rule: Rule) -> Result<usize> {
+/// Moves the findings and stamps them with the revision [`advance`] then raises
+/// the review to. Returns how many moved.
+fn take_step(
+    tx: &Transaction<'_>,
+    (session, started): Own<'_>,
+    review: &str,
+    rule: Rule,
+) -> Result<usize> {
     let from = rule.from.iter().map(word).collect::<Result<Vec<_>>>()?;
     let revived = rule.revives.then_some(prompts::FIX_CANCELLED);
     let sql = format!(
         "UPDATE code_review_findings SET outcome=?2,outcome_note=?3,outcome_note_ref=NULL,marked=0,
            revision=(SELECT revision+1 FROM code_reviews WHERE id=?4)
-         WHERE id IN (SELECT x.finding FROM code_review_fixes x WHERE x.conversation_id=?1 AND {NEWEST})
+         WHERE id IN (SELECT x.finding FROM code_review_fixes x
+             WHERE x.conversation_id=?1 AND (?8 IS NULL OR x.started=?8) AND {NEWEST})
            AND (outcome IN (SELECT value FROM json_each(?5)) OR (outcome=?6 AND outcome_note=?7))
            AND (outcome<>?2 OR outcome_note<>?3)"
     );
@@ -205,7 +248,8 @@ fn take_step(tx: &Transaction<'_>, (session, review): (&str, &str), rule: Rule) 
         review,
         serde_json::to_string(&from)?,
         word(Outcome::Left)?,
-        revived
+        revived,
+        started
     ];
     Ok(tx.execute(&sql, moved)?)
 }

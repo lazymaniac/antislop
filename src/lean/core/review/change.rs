@@ -296,24 +296,34 @@ impl Core {
             return Ok(());
         }
         self.store.conversation(conversation)?;
-        self.store
-            .settle_workflow_interruption("proposal", plan_id)?;
-        let changed = self
-            .store
-            .set_plan_status(plan_id, status::PROPOSED, status::CANCELLED)?;
-        require(changed > 0, "this plan is not waiting for approval")?;
-        let tasks = self.store.plan(plan_id)?;
+        let withdrawn =
+            self.withdraw_proposed_plan(conversation, plan_id, "plan rejected by user")?;
+        require(withdrawn, "this plan is not waiting for approval")?;
         let reason = rejection_reason(reason);
-        self.announce_rejected_tasks(conversation, &tasks);
         self.record_plan_rejection(conversation, plan_id, &reason)?;
         self.wake(conversation);
         Ok(())
     }
 
-    fn announce_rejected_tasks(&self, conversation: &str, tasks: &[Task]) {
-        for task in tasks {
-            self.announce_task(conversation, task, Some("plan rejected by user"));
+    /// Takes a proposal back and tells the frontends why. Returns whether the
+    /// plan was one.
+    pub(in crate::lean::core) fn withdraw_proposed_plan(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        self.store
+            .settle_workflow_interruption("proposal", plan_id)?;
+        let changed = self
+            .store
+            .set_plan_status(plan_id, status::PROPOSED, status::CANCELLED)?;
+        if changed > 0 {
+            for task in self.store.plan(plan_id)? {
+                self.announce_task(conversation, &task, Some(reason));
+            }
         }
+        Ok(changed > 0)
     }
 
     fn record_plan_rejection(&self, conversation: &str, plan_id: &str, reason: &str) -> Result<()> {

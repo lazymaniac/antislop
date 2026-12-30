@@ -1,6 +1,7 @@
 //! What a review looks at, which decides the checks that fit it.
 
-use super::{Scope, ScopeFile};
+use super::manifests::ecosystem_of;
+use super::{Check, Scope, ScopeFile, Source, Topic};
 use crate::config::CodeReviewUse;
 use crate::lean::code_size;
 
@@ -12,6 +13,10 @@ pub struct Reviewed {
     change: bool,
     code: bool,
     documents: bool,
+    /// Whether a file names dependencies.
+    manifests: bool,
+    /// What the review looks for.
+    pub(super) topic: Topic,
 }
 
 impl Reviewed {
@@ -21,11 +26,21 @@ impl Reviewed {
             change: scope.is_change(),
             code: files.is_empty() || documents < files.len(),
             documents: documents > 0,
+            manifests: files.iter().any(|file| ecosystem_of(&file.path).is_some()),
+            topic: Topic::Everything,
         }
     }
 
-    /// Whether a check with this use has anything to judge.
-    pub fn fits(self, used: CodeReviewUse) -> bool {
+    pub fn about(self, topic: Topic) -> Self {
+        Self { topic, ..self }
+    }
+
+    /// Whether a check has anything to judge.
+    pub(super) fn fits(self, check: &Check) -> bool {
+        self.holds(check.used) && (check.source != Source::Dependency || self.manifests)
+    }
+
+    fn holds(self, used: CodeReviewUse) -> bool {
         let held = self.code && used.concerns(false) || self.documents && used.concerns(true);
         held && (self.change || used != CodeReviewUse::Change)
     }
@@ -65,7 +80,7 @@ mod tests {
         ] {
             let reviewed = Reviewed::new(scope, files);
             let uses = [Never, Code, Change, Documents, All].into_iter();
-            let found: Vec<_> = uses.filter(|used| reviewed.fits(*used)).collect();
+            let found: Vec<_> = uses.filter(|used| reviewed.holds(*used)).collect();
             assert_eq!(found, fitting, "{scope} {files:?}");
         }
     }

@@ -446,6 +446,29 @@ fn attention_questions_follow_supersession_and_answers() {
 }
 
 #[test]
+fn attention_question_ends_when_a_fix_gives_the_session_another_goal() {
+    let (_dir, core, conversation) = core();
+    let started = || {
+        let event = "code_review_fix_started";
+        core.store
+            .append_event(&conversation, None, None, event, &json!({}))
+            .unwrap()
+    };
+    core.store
+        .ask_user_decision(&conversation, &question("d1"))
+        .unwrap();
+    assert_eq!(items(&core).len(), 1);
+
+    started();
+    assert!(items(&core).is_empty());
+
+    core.store
+        .ask_user_decision(&conversation, &question("d2"))
+        .unwrap();
+    assert_eq!(items(&core)[0].subtype.as_deref(), Some("d2"));
+}
+
+#[test]
 fn attention_completion_matches_action_admission() {
     let (_dir, core, conversation) = core();
     let complete = || {

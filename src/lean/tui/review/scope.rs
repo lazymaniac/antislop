@@ -1,6 +1,6 @@
 //! The form that names what to review.
 
-use crate::lean::code_review::{Choices, Scope};
+use crate::lean::code_review::{Choices, Scope, Topic};
 use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -61,6 +61,8 @@ pub enum Field {
     Commit,
     From,
     To,
+    /// What the review looks for.
+    Topic,
     /// How many reviewers work at the same time.
     Reviewers,
     /// Whether findings of low severity are reported.
@@ -68,7 +70,7 @@ pub enum Field {
 }
 
 /// What is chosen for every kind of scope.
-const CHOICES: [Field; 2] = [Field::Reviewers, Field::Trifles];
+pub const CHOICES: [Field; 3] = [Field::Topic, Field::Reviewers, Field::Trifles];
 
 impl Field {
     pub fn label(self) -> &'static str {
@@ -78,6 +80,7 @@ impl Field {
             Self::Commit => "Commit",
             Self::From => "From",
             Self::To => "To",
+            Self::Topic => "Looks for",
             Self::Reviewers => "Reviewers",
             Self::Trifles => "Severity",
         }
@@ -95,6 +98,7 @@ pub struct ScopeForm {
     pub kind: Kind,
     /// `None` is the kind itself.
     pub focus: Option<Field>,
+    pub topic: Topic,
     /// What the user chose instead of the usual for the scope.
     reviewers: Option<u32>,
     trifles: Option<bool>,
@@ -109,10 +113,11 @@ impl ScopeForm {
     }
 
     pub fn choices(&self) -> Choices {
-        let usual = Choices::for_scope(&self.scope());
+        let usual = Choices::usual(&self.scope(), self.topic);
         Choices {
             reviewers: self.reviewers.unwrap_or(usual.reviewers),
             trifles: self.trifles.unwrap_or(usual.trifles),
+            ..usual
         }
     }
 
@@ -149,9 +154,11 @@ impl ScopeForm {
         typed.into_iter().collect()
     }
 
-    /// Puts a scope that was named elsewhere on the form.
-    pub fn fill(&mut self, scope: &Scope) {
+    /// Puts a scope that was named elsewhere on the form, for a review that
+    /// looks for `topic`.
+    pub fn fill(&mut self, scope: &Scope, topic: Topic) {
         self.focus = None;
+        self.topic = topic;
         self.kind = match scope {
             Scope::Project => Kind::Project,
             Scope::WorkingDiff => Kind::Uncommitted,
@@ -191,6 +198,7 @@ impl ScopeForm {
         self.focus = Some(field);
         let choices = self.choices();
         match field {
+            Field::Topic => self.topic = self.topic.other(),
             Field::Reviewers => self.reviewers = Some(choices.stepped(!back).reviewers),
             Field::Trifles => self.trifles = Some(!choices.trifles),
             _ => {}

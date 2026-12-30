@@ -111,10 +111,11 @@ def write():
 
 
 def answered():
-    if "independent delivery auditor" in prompt and os.path.exists(here + ".reject"):
+    # By role: the prompt of a second plan in the session is a shorter one.
+    if role == "auditor" and os.path.exists(here + ".reject"):
         finding = {"severity": "high", "text": "Not delivered"}
         return "```verdict\n" + json.dumps({"approved": False, "findings": [finding]}) + "\n```"
-    if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
+    if role in ("plan-reviewer", "auditor"):
         return "```verdict\n" + json.dumps({"approved": True, "findings": []}) + "\n```"
     if role == "planner":
         return plan()

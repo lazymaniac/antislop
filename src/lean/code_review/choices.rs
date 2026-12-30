@@ -1,7 +1,7 @@
-//! What the user chooses for a review besides its scope. Both choices may
-//! change while the review runs.
+//! What the user chooses for a review besides its scope. The number of
+//! reviewers and the severities may change while the review runs.
 
-use super::Scope;
+use super::{Scope, Topic};
 use serde::{Deserialize, Serialize};
 
 /// How many reviewers work at the same time unless the user chooses otherwise.
@@ -13,15 +13,25 @@ pub struct Choices {
     pub reviewers: u32,
     /// Whether findings of low severity are reported.
     pub trifles: bool,
+    /// What the review looks for, which stays as it was started.
+    #[serde(default, skip_serializing_if = "Topic::is_everything")]
+    pub topic: Topic,
 }
 
 impl Choices {
     /// A change is small, so trifles in it are few and cheap to fix at once. In
     /// a whole project they bury what matters.
     pub fn for_scope(scope: &Scope) -> Self {
+        Self::usual(scope, Topic::Everything)
+    }
+
+    /// A review for security reports everything: a dependency that is only a
+    /// little behind is a low finding, and all of them are to be raised.
+    pub fn usual(scope: &Scope, topic: Topic) -> Self {
         Self {
             reviewers: DEFAULT_REVIEWERS,
-            trifles: scope.is_change(),
+            trifles: scope.is_change() || topic == Topic::Security,
+            topic,
         }
     }
 
@@ -47,7 +57,7 @@ mod tests {
     fn the_steps_lead_up_and_back_through_the_same_numbers() {
         let start = Choices {
             reviewers: 1,
-            trifles: false,
+            ..Choices::for_scope(&Scope::Project)
         };
         let mut up = vec![start];
         for _ in 0..18 {
@@ -66,5 +76,6 @@ mod tests {
     fn only_a_change_reports_trifles_unless_told_so() {
         assert!(Choices::for_scope(&Scope::WorkingDiff).trifles);
         assert!(!Choices::for_scope(&Scope::Project).trifles);
+        assert!(Choices::usual(&Scope::Project, Topic::Security).trifles);
     }
 }
