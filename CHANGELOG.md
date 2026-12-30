@@ -107,6 +107,9 @@ one kind of work, and a project can replace them.
   nothing: `binary` beside `command`, and `effort` for Gemini.
 - The diff of an agent at work shows its new files too. Before, a change that
   only added files looked empty, although its card counted them.
+- On Linux, a file that an agent changed within a second of the last change to the
+  Git index keeps that change. Before, an edit that left the length of the file as
+  it was could be missing from the result, without a word.
 - A task that leaves the plan takes its agents with it. Before, their cards stayed
   on the graph and in the list of agents, and an old failure looked like a new one.
 - A message to a finished task is a correction: the task starts again, and so does

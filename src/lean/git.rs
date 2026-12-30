@@ -975,6 +975,29 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn a_snapshot_holds_an_edit_made_just_after_the_index_was_written() {
+        let dir = repo();
+        let path = dir.path();
+        // Everything happens at one time, and only the content tells the edit.
+        ok(path, &["config", "core.trustctime", "false"]).unwrap();
+        let moment = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let set_time = |file: &str| {
+            let file = std::fs::File::options().write(true).open(path.join(file));
+            file.unwrap().set_modified(moment).unwrap();
+        };
+        set_time("a.txt");
+        ok(path, &["add", "a.txt"]).unwrap();
+        set_time(".git/index");
+        std::fs::write(path.join("a.txt"), "c\n").unwrap();
+        set_time("a.txt");
+
+        let snapshot = snapshot(path, CommitPurpose::TestFixture).unwrap();
+
+        let held = ok(path, &["show", &format!("{snapshot}:a.txt")]).unwrap();
+        assert_eq!(held, "c");
+    }
+
+    #[test]
     fn snapshot_path_comparisons_preserve_modes_deletions_and_literal_names() {
         use std::os::unix::fs::PermissionsExt;
         let dir = repo();
