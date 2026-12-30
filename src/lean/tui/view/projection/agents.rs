@@ -256,6 +256,7 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
         view.audit_error = None;
     }
     if matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR | PLANNER) {
+        view.planning_stopped = false;
         let comments: Vec<_> = payload["comments"]
             .as_array()
             .into_iter()
@@ -697,6 +698,7 @@ fn finish_comment_turn(view: &mut View, comments: Vec<u64>, payload: &Value, fai
 }
 
 fn report_turn_failure(view: &mut View, role: &str, payload: &Value) {
+    view.planning_stopped = true;
     let line = format!(
         "✗ {role}: {} — {}",
         event_text(payload, "status"),

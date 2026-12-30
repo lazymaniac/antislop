@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[cfg(test)]
-mod destructive_keys_confirm;
+pub(super) mod destructive_keys_confirm;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean::tui) enum ConfirmAction {

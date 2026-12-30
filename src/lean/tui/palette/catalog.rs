@@ -11,7 +11,9 @@ pub enum Command {
     Cancel,
     Pause,
     Continue,
-    PauseOrContinue,
+    /// Whatever takes the session on: pause, resume, or what waits for the user.
+    Proceed,
+    RestartOrchestrator,
     NewConversation,
     SwitchConversation,
     Find,

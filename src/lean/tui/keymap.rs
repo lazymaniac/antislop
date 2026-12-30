@@ -16,7 +16,7 @@ const fn bind(key: char, command: Command, label: &'static str) -> Binding {
     }
 }
 
-pub(super) const GLOBAL: [Binding; 22] = [
+pub(super) const GLOBAL: [Binding; 21] = [
     bind(':', Command::Palette, "command palette"),
     bind('?', Command::Help, "help"),
     bind('i', Command::Compose, "write a message"),
@@ -39,8 +39,11 @@ pub(super) const GLOBAL: [Binding; 22] = [
         Command::TaskActions,
         "agent actions: restart orchestrator/worker or unblock",
     ),
-    bind(' ', Command::PauseOrContinue, "pause / continue"),
-    bind('R', Command::Resume, "resume plan"),
+    bind(
+        ' ',
+        Command::Proceed,
+        "next step: pause, continue, resume or answer",
+    ),
     bind('X', Command::Cancel, "cancel work (asks first)"),
     bind('x', Command::Reject, "reject proposed plan"),
     bind('C', Command::Config, "configuration"),
@@ -52,6 +55,16 @@ pub(super) const GLOBAL: [Binding; 22] = [
     bind('y', Command::Copy, "copy selection (drag or double click)"),
     bind('q', Command::Quit, "quit; daemon work continues"),
 ];
+
+/// Keys that did something in an earlier version, and what does it now.
+const MOVED: [(char, &str); 1] = [('R', "Space resumes a plan")];
+
+/// What replaced a key that does nothing any more.
+pub(super) fn moved(key: KeyEvent) -> Option<&'static str> {
+    let ch = plain_char(key)?;
+    let moved = MOVED.iter().find(|(key, _)| *key == ch);
+    moved.map(|(_, now)| *now)
+}
 
 pub(super) type Keys = &'static [(char, &'static str)];
 

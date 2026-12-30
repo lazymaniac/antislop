@@ -1053,17 +1053,23 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| `:` | command palette | `p` | open plan |
-| `?` | help for this screen | `h` | plan history |
-| `i` | write a message | `I` | answer interview |
-| `w` | Workbench | `u` | task actions |
-| `/` | search here | `Space` | pause / continue |
-| `F` | search history | `R` | resume plan |
-| `n` | new session | `X` | cancel work (asks first) |
-| `o` | switch session | `x` | reject proposed plan |
+| `:` | command palette | `Space` | next step: pause, continue, resume or answer |
+| `?` | help for this screen | `u` | task actions |
+| `i` | write a message | `p` | open plan |
+| `w` | Workbench | `h` | plan history |
+| `/` | search here | `x` | reject proposed plan |
+| `F` | search history | `X` | cancel work (asks first) |
+| `n` | new session | `I` | answer interview |
+| `o` | switch session | `M` | agents of this goal |
 | `O` | open projects | `C` | configuration |
-| `y` | copy selection | `M` | agents of this goal |
-| `q` | quit; daemon work continues | `J` | what needs you, in every session |
+| `y` | copy selection | `J` | what needs you, in every session |
+| `q` | quit; daemon work continues | | |
+
+`Space` takes the session one step on. It pauses work that runs, and continues
+paused work. When nothing runs, it opens the question or the plan that waits for
+you, resumes a plan that stopped, shows how to go on with a stopped task, or
+restarts an orchestrator or planner that failed. The bottom row says which of
+these it does now.
 
 `J` lists the decisions, stopped agents and questions that wait for you in any
 session of the open projects, and jumps to the one you pick. `F9` opens the same

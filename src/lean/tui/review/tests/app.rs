@@ -40,14 +40,14 @@ fn assert_keys_stay(app: &mut App) {
 #[test]
 fn workbench_and_canvas_keys_stop_at_the_visible_screen() {
     let (mut app, updates) = connected();
-    app.view.plan = Some("p".into());
+    app.view.after = 1;
     on_workbench(&mut app);
     assert!(app.key(key_press(KeyCode::Char(' '))));
     assert!(notices(&updates) > 0, "Space does not pause without it");
 
     for surface in [on_workbench, on_canvas] {
         let (mut app, updates) = connected();
-        app.view.plan = Some("p".into());
+        app.view.after = 1;
         surface(&mut app);
         open(&mut app);
         assert_keys_stay(&mut app);

@@ -24,7 +24,7 @@ fn control(app: &mut App, ch: char) -> bool {
     app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
 }
 
-fn daemon_app() -> (App, Receiver<Value>, tempfile::TempDir) {
+pub(in crate::lean::tui) fn daemon_app() -> (App, Receiver<Value>, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(directory.path())).unwrap();
     let (sent, requests) = channel();
@@ -52,7 +52,7 @@ fn nothing_sent(requests: &Receiver<Value>) {
     );
 }
 
-fn one_sent(requests: &Receiver<Value>) -> Value {
+pub(in crate::lean::tui) fn one_sent(requests: &Receiver<Value>) -> Value {
     let request = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     nothing_sent(requests);
     request

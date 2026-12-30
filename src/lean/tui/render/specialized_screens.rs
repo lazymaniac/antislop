@@ -426,11 +426,6 @@ impl App {
         if super::direction::keybar(self, frame, footer, theme, head) {
             return;
         }
-        let pause = if self.view.paused {
-            "space continue"
-        } else {
-            "space pause"
-        };
         // The row names the keys as they behave here and now, and it reads the
         // head's own claim so it can never promise a key the head took. Enter
         // has two owners here: the queued head answers with it while it holds
@@ -463,7 +458,6 @@ impl App {
                 KeyModifiers::NONE,
             ),
             confirm,
-            (pause, KeyCode::Char(' '), KeyModifiers::NONE),
         ];
         if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
             hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
@@ -474,6 +468,10 @@ impl App {
                 "a follow agents"
             };
             hints.insert(3, (follow, KeyCode::Char('a'), KeyModifiers::NONE));
+        }
+        // A narrow row drops its last keys, and this one matters most.
+        if let Some((_, step)) = self.next_step() {
+            hints.insert(1, (step, KeyCode::Char(' '), KeyModifiers::NONE));
         }
         let room = super::clear_of_mode_badge(footer, frame.area()).width;
         super::direction::hold_enter(self, claimed, &mut hints, room);

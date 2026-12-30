@@ -42,7 +42,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
 
-Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` next step (pause, continue, resume, or open what waits), `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
 
 ---
 
@@ -1110,7 +1110,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Once the modal closes, the queued decisions are immediately visible and actionable at the Direction Dock head.
 
 ### `UI-MO-003`: Workflow Controls — Pause/Continue, Cancel & Resume Preserving Drafts
-- **Component / Surface:** Global Workflow Controls (`Space`, `X`, `R`)
+- **Component / Surface:** Global Workflow Controls (`Space`, `X`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`; Unrestricted vs. `policy.single_agent`.
 - **Preconditions:** Active running session with a worker PTY running and an unsent composer draft.
@@ -1118,9 +1118,9 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Pause workflow via `Space` (or Command Palette / clicking keybar); observe header status (`paused`) and verify draft & worker PTY handle remain intact.
   2. Continue workflow via `Space`; observe header returns to `running`.
   3. Cancel workflow via `X` and confirm with `y`; observe clean cancellation without discarding unsent drafts.
-  4. Resume a resumable plan via `R`.
+  4. Resume a resumable plan via `Space`; press the retired `R` and observe the notice that names `Space`.
 - **Expected Design Results:**
-  1. Pause/Continue/Cancel/Resume update header status and work unit states promptly, respect manual control, and preserve unsent drafts and PTY state cleanly.
+  1. The keybar names what `Space` does now (`space pause`, `space continue`, `space resume plan`, …). Pause/Continue/Cancel/Resume update header status and work unit states promptly, respect manual control, and preserve unsent drafts and PTY state cleanly.
   2. Under `policy.single_agent`, queued roles clearly indicate waiting/coordination state without falsely showing failure.
 
 ### `UI-MO-004`: Daemon Restart / Disconnect Mid-Session — Interrupted Turns & Zero Draft Loss

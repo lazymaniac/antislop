@@ -21,9 +21,17 @@ fn keyed(label: &str, command: Command) -> String {
 fn extended_command_items() -> Vec<(String, Action)> {
     let mut items = command_items();
     items.extend([
+        ("Pause all work".into(), Action::Run(Command::Pause)),
         (
-            keyed("Pause / continue execution", Command::PauseOrContinue),
-            Action::Run(Command::PauseOrContinue),
+            "Continue paused work".into(),
+            Action::Run(Command::Continue),
+        ),
+        (
+            keyed(
+                "Next step: pause, continue, resume or answer",
+                Command::Proceed,
+            ),
+            Action::Run(Command::Proceed),
         ),
         (
             keyed("Cancel current work", Command::Cancel),

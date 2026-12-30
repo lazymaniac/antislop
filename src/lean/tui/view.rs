@@ -549,6 +549,8 @@ pub struct View {
     pub reviews: HashMap<String, Vec<String>>,
     /// Raw failure of the current plan’s final audit, cleared when it restarts.
     pub audit_error: Option<String>,
+    /// The last turn of the orchestrator or the planner failed.
+    pub planning_stopped: bool,
     /// The user paused new plan work.
     pub paused: bool,
     /// CLI approvals are handled autonomously where possible.

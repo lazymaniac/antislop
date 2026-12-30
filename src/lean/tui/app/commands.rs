@@ -2,12 +2,14 @@ use super::super::*;
 use super::confirm::{ConfirmAction, linked};
 use crate::lean::preferences::{Kept, Preferences};
 
+mod proceed;
 mod recovery;
 
 impl App {
     /// Runs a workflow action routed from the keyboard or command palette.
     /// Typed text is always chat.
     pub fn run_workflow(&mut self, command: Command) {
+        let command = self.meant(command);
         self.release_opened(command);
         match command {
             Command::InterviewQuestion => self.open_interview_answer(),
@@ -17,12 +19,15 @@ impl App {
             Command::Resume => self.resume_plan(),
             Command::Cancel if self.has_work() => self.request_cancel(),
             Command::Cancel => self.notice = Some("✗ there is nothing to cancel".into()),
-            Command::Pause | Command::Continue | Command::PauseOrContinue if !self.has_work() => {
+            Command::Pause | Command::Continue if !self.has_work() => {
                 self.notice = Some("✗ there is nothing to pause".into());
             }
             Command::Pause => self.set_paused(true),
             Command::Continue => self.set_paused(false),
-            Command::PauseOrContinue => self.set_paused(!self.view.paused),
+            Command::RestartOrchestrator => self.restart_orchestrator(),
+            Command::Proceed => {
+                self.notice = Some("Nothing is running or stopped. Press i to write.".into());
+            }
             Command::Config => self.open_config(),
             Command::TaskActions => self.open_unblock(None),
             Command::ApprovalsSupervised => self.set_approval_mode("supervised"),
@@ -58,8 +63,7 @@ impl App {
         self.view.plan.is_some()
             || !self.view.tasks.is_empty()
             || self.view.paused
-            || (self.view.after > 0 && !self.view.idle)
-            || self.view.agents.values().any(|agent| agent.running)
+            || self.is_running()
     }
 
     /// Starts with the look the user chose last, and remembers the next one.

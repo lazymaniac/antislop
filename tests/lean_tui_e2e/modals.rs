@@ -1134,7 +1134,7 @@ fn pty_handle_alive(tui: &mut Foreground, marker: &str) {
     settle(tui);
 }
 
-/// Space pauses and continues, `X` cancels and `R` resumes, preserving
+/// Space pauses, continues and resumes and `X` cancels, preserving
 /// unsent composer drafts and keeping the live worker PTY handle intact across
 /// pause/continue.
 fn workflow_controls() {
@@ -1230,8 +1230,12 @@ fn workflow_controls() {
     tui.wait_text(DRAFT);
     escape(&mut tui);
 
-    // 4. `R` resumes the resumable plan, keeping the draft and launching a live PTY again.
+    // 4. Space resumes the stopped plan, keeping the draft and launching a
+    // live PTY again. The key that did it before names it.
     tui.key(b"R");
+    tui.wait_text("Space resumes a plan");
+    tui.wait_text("space resume plan");
+    tui.key(b" ");
     tui.wait_text("running ·");
     tui.key(b"i");
     tui.wait_text(DRAFT);
@@ -2063,10 +2067,10 @@ fn diff_plan_dock_pointer_matrix() {
     escape(&mut tui);
     gone(&mut tui, HELP_MARKER);
 
-    // Click `space pause` on the bottom keybar -> pauses workflow (`paused ·`).
-    let (pause_x, pause_y) = tui.wait_text("space pause");
-    tui.click(pause_x + 1, pause_y);
-    tui.wait_text("paused ·");
+    // Click what Space does on the bottom keybar -> opens the plan that waits.
+    let (step_x, step_y) = tui.wait_text("space review plan");
+    tui.click(step_x + 1, step_y);
+    tui.wait_text("review before execution");
 
     quit(tui, &mut fixture);
 }

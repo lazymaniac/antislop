@@ -922,7 +922,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
         "needs_user"
     );
     app.key(key_press(KeyCode::Char(':')));
-    for ch in "pause".chars() {
+    for ch in "continue paused".chars() {
         app.key(key_press(KeyCode::Char(ch)));
     }
     app.key(key_press(KeyCode::Enter));
@@ -1232,7 +1232,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         app.view.paused
     });
     app.key(key_press(KeyCode::Char(':')));
-    for ch in "pause".chars() {
+    for ch in "continue paused".chars() {
         app.key(key_press(KeyCode::Char(ch)));
     }
     app.key(key_press(KeyCode::Enter));

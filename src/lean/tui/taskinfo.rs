@@ -223,7 +223,7 @@ pub fn card_meta(
 }
 
 /// What the viewer can do next, naming only keys the frontend really
-/// handles: R resumes a settled plan, `u`
+/// handles: Space resumes a settled plan, `u`
 /// opens unblock, `c` comments, Enter opens details.
 pub fn next_step(view: &View, row: &TaskRow) -> String {
     match row.status.as_str() {
@@ -242,13 +242,13 @@ pub fn next_step(view: &View, row: &TaskRow) -> String {
         status::WORKING => "next: the worker is running; Enter opens its details".to_owned(),
         status::REVIEWING => "next: the reviewer is checking; Enter opens its details".to_owned(),
         status::WAITING => {
-            "next: finish the login or wait out the limit, then R resumes".to_owned()
+            "next: finish the login or wait out the limit, then Space resumes".to_owned()
         }
         status::FAILED | status::NEEDS_USER => {
-            "next: u unblocks, c comments; R resumes once the plan settles".to_owned()
+            "next: u unblocks, c comments; Space resumes once the plan settles".to_owned()
         }
         status::APPROVED => format!("done: {}", integration_label(row)),
-        _ => "next: R resumes".to_owned(),
+        _ => "next: Space resumes".to_owned(),
     }
 }
 

@@ -69,7 +69,7 @@ fn a_field_under_the_attention_list_shows_no_cursor() {
 #[test]
 fn an_action_without_a_surface_leaves_the_screen_up() {
     for filter in [
-        "Pause / continue",
+        "Pause all",
         "Cancel current",
         "accept proposed",
         "hold / release",

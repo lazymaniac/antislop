@@ -361,7 +361,7 @@ impl App {
     fn uncover_for(&mut self, action: &Action) {
         let stays = match action {
             Action::SwitchConversation { .. } | Action::OpenProject(_) => true,
-            Action::Run(command) => draws_no_surface(*command),
+            Action::Run(command) => draws_no_surface(self.meant(*command)),
             _ => false,
         };
         if !stays && let Some(review) = self.review.as_mut() {
@@ -516,7 +516,9 @@ fn draws_no_surface(command: Command) -> bool {
             | Command::Attention
             | Command::Pause
             | Command::Continue
-            | Command::PauseOrContinue
+            | Command::Proceed
+            | Command::Resume
+            | Command::RestartOrchestrator
             | Command::Cancel
             | Command::ChooseAgents
             | Command::AcceptPlan

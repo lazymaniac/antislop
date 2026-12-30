@@ -105,7 +105,9 @@ fn typed_commands_are_selectable_from_the_palette() {
         ("accept", Command::AcceptPlan),
         ("reject", Command::Reject),
         ("unblock", Command::TaskActions),
-        ("pause", Command::PauseOrContinue),
+        ("pause", Command::Pause),
+        ("continue paused", Command::Continue),
+        ("next step", Command::Proceed),
     ] {
         palette.query = query.into();
         assert!(
@@ -636,7 +638,7 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
     assert!(rendered2.contains("attach an image from the system clipboard"));
     assert!(rendered2.contains("remove the latest pending image"));
     assert!(rendered2.contains("cancel work"));
-    assert!(rendered2.contains("pause / continue"));
+    assert!(rendered2.contains("next step: pause"));
     assert!(rendered2.contains("always sent as chat"));
     assert!(rendered2.contains("search conversation"));
     assert!(rendered2.contains("command palette"));
@@ -693,7 +695,7 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
         "switch session",
         "open projects",
         "plan history",
-        "pause / continue",
+        "next step: pause, continue",
         "reject proposed plan",
         "Ctrl+Y",
         "Ctrl+C",

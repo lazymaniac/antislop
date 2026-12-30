@@ -22,7 +22,7 @@ fn plan_hint(proposed: bool, resumable: bool) -> &'static str {
     if proposed {
         "Plan review · "
     } else if resumable {
-        "R resume plan · "
+        "Space resume plan · "
     } else {
         ""
     }

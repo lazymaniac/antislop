@@ -3295,7 +3295,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     assert!(text2.contains("attach an image from the system clipboard"));
     assert!(text2.contains("remove the latest pending image"));
     assert!(text2.contains("cancel work"));
-    assert!(text2.contains("pause / continue"));
+    assert!(text2.contains("next step: pause"));
     assert!(text2.contains("always sent as chat"));
     assert!(text2.contains("search conversation"));
     assert!(text2.contains("command palette"));

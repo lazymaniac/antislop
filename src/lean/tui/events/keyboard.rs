@@ -110,6 +110,10 @@ impl App {
         if let Some(binding) = keymap::global(key) {
             return self.run_global(binding.command);
         }
+        if let Some(now) = keymap::moved(key) {
+            self.notice = Some(now.into());
+            return true;
+        }
         self.route_base_movement(key)
     }
 
