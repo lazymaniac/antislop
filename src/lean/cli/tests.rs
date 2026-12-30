@@ -94,6 +94,6 @@ fn chat_says_where_a_prepared_code_review_starts() {
         "payload":{"scope":{"commit":"HEAD~1"},"note":"That commit."}});
     let line = presentation::describe(&event).unwrap();
     assert!(line.contains("commit `HEAD~1`"), "{line}");
-    assert!(line.contains("terminal UI with /code-review"), "{line}");
+    assert!(line.contains("terminal UI with /review"), "{line}");
     assert!(line.contains("written report without the list"), "{line}");
 }

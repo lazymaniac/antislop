@@ -5,15 +5,23 @@ use super::{Check, Source, manifests::ecosystem_of};
 use crate::config::review_risks::{code_review_use, effective, render_check, shipped};
 use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::lean::prompts;
+use std::collections::HashSet;
 
 /// The check that follows the code of the whole scope across its files.
 pub(super) const SECURITY_GATE: &str = "gate:security";
+/// What is left of the gate for security and performance beside it.
+pub(super) const PERFORMANCE_GATE: &str = "gate:performance";
 const KIND: WorkKind = WorkKind::SecurityPerformance;
 /// Secrets are written down in documents as well.
 const SECRETS: &str = "S008";
 /// The checks whose findings ask for a newer version: a dependency that is
 /// behind, and one that is known to be unsafe.
 pub const UPGRADE_CHECKS: [&str; 2] = ["D001", "D002"];
+
+/// The shipped risks that the weaknesses and the dependency checks ask about.
+const ASKED_ANYWAY: [&str; 9] = [
+    "R051", "R052", "R053", "R054", "R055", "R056", "R058", "R061", "R416",
+];
 
 /// The id of a check, the problem and how to look for it.
 type Asked = (&'static str, &'static str, &'static str);
@@ -126,6 +134,25 @@ pub(super) fn security_checks(config: &Config) -> Vec<Check> {
         used: CodeReviewUse::Code,
         ..check(asked, Source::Dependency)
     }));
+    checks
+}
+
+/// The checks of a review for quality and security in one, each question once.
+/// A risk that the project worded anew stays beside the weaknesses.
+pub(super) fn with_security(mut checks: Vec<Check>, config: &Config) -> Vec<Check> {
+    let shipped = shipped().get(&KIND).into_iter().flatten().map(render_check);
+    let repeated: HashSet<(String, String)> = shipped
+        .filter(|(id, _)| ASKED_ANYWAY.contains(&id.as_str()))
+        .collect();
+    checks.retain(|check| !repeated.contains(&(check.id.clone(), check.text.clone())));
+    let combined = |check: &&mut Check| check.source == Source::Gate(KIND);
+    for gate in checks.iter_mut().filter(combined) {
+        gate.id = PERFORMANCE_GATE.into();
+        gate.text = prompts::PERFORMANCE_GATE_CHECK.into();
+    }
+    let known: HashSet<String> = checks.iter().map(|check| check.id.clone()).collect();
+    let added = security_checks(config).into_iter();
+    checks.extend(added.filter(|check| !known.contains(&check.id)));
     checks
 }
 

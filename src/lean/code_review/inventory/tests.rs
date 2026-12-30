@@ -258,9 +258,13 @@ fn a_check_stored_without_its_use_still_judges_every_file() {
     assert_eq!(read.used, CodeReviewUse::All);
 }
 
-fn security_checks_of(config: &Config, paths: &[&str]) -> Vec<Check> {
+fn checks_about(topic: Topic, config: &Config, paths: &[&str]) -> Vec<Check> {
     let reviewed = Reviewed::new(&Scope::Project, &files(paths));
-    inventory(config, reviewed.about(Topic::Security)).unwrap()
+    inventory(config, reviewed.about(topic)).unwrap()
+}
+
+fn security_checks_of(config: &Config, paths: &[&str]) -> Vec<Check> {
+    checks_about(Topic::Security, config, paths)
 }
 
 #[test]
@@ -275,7 +279,7 @@ fn a_security_review_asks_about_weaknesses_and_dependencies_only() {
     assert_eq!(ids(&checks, |s| matches!(s, Source::Gate(_))), gate);
     assert_eq!(checks.len(), 14 + 3 + 1, "nothing else is asked");
     assert_eq!(Topic::of(&checks), Topic::Security);
-    assert_eq!(Topic::of(&checks_of(&config)), Topic::Everything);
+    assert_eq!(Topic::of(&checks_of(&config)), Topic::Quality);
     for check in checks.iter().filter(|check| check.id != "gate:security") {
         let title = check_title(&check.id, Some(check.source), &check.text);
         assert!(
@@ -283,6 +287,54 @@ fn a_security_review_asks_about_weaknesses_and_dependencies_only() {
             "how to look is no title: {title}"
         );
     }
+}
+
+#[test]
+fn quality_and_security_in_one_review_ask_each_question_once() {
+    let own = custom_risk("security_performance", "R950");
+    let commands = "[verification]\ncommands = [\"cargo test\"]\n";
+    let config = config_with(&(commands.to_owned() + &own));
+    let paths = ["a.rs", "Cargo.toml", "README.md"];
+    let all = |topic| ids(&checks_about(topic, &config, &paths), |_| true);
+    let checks = checks_about(Topic::Both, &config, &paths);
+    assert_eq!(ids(&checks, |_| true).len(), checks.len(), "no id repeats");
+    assert_eq!(Topic::of(&checks), Topic::Both);
+
+    let both = all(Topic::Both);
+    let set = |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).into()).collect() };
+    assert_eq!(&all(Topic::Security) - &both, set(&[]));
+    let asked_by_security = set(&[
+        "R051",
+        "R052",
+        "R053",
+        "R054",
+        "R055",
+        "R056",
+        "R058",
+        "R061",
+        "R416",
+        "gate:security-performance-audit",
+    ]);
+    assert_eq!(&all(Topic::Quality) - &both, asked_by_security);
+    let added = &(&both - &all(Topic::Quality)) - &all(Topic::Security);
+    assert_eq!(added, set(&["gate:performance"]));
+    let gate = checks.iter().find(|check| check.id == "gate:performance");
+    let gate = gate.unwrap();
+    let title = check_title(&gate.id, Some(gate.source), &gate.text);
+    assert_eq!(title, "Performance Audit");
+    assert!(!gate.text.contains("secrets"));
+}
+
+#[test]
+fn a_risk_that_the_project_worded_anew_is_asked_beside_the_weaknesses() {
+    let own = custom_risk("security_performance", "R052");
+    let checks = checks_about(Topic::Both, &config_with(&own), &["a.rs"]);
+    let asked: Vec<&str> = checks
+        .iter()
+        .filter(|check| check.id == "R052")
+        .map(|check| check.text.as_str())
+        .collect();
+    assert_eq!(asked, ["Own How to check: Look"]);
 }
 
 #[test]

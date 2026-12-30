@@ -198,7 +198,7 @@ impl ScopeForm {
         self.focus = Some(field);
         let choices = self.choices();
         match field {
-            Field::Topic => self.topic = self.topic.other(),
+            Field::Topic => self.topic = self.topic.turned(back),
             Field::Reviewers => self.reviewers = Some(choices.stepped(!back).reviewers),
             Field::Trifles => self.trifles = Some(!choices.trifles),
             _ => {}

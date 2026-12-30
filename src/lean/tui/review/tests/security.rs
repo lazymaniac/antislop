@@ -69,6 +69,13 @@ fn a_held_enter_does_not_start_what_the_command_checked() {
 #[test]
 fn the_command_shows_the_security_review_that_the_session_holds() {
     let mut app = asked();
+    read(&mut app, Some(holding("both", "complete")));
+    assert!(
+        !screen(&mut app).on_scope_step(),
+        "it asked about security too"
+    );
+
+    let mut app = asked();
     read(&mut app, Some(holding("security", "complete")));
     assert!(!screen(&mut app).on_scope_step());
     let drawn = lines(&mut app, (120, 20)).join("\n");
@@ -106,4 +113,21 @@ fn another_topic_needs_another_check() {
         panic!("{act:?}");
     };
     assert_eq!(topic, Topic::Security);
+}
+
+#[test]
+fn quality_and_security_are_chosen_together() {
+    let mut app = asked();
+    read(&mut app, None);
+    let form = &mut screen(&mut app).form;
+    form.choose(Field::Topic, false);
+    assert_eq!(form.topic, Topic::Both);
+    assert!(
+        !form.choices().trifles,
+        "a whole project would bury the rest"
+    );
+    let drawn = lines(&mut app, (120, 20)).join("\n");
+    for expected in ["Quality and security review", "< quality and security >"] {
+        assert!(drawn.contains(expected), "{expected:?} missing in\n{drawn}");
+    }
 }

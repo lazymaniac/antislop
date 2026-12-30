@@ -178,9 +178,10 @@ work on it at once](#who-works-on-it).
 
 ### Opening it
 
-- Type `/code-review` in the composer. It opens the review screen and sends
-  nothing to the agents.
-- Choose "Code review: choose the scope and start" in the actions menu (`:`).
+- Type `/review` in the composer. It opens the review screen and sends nothing to
+  the agents.
+- Choose "Code review: look for quality, security or both" in the actions menu
+  (`:`).
 - Accept the offer. The first session of a repository that holds source code asks
   "Review the whole project?" above the composer. It takes no key until you focus
   it with `Tab` on an empty composer, or click it. "Show the scope and checks
@@ -190,7 +191,7 @@ work on it at once](#who-works-on-it).
 - Ask in chat, before a scope is confirmed. The orchestrator fills in the review
   screen with the scope you named and starts nothing. The screen opens by itself
   when it would cover nothing and you have no unsent text; otherwise a notice
-  names `/code-review`. A request that also asks for changes, or asks for a
+  names `/review`. A request that also asks for changes, or asks for a
   written report without a list of findings, runs as a planned task instead.
   `antislop chat` has no review screen: it says what was prepared, and you can
   ask there for the written report.
@@ -302,7 +303,7 @@ Three things are up to you, two of them also while the review runs:
 | Choice | On the scope step | On the other tabs |
 |---|---|---|
 | How many reviewers work at once. It starts at 16 and has no upper limit. Each one runs a program of its own, which takes memory and the quota of your provider. | "Reviewers", `←`/`→` | `+` and `-` |
-| What the review looks for: everything, or [security](#security-review) only. It stays as it was when the review starts. | "Looks for", `←`/`→` | |
+| What the review looks for: quality, [security](#security-review), or both. It stays as it was when the review starts. | "Looks for", `←`/`→` | |
 | Whether agents report findings of low severity. A review of the whole project, a path or a symbol leaves them out at first, because there they bury what matters; a review of a change reports them. | "Severity", `←`/`→` | `s` |
 
 A higher number seats more reviewers at once. After a lower one, each reviewer
@@ -399,11 +400,17 @@ version started in sessions of their own go on there.
 
 A security review works like a code review and has the same screen, but asks two
 other questions: is there a weakness in the code, and is a dependency behind or
-unsafe? Type `/security-review`, or choose "Security review: find weaknesses and
-bring dependencies up to date" in the actions menu (`:`). The whole project is
-checked at once; press `Enter` to start, or choose another scope first. A session
-that already holds a finished code review keeps it, and the security review starts
-in a new session.
+unsafe? Open the review screen with `/review`, set "Looks for" to "security" and
+press `Enter` to check the scope and again to start. `/security-review` does the
+first steps for the whole project. A session that already holds a finished code
+review keeps it, and the security review starts in a new session.
+
+"quality and security" asks both kinds of questions in one review. What both would
+ask is asked once: the risks of the kind `security_performance` that repeat a check
+below are left out, and one agent follows security through the scope while another
+follows performance. A whole project reports no findings of low severity then,
+which includes a dependency that is only a little behind; set "Severity" to "all,
+also low" to see those too.
 
 | Checks | What they look for |
 |---|---|

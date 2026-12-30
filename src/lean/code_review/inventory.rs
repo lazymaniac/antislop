@@ -1,7 +1,7 @@
 //! The checks a review runs, collected from the sources that define them.
 
 use super::brief::SIZE_CHECK;
-use super::security::{SECURITY_GATE, security_checks};
+use super::security::{PERFORMANCE_GATE, SECURITY_GATE, security_checks, with_security};
 use super::{Reviewed, Topic};
 use crate::config::review_risks::{code_review_use, effective, problem_of, shipped};
 use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
@@ -84,14 +84,15 @@ impl Check {
 /// including the ones the configuration switched off.
 pub fn inventory(config: &Config, reviewed: Reviewed) -> Result<Vec<Check>> {
     let mut checks = match reviewed.topic {
-        Topic::Everything => all_checks(config)?,
+        Topic::Quality => quality_checks(config)?,
         Topic::Security => security_checks(config),
+        Topic::Both => with_security(quality_checks(config)?, config),
     };
     checks.retain(|check| reviewed.fits(check));
     Ok(checks)
 }
 
-fn all_checks(config: &Config) -> Result<Vec<Check>> {
+fn quality_checks(config: &Config) -> Result<Vec<Check>> {
     let mut checks: Vec<Check> = size_checks(&config.code_size).collect();
     checks.extend(command_checks(&config.verification.commands));
     for kind in WorkKind::ALL {
@@ -232,8 +233,10 @@ fn size_title(id: &str) -> String {
 }
 
 fn gate_title(id: &str) -> String {
-    if id == SECURITY_GATE {
-        return prompts::SECURITY_AUDIT_TITLE.to_owned();
+    match id {
+        SECURITY_GATE => return prompts::SECURITY_AUDIT_TITLE.to_owned(),
+        PERFORMANCE_GATE => return prompts::PERFORMANCE_AUDIT_TITLE.to_owned(),
+        _ => {}
     }
     let name = id.trim_start_matches("gate:");
     let known = GATES.iter().find(|gate| gate.id == name);

@@ -27,7 +27,7 @@ impl Reviewed {
             code: files.is_empty() || documents < files.len(),
             documents: documents > 0,
             manifests: files.iter().any(|file| ecosystem_of(&file.path).is_some()),
-            topic: Topic::Everything,
+            topic: Topic::Quality,
         }
     }
 

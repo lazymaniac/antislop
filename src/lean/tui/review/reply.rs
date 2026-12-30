@@ -69,8 +69,7 @@ pub struct ReviewInfo {
 
 impl ReviewInfo {
     pub fn topic(&self) -> Topic {
-        self.choices
-            .map_or(Topic::Everything, |choices| choices.topic)
+        self.choices.map_or(Topic::Quality, |choices| choices.topic)
     }
 }
 

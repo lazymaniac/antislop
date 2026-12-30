@@ -565,13 +565,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Confirm the scope. In the popup press `Esc`, confirm the scope again, change the choice with `Space`, `a` and `0`, give an agent another profile with `p`, and press `Enter`. While the plan is written, press `M` (or press `:` and filter for `agents`) and change the choice again.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
-  4. In a new session (`n`) ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/code-review` and press `Enter`.
+  4. In a new session (`n`) ask in the composer for a review of one file. When the agent has answered, hide the code review screen with `Esc`, type `/review` and press `Enter`.
 - **Expected Design Results:**
   1. The popup opens with the suggested agents chosen and their reasons shown. `Esc` returns to the scope, which still waits; Each row shows the profile of its agent. `Enter` saves changed profiles in the configuration file and then confirms the scope together with the choice; when saving fails, the popup stays and says why. Once planning has started, the agents that prepare the plan are greyed out.
   2. The plan holds the options tasks and quality gates of the chosen agents only, and the final audit runs only when chosen, also after a replay in the UI. The composer header shows `Direct execution` while `/direct` is written.
   3. `/direct` bypasses the options stage, the plan review and the quality gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
-  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/code-review`. `/code-review` opens the screen with that scope.
+  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/review`. `/review` opens the screen with that scope.
 
 ### `UI-ED-004`: Large Paste, Sanitization & Image Attachments (Drop & Clipboard)
 - **Component / Surface:** Paste Handler & Image Attachment Controls
@@ -1161,13 +1161,13 @@ area has its own range of numbers, so the numbering has gaps on purpose: `001–
 scope step, `020–039` findings, `040–059` coverage, `060–079` fixes, `080–089`
 summary and `090–099` first-open offer.
 
-### Additional case `UI-RV-001`: `/code-review` Opens the Scope Step
+### Additional case `UI-RV-001`: `/review` Opens the Scope Step
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
 - **User Actions:**
-  1. Type `/code-review` in the composer and press `Enter`.
+  1. Type `/review` in the composer and press `Enter`.
   2. Press `Esc`.
 - **Expected Design Results:**
   1. The screen `Code review / scope` opens with `< Whole project >`, `[ Check scope ]` and the hint `Enter check, again starts`.
@@ -1179,16 +1179,16 @@ summary and `090–099` first-open offer.
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
 - **User Actions:**
-  1. Leave the composer, open the actions menu (`:`), filter for `Code review: choose` and press `Enter`.
+  1. Leave the composer, open the actions menu (`:`), filter for `Code review: look` and press `Enter`.
 - **Expected Design Results:**
-  1. The entry reads `Code review: choose the scope and start`.
+  1. The entry reads `Code review: look for quality, security or both`.
   2. The scope step opens with `< Whole project >`.
 
 ### Additional case `UI-RV-003`: Check the Scope, Then Start
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step press `Enter`.
   2. Release the key for two seconds and press `Enter` again.
@@ -1200,7 +1200,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`; keyboard with key repeat.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step hold `Enter` down past the answer of the check.
 - **Expected Design Results:**
@@ -1211,7 +1211,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
   1. Choose `< Path >` with `→`, press `Tab` and type `no/such/dir`.
   2. Press `Enter`, wait two seconds and press `Enter` again.
@@ -1223,10 +1223,10 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/code-review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step type `q 123hspzt`, choose `< Path >`, press `Tab` and type it again.
-  2. Press `Esc` and open the screen with `/code-review`.
+  2. Press `Esc` and open the screen with `/review`.
 - **Expected Design Results:**
   1. The characters run no command of the app (nothing quits or pauses); in the path field they appear as text.
   2. The reopened screen still shows `< Path >` and the typed text.
@@ -1365,7 +1365,7 @@ summary and `090–099` first-open offer.
 - **Preconditions:** As for UI-RV-040, with a source file that cannot be read and another session that holds a paused plan.
 - **User Actions:**
   1. Start the review, quit the TUI and let the daemon die and start again.
-  2. Open the screen with `/code-review` and go to `2 Coverage`.
+  2. Open the screen with `/review` and go to `2 Coverage`.
   3. Press `Ctrl+R` and let the command finish.
 - **Expected Design Results:**
   1. The review reads `interrupted` and offers `ctrl+r continue`.
@@ -1378,7 +1378,7 @@ summary and `090–099` first-open offer.
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. `[verification]` has two commands, which pass.
 - **User Actions:**
-  1. Start a review with `/code-review`, `Enter` to check the scope and `Enter` again, open `2 Coverage` and press `g`.
+  1. Start a review with `/review`, `Enter` to check the scope and `Enter` again, open `2 Coverage` and press `g`.
   2. Press `/`, type `new.rs` and press `Enter`.
   3. Press `Home`, `Enter` and `End`.
 - **Expected Design Results:**
@@ -1424,7 +1424,7 @@ summary and `090–099` first-open offer.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The agent that writes the summary fails.
 - **User Actions:**
   1. Review the uncommitted changes and open `2 Coverage` and the conversation.
-  2. Restart with an agent that works, open the screen with `/code-review` and go to `2 Coverage`.
+  2. Restart with an agent that works, open the screen with `/review` and go to `2 Coverage`.
   3. Press `Ctrl+R`.
 - **Expected Design Results:**
   1. Coverage reads `not written` and the conversation `Summary not written`, both with the raw reason.

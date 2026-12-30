@@ -209,7 +209,7 @@ impl ReviewScreen {
         self.renewing = true;
         self.scroll = 0;
         self.last_enter = Some(now);
-        self.edit(|form| form.fill(&Scope::Project, Topic::Everything));
+        self.edit(|form| form.fill(&Scope::Project, Topic::Quality));
         self.begin_check()
     }
 
@@ -217,7 +217,7 @@ impl ReviewScreen {
     /// screen already shows one. As with an accepted offer, a held Enter does
     /// not start it.
     pub fn look_for_security(&mut self, now: Instant, paused: bool) -> Act {
-        if self.topic() == Topic::Security || self.starting() {
+        if self.topic().includes_security() || self.starting() {
             return Act::None;
         }
         self.last_enter = Some(now);
@@ -277,7 +277,7 @@ impl ReviewScreen {
             return Act::None;
         }
         self.prepared = requested.seq;
-        self.form.fill(&requested.scope, Topic::Everything);
+        self.form.fill(&requested.scope, Topic::Quality);
         self.check = ScopeCheck::Unchecked;
         self.bring_up_once_read(paused)
     }
@@ -291,7 +291,7 @@ impl ReviewScreen {
         if let Held::Review(review) = &self.held {
             // The security review was asked for before it was known that the
             // session holds one.
-            if review.topic() == Topic::Security && self.form.topic == Topic::Security {
+            if review.topic().includes_security() && self.form.topic == Topic::Security {
                 return Act::None;
             }
             self.renew(paused);

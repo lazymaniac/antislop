@@ -22,8 +22,8 @@ fn project() -> Agents {
     Agents::new(&files, false)
 }
 
-fn reviewed(agents: &Agents) -> CodeReview {
-    let choices = Choices::usual(&Scope::Project, Topic::Security);
+fn reviewed(agents: &Agents, topic: Topic) -> CodeReview {
+    let choices = Choices::usual(&Scope::Project, topic);
     agents.reviewed_with(&Scope::Project, choices)
 }
 
@@ -47,7 +47,7 @@ fn marked(findings: &[ReviewFinding]) -> BTreeSet<&str> {
 #[test]
 fn outdated_dependencies_are_marked_and_their_fix_is_an_upgrade() {
     let agents = project();
-    let review = reviewed(&agents);
+    let review = reviewed(&agents, Topic::Security);
 
     assert_eq!(review.choices.topic, Topic::Security);
     let expected = ["Cargo.toml", "web/package.json"].iter().flat_map(|path| {
@@ -102,7 +102,7 @@ fn assert_upgrade_is_planned(agents: &Agents) {
 fn a_registry_that_does_not_answer_leaves_only_its_question_open() {
     let agents = project();
     agents.set(".notrun", "D002 web/package.json\n");
-    let review = reviewed(&agents);
+    let review = reviewed(&agents, Topic::Security);
 
     assert_eq!(status(&review, "D001"), CheckStatus::Failed);
     let failed = review
@@ -118,4 +118,29 @@ fn a_registry_that_does_not_answer_leaves_only_its_question_open() {
     let continued = agents.finished();
     let done = |part: &antislop::lean::store::ReviewPart| part.state == PartState::Done;
     assert!(continued.parts.iter().all(done));
+}
+
+#[test]
+fn quality_and_security_are_reviewed_in_one_go() {
+    let agents = project();
+    let review = reviewed(&agents, Topic::Both);
+
+    assert_eq!(review.choices.topic, Topic::Both, "told from its checks");
+    let asked: Vec<&str> = review.results.iter().map(|it| it.check.as_str()).collect();
+    let once: BTreeSet<&str> = asked.iter().copied().collect();
+    assert_eq!(asked.len(), once.len(), "a check has one result");
+    for check in [
+        "size:function_lines",
+        "H003",
+        "S001",
+        "gate:security",
+        "D001",
+    ] {
+        assert!(once.contains(check), "{check} is missing");
+    }
+    assert!(!once.contains("R052"), "S003 asks about injection");
+    assert_eq!(dependency_parts(&review).len(), 2 * DEPENDENCIES.len());
+    let findings = agents.project.findings(&review.id);
+    let marked = marked(&findings);
+    assert!(marked.is_superset(&BTreeSet::from(["D001", "D002"])));
 }

@@ -59,7 +59,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 15] = [
+pub(super) const COMMANDS: [(Command, &str); 14] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -78,11 +78,7 @@ pub(super) const COMMANDS: [(Command, &str); 15] = [
     ),
     (
         Command::CodeReview,
-        "Code review: choose the scope and start",
-    ),
-    (
-        Command::SecurityReview,
-        "Security review: find weaknesses and bring dependencies up to date",
+        "Code review: look for quality, security or both",
     ),
     (
         Command::TakeControl,

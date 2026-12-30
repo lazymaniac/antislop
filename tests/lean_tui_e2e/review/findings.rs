@@ -122,8 +122,8 @@ fn findings_sized(
     tui.wait_text("reviewed-session");
     tui.wait_text("NAV");
     tui.key(b":");
-    tui.key(b"Code review: choose");
-    tui.wait_text("Code review: choose the scope and start");
+    tui.key(b"Code review: look");
+    tui.wait_text("Code review: look for quality, security or both");
     settle(&mut tui);
     tui.key(ENTER);
     tui.wait_text("src/new.rs:1");

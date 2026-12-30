@@ -10,7 +10,7 @@ impl App {
     pub fn submit(&mut self) {
         // They open a screen and send nothing; attached images stay.
         let opens = match self.input.text.trim() {
-            "/code-review" => Some(Command::CodeReview),
+            "/review" | "/code-review" => Some(Command::CodeReview),
             "/security-review" => Some(Command::SecurityReview),
             _ => None,
         };

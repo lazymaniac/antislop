@@ -68,8 +68,8 @@ fn a_draft_keeps_the_screen_shut_until_the_command_is_typed() {
     receive(&mut app, vec![commit(1, now_ms())]);
     assert!(!app.review_visible());
     assert_eq!(app.input.text, "zażółć 👩‍💻");
-    assert!(app.notice.as_deref().unwrap().contains("/code-review"));
-    app.input = InputBuffer::with_text("/code-review");
+    assert!(app.notice.as_deref().unwrap().contains("/review"));
+    app.input = InputBuffer::with_text("/review");
     app.submit();
     read(&mut app, None);
     assert_prepared(&mut app);
@@ -81,7 +81,7 @@ fn another_open_overlay_keeps_the_screen_shut() {
     app.plan_history = Some(Browser::new());
     receive(&mut app, vec![commit(1, now_ms())]);
     assert!(!app.review_visible() && app.plan_history.is_some());
-    assert!(app.notice.as_deref().unwrap().contains("/code-review"));
+    assert!(app.notice.as_deref().unwrap().contains("/review"));
     app.plan_history = None;
     app.open_code_review();
     read(&mut app, None);
@@ -99,7 +99,7 @@ fn a_prompt_waiting_for_its_answer_keeps_the_keys() {
     });
     receive(&mut app, vec![approval, commit(2, now_ms())]);
     assert!(!app.review_visible() && app.decision_queue().len() == 1);
-    assert!(app.notice.as_deref().unwrap().contains("/code-review"));
+    assert!(app.notice.as_deref().unwrap().contains("/review"));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_replayed_request_is_announced_and_does_not_open_the_screen() {
     let request = earlier(&mut app);
     receive(&mut app, vec![request]);
     assert!(!app.review_visible());
-    assert!(app.notice.as_deref().unwrap().contains("/code-review"));
+    assert!(app.notice.as_deref().unwrap().contains("/review"));
     app.open_code_review();
     read(&mut app, None);
     assert_prepared(&mut app);
@@ -252,7 +252,7 @@ fn every_kind_of_scope_fills_the_form_as_it_was_named() {
     ];
     for scope in scopes {
         let mut form = ReviewScreen::default().form;
-        form.fill(&scope, Topic::Everything);
+        form.fill(&scope, Topic::Quality);
         assert_eq!(form.scope(), scope);
     }
 }

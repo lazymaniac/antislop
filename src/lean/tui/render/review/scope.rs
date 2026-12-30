@@ -117,11 +117,12 @@ fn choice_row(width: usize, screen: &ReviewScreen, field: Field, theme: &Theme) 
 fn chosen(choices: Choices, field: Field) -> (String, &'static str) {
     if field == Field::Topic {
         let (value, note) = match choices.topic {
-            Topic::Everything => ("everything", "correct, clear, tested and safe code"),
+            Topic::Quality => ("quality", "correct, clear, tested and safe code"),
             Topic::Security => (
                 "security",
                 "weaknesses in the code, and dependencies that are behind or unsafe",
             ),
+            Topic::Both => ("quality and security", "both in one review"),
         };
         return (value.to_owned(), note);
     }

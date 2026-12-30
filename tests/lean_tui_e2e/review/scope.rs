@@ -30,8 +30,8 @@ pub fn ui_rv_002() {
     leave_autofocused_composer(&mut tui);
     tui.key(b":");
     tui.wait_text("Actions");
-    tui.key(b"Code review: choose");
-    tui.wait_text("Code review: choose the scope and start");
+    tui.key(b"Code review: look");
+    tui.wait_text("Code review: look for quality, security or both");
     settle(&mut tui);
     tui.key(ENTER);
     tui.wait_text("Code review / scope");

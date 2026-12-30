@@ -52,7 +52,7 @@ impl App {
         self.perform_review(act);
     }
 
-    /// The review screen for `/security-review`.
+    /// The review screen for `/security-review`, which `/review` made needless.
     pub(in crate::lean::tui) fn open_security_review(&mut self) {
         self.open_code_review();
         let paused = self.view.paused;

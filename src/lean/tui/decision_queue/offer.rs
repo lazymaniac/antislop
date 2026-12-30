@@ -139,7 +139,7 @@ impl App {
             self.unfocus_offer();
             self.accept_offered_scope();
         } else {
-            self.notice = Some("✓ offer accepted; /code-review in that session".into());
+            self.notice = Some("✓ offer accepted; /review in that session".into());
         }
     }
 }

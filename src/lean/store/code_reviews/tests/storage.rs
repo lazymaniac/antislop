@@ -53,7 +53,7 @@ fn a_review_from_before_goes_on_with_the_usual_reviewers_and_all_severities() {
     let usual = Choices {
         reviewers: DEFAULT_REVIEWERS,
         trifles: true,
-        topic: Topic::Everything,
+        topic: Topic::Quality,
     };
     assert_eq!(fixture.store.code_review_choices(&review).unwrap(), usual);
     assert_eq!(fixture.read().choices, usual);

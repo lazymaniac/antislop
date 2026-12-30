@@ -482,6 +482,10 @@ pub(crate) const SECURITY_AUDIT_TITLE: &str = "Security Audit";
 
 pub(crate) const SECURITY_GATE_CHECK: &str = "Nobody outside can make the program do what it must not. List every way in and what each trusts, follow outside data from there across files to every place where it has an effect, and follow secrets to every place where they are kept or written. Look for what the checks of single parts do not see: a protection that one way in has and another lacks, a check in one module that another module relies on without knowing whether it ran, and weaknesses that are harmful only together. A finding names the way in, the path and what somebody gains";
 
+pub(crate) const PERFORMANCE_AUDIT_TITLE: &str = "Performance Audit";
+
+pub(crate) const PERFORMANCE_GATE_CHECK: &str = "No path through the scope repeats needless work, grows quadratically, blocks its callers or lets memory, files or logs grow without a limit. Follow the paths across files, which the checks of single parts do not";
+
 pub(crate) const SECURITY_PERFORMANCE_GATE_CHECK: &str = "No path through the scope allows injection, unsafe input handling, a leak of secrets or a way around a privilege or trust boundary, and none repeats needless work, grows quadratically, blocks its callers or lets memory, files or logs grow without a limit. Follow the paths across files, which the checks of single parts do not";
 
 pub(crate) const OPTIONS_TASK_SUMMARY: &str =

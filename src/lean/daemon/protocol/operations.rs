@@ -482,7 +482,7 @@ operations! {
         conversation: String,
         scope: Scope,
         // What the review would look for.
-        #[serde(default, skip_serializing_if = "Topic::is_everything")]
+        #[serde(default, skip_serializing_if = "Topic::is_quality")]
         topic: Topic,
     },
     // The session's review without its findings, or null.

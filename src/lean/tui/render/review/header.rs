@@ -63,8 +63,9 @@ fn title(screen: &ReviewScreen, paused: bool, room: usize, theme: &Theme) -> Str
 
 fn topic_name(topic: Topic) -> &'static str {
     match topic {
-        Topic::Everything => "Code review",
+        Topic::Quality => "Code review",
         Topic::Security => "Security review",
+        Topic::Both => "Quality and security review",
     }
 }
 

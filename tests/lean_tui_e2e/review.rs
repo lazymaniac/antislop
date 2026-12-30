@@ -111,8 +111,8 @@ fn slash_code_review(tui: &mut Foreground) {
 }
 
 fn slash_command(tui: &mut Foreground) {
-    tui.key(b"/code-review");
-    tui.wait_text("/code-review");
+    tui.key(b"/review");
+    tui.wait_text("/review");
     tui.key(ENTER);
 }
 

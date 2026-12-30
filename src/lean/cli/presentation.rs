@@ -177,7 +177,7 @@ pub fn summary_card(payload: &Value) -> Option<(String, String)> {
 fn describe_review_request(payload: &Value) -> Option<String> {
     let scope: Scope = serde_json::from_value(payload["scope"].clone()).ok()?;
     Some(format!(
-        "A code review of {scope} is prepared. Start it in the terminal UI with /code-review. \
+        "A code review of {scope} is prepared. Start it in the terminal UI with /review. \
          For a written report without the list of findings, ask for one here."
     ))
 }

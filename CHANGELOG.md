@@ -34,6 +34,10 @@ one kind of work, and a project can replace them.
   resumes a stopped plan, restarts a failed orchestrator, or opens the question,
   plan or stopped task that waits for you. The bottom row says what it does now.
   `R` is gone.
+- One command, `/review`, opens every review, and "Looks for" says whether it looks
+  for quality, security or both in one go. Questions that both would ask are asked
+  once. `/code-review` and `/security-review` still work; the actions menu has one
+  entry instead of two.
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The

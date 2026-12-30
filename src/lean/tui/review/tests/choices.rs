@@ -9,7 +9,7 @@ fn choices(reviewers: u32, trifles: bool) -> Choices {
     Choices {
         reviewers,
         trifles,
-        topic: Topic::Everything,
+        topic: Topic::Quality,
     }
 }
 

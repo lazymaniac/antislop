@@ -796,7 +796,7 @@ mod tests {
         let scope = ConversationRequest::ResolveReviewScope {
             conversation: conversation(),
             scope: Scope::Project,
-            topic: Topic::Everything,
+            topic: Topic::Quality,
         };
         let fix = ConversationRequest::PreviewFix {
             conversation: conversation(),

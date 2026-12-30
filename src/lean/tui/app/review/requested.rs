@@ -4,7 +4,7 @@
 use super::super::super::input_owner::{InputKind, InputOwner};
 use super::super::super::*;
 
-const PREPARED: &str = "✓ a code review is prepared; /code-review opens it";
+const PREPARED: &str = "✓ a code review is prepared; /review opens it";
 
 impl App {
     /// Reads the review again when the daemon says that it changed, and tells

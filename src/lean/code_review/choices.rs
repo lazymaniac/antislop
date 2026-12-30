@@ -14,7 +14,7 @@ pub struct Choices {
     /// Whether findings of low severity are reported.
     pub trifles: bool,
     /// What the review looks for, which stays as it was started.
-    #[serde(default, skip_serializing_if = "Topic::is_everything")]
+    #[serde(default, skip_serializing_if = "Topic::is_quality")]
     pub topic: Topic,
 }
 
@@ -22,11 +22,11 @@ impl Choices {
     /// A change is small, so trifles in it are few and cheap to fix at once. In
     /// a whole project they bury what matters.
     pub fn for_scope(scope: &Scope) -> Self {
-        Self::usual(scope, Topic::Everything)
+        Self::usual(scope, Topic::Quality)
     }
 
-    /// A review for security reports everything: a dependency that is only a
-    /// little behind is a low finding, and all of them are to be raised.
+    /// A review only for security reports everything: a dependency that is only
+    /// a little behind is a low finding, and all of them are to be raised.
     pub fn usual(scope: &Scope, topic: Topic) -> Self {
         Self {
             reviewers: DEFAULT_REVIEWERS,
@@ -77,5 +77,6 @@ mod tests {
         assert!(Choices::for_scope(&Scope::WorkingDiff).trifles);
         assert!(!Choices::for_scope(&Scope::Project).trifles);
         assert!(Choices::usual(&Scope::Project, Topic::Security).trifles);
+        assert!(!Choices::usual(&Scope::Project, Topic::Both).trifles);
     }
 }
