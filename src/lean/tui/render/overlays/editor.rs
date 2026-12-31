@@ -1,6 +1,6 @@
 use super::super::super::app::jump_guard::move_hint;
 use super::super::super::input_owner::InputOwner;
-use super::super::super::task_change::{ChangeTarget, Window};
+use super::super::super::task_change::{ChangeTarget, Drawn, Window};
 use super::super::super::*;
 
 pub(super) fn draw_editor(
@@ -12,6 +12,8 @@ pub(super) fn draw_editor(
     let Some(editor) = &app.editor else {
         return false;
     };
+    // The keys below the editor are not the ones it takes.
+    app.chrome_keys.clear();
     if let Some(change) = ChangeTarget::parse(&editor.target) {
         draw_change(app, frame, theme, head, &change);
         return false;
@@ -97,17 +99,29 @@ fn draw_change(
         view: &app.view,
         input: &editor.input,
         problem: app.notice.as_deref().filter(|text| text.starts_with('✗')),
-        held: app.is_held(InputOwner::Editor),
         theme,
     };
-    let drawn = window.draw(frame, area);
-    app.editor_width = drawn.field_width;
+    let send = window.send_label();
+    let Drawn {
+        field_width,
+        cursor,
+        keys,
+    } = window.draw(frame, area);
+    app.editor_width = field_width;
     if !app.foreground_open() {
-        app.direction_actions = drawn.actions;
-        if let Some(cursor) = drawn.cursor {
-            frame.set_cursor_position(cursor);
-        }
+        frame.set_cursor_position(cursor);
     }
+    if app.is_held(InputOwner::Editor) {
+        let hint = move_hint(theme, usize::from(keys.width), true);
+        frame.render_widget(Paragraph::new(hint).style(theme.accent()), keys);
+        return;
+    }
+    let actions = [
+        (send, KeyCode::Enter, KeyModifiers::NONE),
+        ("Esc close", KeyCode::Esc, KeyModifiers::NONE),
+        ("Alt+Enter new line", KeyCode::Enter, KeyModifiers::ALT),
+    ];
+    super::super::chrome::keybar(app, frame, keys, &actions, theme);
 }
 
 fn editor_box(

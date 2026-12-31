@@ -98,6 +98,15 @@ impl App {
         };
     }
 
+    /// The key that is written at `at`, and where its words stand.
+    pub(super) fn hint_at(
+        &self,
+        at: ratatui::layout::Position,
+    ) -> Option<(Rect, KeyCode, KeyModifiers)> {
+        let mut hints = self.chrome_keys.iter();
+        hints.find(|(area, ..)| area.contains(at)).copied()
+    }
+
     pub(super) fn press_hint(
         &mut self,
         code: KeyCode,
@@ -411,11 +420,7 @@ impl App {
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && (!self.selection_blocked() || self.native_focused())
-            && let Some((_, code, modifiers)) = self
-                .chrome_keys
-                .iter()
-                .find(|(area, _, _)| area.contains((mouse.column, mouse.row).into()))
-                .copied()
+            && let Some((_, code, modifiers)) = self.hint_at((mouse.column, mouse.row).into())
         {
             if self.native_focused() {
                 self.leave_native_input();
@@ -666,6 +671,7 @@ impl App {
 
     fn handle_modal_mouse(&mut self, mouse: event::MouseEvent, highlight_only: bool) -> bool {
         self.update_selection_context();
+        let at = (mouse.column, mouse.row).into();
         match self.input_owner(InputKind::Mouse) {
             InputOwner::Attention => self.attention_mouse(mouse),
             InputOwner::Filters => self.click_graph_filters(mouse),
@@ -678,11 +684,17 @@ impl App {
             InputOwner::Picker => self.picker_mouse(mouse),
             InputOwner::AgentChoice => self.agent_choice_mouse(mouse),
             InputOwner::Review => self.review_mouse(mouse, highlight_only),
+            InputOwner::Editor if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if let Some((hint, code, modifiers)) = self.hint_at(at) {
+                    self.spent_click = Some((hint, Instant::now()));
+                    self.dispatch_key(event::KeyEvent::new(code, modifiers));
+                }
+            }
             InputOwner::Confirm
             | InputOwner::History
             | InputOwner::Config
-            | InputOwner::Consent => {}
-            InputOwner::Editor => self.click_editor(mouse),
+            | InputOwner::Consent
+            | InputOwner::Editor => {}
             InputOwner::Plan
             | InputOwner::Decision
             | InputOwner::Composer
@@ -690,24 +702,6 @@ impl App {
             | InputOwner::Navigation => return false,
         }
         true
-    }
-
-    /// Only the window for a change of the plan has words to press.
-    fn click_editor(&mut self, mouse: event::MouseEvent) {
-        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
-            return;
-        }
-        let Some((send, close)) = self.direction_actions else {
-            return;
-        };
-        let at = (mouse.column, mouse.row).into();
-        for (place, code) in [(send, KeyCode::Enter), (close, KeyCode::Esc)] {
-            if place.contains(at) {
-                self.spent_click = Some((place, Instant::now()));
-                self.dispatch_key(event::KeyEvent::new(code, KeyModifiers::NONE));
-                return;
-            }
-        }
     }
 
     fn wheel_over_modal(&mut self, kind: MouseEventKind) {

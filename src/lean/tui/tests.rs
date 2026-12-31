@@ -6180,3 +6180,87 @@ fn the_look_of_the_graph_is_the_one_chosen_last() {
     assert_eq!(app.notice.as_deref(), Some("Screen style: office"));
     assert_eq!(Kept::at(config.path()).read(), Preferences::default());
 }
+
+/// A plan of `t1` and of `t2`, which waits for it.
+pub(super) fn two_task_view() -> View {
+    let mut view = View::default();
+    view.apply(&serde_json::json!({
+        "seq": 1,
+        "kind": "plan_proposed",
+        "payload": {
+            "plan": "p1",
+            "tasks": [
+                {
+                    "id": "t1",
+                    "title": "Implement core",
+                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Core implementation",
+                    "kind": "implementation",
+                    "change_kind": "code",
+
+                    "depends_on": []
+                },
+                {
+                    "id": "t2",
+                    "title": "Run tests",
+                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Verify behavior",
+                    "kind": "testing",
+                    "change_kind": "none",
+
+                    "depends_on": ["t1"],
+                    "quality_gate": true
+                }
+            ]
+        }
+    }));
+    view
+}
+
+#[test]
+fn slash_and_at_in_empty_chat_are_inserted_literally() {
+    let mut app = App::test_app();
+    app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
+    for ch in "/tmp/path @".chars() {
+        app.key(key_press(KeyCode::Char(ch)));
+    }
+    assert!(app.picker.is_none());
+    assert_eq!(app.input.text, "/tmp/path @");
+}
+
+#[test]
+fn attention_inbox_mouse_click_opens_stopped_task_unblock_in_chat_and_graph_views() {
+    let mut app = App::test_app();
+    app.view = two_task_view();
+    app.view.tasks[0].status = "failed".into();
+    app.view.tasks[0].reason = Some("compile error in lib.rs".into());
+    app.set_focus(Focus::Graph);
+    app.selected = "worker:t1".into();
+
+    // Even in narrow Graph-only view (width 70 < 85), Attention Inbox is rendered and clickable
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let area = app
+        .inspector_hits
+        .iter()
+        .find_map(|(area, action)| {
+            matches!(
+                action,
+                crate::lean::tui::work_units::InspectorAction::Recovery(_)
+            )
+            .then_some(*area)
+        })
+        .expect("recovery action rendered in inspector");
+
+    app.mouse(left_press(area.x + 2, area.y));
+    assert_eq!(app.selected, "worker:t1");
+    let unblock = app.unblock.as_ref().expect("unblock modal opened");
+    assert_eq!(unblock.task, "t1");
+}
+
+#[test]
+fn direct_execute_command_inserts_slash_direct_when_input_is_empty() {
+    let mut app = App::test_app();
+    app.run_workflow(Command::DirectExecute);
+    assert_eq!(app.input.text, "/direct ");
+    assert_eq!(app.navigation.background_focus, Focus::Chat);
+}

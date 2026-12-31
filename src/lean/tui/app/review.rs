@@ -142,12 +142,11 @@ impl App {
     pub(in crate::lean::tui) fn review_mouse(&mut self, mouse: MouseEvent, highlight_only: bool) {
         self.text_selection.mouse(mouse);
         let at = Position::new(mouse.column, mouse.row);
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-            let mut hints = self.chrome_keys.iter();
-            if let Some(&(_, code, modifiers)) = hints.find(|(area, ..)| area.contains(at)) {
-                self.press_hint(code, modifiers, highlight_only);
-                return;
-            }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some((_, code, modifiers)) = self.hint_at(at)
+        {
+            self.press_hint(code, modifiers, highlight_only);
+            return;
         }
         let Some(review) = self.review_for_input() else {
             return;

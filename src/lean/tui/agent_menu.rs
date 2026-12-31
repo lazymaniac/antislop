@@ -327,7 +327,7 @@ impl AgentMenu {
         } else {
             unit.active_stage(view).label.as_str()
         };
-        let clock = super::plan_edits::format_clock_mm_ss(unit.elapsed_ms(view));
+        let clock = super::view::format_clock_mm_ss(unit.elapsed_ms(view));
         let facts: Vec<&str> = [person.progress.as_str(), &clock]
             .into_iter()
             .filter(|fact| !fact.is_empty())

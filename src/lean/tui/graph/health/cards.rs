@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::theme::fit_lines;
 
 /// The card's activity line: what this role is doing, the dependencies it
 /// waits for, or the cause it stopped with — one line of its own, shared
@@ -78,33 +79,6 @@ fn task_fallback(role: &str, task: &TaskRow, normalize: &impl Fn(&str) -> String
     } else {
         format!("Review {label}.")
     }
-}
-
-/// The same bounded, grapheme-safe wrapping the summary uses: at most
-/// `max` lines of `width` columns, the cut line forced to end in `…`.
-pub(in crate::lean::tui::graph) fn fit_lines(text: &str, width: usize, max: usize) -> Vec<String> {
-    if width == 0 || max == 0 {
-        return Vec::new();
-    }
-    let mut lines = wrap(text, width);
-    if lines.len() > max {
-        lines.truncate(max);
-        let last = lines
-            .last_mut()
-            .expect("a wrapped text has at least one line");
-        // Force an ellipsis even when the final visible line has spare columns.
-        let mut used = 0;
-        let prefix: String = last
-            .trim_end()
-            .graphemes(true)
-            .take_while(|g| {
-                used += g.width();
-                used < width
-            })
-            .collect();
-        *last = format!("{prefix}…");
-    }
-    lines
 }
 
 /// The worker's effect, wrapped safely within the card's bounded line budget.

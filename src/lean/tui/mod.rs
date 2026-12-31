@@ -73,6 +73,7 @@ mod notify;
 pub mod palette;
 mod paste;
 pub mod plan_edits;
+mod plan_order;
 mod planhistory;
 pub mod planview;
 mod render;

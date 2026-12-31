@@ -143,11 +143,7 @@ impl PlanView {
             task.title,
             task.kind,
             theme.glyphs().dot,
-            if task.change_kind.has_delivery() {
-                "file changes"
-            } else {
-                "report"
-            },
+            task.delivers(),
         );
         for comment in self.task_comments(view, task) {
             text.push_str(&format!(

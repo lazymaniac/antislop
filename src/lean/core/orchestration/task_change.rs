@@ -29,10 +29,7 @@ impl Core {
                 let row = plan.iter().find(|row| row.spec["id"] == id);
                 let row = row
                     .ok_or_else(|| Error::Invalid(format!("the plan has no task {id} any more")))?;
-                require(
-                    row.status != status::APPROVED,
-                    &format!("{id} is finished, so it is locked"),
-                )?;
+                require(row.status != status::APPROVED, &TaskChange::locked(id))?;
                 format!("plan:{plan_id}:task:{id}")
             }
             None => format!("plan:{plan_id}"),

@@ -279,6 +279,19 @@ pub fn fit_hint(parts: &[&str], width: usize, keep_last: bool) -> String {
     joined(&shown)
 }
 
+/// Minutes and seconds, with the hours only when there are some.
+pub fn format_clock_mm_ss(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!("{hours:02}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins:02}:{secs:02}")
+    }
+}
+
 /// One line of at most `width` columns.
 pub fn truncate(text: &str, width: usize) -> String {
     let t = crate::lean::tui::theme::Theme::new(true, false);

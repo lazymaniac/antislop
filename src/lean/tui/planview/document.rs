@@ -34,11 +34,7 @@ fn append_task_facts(out: &mut String, task: &TaskRow) {
     out.push_str(&format!(
         "- **Kind**: `{}` ({})\n",
         task.kind,
-        if task.change_kind.has_delivery() {
-            "file changes"
-        } else {
-            "report"
-        }
+        task.delivers()
     ));
     out.push_str(&format!("- **Goal**: {}\n", task.goal));
     out.push_str(&format!("- **Depends on**: {}\n", dependency_label(task)));

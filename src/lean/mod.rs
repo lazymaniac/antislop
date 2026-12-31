@@ -195,6 +195,11 @@ pub enum TaskChange {
 }
 
 impl TaskChange {
+    /// Why a finished task does not change: its result is in the plan already.
+    fn locked(task: &str) -> String {
+        format!("{task} is finished, so it is locked")
+    }
+
     /// The change in the words the planner reads.
     fn request(self, task: Option<&str>) -> &'static str {
         match (self, task) {
