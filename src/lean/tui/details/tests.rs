@@ -1310,33 +1310,97 @@ fn run_agent_details_keep_switched_attempts_after_the_run_snapshot_loads() {
     }
 }
 
-#[test]
-fn the_plan_reviewers_summary_lists_what_it_checks_and_what_it_found() {
-    let obligations: Value = crate::lean::tasks::plan_obligations()
+/// The Summary of the agent `role`, which has a fixed list of checks, and that
+/// list as the session's snapshot brings it.
+fn fixed_checks_summary(role: &str) -> (Details, Value) {
+    let obligations = crate::lean::tasks::fixed_obligations(role)
+        .unwrap()
         .into_iter()
         .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
         .collect();
-    let mut view = View::default();
-    let mut details = Details::new(super::super::view::PLAN_REVIEWER.into());
+    let mut details = Details::new(role.into());
     details.prepare_workbench_details(None, WorkbenchTab::Summary);
+    (details, obligations)
+}
+
+#[test]
+fn the_auditors_summary_tells_when_its_approval_did_not_count() {
+    let (mut details, obligations) = fixed_checks_summary(super::super::view::AUDITOR);
+    let covered: serde_json::Map<_, _> = obligations
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| {
+            let id = check["id"].as_str().unwrap().to_owned();
+            (id, serde_json::json!({"status": "ok", "note": "Ran it"}))
+        })
+        .collect();
+    details.load_task(serde_json::json!({"obligations": obligations, "_run": "t",
+        "turns": [{"status": "done"}],
+        "verdict": {"approved": true, "findings": [], "coverage": covered}}));
+    let mut view = View::default();
+    let mut shown = |view: &View| {
+        let lines = details.lines(view).into_iter().map(|(_, line)| line);
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    let text = shown(&view);
+    assert!(text.contains("✓ verdict: no issues"), "{text}");
+    assert!(text.contains("approved without notes"), "{text}");
+
+    let audit = |payload: Value| serde_json::json!({"seq": 1, "kind": "audit", "payload": payload});
+    view.apply(&audit(serde_json::json!({"approved": false, "findings": [
+        {"severity": "high", "issue": "Tasks in plan were not approved: t2: failed", "where": "plan"}
+    ]})));
+    let text = shown(&view);
+    assert!(text.contains("⚠ verdict: issues found"), "{text}");
+    assert!(text.contains("t2: failed (plan)"), "{text}");
+    assert!(text.contains("6/6 checks settled · 6 accepted"), "{text}");
+
+    let mut changed = audit(serde_json::json!({"error": "files changed during final audit"}));
+    changed["seq"] = 2.into();
+    view.apply(&changed);
+    let text = shown(&view);
+    let refused = "This audit does not count: files changed during final audit";
+    assert!(text.contains(refused), "{text}");
+}
+
+#[test]
+fn the_plan_reviewer_and_the_auditor_list_what_they_check_and_what_they_found() {
+    let mut view = View::default();
     let shown = |details: &mut Details, view: &View, task: Value| {
         details.load_task(task);
         let lines = details.lines(view).into_iter().map(|(_, line)| line);
         lines.collect::<Vec<_>>().join("\n")
     };
+    for (role, first, checks, title) in [
+        (
+            super::super::view::PLAN_REVIEWER,
+            "P1",
+            7,
+            "Scope coverage: every requirement",
+        ),
+        (
+            super::super::view::AUDITOR,
+            "A1",
+            6,
+            "Requested outcomes: every obligation",
+        ),
+    ] {
+        let (mut details, obligations) = fixed_checks_summary(role);
+        let running = serde_json::json!({"obligations": obligations, "_run": "t",
+            "turns": [{"status": "running"}]});
+        let text = shown(&mut details, &view, running);
+        assert!(
+            text.contains(&format!("0/{checks} checks settled")),
+            "{text}"
+        );
+        assert!(text.contains("at the end of the review"), "{text}");
+        assert!(text.contains(&format!("{first} check: {title}")), "{text}");
+        assert_eq!(details.selected_check().as_deref(), Some(first));
+        assert_eq!(details.check_count(), checks);
+    }
 
-    let running = serde_json::json!({"obligations": obligations, "_run": "t",
-        "turns": [{"status": "running"}]});
-    let text = shown(&mut details, &view, running);
-    assert!(text.contains("0/7 checks settled"), "{text}");
-    assert!(text.contains("at the end of its review"), "{text}");
-    assert!(
-        text.contains("P1 check: Scope coverage: every requirement"),
-        "{text}"
-    );
-    assert_eq!(details.selected_check().as_deref(), Some("P1"));
-    assert_eq!(details.check_count(), 7);
-
+    let (mut details, obligations) = fixed_checks_summary(super::super::view::PLAN_REVIEWER);
     let mut coverage = serde_json::Map::new();
     for id in ["P1", "P2", "P3", "P4", "P5", "P6", "P7"] {
         coverage.insert(

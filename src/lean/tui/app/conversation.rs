@@ -100,9 +100,6 @@ impl App {
             self.restore_conversation_draft(conversation);
             self.initialize_new_conversation();
         }
-        if self.navigation.presentation().pinned {
-            self.fetch_workbench_sessions();
-        }
     }
 
     fn restore_conversation_draft(&mut self, conversation: &ConversationKey) {

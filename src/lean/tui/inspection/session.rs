@@ -158,8 +158,8 @@ pub(in crate::lean::tui) fn run_snapshot(
     let runs = session_runs(client, conversation, role)?;
     let index = selected_run_index(&runs, selected);
     let mut task = session_metadata(&runs, index);
-    if role == view::PLAN_REVIEWER {
-        task["obligations"] = crate::lean::tasks::plan_obligations()
+    if let Some(checks) = crate::lean::tasks::fixed_obligations(role) {
+        task["obligations"] = checks
             .into_iter()
             .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
             .collect();
@@ -234,20 +234,17 @@ fn selected_run_snapshot(
     } else {
         Default::default()
     };
-    if run["role"] == view::PLAN_REVIEWER {
-        append_plan_verdict(client, conversation, turn, &mut task)?;
+    let has_checks = |role| crate::lean::tasks::fixed_checks(role).is_some();
+    if run["role"].as_str().is_some_and(has_checks) {
+        append_verdict(client, conversation, turn, &mut task)?;
     }
     append_result_documents(client, conversation, &mut task)?;
     Ok(Snapshot { task, documents })
 }
 
-/// What the checks of a plan review showed, where a task's review has it.
-fn append_plan_verdict(
-    client: &Client,
-    conversation: &str,
-    turn: &str,
-    task: &mut Value,
-) -> Result<()> {
+/// What the checks of a plan review or an audit showed, where a task's review
+/// has it.
+fn append_verdict(client: &Client, conversation: &str, turn: &str, task: &mut Value) -> Result<()> {
     session_pages(client, conversation, turn, |page, _| {
         for event in page["events"].as_array().into_iter().flatten() {
             if event["kind"] != "agent_final" {
@@ -485,33 +482,35 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_run_of_a_plan_review_brings_its_checks_and_what_they_showed() {
-        let checks = json!({"P1": {"status": "ok", "note": "Every requirement has an owner"}});
-        let review = json!({"type": "review", "report": "Read the plan",
-            "verdict": {"approved": true, "findings": [], "coverage": checks}});
-        let runs = json!([
-            {"turn_id": "ended", "role": "plan-reviewer", "status": "done"},
-            {"turn_id": "now", "role": "plan-reviewer", "status": "running"},
-        ]);
-        let events = json!({"ended": [{"seq": 1, "created_ms": 1, "kind": "agent_final",
-            "payload": {"text": review.to_string()}}]});
-        let state = tempdir().unwrap();
-        let listener = UnixListener::bind(socket(state.path())).unwrap();
-        // One more request than for another role: the verdict is read by itself.
-        let server = serve_runs(listener, 2 * REQUESTS_PER_SELECTION, runs, events);
-        let client = Client::at(state.path());
-        let snapshot = |round| {
-            run_snapshot(&client, "conversation", view::PLAN_REVIEWER, Some(round))
-                .unwrap()
-                .task
-        };
-        let ended = snapshot(0);
-        assert_eq!(ended["verdict"]["coverage"], checks);
-        assert_eq!(ended["obligations"].as_array().unwrap().len(), 7);
-        let now = snapshot(1);
-        assert_eq!(now["obligations"], ended["obligations"]);
-        assert!(now["verdict"].is_null());
-        assert_eq!(server.join().unwrap(), ["ended", "ended", "now", "now"]);
+    fn the_run_of_a_plan_review_or_an_audit_brings_its_checks_and_what_they_showed() {
+        for (role, first, count) in [(view::PLAN_REVIEWER, "P1", 7), (view::AUDITOR, "A1", 6)] {
+            let checks = json!({first: {"status": "ok", "note": "Compared with the files"}});
+            let review = json!({"type": "review", "report": "Read everything",
+                "verdict": {"approved": true, "findings": [], "coverage": checks}});
+            let runs = json!([
+                {"turn_id": "ended", "role": role, "status": "done"},
+                {"turn_id": "now", "role": role, "status": "running"},
+            ]);
+            let events = json!({"ended": [{"seq": 1, "created_ms": 1, "kind": "agent_final",
+                "payload": {"text": review.to_string()}}]});
+            let state = tempdir().unwrap();
+            let listener = UnixListener::bind(socket(state.path())).unwrap();
+            // One more request than for another role: the verdict is read by itself.
+            let server = serve_runs(listener, 2 * REQUESTS_PER_SELECTION, runs, events);
+            let client = Client::at(state.path());
+            let snapshot = |round| {
+                run_snapshot(&client, "conversation", role, Some(round))
+                    .unwrap()
+                    .task
+            };
+            let ended = snapshot(0);
+            assert_eq!(ended["verdict"]["coverage"], checks);
+            assert_eq!(ended["obligations"].as_array().unwrap().len(), count);
+            let now = snapshot(1);
+            assert_eq!(now["obligations"], ended["obligations"]);
+            assert!(now["verdict"].is_null());
+            assert_eq!(server.join().unwrap(), ["ended", "ended", "now", "now"]);
+        }
     }
 
     #[test]

@@ -70,7 +70,7 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     assert!(prompt.contains("reject with a high finding naming the missing input"));
     assert!(prompt.contains("Intermediate code states"));
     assert!(prompt.contains("Task size: no code task combines outcomes"));
-    for (id, text) in plan_obligations() {
+    for (id, text) in fixed_obligations(crate::lean::PLAN_REVIEWER).unwrap() {
         assert!(prompt.contains(&format!("- {id} {text}")), "{id}");
     }
     // The dedicated evidence contract closes the prompt.

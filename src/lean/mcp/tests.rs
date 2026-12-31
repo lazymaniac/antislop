@@ -350,10 +350,15 @@ mod role_tests {
                 "{reviewer}"
             );
             let review = &tool_list(reviewer)[0]["inputSchema"];
-            if reviewer == "plan-reviewer" {
+            let fixed = match reviewer {
+                "plan-reviewer" => json!(["P1", "P2", "P3", "P4", "P5", "P6", "P7"]),
+                "auditor" => json!(["A1", "A2", "A3", "A4", "A5", "A6"]),
+                _ => Value::Null,
+            };
+            if fixed.is_array() {
                 assert_eq!(review["required"], json!(["turn", "report", "checks", "findings"]));
                 let checks = &review["properties"]["checks"];
-                assert_eq!(checks["required"], json!(["P1", "P2", "P3", "P4", "P5", "P6", "P7"]));
+                assert_eq!(checks["required"], fixed);
                 assert_eq!(checks["additionalProperties"], false);
                 let finding = &review["properties"]["findings"]["items"];
                 assert_eq!(finding["properties"]["check"]["enum"], checks["required"]);

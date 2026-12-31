@@ -1745,7 +1745,7 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
         ),
         (crate::lean::PLANNER, "Turn the agreed scope into a plan"),
         (view::PLAN_REVIEWER, "0/1 checks settled"),
-        (view::AUDITOR, "Verify the completed work"),
+        (view::AUDITOR, "0/1 checks settled"),
         ("worker:t1", "Write the export"),
         ("reviewer:t1", "checks settled"),
     ] {
@@ -1774,7 +1774,7 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
                 "checks": [{"id":"goal","state":"settled","status":"ok"}]
             }));
         }
-        if target == view::PLAN_REVIEWER {
+        if matches!(target, view::PLAN_REVIEWER | view::AUDITOR) {
             app.details.as_mut().unwrap().load_task(serde_json::json!({
                 "obligations": [{"id":"P1","text":"Scope coverage"}]
             }));

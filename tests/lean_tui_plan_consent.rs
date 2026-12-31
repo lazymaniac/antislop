@@ -833,7 +833,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     assert!(app.editor.is_none() && app.plan_view.is_none());
 
     // The CLI's own terminal is the last surface the queue must not reach into.
-    // Pinned and focused, it keeps the keys the dock would have spent on the
+    // Focused, it keeps the keys the dock would have spent on the
     // head: they arrive at the CLI as bytes instead of going out as an answer
     // the daemon records. A digit is pressed on purpose — it is one of the keys
     // the head takes wherever the chat surface holds the keys.
@@ -847,8 +847,6 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         .unwrap_or(stage);
     app.key(key(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
-    app.key(key(KeyCode::Char('P')));
-    assert!(app.navigation.presentation().pinned);
     app.key(key(KeyCode::Char('t')));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
     assert_eq!(

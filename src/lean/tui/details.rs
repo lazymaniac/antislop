@@ -81,16 +81,16 @@ impl Details {
         self.content_tab() == Some(tab)
     }
 
-    /// The Workbench summaries of a task's reviewer and of the plan reviewer
-    /// list their checks, with the same actions.
+    /// The Workbench summaries of a task's reviewer, of the plan reviewer and
+    /// of the auditor list their checks, with the same actions.
     pub(in crate::lean::tui) fn shows_checks(&self) -> bool {
         self.on_tab(super::WorkbenchTab::Checks)
             || (self.workbench_tab == Some(super::WorkbenchTab::Summary)
-                && (self.reviews_plan() || self.key.starts_with("reviewer:")))
+                && (self.has_fixed_checks() || self.key.starts_with("reviewer:")))
     }
 
-    fn reviews_plan(&self) -> bool {
-        self.key == super::view::PLAN_REVIEWER
+    fn has_fixed_checks(&self) -> bool {
+        crate::lean::tasks::fixed_checks(&self.key).is_some()
     }
 
     /// Whether the findings of a code review's agent are on screen.

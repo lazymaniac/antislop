@@ -610,6 +610,44 @@ pub(crate) const PLAN_CHECKS: [(&str, &str, &str); 7] = [
     ),
 ];
 
+/// The checks every audit settles for the combined result, in the same form.
+pub(crate) const AUDIT_CHECKS: [(&str, &str, &str); 6] = [
+    (
+        "A1",
+        "Requested outcomes: every obligation and qualifier in the request holds in the actual files, including obligations omitted from the plan.",
+        " Take them one by one in the report.",
+    ),
+    (
+        "A2",
+        "Build and checks: the combined changes build cleanly and pass the required checks together on the integrated project.",
+        " `n/a` when nothing that is built or checked changed.",
+    ),
+    (
+        "A3",
+        "Connections: new and changed parts are wired from real entry points to their effects.",
+        " `n/a` when no such part changed.",
+    ),
+    (
+        "A4",
+        "Compatibility: public interfaces, schemas, and stored data stay compatible, unless the request asks for the break.",
+        " `n/a` when none of them changed.",
+    ),
+    (
+        "A5",
+        "Other work: no change overwrites the work of another task or of the user.",
+        "",
+    ),
+    (
+        "A6",
+        "Clean result: the touched code has no dead code, duplicates, debug output, or unfinished parts left.",
+        " `n/a` when no code changed.",
+    ),
+];
+
+/// How an audit settles its checks and names what is wrong, with and without
+/// a plan.
+pub(crate) const AUDIT_VERDICT_FORMAT: &str = "- `checks`: settle every check A1-A6, with `status` (`ok`, `issue`, `blocked` for evidence you could not get, `n/a` with the reason) and a `note` on what you inspected and what it showed. `issue` and `blocked` reject delivery.\n- `findings`: only still-open problems, each with the `check` it breaks, `severity`, `issue`, and `where`. Separate confirmed gaps from missing evidence. A missing, partial, broken-integration, or unreviewed obligation is `high`; `critical`, `high`, and `medium` reject, and non-blocking notes are `low`. Leave `findings` empty when every check holds.";
+
 /// The evidence contract of the `review` tool for plan reviews (P13/P14).
 pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, and (on re-review) which prior findings are now resolved vs still open.\n- `checks`: settle every check P1-P7 in every review, with `status` (`ok`, `issue`, `blocked` for evidence you could not get, `n/a` with the reason) and a `note` on what you inspected and what it showed. `issue` and `blocked` reject the plan.\n- `findings`: list only open problems, each with the `check` it breaks, `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `check` and `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
 
@@ -916,7 +954,7 @@ macro_rules! template {
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
     (TOOL_REPORT_FINDINGS) => { "Report a status for every check of your part and the problems found; this ends your turn. {RETRY}" };
     (TOOL_CONFIRM_FINDINGS) => { "Decide for every candidate finding whether it holds; this ends your turn. {RETRY}" };
-    (PLAN_REVIEW_TOOL) => { "Record your review of the plan; this ends your turn. The runtime approves the plan when every check is ok or n/a and no finding is critical, high, or medium. {RETRY}" };
+    (FIXED_CHECKS_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when every check is ok or n/a and no finding is critical, high, or medium. {RETRY}" };
     (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };
     (TASK_REVIEW_TOOL) => { "Record your review of the task; this ends your turn. The runtime approves the task when every check is ok or n/a and no finding is critical, high or medium. {RETRY}" };
     // native.rs
@@ -954,13 +992,13 @@ macro_rules! template {
     // Section order is fixed: context -> checks -> conditional rules ->
     // output format last. The request/plan payloads already arrive wrapped by
     // inputs.block, so no extra <<<...>>> delimiter is added here.
-    (PLAN_REVIEW_PROMPT) => { "You are the independent plan reviewer. Review this plan read-only before it runs or reaches the user; do not modify project files.\nProject checkout: {project}.\n\nVerify claims independently against repository files, referenced sources, and read-only checks (or inspect_plan_witness) rather than trusting the planner's summary.\n\nConfirmed scope and request:\n{request}\n\n{plan}\n\n{checks}\n{generated_nodes}{extra_rules}{review_format}" };
+    (PLAN_REVIEW_PROMPT) => { "You are the independent plan reviewer. Review this plan read-only before it runs or reaches the user; do not modify project files.\nProject checkout: {project}.\n\nVerify claims independently against repository files, referenced sources, and read-only checks (or inspect_plan_witness) rather than trusting the planner's summary.\n\nConfirmed scope and request:\n{request}\n\n{plan}\n\nCheck:\n{checks}\n{generated_nodes}{extra_rules}{review_format}" };
     (PLAN_REVIEW_FOLLOWUP) => { "{new_messages}Updated plan:\n{plan}\n\nRe-verify the updated plan independently: confirm each earlier finding is resolved in the new contracts and check for newly introduced gaps or broken dependencies.\n{generated_nodes}{extra_rules}{review_format}" };
     (NEW_USER_MESSAGES) => { "New user messages since your last review:\n{}\n\n" };
     (PLAN_REVISION_OPENING) => { "You are the independent plan reviewer. Review this plan revision read-only before it runs or reaches the user; do not modify project files.\nProject checkout: {project}.\n\nVerify claims independently against repository files, referenced sources, and read-only checks (or inspect_plan_witness) rather than trusting the planner's summary.\n\nConfirmed scope and request:\n{request}\n\n" };
     (PLAN_REVISION_RESUMED_OPENING) => { "{new_messages}Updated candidate revision:\n\n" };
     // Unified layout for both revision variants; the output format is always last.
-    (PLAN_REVISION_REVIEW_PROMPT) => { "{opening}{plan}\n\n{checks}\n{generated_nodes}{extra_rules}{revision_rules}{review_format}" };
+    (PLAN_REVISION_REVIEW_PROMPT) => { "{opening}{plan}\n\nCheck:\n{checks}\n{generated_nodes}{extra_rules}{revision_rules}{review_format}" };
     (PLAN_REVISION_DELTA_BODY) => { "{graph}\n{changes}\n{earlier}\n{candidate}\nRead the exact contracts and original sources for any requirement this change can affect, and inspect any removed generated dependencies in the complete graph index.\nApproved tasks kept: {kept}. Approved tasks being reassessed: {redone}.\n{revision_context}" };
     (PLAN_REVISION_SCOPE_BODY) => { "Complete candidate task IDs: {ids}\nEarlier contracts of changed or removed tasks (comparison history):\n{earlier}\nApproved tasks kept: {kept}. Approved tasks being reassessed: {redone}.\n{revision_context}" };
     (PLAN_REJECTED) => { "The plan reviewer sent the draft back before the user saw it:\n{}\n\n\
@@ -974,25 +1012,25 @@ macro_rules! template {
          User request and scope:\n{request}\n\n\
          Plan task results:\n{results}\n\n\
          {previous}What to check:\n\
-         - Read the full scope with read_plan_context, full contracts with read_task_contract, and relevant worker reports, evidence, and evidence with read_dependency_result and read_evidence.\n\
-         - Verify end-to-end integration across module boundaries: confirm the combined changes build cleanly, pass required checks together on the integrated tree, wire new or changed components from real entry points to their effects, preserve public interface and schema compatibility, and do not overwrite peer-task or user work.\n\
-         - Check every obligation and qualifier in the request against the actual integrated files and checks, including obligations omitted from the plan and whether touched code was left clean.\n\
-         - Judge independently: reports alone do not prove code was integrated or checks passed. Verify via actual files and checks; record decisive command output with record_evidence.\n\n\
+         - Read the full scope with read_plan_context, full contracts with read_task_contract, and relevant worker reports and evidence with read_dependency_result and read_evidence.\n\
+         - Judge independently: reports alone do not prove code was integrated or checks passed. Verify via actual files and checks; record decisive command output with record_evidence.\n\
+         - Verify end-to-end integration across module boundaries. Settle these checks for the combined result, not task by task:\n{checks}\n\
          Missing or unusable inputs:\n\
-         - You cannot ask questions or pause the turn. If a required source document, declared artifact, file, or verification check is missing, inaccessible, or denied, do not guess or approve: record a blocking finding (high for a required obligation, medium for a partial evidence gap) naming the missing input and what is needed to verify it.\n\n\
+         - You cannot ask questions or pause the turn. If a required source document, declared artifact, file, or verification check is missing, inaccessible, or denied, do not guess or approve: set the check it leaves open to `blocked` and record a blocking finding (high for a required obligation, medium for a partial evidence gap) naming the missing input and what is needed to verify it.\n\n\
          What to return via `review`:\n\
          - `report`: end-to-end integration and obligation-by-obligation verification citing inspected files and evidence IDs (only checks actually run), concise usage or migration notes when user action is needed, and material limitations.\n\
-         - `findings`: only still-open problems (`severity`, `issue`, `where`). Separate confirmed delivery or integration gaps from missing evidence. A missing, partial, broken-integration, or unreviewed obligation is `high`; non-blocking notes are `low`. The runtime approves only when no finding is `critical`, `high`, or `medium`. Leave `findings` empty when every obligation and end-to-end check is verified." };
+         {verdict_format}" };
     (AUDIT_NO_PLAN_PROMPT) => { "You are the independent auditor. No execution plan exists for this session. Inspect the project at {project} read-only against the user's request; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
          User request:\n{request}\n\n\
          What to check:\n\
-         - Inspect the current files and history directly against every obligation and qualifier in the user's request.\n\
-         - Judge independently; record decisive output of read-only checks with record_evidence.\n\n\
+         - Inspect the current files and history directly.\n\
+         - Judge independently; record decisive output of read-only checks with record_evidence.\n\
+         - Settle these checks:\n{checks}\n\
          Missing or unusable inputs:\n\
-         - You cannot ask questions or pause the turn. If the requested target, files, or verification inputs are missing, ambiguous, or inaccessible, do not guess or approve: record a blocking finding (`high` or `medium`) naming what is missing and what is needed to audit it.\n\n\
+         - You cannot ask questions or pause the turn. If the requested target, files, or verification inputs are missing, ambiguous, or inaccessible, do not guess or approve: set the check they leave open to `blocked` and record a blocking finding (`high` or `medium`) naming what is missing and what is needed to audit it.\n\n\
          What to return via `review`:\n\
          - `report`: obligation-by-obligation verification citing inspected files and evidence IDs (only checks actually run), and material limitations.\n\
-         - `findings`: only still-open problems (`severity`, `issue`, `where`), separating confirmed gaps from missing evidence. The runtime approves only when no finding is `critical`, `high`, or `medium`; non-blocking notes are `low`. Leave `findings` empty when every obligation is verified." };
+         {verdict_format}" };
     // P27 keeps the nine phrases the final-audit test checks; the `previous`
     // slot carries the re-audit handle exactly as in AUDIT_PROMPT.
     // tasks/prompts/requirements.rs

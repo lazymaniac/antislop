@@ -322,9 +322,6 @@ pub struct WorkbenchPresentation {
     pub split_before_zoom: bool,
     pub list_visible: bool,
     pub list_requested: bool,
-    pub pinned: bool,
-    /// Agent CLI shown in the Workbench terminal, independent of content tab.
-    pub terminal_owner: Option<String>,
     /// Key events are delivered to the CLI only while this is enabled.
     pub native_input: bool,
 }
@@ -341,8 +338,6 @@ impl Default for WorkbenchPresentation {
             split_before_zoom: false,
             list_visible: true,
             list_requested: false,
-            pinned: false,
-            terminal_owner: None,
             native_input: false,
         }
     }
@@ -660,7 +655,6 @@ mod navigation_tests {
             presentation.tab = WorkbenchTab::Diff;
             presentation.round = Some(3);
             presentation.split = true;
-            presentation.pinned = true;
         });
         app.navigation.zoom(true);
 
@@ -675,7 +669,7 @@ mod navigation_tests {
         let presentation = app.navigation.presentation();
         assert_eq!(presentation.tab, WorkbenchTab::Diff);
         assert_eq!(presentation.round, Some(3));
-        assert!(presentation.split && presentation.zoomed && presentation.pinned);
+        assert!(presentation.split && presentation.zoomed);
         app.navigation.zoom(false);
         assert!(app.navigation.presentation().split);
     }

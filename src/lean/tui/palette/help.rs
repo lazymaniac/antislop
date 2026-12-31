@@ -352,7 +352,7 @@ fn help_diff() -> &'static [&'static str] {
         "←/→              Workbench: previous / next tab; graph inspector: file",
         "Tab              Workbench: ↑/↓ move in the list of agents, or here again",
         "Ctrl+R           refresh",
-        "Alt+Up/Down / P  resize split / keep its terminal while you browse",
+        "Alt+Up/Down      resize split",
         "t                focus and enter native PTY; Ctrl+] returns",
         "Esc              Workbench Summary / back from graph inspector",
     ]

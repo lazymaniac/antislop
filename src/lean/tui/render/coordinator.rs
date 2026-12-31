@@ -321,7 +321,6 @@ mod tests {
         assert_eq!(app.details.as_ref().unwrap().selected_round, None);
         assert_eq!(app.navigation.presentation().tab, initial_tab);
         assert!(!app.navigation.presentation().zoomed);
-        assert!(!app.navigation.presentation().pinned);
 
         app.key(key_press(KeyCode::Esc));
         app.editor = Some(Editor::new("worker:t1", InputBuffer::with_text("")));

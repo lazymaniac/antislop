@@ -367,43 +367,6 @@ impl App {
             self.schedule_output_document_fetch();
             return true;
         }
-        if !control && !alt && key.code == KeyCode::Char('P') {
-            let current = match &self.navigation.target {
-                WorkbenchTarget::Agent(_) => Some(self.workbench_terminal_owner()),
-                WorkbenchTarget::Session => self
-                    .details
-                    .as_ref()
-                    .filter(|details| details.key != "conversation")
-                    .map(|details| details.composer_recipient(&details.key)),
-            };
-            if current.is_none()
-                && !self
-                    .navigation
-                    .presentations
-                    .values()
-                    .any(|presentation| presentation.pinned)
-            {
-                self.notice = Some("✗ there is no terminal owner to pin".into());
-                return true;
-            }
-            let mut unpinned = false;
-            self.navigation.update_presentation(|presentation| {
-                let pin =
-                    current.filter(|role| presentation.terminal_owner.as_deref() != Some(role));
-                unpinned = pin.is_none();
-                presentation.terminal_owner = pin;
-                presentation.pinned = presentation.terminal_owner.is_some();
-                presentation.native_input = false;
-            });
-            if unpinned {
-                for presentation in self.navigation.presentations.values_mut() {
-                    presentation.terminal_owner = None;
-                    presentation.pinned = false;
-                }
-            }
-            self.fetch_workbench_sessions();
-            return true;
-        }
         if alt && matches!(key.code, KeyCode::Up | KeyCode::Down) && self.workbench_areas.split {
             self.navigation.update_presentation(|presentation| {
                 let step = if key.code == KeyCode::Up {

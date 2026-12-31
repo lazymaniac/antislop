@@ -78,8 +78,9 @@ one kind of work, and a project can replace them.
   agent and says that `Esc` can stop it. Before, only the small `PTY` in the corner did.
 - The bottom row of the Workbench names the keys that work: `←` and `→` change the tab
   without Shift, `Tab` shows only when there is another pane to go to, and the list
-  of agents lights up while it has the keys. `P` shows only beside a terminal in the
-  split view, which it keeps on the screen while you look at other agents.
+  of agents lights up while it has the keys.
+- `P` no longer pins a terminal in the split view: the terminal is always the one of
+  the agent you chose.
 - A comment on an agent says that the orchestrator reads it.
 - No shortcut needs a function key any more, so antislop works from a phone: `Ctrl+G`
   opens the attention list while you write, which was `F9`, and `Ctrl+L` turns the
@@ -92,6 +93,9 @@ one kind of work, and a project can replace them.
   coverage, owners and dependencies, and feasibility against the real code, each with
   what the reviewer found. Every review has to settle all of them, and one that is
   not met sends the plan back.
+- The auditor shows what it checks in the same way: the requested outcomes, the build
+  and the checks of the whole result, connections, compatibility, other work, and
+  leftovers. A check that is not met, or that could not be made, rejects the result.
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The

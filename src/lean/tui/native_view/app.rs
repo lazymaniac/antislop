@@ -230,10 +230,6 @@ impl App {
 
 impl App {
     pub(in crate::lean::tui) fn workbench_terminal_owner(&self) -> String {
-        let presentation = self.navigation.presentation();
-        if let Some(owner) = presentation.terminal_owner {
-            return owner;
-        }
         match &self.navigation.target {
             WorkbenchTarget::Session => "orchestrator".into(),
             WorkbenchTarget::Agent(role) => self
@@ -275,7 +271,7 @@ impl App {
     }
 
     /// Prefer a fresh task snapshot. Otherwise use the latest session for this
-    /// role, even when the Workbench is pinned to a different task.
+    /// role.
     fn workbench_native_identity(&self, details: Option<&Details>, role: &str) -> String {
         let stale = details.is_some_and(|d| d.fetched_events < self.workbench_sessions_after);
         let session = details

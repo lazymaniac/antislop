@@ -37,7 +37,7 @@ fn render_plan_review(
             project = project,
             request = request,
             plan = contracts,
-            checks = plan_checks(),
+            checks = fixed_checks_text(crate::lean::PLAN_REVIEWER),
             generated_nodes = generated_nodes_section(plan),
             extra_rules = extra_review_rules(plan),
             review_format = prompts::PLAN_REVIEW_FORMAT,
@@ -60,21 +60,30 @@ fn render_plan_review(
     }
 }
 
-/// The checks every plan review settles, as the tool, the prompt and the
-/// reviewer's Summary name them.
-pub fn plan_obligations() -> Vec<(String, String)> {
-    prompts::PLAN_CHECKS
-        .iter()
-        .map(|(id, text, _)| ((*id).to_owned(), (*text).to_owned()))
-        .collect()
+/// The checks that every review of `role` settles, whatever it looks at;
+/// `None` for a role that has no fixed list.
+pub(crate) fn fixed_checks(
+    role: &str,
+) -> Option<&'static [(&'static str, &'static str, &'static str)]> {
+    match role {
+        crate::lean::PLAN_REVIEWER => Some(&prompts::PLAN_CHECKS),
+        crate::lean::AUDITOR => Some(&prompts::AUDIT_CHECKS),
+        _ => None,
+    }
 }
 
-fn plan_checks() -> String {
-    let mut checks = String::from("Check:\n");
-    for (id, text, how) in prompts::PLAN_CHECKS {
-        checks.push_str(&format!("- {id} {text}{how}\n"));
-    }
-    checks
+/// The fixed checks of `role` as the tool, the validation and the Summary of
+/// that agent name them.
+pub fn fixed_obligations(role: &str) -> Option<Vec<(String, String)>> {
+    let named = |(id, text, _): &(&str, &str, &str)| ((*id).to_owned(), (*text).to_owned());
+    fixed_checks(role).map(|checks| checks.iter().map(named).collect())
+}
+
+fn fixed_checks_text(role: &str) -> String {
+    let lines = fixed_checks(role).unwrap_or_default().iter();
+    lines
+        .map(|(id, text, how)| format!("- {id} {text}{how}\n"))
+        .collect()
 }
 
 /// Generated-node rules, shown only when the plan actually contains
@@ -372,7 +381,7 @@ fn render_revision_prompt(
         prompts::template!(PLAN_REVISION_REVIEW_PROMPT),
         opening = opening,
         plan = plan_slot,
-        checks = plan_checks(),
+        checks = fixed_checks_text(crate::lean::PLAN_REVIEWER),
         generated_nodes = if initial {
             generated_nodes_section(plan)
         } else {
@@ -414,6 +423,8 @@ pub(crate) fn render_result_audit(
         request = request,
         results = results,
         previous = previous_audit,
+        checks = fixed_checks_text(crate::lean::AUDITOR),
+        verdict_format = prompts::AUDIT_VERDICT_FORMAT,
     )
 }
 
@@ -429,6 +440,8 @@ pub(crate) fn render_no_plan_audit(
         prompts::template!(AUDIT_NO_PLAN_PROMPT),
         project = project,
         request = request,
+        checks = fixed_checks_text(crate::lean::AUDITOR),
+        verdict_format = prompts::AUDIT_VERDICT_FORMAT,
     )
 }
 

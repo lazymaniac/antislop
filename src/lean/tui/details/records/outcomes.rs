@@ -89,7 +89,7 @@ fn append_findings(lines: &mut Vec<(Style, String)>, verdict: &Value) {
     match verdict["findings"].as_array() {
         Some(findings) if findings.is_empty() => lines.push(plain(
             if verdict["approved"] == true {
-                "Findings: no issues (reviewer approved the task without notes)."
+                "Findings: no issues (approved without notes)."
             } else {
                 "Findings: no reported findings."
             }

@@ -187,7 +187,8 @@ def without(text, block):
 def plain_review_args(text, verdict, inputs):
     """`review` arguments for a plan, audit or code reviewer, from the
     verdict block the fixture wrote; the runtime derives the approval. A plan
-    reviewer settles its checks too: the first one takes every finding."""
+    reviewer and an auditor settle their checks too: the first one takes every
+    finding."""
     findings = []
     for finding in verdict.get("findings", []):
         if isinstance(finding, str):

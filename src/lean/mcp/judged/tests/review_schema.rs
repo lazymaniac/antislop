@@ -104,11 +104,8 @@ fn no_agent_can_mark_findings_with_the_plain_review_schema_unchanged() {
         json!({"turn":text(),"report":text(),"findings":list(finding)}),
         json!(["turn", "report", "findings"]),
     );
-    for role in ["auditor", "code-review:x"] {
-        assert_eq!(
-            without_wording(schema_of(role, "review")),
-            expected,
-            "{role}"
-        );
-    }
+    assert_eq!(
+        without_wording(schema_of("code-review:x", "review")),
+        expected
+    );
 }

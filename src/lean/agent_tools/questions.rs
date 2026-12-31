@@ -156,8 +156,7 @@ impl Core {
         }
         let args = self.default_audit_ref(conversation, turn, role, args)?;
         let mut result = turn_result::tool_result(tool, &args)?;
-        if role == PLAN_REVIEWER {
-            let checks = tasks::plan_obligations();
+        if let Some(checks) = tasks::fixed_obligations(role) {
             result.validate_checks(&checks)?;
             if let TurnResult::Review { verdict, .. } = &mut result {
                 tasks::settle(verdict, &checks);

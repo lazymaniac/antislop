@@ -575,7 +575,7 @@ fn a_terminal_that_has_the_keys_says_so_and_says_whose_it_is() {
 }
 
 #[test]
-fn the_bottom_row_offers_tab_and_the_pin_only_where_they_do_something() {
+fn the_bottom_row_offers_tab_only_where_it_does_something() {
     let mut app = workbench_of_two_tasks();
     let drawn = |app: &mut App, height| terminal_text(&drawn_app(app, 200, height));
     let reversed_rows = |app: &mut App| {
@@ -589,7 +589,6 @@ fn the_bottom_row_offers_tab_and_the_pin_only_where_they_do_something() {
     };
     let screen = drawn(&mut app, 50);
     assert!(screen.contains("tab to agents"), "{screen}");
-    assert!(!screen.contains("P pin") && !screen.contains("P · "));
     assert_eq!(reversed_rows(&mut app), 0);
 
     app.key(key_press(KeyCode::Tab));
@@ -604,18 +603,6 @@ fn the_bottom_row_offers_tab_and_the_pin_only_where_they_do_something() {
 
     app.key(key_press(KeyCode::Char('b')));
     assert!(!drawn(&mut app, 50).contains("tab to"));
-    app.key(key_press(KeyCode::Char('b')));
-
-    app.toggle_split_view();
-    let screen = drawn(&mut app, 50);
-    assert!(screen.contains("P pin terminal"), "{screen}");
-    assert!(screen.contains("P · keep it while you browse"), "{screen}");
-    app.key(key_press(KeyCode::Char('P')));
-    app.open_details("worker:t2".into());
-    let screen = drawn(&mut app, 50);
-    assert!(screen.contains("P unpin terminal"), "{screen}");
-    assert!(screen.contains("TERMINAL PINNED TO"), "{screen}");
-    assert!(screen.contains("Task t1 / worker"), "{screen}");
 }
 
 #[test]

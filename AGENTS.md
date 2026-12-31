@@ -567,7 +567,7 @@ src
    plan +{order,planned}_graph
    prompts
     instructions +planner_instructions
-    plan_review ApprovedWork(C) +plan_obligations
+    plan_review ApprovedWork(C) +fixed_obligations
     requirements +findings_{key,text}
     review +reviewer_{followup,prompt}
     worker +has_options_prerequisite,worker_turn_prompt
@@ -980,6 +980,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 394,408 LOC · input 3,640,816 · output 5,980 tokens · state 6eafcb8ecbb9 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 394,325 LOC · input 3,640,127 · output 5,981 tokens · state a965e00ac4d1 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

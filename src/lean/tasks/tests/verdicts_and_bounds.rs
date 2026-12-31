@@ -451,7 +451,8 @@ fn delivery_audit_prompt_has_three_sections_and_never_offers_the_reproduction_fi
     ] {
         assert!(prompt.contains(required), "missing {required}: {prompt}");
     }
-    // The plain_review schema has no `reproduction` field and the prompt is
+    assert_names_the_audit_checks(&prompt);
+    // The auditor's schema has no `reproduction` field and the prompt is
     // wrapped by TurnInputs blocks, so no delimiter or edit-ban repetition.
     for excluded in [
         "reproduction",
@@ -480,6 +481,13 @@ fn delivery_audit_prompt_has_three_sections_and_never_offers_the_reproduction_fi
     );
 }
 
+fn assert_names_the_audit_checks(prompt: &str) {
+    for (id, text) in fixed_obligations(crate::lean::AUDITOR).unwrap() {
+        assert!(prompt.contains(&format!("- {id} {text}")), "{id}: {prompt}");
+    }
+    assert!(prompt.contains("settle every check A1-A6"), "{prompt}");
+}
+
 #[test]
 fn no_plan_audit_prompt_names_no_plan_bound_tool() {
     let prompt = render_no_plan_audit("/p", "Audit this", &mut Default::default());
@@ -492,6 +500,7 @@ fn no_plan_audit_prompt_names_no_plan_bound_tool() {
     ] {
         assert!(prompt.contains(required), "missing {required}: {prompt}");
     }
+    assert_names_the_audit_checks(&prompt);
     for excluded in [
         "read_plan_context",
         "read_task_contract",

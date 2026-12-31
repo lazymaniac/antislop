@@ -369,7 +369,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Reviewer `Summary` combines checks and review results in one place: all obligations are visible before review starts, live checks update in real time during review, and the final verdict and findings appear above the completed checklist (ordered by severity: critical/high → medium → note; checks ordered: issue → blocked → checking → pending → settled).
   2. Header/tab strip displays provider/model/effort, checks gauge, and busy time cleanly.
   3. Folding/unfolding cards updates `… +N more` / `… N hidden` indicators accurately and scrolls smoothly with auto-reveal.
-  4. The plan reviewer has the tabs `Summary`, `PTY` and `Conversation`. Its Summary reads like the one of a task's reviewer: the verdict and its findings, then the checks `P1`–`P7` with their status and evidence. While it works the checks are listed as not settled; a review from an earlier version says that its checks were not recorded one by one.
+  4. The plan reviewer has the tabs `Summary`, `PTY` and `Conversation`. Its Summary reads like the one of a task's reviewer: the verdict and its findings, then the checks `P1`–`P7` with their status and evidence. While it works the checks are listed as not settled; a review from an earlier version says that its checks were not recorded one by one. The auditor's Summary is the same, with the checks `A1`–`A6` of the whole result.
 
 ### `UI-WB-004`: Workbench PTY Tab & Live Native Terminal Input Isolation
 - **Component / Surface:** Workbench `2 PTY` Tab & Native Terminal
@@ -380,13 +380,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Press `t` from Workbench Summary.
   2. Type normal characters, `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`, `t`, `i`, and paste text while PTY is focused.
   3. Press `Ctrl+]` to release native input.
-  4. Press `P` to pin the terminal owner, then switch to another task's `Summary` tab.
+  4. Choose another task's agent in the list, then the first one again.
   5. Run `Workbench: zoom` from the Command Palette to zoom/unzoom the active pane.
 - **Expected Design Results:**
   1. `t` switches to `2 PTY` and activates native input; hardware cursor renders inside the PTY bounds.
   2. While native input is active, **every key (including `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`) and paste** is forwarded exclusively to the underlying CLI — never intercepted by TUI shortcuts.
   3. While native input is active, a bar runs down the left of the terminal, its last row is a reversed line `Typing to <agent> · Ctrl+] return · Esc can stop the agent`, and the dock says `Your keys go to <agent>` instead of `i type`. All three go away with the focus. **Only `Ctrl+]`** (plus clicking a chrome keybar/tab or `Shift+↑/↓` agent step) releases native input.
-  4. Pinning (`P`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and the sidebar footer reads `TERMINAL PINNED TO` with the pinned owner. The bottom row shows `P pin terminal` only in the split view, and `P unpin terminal` while a pin holds.
+  4. The terminal belongs to the chosen agent: `TERMINAL OF` below the list names it, also for the whole session (`Session / orchestrator`) and for a reviewer who has not started. Choosing the first agent again shows its terminal as it was.
   5. Zooming expands the active pane to full work area and remembers the previous split ratio on unzoom.
   6. Clicking another Workbench tab exits native input cleanly.
 
@@ -1518,7 +1518,7 @@ summary and `090–099` first-open offer.
 |---|---|---:|---|
 | Shell, Chrome, Theme & Viewport | `UI-SH` | 8 | Header, branch/clock, `<12×5` guard, resize breakpoints, `NO_COLOR`, `ANTISLOP_ASCII`, 256-color, exit teardown, keybar |
 | Canvas, Filters, Linking & Inspector | `UI-CV` | 9 | Grouped work units, options folding, navigation/pan/fold, grouping/relations, filter menu, inspector, message inspector, expanded card, linking, large DAG bounds |
-| Workbench, Sidebar, Tabs & PTY | `UI-WB` | 9 | Entry rules, sidebar wide/narrow, summary/reviewer/dashboard folding, live PTY isolation/pin/zoom, split resize, conversation/search/docs, historical rounds, PTY recovery, per-target memory |
+| Workbench, Sidebar, Tabs & PTY | `UI-WB` | 9 | Entry rules, sidebar wide/narrow, summary/reviewer/dashboard folding, live PTY isolation/zoom, split resize, conversation/search/docs, historical rounds, PTY recovery, per-target memory |
 | Diff View & Code Review | `UI-DF` | 4 | Wide/compact layout, grapheme wrapping & empty/error states, line/file comments & review trigger, historical guardrails |
 | Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, choice of agents & `/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
 | Decision Queue, Approvals & Completion | `UI-DQ` | 5 | FIFO approval queue & draft safety, supervised/autonomous policy & counts, interview & scope confirmation, completion actions & retry arming, overlay indicator |

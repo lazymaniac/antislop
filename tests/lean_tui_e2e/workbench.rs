@@ -43,10 +43,10 @@ cases! {
         "summary-worker-reviewer-and-dashboard-folding",
         summary_worker_reviewer_and_dashboard_folding
     );
-    ui_wb_004_live_pty_key_isolation_pin_and_zoom => (
+    ui_wb_004_live_pty_key_isolation_and_zoom => (
         "UI-WB-004",
-        "live-pty-key-isolation-pin-and-zoom",
-        live_pty_key_isolation_pin_and_zoom
+        "live-pty-key-isolation-and-zoom",
+        live_pty_key_isolation_and_zoom
     );
     ui_wb_005_split_ratio_clamping_and_dynamic_dock => (
         "UI-WB-005",
@@ -472,7 +472,7 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     click_card_and_enter(&mut tui, "Atomic Storage Layer");
 
     // Reviewer 1 Summary before checks start: shows all obligations listed below.
-    tui.wait_text("Reviewer has not started yet; all required checks are listed below.");
+    tui.wait_text("The review has not started yet; all required checks are listed below.");
     tui.wait_text("No torn writes on crash");
     tui.wait_text("Directory fsync after rename");
 
@@ -703,7 +703,7 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     );
 }
 
-fn live_pty_key_isolation_pin_and_zoom() {
+fn live_pty_key_isolation_and_zoom() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
         FixtureOptions::codex_only(),
@@ -751,7 +751,7 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
-    tui.wait_text("TERMINAL FOLLOWS");
+    tui.wait_text("TERMINAL OF");
 
     // Press `t` to focus live PTY native input.
     tui.key(b"t");
@@ -838,15 +838,14 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(SHIFT_DOWN);
     // Exits native input and steps to Orchestrator / Plan reviewer -> step to Other Task Summary.
     tui.wait_text("1 Summary");
-    // 4. Pin the orchestrator terminal with `P`, then switch to Other Task Summary.
-    tui.key(b"P");
-    settle(&mut tui);
+    // 4. The terminal goes with the chosen agent, and comes back with it.
     let (ox, oy) = tui.wait_text("Other Task Summary");
     tui.click(ox, oy + 2);
     tui.wait_text("Goal for Other Task Summary");
-    // Sidebar footer reflects the pinned orchestrator owner even while browsing Other Task Summary.
+    tui.wait_text("Other Task Summary / worker");
+    let (sx, sy) = tui.wait_text("Orchestrator");
+    tui.click(sx, sy);
     tui.wait_text("Session / orchestrator");
-    // Pinned orchestrator PTY stays attached when viewing 2 PTY on Other Task Summary!
     tui.key(b"2");
     tui.wait_text("PASTE:pasted-pty-marker");
 
@@ -1286,7 +1285,7 @@ fn native_input_rejected_recovery_and_retry() {
     tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
-    tui.wait_text("TERMINAL FOLLOWS");
+    tui.wait_text("TERMINAL OF");
 
     // Focus live PTY (`t`).
     tui.key(b"t");

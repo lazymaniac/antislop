@@ -600,21 +600,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
                 "user_summary",
             ],
         ),
-        "review" if role == "plan-reviewer" => (
-            format!(prompts::template!(PLAN_REVIEW_TOOL), RETRY = RETRY),
-            schema::plan_review(),
-            vec!["turn", "report", "checks", "findings"],
-        ),
-        "review" if plain_reviewer(role) => (
-            prompts::template!(PLAIN_REVIEW_TOOL).into(),
-            schema::plain_review(),
-            vec!["turn", "report", "findings"],
-        ),
-        "review" => (
-            format!(prompts::template!(TASK_REVIEW_TOOL), RETRY = RETRY),
-            schema::review(),
-            vec!["turn", "report", "checks", "findings"],
-        ),
+        "review" => review_contract(role),
         "ask" => (
             prompts::TOOL_ASK.into(),
             json!({"question":{"type":"string"}}),
@@ -631,6 +617,29 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             vec!["turn", "text"],
         ),
     }
+}
+
+fn review_contract(role: &str) -> ToolSpec {
+    let settled = vec!["turn", "report", "checks", "findings"];
+    if let Some(checks) = crate::lean::tasks::fixed_obligations(role) {
+        return (
+            format!(prompts::template!(FIXED_CHECKS_REVIEW_TOOL), RETRY = RETRY),
+            schema::fixed_checks_review(&checks),
+            settled,
+        );
+    }
+    if plain_reviewer(role) {
+        return (
+            prompts::template!(PLAIN_REVIEW_TOOL).into(),
+            schema::plain_review(),
+            vec!["turn", "report", "findings"],
+        );
+    }
+    (
+        format!(prompts::template!(TASK_REVIEW_TOOL), RETRY = RETRY),
+        schema::review(),
+        settled,
+    )
 }
 
 fn plan_contract(name: &str) -> ToolSpec {

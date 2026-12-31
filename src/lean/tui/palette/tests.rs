@@ -688,7 +688,6 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
         "move in the list of agents",
         "side panel: show, hide",
         "Alt+Up/Down",
-        "keep this terminal while you browse",
         "Alt+Left/Right",
         "Ctrl+]",
         "command palette",

@@ -252,7 +252,6 @@ fn keys_without_a_target_send_no_request() {
 fn keys_without_a_target_on_a_surface_say_so() {
     let cases = [
         (Surface::Graph, "z"),
-        (Surface::Workbench, "P"),
         (Surface::Diff, "[]"),
         (Surface::Plan, "Db"),
         (Surface::History, "[]b"),

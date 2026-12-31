@@ -169,7 +169,6 @@ pub(super) const GRAPH: Keys = &[
 pub(super) const WORKBENCH: Keys = &[
     PANEL,
     ('W', "switch worker / reviewer"),
-    ('P', "split view: keep this terminal while you browse"),
     TERMINAL,
     CHANGES,
     RESOLVE,

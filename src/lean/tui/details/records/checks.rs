@@ -2,8 +2,8 @@ use super::super::super::view::Comment;
 use super::*;
 
 pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
-    if details.reviews_plan() {
-        plan_checks(details, view, records);
+    if details.has_fixed_checks() {
+        fixed_checks(details, view, records);
         return;
     }
     let task = details.task_id().and_then(|id| view.task_by_id(id));
@@ -26,9 +26,9 @@ pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<De
     }
 }
 
-/// The plan reviewer checks no task: its verdict comes first, then every check
-/// of the plan with what it showed.
-fn plan_checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
+/// The plan reviewer and the auditor check no single task: the verdict comes
+/// first, then every check with what it showed.
+fn fixed_checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
     if details.selected_round.is_none()
         && let Some(reason) = view.stop_reasons.get(&details.key)
     {
@@ -40,7 +40,15 @@ fn plan_checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRe
     };
     let verdict = &stored["verdict"];
     if !verdict.is_null() {
-        records.push(super::outcomes::reviewer_result(verdict, false));
+        let last_audit = details.key == view::AUDITOR && details.selected_round.is_none();
+        let outcome = view.audit_outcome.as_ref().filter(|_| last_audit);
+        if let Some(error) = view.audit_error.as_ref().filter(|_| last_audit) {
+            let refused = format!("⚠ This audit does not count: {error}");
+            let style = Style::default().fg(crate::lean::tui::theme::ayu::YELLOW);
+            records.push(record(vec![(style, refused)], " "));
+        }
+        let outcome = outcome.unwrap_or(verdict);
+        records.push(super::outcomes::reviewer_result(outcome, false));
         if verdict["coverage"]
             .as_object()
             .is_none_or(|done| done.is_empty())
@@ -106,12 +114,12 @@ fn append_not_started(lines: &mut Vec<(Style, String)>, stored: &Value) {
             dim(),
             match stored["turns"][0]["status"].as_str() {
                 Some("running") if stored["_run"].is_string() => {
-                    "The reviewer settles all the checks at the end of its review."
+                    "All the checks are settled together at the end of the review."
                 }
                 Some(_) if stored["_run"].is_string() => {
                     "This review ended before the checks were settled."
                 }
-                _ => "Reviewer has not started yet; all required checks are listed below.",
+                _ => "The review has not started yet; all required checks are listed below.",
             }
             .into(),
         ));

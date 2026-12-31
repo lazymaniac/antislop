@@ -48,6 +48,12 @@ pub(super) fn on_audit(view: &mut View, payload: &Value) {
         .is_none_or(|plan| Some(plan) == view.plan.as_deref())
     {
         view.audit_error = payload["error"].as_str().map(clean);
+        view.audit_outcome = payload["findings"].is_array().then(|| {
+            serde_json::json!({
+                "approved": payload["approved"],
+                "findings": payload["findings"],
+            })
+        });
     }
     let lines = crate::lean::cli::review_lines("audit", payload);
     for line in &lines {

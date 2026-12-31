@@ -325,12 +325,6 @@ fn open_reviewer_workbench(
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(key_press(KeyCode::Char('P')));
-    assert!(app.navigation.presentation().pinned);
-    assert_eq!(
-        app.navigation.presentation().terminal_owner.as_deref(),
-        Some(owner)
-    );
     app.key(key_press(KeyCode::Char('t')));
     assert_eq!(
         app.navigation.presentation().tab,
@@ -454,18 +448,6 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     draw(&mut app);
     assert!(app.navigation.presentation().zoomed);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
-    app.key(key_press(KeyCode::Char('P')));
-    pump_until(
-        &mut app,
-        &updates,
-        |app| app.navigation.presentation().terminal_owner.as_deref() == Some("orchestrator"),
-        "pinned terminal owner",
-    );
-    assert!(app.navigation.presentation().pinned);
-    assert_eq!(
-        app.navigation.presentation().terminal_owner.as_deref(),
-        Some("orchestrator")
-    );
     assert!(!app.navigation.presentation().split);
 
     // Attach the real fixture PTY after the app has rendered its actual panel.
@@ -511,10 +493,6 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         }
         draw(&mut app);
     }
-    assert_eq!(
-        app.navigation.presentation().terminal_owner.as_deref(),
-        Some("orchestrator")
-    );
     assert!(app.navigation.presentation().native_input);
     let before = app.input.text.clone();
     app.key(key_press(KeyCode::Char('k')));
@@ -826,18 +804,8 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(key_press(KeyCode::Char('P')));
-    assert!(app.navigation.presentation().pinned);
-    let owner = app
-        .navigation
-        .presentation()
-        .terminal_owner
-        .clone()
-        .unwrap();
-    assert!(
-        owner.starts_with("reviewer:"),
-        "unexpected PTY owner {owner}"
-    );
+    let task_uuid = app.details.as_ref().unwrap().task_uuid.clone();
+    let owner = format!("reviewer:{}", task_uuid.expect("the task's own id"));
     app.key(key_press(KeyCode::Char('t')));
     assert_eq!(
         app.navigation.presentation().tab,
@@ -946,7 +914,6 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         let focus_before = format!("{:?}", case_app.navigation.focus);
         let target_before = format!("{:?}", case_app.navigation.target);
         let tab_before = format!("{:?}", case_app.navigation.presentation().tab);
-        let pinned_owner = case_app.navigation.presentation().terminal_owner.clone();
         let selected_round = case_app
             .details
             .as_ref()
@@ -1000,7 +967,6 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             "tab_before": tab_before,
             "focus_before": focus_before,
             "focus_after": format!("{:?}", case_app.navigation.focus),
-            "pinned_owner": pinned_owner,
             "terminal_handle": terminal_handle,
             "selected_round": selected_round,
             "native_before": native_before,

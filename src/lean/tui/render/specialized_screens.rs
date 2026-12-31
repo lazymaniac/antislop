@@ -107,10 +107,7 @@ fn draw_workbench(
             &app.view,
             &app.navigation.target,
             &terminal_owner,
-            ListKeys {
-                focused: app.navigation.focus == NavigationFocus::WorkbenchList,
-                pin: app.pin_hint(),
-            },
+            app.navigation.focus == NavigationFocus::WorkbenchList,
             theme,
         );
     }
@@ -294,15 +291,8 @@ fn draw_workbench_dock(
     if let Some(pane) = app.next_pane_hint() {
         hints.push((pane, KeyCode::Tab, KeyModifiers::NONE));
     }
-    hints.push(("t terminal", KeyCode::Char('t'), KeyModifiers::NONE));
-    if let Some(pin) = app.pin_hint() {
-        let label = match pin {
-            PinHint::Pin => "P pin terminal",
-            PinHint::Unpin => "P unpin terminal",
-        };
-        hints.push((label, KeyCode::Char('P'), KeyModifiers::NONE));
-    }
     hints.extend([
+        ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
         ("esc back", KeyCode::Esc, KeyModifiers::NONE),
         ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
     ]);
@@ -337,19 +327,6 @@ fn draw_historical_terminal(
     );
 }
 
-#[derive(Clone, Copy)]
-struct ListKeys {
-    /// ↑/↓ choose the agent.
-    focused: bool,
-    pin: Option<PinHint>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PinHint {
-    Pin,
-    Unpin,
-}
-
 /// What the list of the look of the office lies on, with whoever is chosen
 /// above the lines about the terminal.
 fn draw_list_panel(app: &App, frame: &mut Frame, list: Rect, theme: &Theme) {
@@ -379,8 +356,9 @@ fn draw_list_panel(app: &App, frame: &mut Frame, list: Rect, theme: &Theme) {
     }
 }
 
-/// Rows that tell which terminal is shown, below the list.
-const LIST_FOOT: usize = 4;
+/// Rows that name whose terminal `t` opens, below the list. The list itself
+/// does not: the session and a reviewer who has not started have no row there.
+const LIST_FOOT: usize = 2;
 
 fn draw_workbench_list(
     frame: &mut Frame,
@@ -388,7 +366,8 @@ fn draw_workbench_list(
     view: &View,
     target: &WorkbenchTarget,
     owner: &str,
-    keys: ListKeys,
+    // ↑/↓ choose the agent.
+    focused: bool,
     theme: &Theme,
 ) {
     let work = super::super::work_units::WorkUnits::new(view);
@@ -421,7 +400,7 @@ fn draw_workbench_list(
             theme.text()
         };
         let chosen = current && (row.stage || row.key == "conversation");
-        let style = if chosen && keys.focused {
+        let style = if chosen && focused {
             theme
                 .accent()
                 .add_modifier(Modifier::BOLD | Modifier::REVERSED)
@@ -461,35 +440,24 @@ fn draw_workbench_list(
             row_area,
         );
     }
-    if rows.len().saturating_sub(start) + 5 < usize::from(area.height) {
+    if rows.len().saturating_sub(start) + LIST_FOOT + 1 < usize::from(area.height) {
         let task = owner
             .split_once(':')
             .and_then(|(_, id)| view.task_by_id_or_uuid(id));
         let title = task.map_or("Session", |task| task.title.as_str());
         let role = owner.split(':').next().unwrap_or(owner);
-        frame.render_widget(
-            Paragraph::new(match keys.pin {
-                Some(PinHint::Unpin) => "TERMINAL PINNED TO",
-                _ => "TERMINAL FOLLOWS",
-            })
-            .style(theme.dim()),
-            Rect::new(area.x, area.bottom() - 4, area.width, 1),
+        let name = theme.fit(&format!("{title} / {role}"), usize::from(area.width));
+        let foot = Rect::new(
+            area.x,
+            area.bottom() - LIST_FOOT as u16,
+            area.width,
+            LIST_FOOT as u16,
         );
-        frame.render_widget(
-            Paragraph::new(theme.fit(&format!("{title} / {role}"), usize::from(area.width)))
-                .style(theme.text()),
-            Rect::new(area.x, area.bottom() - 3, area.width, 1),
-        );
-        if let Some(pin) = keys.pin {
-            let label = match pin {
-                PinHint::Pin => "P · keep it while you browse",
-                PinHint::Unpin => "P · follow the agent again",
-            };
-            frame.render_widget(
-                Paragraph::new(theme.chrome(label)).style(theme.dim()),
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
-            );
-        }
+        let lines = vec![
+            Line::styled("TERMINAL OF", theme.dim()),
+            Line::styled(name, theme.text()),
+        ];
+        frame.render_widget(Paragraph::new(lines), foot);
     }
 }
 
@@ -505,16 +473,6 @@ impl App {
         } else {
             "tab to agents"
         })
-    }
-
-    /// The pin matters beside other content: elsewhere no terminal is on the
-    /// screen while another agent is.
-    fn pin_hint(&self) -> Option<PinHint> {
-        if self.navigation.presentation().pinned {
-            Some(PinHint::Unpin)
-        } else {
-            self.workbench_areas.split.then_some(PinHint::Pin)
-        }
     }
 
     fn draw_footer(

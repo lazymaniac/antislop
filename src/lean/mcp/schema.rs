@@ -125,10 +125,9 @@ pub(super) fn review() -> Value {
     })
 }
 
-/// `review` of a plan: the fixed plan checks and the problems found; the
-/// runtime derives the verdict from both.
-pub(super) fn plan_review() -> Value {
-    let checks = crate::lean::tasks::plan_obligations();
+/// `review` of a plan or an audit: the fixed checks of that reviewer and the
+/// problems found; the runtime derives the verdict from both.
+pub(super) fn fixed_checks_review(checks: &[(String, String)]) -> Value {
     let ids: Vec<_> = checks.iter().map(|(id, _)| id).collect();
     let settled: serde_json::Map<_, _> = checks
         .iter()
@@ -149,8 +148,8 @@ pub(super) fn plan_review() -> Value {
     review
 }
 
-/// `review` of an audit or a code change: the problems found; the runtime
-/// approves when none is critical, high or medium.
+/// `review` of a code change: the problems found; the runtime approves when
+/// none is critical, high or medium.
 pub(super) fn plain_review() -> Value {
     let finding = object(
         json!({"severity":{"enum":["critical","high","medium","low"],"description":prompts::PLAIN_REVIEW_SEVERITY},"issue":{"type":"string"},"where":{"type":"string","description":prompts::PLAIN_REVIEW_WHERE}}),

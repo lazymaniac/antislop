@@ -254,6 +254,7 @@ fn remember_turn_comments(view: &mut View, turn: &str, comments: &[Value]) {
 fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Value, turn: &str) {
     if key == AUDITOR {
         view.audit_error = None;
+        view.audit_outcome = None;
     }
     if matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR | PLANNER) {
         view.planning_stopped = false;

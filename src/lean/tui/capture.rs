@@ -2198,7 +2198,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "conversation-attachment-waiting" => "Loading result document",
         "conversation-attachment-error" => "Fixture result read failed",
         "workbench-tab-checks" => "checks settled",
-        "checks-empty" => "Reviewer has not started yet",
+        "checks-empty" => "The review has not started yet",
         "checks-waiting" => "Loading",
         "checks-error" => "with issues",
         "workbench-tab-diff" => "verified capture state",
