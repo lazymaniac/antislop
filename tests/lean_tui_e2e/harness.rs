@@ -194,6 +194,7 @@ mod foreground_contract {
         assert_ne!(pid0, pid1, "pre-launched daemons must be distinct");
 
         let mut tui = mp.foreground(0, 120, 30, Keyboard::Enhanced);
+        helpers::leave_autofocused_composer(&mut tui);
         tui.wait_text("i type");
         tui.assert_active();
 
