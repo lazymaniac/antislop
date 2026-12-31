@@ -179,8 +179,11 @@ impl Town {
     fn even(&self, column: u16, row: u16) -> Rgb {
         let (width, height) = (CELL_W as i32, CELL_H as i32);
         let (middle, top) = (i32::from(column) * width, i32::from(row) * height);
+        // Beyond the edge of the screen there is nothing to match.
+        let from = (middle - AROUND * width).max(0);
+        let to = (middle + AROUND * width).min(self.art.width());
         let mut areas: HashMap<Rgb, usize> = HashMap::new();
-        for x in middle - AROUND * width..middle + AROUND * width {
+        for x in from..to {
             for y in top..top + height {
                 let pixel = self.pixel(x, y);
                 let sky = sky::SKY.contains(&pixel);

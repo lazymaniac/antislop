@@ -91,6 +91,24 @@ fn no_screen_keeps_a_flat_background() {
 }
 
 #[test]
+fn nothing_beyond_the_screen_colors_its_edge() {
+    let beyond = color(colors::NIGHT);
+    for size in SIZES {
+        for (name, open) in SCREENS {
+            let mut app = app();
+            app.office_view = true;
+            open(&mut app);
+            let buffer = drawn(&mut app, size, None);
+            for y in 0..size.1 {
+                for x in [0, 1, size.0 - 2, size.0 - 1] {
+                    assert_ne!(buffer[(x, y)].bg, beyond, "{name} {size:?}: {x},{y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_look_covers_no_word_and_moves_no_target() {
     // The widest header hangs the name up in lights, and the pictures of the
     // agents take rows from the lists.
