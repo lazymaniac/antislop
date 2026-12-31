@@ -19,20 +19,45 @@ pub(super) fn draw_footer(
     let hint = if around.held {
         move_hint(theme, width, true)
     } else {
-        theme.chrome(&fit_hint(&keys(screen, around.paused), width, true))
+        fit_hint(&keys(screen, around.paused), width, true)
     };
-    frame.render_widget(Paragraph::new(hint).style(theme.bar()), area);
+    let line = keys_apart(&hint, theme);
+    frame.render_widget(Paragraph::new(line).style(theme.bar()), area);
 }
+
+/// The keys stand out from what they do.
+fn keys_apart(hint: &str, theme: &Theme) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (at, part) in hint.split(DOT).enumerate() {
+        if at > 0 {
+            spans.push(Span::styled(theme.chrome(DOT), theme.dim()));
+        }
+        let key = part.find(' ').unwrap_or(part.len());
+        let (key, meaning) = part.split_at(key);
+        spans.push(Span::styled(theme.chrome(key), theme.accent()));
+        spans.push(Span::styled(theme.chrome(meaning), theme.dim()));
+    }
+    Line::from(spans)
+}
+
+/// Between two keys.
+const DOT: &str = " · ";
 
 const TYPING: &[&str] = &[
     "Enter check, again starts",
-    "Tab field",
+    "↑/↓ field",
     "←/→ cursor",
     "Esc back",
 ];
+const CHOOSING: &[&str] = &[
+    "Enter take",
+    "↑/↓ choose",
+    "Tab next field",
+    "Esc close the list",
+];
 const SCOPE: &[&str] = &[
     "Enter check, again starts",
-    "Tab field",
+    "↑/↓ field",
     "←/→ choose",
     ": actions",
     "? help",
@@ -41,6 +66,7 @@ const SCOPE: &[&str] = &[
 /// A row or a finding shown in full.
 const READING: &[&str] = &["↑/↓ scroll", "? help", "esc back"];
 const TABS: &[&str] = &[
+    "↑/↓ move",
     "1-3 tabs",
     "n new review",
     ": actions",
@@ -64,6 +90,8 @@ fn keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
         coverage_keys(screen, paused)
     } else if screen.on_fix() {
         fix_keys(screen, paused)
+    } else if screen.form.choosing() {
+        CHOOSING.to_vec()
     } else if screen.typing() {
         TYPING.to_vec()
     } else {
@@ -105,6 +133,7 @@ fn coverage_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
         return READING.to_vec();
     }
     let list = [
+        "↑/↓ move",
         group_key(coverage.grouping),
         "z fold",
         "f filter",
@@ -201,6 +230,7 @@ fn findings_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
 fn list_keys(findings: &Findings) -> Vec<&'static str> {
     let retry = findings.listing.failed.is_some().then_some("r read again");
     let list = [
+        "↑/↓ move",
         "space mark",
         "a all shown",
         group_key(findings.grouping),

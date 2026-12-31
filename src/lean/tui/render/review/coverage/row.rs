@@ -5,12 +5,12 @@ use super::super::super::super::review::{CoverageLine, FileCheck, FileRow, Findi
 use super::super::super::super::review::{ReviewInfo, Skipped, SkippedFile, title_of};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
+use super::super::list::line_style;
 use super::super::row::NARROW;
-use super::super::text::{cursor_style, fit_end, marker, one_line, padded};
+use super::super::text::{cut, fit_end, marker, one_line, padded};
 use super::words::{Places, check_note, note, places, state_look, summary};
 use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
 use crate::lean::code_review::CheckStatus;
-use unicode_width::UnicodeWidthStr;
 
 /// The state column: "not reached" and two spaces.
 const STATE: usize = 13;
@@ -48,6 +48,10 @@ impl<'a> Rows<'a> {
         }
     }
 
+    fn heading(&self) -> Style {
+        self.theme.title().add_modifier(Modifier::BOLD)
+    }
+
     fn narrow(&self) -> bool {
         self.width < NARROW
     }
@@ -73,23 +77,17 @@ impl<'a> Rows<'a> {
                 Item::Summary => self.summary(),
             },
         };
-        spans.insert(0, Span::raw(marker(current, self.theme)));
-        self.finish(spans, current)
+        let marker = marker(current, self.theme);
+        spans.insert(0, Span::styled(marker, self.theme.accent()));
+        let group = matches!(line, CoverageLine::Group(_));
+        self.finish(spans, line_style(current, group, self.theme))
     }
 
-    /// Cuts the line to the width and fills it, for the cursor's background.
-    fn finish(&self, spans: Vec<Span<'static>>, current: bool) -> Line<'static> {
-        let mut used = 0;
-        let mut cut: Vec<Span> = Vec::new();
-        for span in spans {
-            let text = self
-                .theme
-                .fit(&span.content, self.width.saturating_sub(used));
-            used += text.width();
-            cut.push(Span::styled(text, span.style));
-        }
-        cut.push(Span::raw(" ".repeat(self.width.saturating_sub(used))));
-        Line::from(cut).style(cursor_style(current, self.theme))
+    /// Cuts the line to the width and fills it, for its background.
+    fn finish(&self, spans: Vec<Span<'static>>, style: Style) -> Line<'static> {
+        let (mut spans, used) = cut(spans, self.width, self.theme);
+        spans.push(Span::raw(" ".repeat(self.width - used)));
+        Line::from(spans).style(style)
     }
 
     fn check(&self, check: &CheckInfo) -> Vec<Span<'static>> {
@@ -186,7 +184,7 @@ impl<'a> Rows<'a> {
         let title = padded(&format!("{fold} {path}"), width, self.theme);
         let note = self.theme.fit(&said, note_width);
         let note = Span::styled(format!(" {note}"), style);
-        vec![Span::styled(title, self.theme.title()), note]
+        vec![Span::styled(title, self.heading()), note]
     }
 
     fn group(&self, group: &CoverageGroup) -> Vec<Span<'static>> {
@@ -197,17 +195,17 @@ impl<'a> Rows<'a> {
         let room = self.width.saturating_sub(3);
         let title = format!("{fold} {}", self.group_title(&group.key, room));
         if !group.off {
-            return vec![Span::styled(title, self.theme.title())];
+            return vec![Span::styled(title, self.heading())];
         }
         if self.narrow() {
             let off = Span::styled(" off", self.theme.metadata());
-            return vec![Span::styled(title, self.theme.title()), off];
+            return vec![Span::styled(title, self.heading()), off];
         }
         // In the column of the notes.
         let (title_width, _) = self.columns();
         let title = padded(&title, LEAD + STATE + title_width - 1, self.theme);
         let note = Span::styled(" switched off in antislop.toml", self.theme.metadata());
-        vec![Span::styled(title, self.theme.title()), note]
+        vec![Span::styled(title, self.heading()), note]
     }
 
     fn group_title(&self, key: &CoverageKey, room: usize) -> String {

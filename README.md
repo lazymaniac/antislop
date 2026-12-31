@@ -179,6 +179,8 @@ work on it at once](#who-works-on-it).
 
 ### Opening it
 
+- Press `R` on the main screen, or click or tap `R Review` in its header. This
+  also works over a plan and in the Workbench.
 - Type `/review` in the composer. It opens the review screen and sends nothing to
   the agents.
 - Choose "Code review: look for quality, security or both" in the actions menu
@@ -203,17 +205,23 @@ work on it at once](#who-works-on-it).
 |---|---|
 | Whole project | All its files. |
 | Path | A file or a directory, relative to the project root. |
-| Symbol | The file that declares this name. |
+| Symbol | The file that declares this name. Several files can declare it; `path:name` says which one. |
 | Commit | A commit, compared with its first parent. |
 | Range | What changed from one commit to another (`From`, `To`). |
 | Uncommitted changes | The working tree, compared with `HEAD`. |
 
-`←`/`→` choose the kind, `Tab` moves to its fields, and `Enter` checks the scope:
-the screen shows how many files and lines it holds, which checks will run, which
-are switched off and which files are left out. A second `Enter` starts the
-review; an `Enter` held down does not. Below the scope you choose how many
-reviewers work at once, which severities they report and what they look for, see
-[Who works on it](#who-works-on-it).
+`←`/`→` choose the kind and `↑`/`↓` move from field to field. Every kind that needs
+a name offers the ones there are: the files and directories of the project, the
+names its source files declare, its commits, and its branches, tags and commits for
+a range. Type a part of the name, or a word of a commit's message, to narrow the
+list; `↑`/`↓` go through it, `Enter` or a click takes an entry, and `Tab` or `Esc`
+leaves it. What the list does not hold, such as `HEAD~3`, you can still type.
+
+`Enter` then checks the scope: the screen shows how many files and lines it holds,
+which checks will run, which are switched off and which files are left out. A
+second `Enter` starts the review; an `Enter` held down does not. Below the scope
+you choose how many reviewers work at once, which severities they report and what
+they look for, see [Who works on it](#who-works-on-it).
 
 Whole project, path, symbol and uncommitted changes are reviewed as the files are
 now, new and uncommitted ones included. Your files, index, `HEAD` and branches
@@ -303,7 +311,7 @@ Three things are up to you, two of them also while the review runs:
 
 | Choice | On the scope step | On the other tabs |
 |---|---|---|
-| How many reviewers work at once. It starts at 16 and has no upper limit. Each one runs a program of its own, which takes memory and the quota of your provider. | "Reviewers", `←`/`→` | `+` and `-` |
+| How many reviewers work at once. It starts at 8 and has no upper limit. Each one runs a program of its own, which takes memory and the quota of your provider. | "Reviewers", `←`/`→` | `+` and `-` |
 | What the review looks for: quality, [security](#security-review), or both. It stays as it was when the review starts. | "Looks for", `←`/`→` | |
 | Whether agents report findings of low severity. A review of the whole project, a path or a symbol leaves them out at first, because there they bury what matters; a review of a change reports them. | "Severity", `←`/`→` | `s` |
 
@@ -1071,7 +1079,7 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 | `o` | switch session | `M` | agents of this goal |
 | `O` | open projects | `C` | configuration |
 | `y` | copy selection | `J` | what needs you, in every session |
-| `q` | quit; daemon work continues | | |
+| `q` | quit; daemon work continues | `R` | code review |
 
 Each screen adds a few keys, and a letter means the same on all of them:
 
@@ -1097,8 +1105,9 @@ restarts an orchestrator or planner that failed. The bottom row says which of
 these it does now.
 
 `J` lists the decisions, stopped agents and questions that wait for you in any
-session of the open projects, and jumps to the one you pick. `F9` opens the same
-list while you write; `[F9 Attention: n]` in the header shows how many wait.
+session of the open projects, and jumps to the one you pick. `[J Attention: n]` in
+the header shows how many wait, and a click or tap on it opens the list, also while
+you write.
 
 While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 `Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has

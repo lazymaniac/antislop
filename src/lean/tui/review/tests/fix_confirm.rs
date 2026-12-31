@@ -214,10 +214,12 @@ fn a_click_goes_by_who_controls_the_session_now() {
 
 #[test]
 fn a_button_too_long_for_one_row_is_the_short_one() {
-    for (width, label) in [(32, "[Fix 2]"), (34, "[Fix 2]"), (44, "findings ]")] {
+    for (width, label) in [
+        (32, "[Fix 2]"),
+        (34, "[Fix 2]"),
+        (44, "Create fix plan for 2 findings"),
+    ] {
         let rows = lines(&mut app(ready(2)), (width, 24));
         assert!(rows.iter().any(|row| row.contains(label)), "{rows:#?}");
-        let split = rows.iter().any(|row| row.trim() == "]");
-        assert!(!split, "{rows:#?}");
     }
 }

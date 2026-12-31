@@ -3,16 +3,23 @@
 use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen, title_of};
 use super::super::super::theme::{Paragraphs, Theme, wrapped_rows};
 use super::super::super::*;
+use super::roomy;
+use super::text::severity_style;
 use crate::lean::code_review::{FindingState, Origin};
+use ratatui::layout::Margin;
+use ratatui::widgets::Padding;
+
+/// Texts with the style of each.
+pub(super) type Texts = Vec<(String, Style)>;
 
 pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &mut Findings, theme: &Theme) {
     let Some(finding) = findings.current() else {
-        let hint = theme.fit("Move to a finding to see it.", usize::from(area.width));
-        frame.render_widget(Paragraph::new(hint).style(theme.dim()), area);
+        let hint = vec![("Move to a finding to see it.".to_owned(), theme.dim())];
+        draw_paragraphs(frame, area, hint, &mut 0, theme);
         return;
     };
     let paragraphs = paragraphs(findings, &findings.detail, finding, theme);
-    draw_paragraphs(frame, area, &paragraphs, &mut findings.detail.scroll);
+    draw_paragraphs(frame, area, paragraphs, &mut findings.detail.scroll, theme);
 }
 
 /// The finding opened on the Fix tab, with what was read of it there.
@@ -25,46 +32,94 @@ pub(super) fn draw_opened(
 ) {
     let detail = &mut screen.fix.detail;
     let paragraphs = paragraphs(&screen.findings, detail, finding, theme);
-    draw_paragraphs(frame, area, &paragraphs, &mut detail.scroll);
+    draw_paragraphs(frame, area, paragraphs, &mut detail.scroll, theme);
 }
 
-/// Wrapped from `scroll`, which stops at the last full view.
+/// Wrapped from `scroll`, which stops at the last full view. Where there is
+/// room, the texts stand on a card with a free row before each heading.
 pub(super) fn draw_paragraphs(
     frame: &mut Frame,
     area: Rect,
-    paragraphs: &[(String, Style)],
+    mut paragraphs: Texts,
     scroll: &mut usize,
+    theme: &Theme,
 ) {
-    let width = usize::from(area.width);
-    let height = usize::from(area.height);
+    let spaced = roomy(frame.area());
+    let inside = if spaced {
+        card(frame, area, theme)
+    } else {
+        area
+    };
+    if !spaced {
+        paragraphs.retain(|(text, _)| !text.is_empty());
+    }
+    let width = usize::from(inside.width);
+    let height = usize::from(inside.height);
     let wanted = scroll.saturating_add(height);
     let rows = paragraphs.iter().flat_map(|(text, style)| {
         wrapped_rows([text.as_str()], width, Paragraphs::Split).map(move |row| (row, *style))
     });
-    let rows: Vec<_> = rows.take(wanted).collect();
+    // One more tells whether anything is left below.
+    let mut rows: Vec<_> = rows.take(wanted.saturating_add(1)).collect();
+    let more = rows.len() > wanted;
+    rows.truncate(wanted);
     *scroll = (*scroll).min(rows.len().saturating_sub(height));
+    let above = *scroll > 0;
     let shown = rows.into_iter().skip(*scroll);
     let lines: Vec<Line> = shown.map(|(row, style)| Line::styled(row, style)).collect();
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(Paragraph::new(lines), inside);
+    if spaced {
+        draw_ends(frame, inside, (above, more), theme);
+    }
 }
 
-fn paragraphs(
-    findings: &Findings,
-    detail: &Detail,
-    finding: &Finding,
-    theme: &Theme,
-) -> Vec<(String, Style)> {
+/// Fills `area` as a card and returns the room inside. Without colour a line
+/// sets it apart.
+pub(super) fn card(frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
+    if theme.color {
+        frame.buffer_mut().set_style(area, theme.card());
+        return area.inner(Margin::new(2, 1));
+    }
+    let block = Block::default()
+        .borders(Borders::LEFT)
+        .border_set(theme.borders())
+        .border_style(theme.separator(false))
+        .padding(Padding::horizontal(1));
+    let inside = block.inner(area);
+    frame.render_widget(block, area);
+    inside
+}
+
+/// Says beside the text that there is more of it above or below.
+fn draw_ends(frame: &mut Frame, inside: Rect, (above, below): (bool, bool), theme: &Theme) {
+    let column = inside.right();
+    if inside.is_empty() || column >= frame.area().right() {
+        return;
+    }
+    let ends = [(above, "↑", inside.y), (below, "↓", inside.bottom() - 1)];
+    for (_, arrow, row) in ends.into_iter().filter(|(shown, ..)| *shown) {
+        let arrow = theme.chrome(arrow);
+        let buffer = frame.buffer_mut();
+        buffer[(column, row)]
+            .set_symbol(&arrow)
+            .set_style(theme.accent());
+    }
+}
+
+fn paragraphs(findings: &Findings, detail: &Detail, finding: &Finding, theme: &Theme) -> Texts {
     let check = title_of(&findings.checks, &finding.check);
     let marker = if detail.focus {
         theme.chrome("▸ ")
     } else {
         String::new()
     };
+    let severity = severity_style(finding.severity, theme);
+    let bold = theme.title().add_modifier(Modifier::BOLD);
     let mut paragraphs = vec![
-        (marker + &head(findings, finding), theme.title()),
-        (check.to_owned(), theme.title()),
+        (marker + &head(findings, finding), severity),
+        (check.to_owned(), bold),
         (origin(finding).to_owned(), theme.dim()),
-        (finding.location(), theme.text()),
+        (finding.location(), theme.accent()),
     ];
     if !finding.also.is_empty() {
         let others = finding.also.iter();
@@ -105,7 +160,7 @@ fn not_tested(finding: &Finding) -> bool {
 }
 
 /// The long texts, or what stands in for them while they are not here.
-fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Vec<(String, Style)> {
+fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Texts {
     let held = detail.text.as_ref().filter(|text| text.id == finding.id);
     if let Some(text) = held {
         let note = if not_tested(finding) {
@@ -120,15 +175,21 @@ fn texts(detail: &Detail, finding: &Finding, theme: &Theme) -> Vec<(String, Styl
         Some((_, reason)) => (format!("{reason}\nEnter reads it again."), theme.err()),
         None => (theme.chrome("Reading the finding…"), theme.dim()),
     };
-    vec![waiting]
+    vec![free_row(), waiting]
+}
+
+/// Left out where there is no room for it.
+pub(super) fn free_row() -> (String, Style) {
+    (String::new(), Style::default())
 }
 
 /// `note` is what the outcome note is called.
-fn sections(text: &FindingText, note: &str, theme: &Theme) -> Vec<(String, Style)> {
+fn sections(text: &FindingText, note: &str, theme: &Theme) -> Texts {
     let section = |name: &str, body: &str| {
         let body = if body.is_empty() { "none" } else { body };
         [
-            (name.to_owned(), theme.accent()),
+            free_row(),
+            (name.to_owned(), theme.accent().add_modifier(Modifier::BOLD)),
             (body.to_owned(), theme.text()),
         ]
     };

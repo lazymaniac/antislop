@@ -3,6 +3,9 @@
 use super::super::super::review::{Choice, Findings, title_of};
 use super::super::super::theme::Theme;
 use super::super::super::*;
+use super::detail::card;
+use super::roomy;
+use super::row::mark_style;
 use super::text::{cursor_style, marker};
 
 /// A checkbox of a menu; entries with one heading stand together.
@@ -21,7 +24,8 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &Findings, theme: &T
     draw_entries(frame, area, &entries, menu.cursor, theme);
 }
 
-/// The entries under their headings, scrolled to the cursor.
+/// The entries under their headings, scrolled to the cursor. Where there is
+/// room, they stand on a card with a free row before each heading.
 pub(super) fn draw_entries(
     frame: &mut Frame,
     area: Rect,
@@ -29,13 +33,22 @@ pub(super) fn draw_entries(
     cursor: usize,
     theme: &Theme,
 ) {
+    let spaced = roomy(frame.area());
+    let area = if spaced {
+        card(frame, area, theme)
+    } else {
+        area
+    };
     let mut lines = Vec::new();
     let mut at_cursor = 0;
     let mut heading = "";
     for (at, entry) in entries.iter().enumerate() {
         if entry.heading != heading {
             heading = entry.heading;
-            lines.push(Line::styled(heading, theme.dim()));
+            if spaced && !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            lines.push(Line::styled(heading, theme.accent()));
         }
         let current = at == cursor;
         if current {
@@ -66,6 +79,10 @@ fn entry(findings: &Findings, choice: &Choice) -> Entry {
 
 fn row(entry: &Entry, current: bool, theme: &Theme) -> Line<'static> {
     let mark = if entry.checked { "[x]" } else { "[ ]" };
-    let text = format!("{}{mark} {}", marker(current, theme), entry.label);
-    Line::styled(text, cursor_style(current, theme))
+    let spans = vec![
+        Span::styled(marker(current, theme), theme.accent()),
+        Span::styled(mark, mark_style(entry.checked, theme)),
+        Span::raw(format!(" {} ", entry.label)),
+    ];
+    Line::from(spans).style(cursor_style(current, theme))
 }

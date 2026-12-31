@@ -10047,7 +10047,7 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
         terminal_text(terminal)
     };
     let screen = render(&mut app, &mut terminal);
-    assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
+    assert!(screen.contains("[J Attention: 2]"), "{screen}");
     assert_eq!(app.conversation, "active-conv");
 
     // F9 opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.

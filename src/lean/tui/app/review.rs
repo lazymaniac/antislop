@@ -28,11 +28,20 @@ impl App {
         }
         let screen = self.review.get_or_insert_default();
         screen.visible = true;
+        screen.form.suggest.forget_all();
         screen.reopen_fix();
         let requested = self.view.requested_review.as_ref();
         let act = requested.map_or(Act::None, |found| screen.adopt(found, self.view.paused));
         self.read_code_review();
         self.perform_review(act);
+    }
+
+    /// Whether `key` asks for the screen: where its letter is a command, also
+    /// over a plan or a question.
+    pub(in crate::lean::tui) fn opens_code_review(&self, key: &KeyEvent) -> bool {
+        keymap::names(Command::CodeReview, key)
+            && self.mode() == Mode::Navigation
+            && self.attention_reachable()
     }
 
     /// What was answered while another session was shown asked no further, so
@@ -155,7 +164,7 @@ impl App {
             Act::Read => self.read_code_review(),
             Act::Check { .. } | Act::Start { .. } => self.send_form(act),
             Act::Choose(choices) => self.send_choices(choices),
-            Act::Load { .. } | Act::Open { .. } => self.read_review_part(act),
+            Act::Suggest(_) | Act::Load { .. } | Act::Open { .. } => self.read_review_part(act),
             Act::Skipped | Act::Files(_) | Act::FileChecks { .. } => self.read_review_part(act),
             Act::Mark {
                 request,
@@ -202,6 +211,10 @@ impl App {
     /// Reads what the review's reply does not carry.
     fn read_review_part(&mut self, act: Act) {
         match act {
+            Act::Suggest(offered) => self.ask_review(move |client, conversation| {
+                let result = daemon::suggest(client, conversation, offered);
+                Reply::Suggested { offered, result }
+            }),
             Act::Load { after } => self.ask_review(move |client, conversation| {
                 Reply::Findings(daemon::findings(client, conversation, after))
             }),

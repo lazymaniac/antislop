@@ -34,7 +34,7 @@ fn release(fixture: &Fixture, control: &str) {
 
 fn start_uncommitted(tui: &mut Foreground) {
     tui.key(LEFT);
-    tui.wait_text("< Uncommitted changes >");
+    tui.wait_text("What you changed and did not commit yet.");
     check(tui);
     tui.key(ENTER);
     tui.wait_text("1 Findings");

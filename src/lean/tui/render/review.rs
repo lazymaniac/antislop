@@ -28,8 +28,9 @@ use findings::draw_findings;
 use fix::draw_fix;
 use footer::draw_footer;
 use header::{draw_header, top_row};
-use rows::Rows;
+use ratatui::layout::Margin;
 pub(super) use rows::count;
+use rows::{Rows, Scroll};
 use text::wrapped;
 
 /// Narrower than this, the long attention badge would cut the header's scope.
@@ -40,9 +41,19 @@ const BADGE_ROW_BELOW: u16 = 24;
 /// the content.
 const TAB_ROW_FROM: (u16, u16) = (40, 10);
 
+/// From one of these sizes the content gets margins, cards and free rows: a
+/// usual terminal, and a phone held upright.
+const ROOMY_FROM: [(u16, u16); 2] = [(72, 20), (40, 28)];
+
 /// Whether a terminal of this size has room for those rows.
 fn tall(size: Rect) -> bool {
     size.width >= TAB_ROW_FROM.0 && size.height >= TAB_ROW_FROM.1
+}
+
+/// Whether there is room for cards and free rows.
+fn roomy(size: Rect) -> bool {
+    let fits = |(width, height)| size.width >= width && size.height >= height;
+    ROOMY_FROM.into_iter().any(fits)
 }
 
 /// Who else needs the user, or takes the keys, while the screen shows.
@@ -150,14 +161,14 @@ fn draw_content(
     keys: bool,
 ) {
     screen.hits.clear();
-    let rows = top_rows(screen, frame.area(), area.width, theme);
     if screen.on_scope_step() {
-        return rows.show(frame, area, screen, keys);
+        return scope::draw(frame, below_header(frame.area(), area), screen, theme, keys);
     }
-    let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
-    let [top, rest] =
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
-    rows.show(frame, top, screen, keys);
+    let rest = draw_tabs(frame, area, screen, theme);
+    let rest = match roomy(frame.area()) {
+        true => rest.inner(Margin::new(1, 0)),
+        false => rest,
+    };
     match screen.tab {
         Tab::Findings => draw_findings(frame, rest, screen, theme, keys),
         Tab::Coverage => draw_coverage(frame, rest, screen, theme, keys),
@@ -165,18 +176,34 @@ fn draw_content(
     }
 }
 
-/// The rows above what a tab lists.
-fn top_rows(screen: &ReviewScreen, size: Rect, width: u16, theme: &Theme) -> Rows {
-    let mut rows = Rows::new(width);
-    match &screen.held {
-        Held::Review(review) if !screen.renewing => {
-            if tall(size) {
-                rows.push(top_row(screen, review, rows.width, theme));
-            }
-        }
-        _ => scope::rows(&mut rows, screen, theme),
+/// Leaves a row free under the header where there is room.
+fn below_header(size: Rect, area: Rect) -> Rect {
+    let free = u16::from(roomy(size)).min(area.height);
+    Rect {
+        y: area.y + free,
+        height: area.height - free,
+        ..area
     }
-    rows
+}
+
+/// The tab row, where there is room for it; returns what is left below it.
+fn draw_tabs(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &Theme) -> Rect {
+    let Held::Review(review) = &screen.held else {
+        return area;
+    };
+    if !tall(frame.area()) {
+        return area;
+    }
+    let mut rows = Rows::new(area.width);
+    rows.push(top_row(screen, review, rows.width, theme));
+    let [top, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    frame.buffer_mut().set_style(top, theme.tab_strip());
+    let fixed = Scroll {
+        top: &mut 0,
+        follow: false,
+    };
+    rows.show(frame, top, &mut screen.hits, fixed, false);
+    below_header(frame.area(), rest)
 }
 
 /// Why the last key, command or request did nothing stays above the footer.

@@ -133,3 +133,34 @@ fn a_security_review_is_previewed_and_started_with_its_topic() {
         json!({"reviewers":2,"trifles":true,"topic":"security"})
     );
 }
+
+/// Every offered value is a scope that the preview takes.
+#[test]
+fn a_scope_is_chosen_from_what_the_daemon_lists() {
+    let screen = Screen::held();
+    let conversation = screen.session();
+    let listed = |offered: &str| -> Vec<Value> {
+        let found = screen.ok(json!({"op":"suggest_review_scopes",
+            "conversation":conversation,"offered":offered}));
+        assert_eq!(found["more"], false, "{found}");
+        found["entries"].as_array().unwrap().clone()
+    };
+    let paths = listed("paths");
+    let directory = paths.iter().find(|entry| entry["value"] == "src/").unwrap();
+    assert!(directory["note"].as_str().unwrap().contains("file"));
+    let commit = &listed("commits")[0];
+    assert!(commit["note"].as_str().unwrap().starts_with("sources"));
+    let revisions = listed("revisions");
+    assert_eq!(revisions[0]["value"], "HEAD");
+    let named = |name: &str| revisions.iter().any(|entry| entry["value"] == name);
+    assert!(named("main"), "{revisions:?}");
+
+    for scope in [
+        json!({"paths":[directory["value"]]}),
+        json!({"symbol":listed("symbols")[0]["value"]}),
+        json!({"commit":commit["value"]}),
+    ] {
+        let preview = resolve(&screen, None, &conversation, scope.clone());
+        assert_ne!(preview["files"], 0, "{scope}");
+    }
+}

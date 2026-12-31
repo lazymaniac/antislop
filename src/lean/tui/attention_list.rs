@@ -1,5 +1,5 @@
-//! The modal list of everything that needs the user, opened with F9 or from
-//! the header badge. It holds only a selection: the entries stay in the
+//! The modal list of everything that needs the user, opened with its
+//! letter or from the header badge. It holds only a selection: the entries stay in the
 //! attention queue, and closing the list settles none of them. What the queue
 //! does not know is listed above them and can be read, but not opened.
 
@@ -274,7 +274,8 @@ impl App {
     /// user writes too; its letter only where letters are commands.
     pub(super) fn opens_attention(&self, key: &KeyEvent) -> bool {
         (key.code == KeyCode::F(9)
-            || names_attention(key) && self.mode() == input_owner::Mode::Navigation)
+            || keymap::names(Command::Attention, key)
+                && self.mode() == input_owner::Mode::Navigation)
             && self.attention_reachable()
     }
 
@@ -313,7 +314,7 @@ impl App {
                     self.open_attention_entry(&key, JumpGuard::Enter);
                 }
             }
-            _ if names_attention(&key) => self.attention_list = None,
+            _ if keymap::names(Command::Attention, &key) => self.attention_list = None,
             _ => {}
         }
     }
@@ -376,10 +377,6 @@ impl App {
             list.draw(frame, &self.attention, theme);
         }
     }
-}
-
-fn names_attention(key: &KeyEvent) -> bool {
-    keymap::global(*key).is_some_and(|binding| binding.command == Command::Attention)
 }
 
 #[cfg(test)]

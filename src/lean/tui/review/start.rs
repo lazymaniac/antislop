@@ -7,11 +7,16 @@ const CHECK_HERE: &str = "This new session checks the scope itself; press Enter 
 
 impl ReviewScreen {
     pub(super) fn checked(&mut self, result: Result<Preview, String>) {
-        self.check = match result {
+        self.show_result(match result {
             Ok(preview) => ScopeCheck::Checked(Box::new(preview)),
             Err(reason) => ScopeCheck::Refused(Failure::refused(reason)),
-        };
-        self.scroll = 0;
+        });
+    }
+
+    /// The result is below the form; drawing stops at the last row.
+    fn show_result(&mut self, result: ScopeCheck) {
+        self.check = result;
+        self.scroll = usize::MAX;
         self.follow_focus = false;
     }
 
@@ -20,9 +25,7 @@ impl ReviewScreen {
             return self.begin_check();
         }
         let uncertain = failure.uncertain;
-        self.check = ScopeCheck::Refused(failure);
-        self.scroll = 0;
-        self.follow_focus = false;
+        self.show_result(ScopeCheck::Refused(failure));
         if uncertain { Act::Read } else { Act::None }
     }
 
@@ -57,6 +60,7 @@ impl ReviewScreen {
     pub fn leave_behind(&mut self) -> ReviewScreen {
         self.visible = false;
         self.check = ScopeCheck::Unchecked;
+        self.form.suggest.forget_all();
         ReviewScreen {
             form: self.form.clone(),
             last_enter: self.last_enter,

@@ -68,7 +68,7 @@ fn mark_two(fixture: &mut Fixture) -> Foreground {
 /// Confirms the fix and approves its plan, which the same session shows.
 fn fix_marked(tui: &mut Foreground) {
     tui.key(b"3");
-    tui.wait_text("[ Create fix plan for 2 findings ]");
+    tui.wait_text("Create fix plan for 2 findings");
     tui.key(ENTER);
     tui.wait_text("~ waiting");
     tui.wait_text("the fix plan waits for you");

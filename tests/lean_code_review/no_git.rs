@@ -8,7 +8,7 @@ use crate::runner::file_hashes;
 use antislop::config::Config;
 use antislop::hash;
 use antislop::lean::Core;
-use antislop::lean::code_review::{CheckStatus, FixCheck, Scope};
+use antislop::lean::code_review::{CheckStatus, FixCheck, Offered, Scope};
 use antislop::lean::store::{CodeReview, ReviewState};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -127,6 +127,30 @@ fn assert_no_history_scope(project: &Project) {
         let refused = refused.unwrap_err().to_string();
         assert_eq!(refused, format!("review scope {scope}: {NO_GIT}"));
     }
+}
+
+/// Files and names are there without a history, commits are not.
+#[test]
+fn a_scope_is_chosen_from_files_and_names_without_a_repository() {
+    let files = [("src/a.rs", "pub fn opens() {}\n"), ("README.md", "# a\n")];
+    let project = Project::opened(&files, |_| config(&[]), false);
+    let before = hashes(&project.root);
+    let offered = |offered| {
+        let core = &project.core;
+        core.suggest_review_scopes(&project.conversation, offered)
+    };
+    let values = |found| -> Vec<String> {
+        let entries = offered(found).unwrap().entries.into_iter();
+        entries.map(|entry| entry.value).collect()
+    };
+    let paths = values(Offered::Paths);
+    assert!(paths.contains(&"src/a.rs".into()), "{paths:?}");
+    assert!(paths.contains(&"src/".into()), "{paths:?}");
+    assert_eq!(values(Offered::Symbols), ["opens"]);
+    for history in [Offered::Commits, Offered::Revisions] {
+        assert_eq!(offered(history).unwrap_err().to_string(), NO_GIT);
+    }
+    assert_eq!(hashes(&project.root), before);
 }
 
 fn assert_no_fix(project: &Project) {

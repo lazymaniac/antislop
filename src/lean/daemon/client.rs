@@ -240,13 +240,14 @@ impl Client {
 fn reply_timeout(request: &Request) -> Option<Duration> {
     match request {
         // Accepting/resuming can prepare and revalidate retained Git inputs,
-        // and a first start, resolving a review scope or previewing a fix reads
-        // the whole project. A local read timeout cannot cancel any of these:
+        // and a first start, resolving or listing review scopes or previewing a
+        // fix reads the whole project. A local read timeout cannot cancel any of these:
         // it only loses the result and invites a repeat while the first still
         // runs. Deleting a session removes its checkouts, which can be large.
         Request::Conversation(
             ConversationRequest::Resume { .. }
             | ConversationRequest::ResolveReviewScope { .. }
+            | ConversationRequest::SuggestReviewScopes { .. }
             | ConversationRequest::PreviewFix { .. },
         )
         | Request::Session(SessionRequest::DeleteSession { .. })
@@ -584,7 +585,7 @@ fn wait_unlocked_file(lock: &std::fs::File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::code_review::{Scope, Topic};
+    use crate::lean::code_review::{Offered, Scope, Topic};
     use crate::lean::daemon::SessionRequest;
     use serde_json::json;
     use std::os::unix::net::UnixListener;
@@ -801,7 +802,11 @@ mod tests {
         let fix = ConversationRequest::PreviewFix {
             conversation: conversation(),
         };
-        for request in [scope, fix] {
+        let names = ConversationRequest::SuggestReviewScopes {
+            conversation: conversation(),
+            offered: Offered::Symbols,
+        };
+        for request in [scope, fix, names] {
             let request = Request::Conversation(request);
             assert_eq!(reply_timeout(&request), None, "{request:?}");
         }

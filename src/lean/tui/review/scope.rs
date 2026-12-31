@@ -1,6 +1,7 @@
 //! The form that names what to review.
 
-use crate::lean::code_review::{Choices, Scope, Topic};
+use super::suggest::Suggest;
+use crate::lean::code_review::{Choices, Offered, Scope, Suggestions, Topic};
 use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -16,7 +17,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Project,
         Self::Path,
         Self::Symbol,
@@ -33,6 +34,14 @@ impl Kind {
             Self::Commit => "Commit",
             Self::Range => "Range",
             Self::Uncommitted => "Uncommitted changes",
+        }
+    }
+
+    /// The label where all kinds stand side by side.
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Uncommitted => "Uncommitted",
+            _ => self.label(),
         }
     }
 
@@ -89,6 +98,17 @@ impl Field {
     pub fn is_choice(self) -> bool {
         CHOICES.contains(&self)
     }
+
+    /// What the daemon can list for a text field.
+    pub fn offered(self) -> Option<Offered> {
+        match self {
+            Self::Path => Some(Offered::Paths),
+            Self::Symbol => Some(Offered::Symbols),
+            Self::Commit => Some(Offered::Commits),
+            Self::From | Self::To => Some(Offered::Revisions),
+            Self::Topic | Self::Reviewers | Self::Trifles => None,
+        }
+    }
 }
 
 /// The chosen kind, the focused field and the text of every field, which each
@@ -105,6 +125,7 @@ pub struct ScopeForm {
     texts: [InputBuffer; 5],
     /// The paths of a prepared scope, which may be more than one.
     listed: Vec<String>,
+    pub suggest: Suggest,
 }
 
 impl ScopeForm {
@@ -189,8 +210,23 @@ impl ScopeForm {
     }
 
     pub fn turn(&mut self, back: bool) {
-        self.kind = self.kind.turned(back);
+        self.take_kind(self.kind.turned(back));
+    }
+
+    pub fn take_kind(&mut self, kind: Kind) {
+        self.kind = kind;
         self.focus = None;
+        self.suggest.retry();
+    }
+
+    pub fn take_topic(&mut self, topic: Topic) {
+        self.focus = Some(Field::Topic);
+        self.topic = topic;
+    }
+
+    pub fn take_trifles(&mut self, trifles: bool) {
+        self.focus = Some(Field::Trifles);
+        self.trifles = Some(trifles);
     }
 
     /// The arrows beside a choice.
@@ -205,19 +241,116 @@ impl ScopeForm {
         }
     }
 
-    /// Tab and Shift+Tab move between the kind, its fields and the choices.
-    fn step_focus(&mut self, back: bool) {
-        let fields = [self.kind.fields(), &CHOICES].concat();
-        let now = self
-            .focus
-            .and_then(|focus| fields.iter().position(|field| *field == focus));
-        let count = fields.len() + 1;
-        let step = if back { count - 1 } else { 1 };
-        let next = (now.map_or(0, |index| index + 1) + step) % count;
-        self.focus = next.checked_sub(1).map(|index| fields[index]);
+    /// The kind, its fields and the choices, from the top.
+    fn stops(&self) -> Vec<Option<Field>> {
+        let fields = self.kind.fields().iter().chain(&CHOICES);
+        let fields = fields.map(|field| Some(*field));
+        [None].into_iter().chain(fields).collect()
     }
 
-    /// Every key but Enter, Esc and the scroll keys.
+    /// Tab and Shift+Tab go around, past the menu of a field.
+    fn step_focus(&mut self, back: bool) {
+        let stops = self.stops();
+        let step = if back { stops.len() - 1 } else { 1 };
+        let next = (self.stop(&stops) + step) % stops.len();
+        self.focus_on(stops[next]);
+    }
+
+    fn stop(&self, stops: &[Option<Field>]) -> usize {
+        let now = stops.iter().position(|stop| *stop == self.focus);
+        now.unwrap_or_default()
+    }
+
+    /// The arrows go through the menu and past its ends to the next field;
+    /// false at the end of the form.
+    pub fn move_by_one(&mut self, down: bool) -> bool {
+        if self.choosing() && self.suggest.step(down) {
+            return true;
+        }
+        let stops = self.stops();
+        let now = self.stop(&stops);
+        let next = match down {
+            true => now + 1,
+            false => now.wrapping_sub(1),
+        };
+        let next = stops.get(next).copied();
+        if let Some(next) = next {
+            self.focus_on(next);
+        }
+        next.is_some()
+    }
+
+    /// The menu opens with its field, unless that already holds an entry.
+    pub fn focus_on(&mut self, focus: Option<Field>) {
+        self.focus = focus;
+        self.narrow();
+        self.suggest.open = !self.holds_entry();
+    }
+
+    /// What the daemon lists for the focused field.
+    pub fn offered(&self) -> Option<Offered> {
+        self.focus.and_then(Field::offered)
+    }
+
+    /// The list that the chosen kind needs and nobody has asked for yet.
+    pub(super) fn ask_list(&mut self) -> Option<Offered> {
+        let offered = self.kind.fields().first()?.offered()?;
+        self.suggest.ask(offered).then_some(offered)
+    }
+
+    pub(super) fn take_list(&mut self, offered: Offered, result: Result<Suggestions, String>) {
+        self.suggest.answer(offered, result);
+        if self.offered() == Some(offered) {
+            self.narrow();
+        }
+    }
+
+    fn narrow(&mut self) {
+        if let Some((field, offered)) = self.focus.zip(self.offered()) {
+            let typed = self.typed(field);
+            self.suggest.narrow(offered, &typed);
+        }
+    }
+
+    fn holds_entry(&self) -> bool {
+        let focused = self.focus.zip(self.offered());
+        focused.is_some_and(|(field, offered)| self.suggest.is_exact(offered, &self.typed(field)))
+    }
+
+    /// Whether the menu shows entries to choose from.
+    pub fn choosing(&self) -> bool {
+        self.offered().is_some() && self.suggest.open && self.suggest.len() > 0
+    }
+
+    /// Takes the entry under the menu's cursor. False when the field already
+    /// holds it, so that Enter goes on to the check.
+    pub(super) fn take_entry(&mut self) -> bool {
+        let held = self.suggest.cursor == 0 && self.holds_entry();
+        if held {
+            self.suggest.open = false;
+        } else {
+            self.take_row(self.suggest.cursor);
+        }
+        !held
+    }
+
+    pub(super) fn take_row(&mut self, row: usize) {
+        let Some((field, offered)) = self.focus.zip(self.offered()) else {
+            return;
+        };
+        let Some(entry) = self.suggest.entry(offered, row) else {
+            return;
+        };
+        let value = entry.value.clone();
+        self.set(field, &value);
+        self.narrow();
+        self.suggest.open = false;
+        if field == Field::From && self.typed(Field::To).is_empty() {
+            self.focus_on(Some(Field::To));
+        }
+    }
+
+    /// Every key but Enter, Esc, ↑ and ↓ and the scroll keys.
     pub fn key(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match (key.code, self.focus) {
@@ -232,15 +365,25 @@ impl ScopeForm {
             },
             // Ctrl+J is a newline, which a one-line field cannot hold.
             (KeyCode::Char('j'), _) if control => {}
-            (_, Some(field)) => self.texts[field as usize].edit_key(key),
+            (_, Some(field)) => self.edit_text(field, |text| text.edit_key(key)),
             (_, None) => {}
+        }
+    }
+
+    /// Another text looks for other entries; a moved cursor does not.
+    fn edit_text(&mut self, field: Field, edit: impl FnOnce(&mut InputBuffer)) {
+        let before = self.text(field).text.clone();
+        edit(&mut self.texts[field as usize]);
+        if self.text(field).text != before {
+            self.narrow();
+            self.suggest.open = true;
         }
     }
 
     pub fn paste(&mut self, text: &str) {
         if let Some(field) = self.focus.filter(|field| !field.is_choice()) {
             let text = sanitize_single_line_paste(text);
-            self.texts[field as usize].insert_str(&text);
+            self.edit_text(field, |field| field.insert_str(&text));
         }
     }
 }

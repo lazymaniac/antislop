@@ -110,7 +110,7 @@ pub(super) const COMMANDS: [(Command, &str); 14] = [
     ),
     (
         Command::Attention,
-        "Attention: what needs you in every session · F9",
+        "Attention: what needs you in every session",
     ),
 ];
 

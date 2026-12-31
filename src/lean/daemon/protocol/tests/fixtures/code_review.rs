@@ -1,7 +1,7 @@
 //! Frozen messages of the code review requests.
 
 use super::Fixture;
-use crate::lean::code_review::{CheckStatus, Choices, Scope, Topic};
+use crate::lean::code_review::{CheckStatus, Choices, Offered, Scope, Topic};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
 use crate::lean::tasks::{AgentSet, OptionalAgent};
 use serde_json::{Value, json};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 pub(in super::super) fn fixtures() -> Vec<Fixture> {
     vec![
         resolve_scope(),
+        suggest_scopes(),
         code_review(),
         skipped(),
         files(),
@@ -63,6 +64,16 @@ fn resolve_scope() -> Fixture {
                 "topic":"security"}),
         )
     }
+}
+
+fn suggest_scopes() -> Fixture {
+    required(
+        Q::SuggestReviewScopes {
+            conversation: "c".into(),
+            offered: Offered::Revisions,
+        },
+        json!({"op":"suggest_review_scopes","conversation":"c","offered":"revisions"}),
+    )
 }
 
 fn code_review() -> Fixture {

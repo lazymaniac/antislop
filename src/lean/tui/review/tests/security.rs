@@ -42,7 +42,11 @@ fn the_command_checks_the_whole_project_for_a_security_review() {
     );
     assert!(form.choices().trifles, "every outdated dependency counts");
     let drawn = lines(&mut app, (120, 20)).join("\n");
-    for expected in ["Security review / scope", "Looks for", "< security >"] {
+    for expected in [
+        "Security review / scope",
+        "Looks for",
+        "Every file of the project.",
+    ] {
         assert!(drawn.contains(expected), "{expected:?} missing in\n{drawn}");
     }
 }
@@ -127,7 +131,7 @@ fn quality_and_security_are_chosen_together() {
         "a whole project would bury the rest"
     );
     let drawn = lines(&mut app, (120, 20)).join("\n");
-    for expected in ["Quality and security review", "< quality and security >"] {
+    for expected in ["Quality and security review", "Both in one review."] {
         assert!(drawn.contains(expected), "{expected:?} missing in\n{drawn}");
     }
 }

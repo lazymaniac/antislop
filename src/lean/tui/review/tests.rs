@@ -22,8 +22,10 @@ mod over;
 mod rendering;
 mod requested;
 mod security;
+mod shortcut;
 mod start;
 mod state;
+mod suggest;
 mod typed;
 
 use super::{Act, Held, Preview, Reply, ReviewInfo, ReviewScreen, ScopeCheck};

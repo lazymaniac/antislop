@@ -5,6 +5,7 @@ mod pending;
 mod pin;
 mod private;
 mod select;
+mod suggest;
 mod symbol;
 #[cfg(test)]
 pub(super) mod tests;
@@ -18,6 +19,7 @@ pub(in crate::lean) use select::unread;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;
+pub use suggest::{Offered, Suggestion, Suggestions, suggest};
 
 /// What the user asked to have reviewed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,7 +28,7 @@ pub enum Scope {
     Project,
     /// Files and directories, relative to the project root.
     Paths(Vec<String>),
-    /// The file that declares this name.
+    /// The file that declares this name, or `path:name` where several do.
     Symbol(String),
     Commit(String),
     Range {

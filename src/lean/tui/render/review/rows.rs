@@ -1,9 +1,14 @@
 //! The content of the review screen as scrolled rows.
 
-use super::super::super::review::{Hit, ReviewScreen};
+use super::super::super::review::Hit;
 use super::super::super::view::wrap;
 use super::super::super::*;
+use std::iter;
 use unicode_width::UnicodeWidthStr;
+
+/// Columns between the edge of the screen and a card, and inside of it.
+const MARGIN: u16 = 1;
+const PADDING: u16 = 2;
 
 #[derive(Default)]
 pub(super) struct Row {
@@ -14,6 +19,8 @@ pub(super) struct Row {
     /// The column of the text cursor.
     pub cursor: Option<u16>,
     focused: bool,
+    /// The background of the card that holds the row.
+    card: Option<Style>,
 }
 
 impl Row {
@@ -39,6 +46,40 @@ impl Row {
     pub fn width(&self) -> u16 {
         self.width
     }
+
+    /// Moves the row into a card, right of its margin and padding.
+    fn into_card(mut self, card: Style) -> Self {
+        let indent = MARGIN + PADDING;
+        self.spans
+            .insert(0, Span::raw(" ".repeat(usize::from(indent))));
+        self.width += indent;
+        for (start, _, _) in &mut self.hits {
+            *start += indent;
+        }
+        self.cursor = self.cursor.map(|column| column + indent);
+        self.card = Some(card);
+        self
+    }
+
+    fn draw(&self, frame: &mut Frame, line: Rect) {
+        if let Some(card) = self.card {
+            let inside = Rect {
+                x: line.x + MARGIN.min(line.width),
+                width: line.width.saturating_sub(2 * MARGIN),
+                ..line
+            };
+            frame.buffer_mut().set_style(inside, card);
+        }
+        let spans = Line::from(self.spans.clone());
+        frame.render_widget(Paragraph::new(spans), line);
+    }
+}
+
+/// Which row is drawn first.
+pub(super) struct Scroll<'a> {
+    pub top: &'a mut usize,
+    /// Keep the focused rows in view.
+    pub follow: bool,
 }
 
 pub(super) struct Rows {
@@ -54,12 +95,30 @@ impl Rows {
         }
     }
 
+    /// The content of a card on a screen `width` columns wide.
+    pub fn for_card(width: u16) -> Self {
+        Self::new(width.saturating_sub(2 * (MARGIN + PADDING)))
+    }
+
     pub fn push(&mut self, row: Row) {
         self.rows.push(row);
     }
 
-    pub fn len(&self) -> usize {
-        self.rows.len()
+    pub fn gap(&mut self) {
+        self.push(Row::default());
+    }
+
+    pub fn drop_last(&mut self) {
+        self.rows.pop();
+    }
+
+    /// Adds `content` on its own background, with a free row around it.
+    pub fn card(&mut self, content: Self, card: Style) {
+        let content = content.rows.into_iter();
+        let framed = iter::once(Row::default())
+            .chain(content)
+            .chain(iter::once(Row::default()));
+        self.rows.extend(framed.map(|row| row.into_card(card)));
     }
 
     /// Text wrapped under an indent.
@@ -71,32 +130,42 @@ impl Rows {
         }
     }
 
-    /// Draws the rows from the scroll position, keeping a focused row in view
-    /// after it was typed in, and notes what a click can reach. `typing` shows
-    /// the text cursor.
-    pub fn show(self, frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, typing: bool) {
+    /// Draws the rows from the scroll position and notes what a click can
+    /// reach. `typing` shows the text cursor.
+    pub fn show(
+        self,
+        frame: &mut Frame,
+        area: Rect,
+        hits: &mut Vec<(Rect, Hit)>,
+        scroll: Scroll<'_>,
+        typing: bool,
+    ) {
         let height = usize::from(area.height);
-        let focused = self.rows.iter().position(|row| row.focused);
-        if let Some(focus) = focused.filter(|_| screen.follow_focus) {
-            screen.scroll = screen
-                .scroll
-                .min(focus)
-                .max((focus + 1).saturating_sub(height));
+        let Scroll { top, follow } = scroll;
+        if let Some((first, last)) = self.focused_rows().filter(|_| follow) {
+            *top = (*top).max((last + 1).saturating_sub(height)).min(first);
         }
-        screen.scroll = screen.scroll.min(self.rows.len().saturating_sub(height));
-        let shown = self.rows.into_iter().skip(screen.scroll).take(height);
+        *top = (*top).min(self.rows.len().saturating_sub(height));
+        let shown = self.rows.into_iter().skip(*top).take(height);
         for (y, row) in (area.y..).zip(shown) {
             let line = Rect::new(area.x, y, area.width, 1);
-            frame.render_widget(Paragraph::new(Line::from(row.spans)), line);
+            row.draw(frame, line);
             for (x, width, hit) in row.hits {
                 let target = Rect::new(area.x.saturating_add(x), y, width, 1);
-                screen.hits.push((target.intersection(area), hit));
+                hits.push((target.intersection(area), hit));
             }
             let cursor = row.cursor.filter(|column| typing && *column < area.width);
             if let Some(column) = cursor {
                 frame.set_cursor_position((area.x + column, y));
             }
         }
+    }
+
+    /// A focused field and the menu below it.
+    fn focused_rows(&self) -> Option<(usize, usize)> {
+        let first = self.rows.iter().position(|row| row.focused)?;
+        let last = self.rows.iter().rposition(|row| row.focused)?;
+        Some((first, last))
     }
 }
 

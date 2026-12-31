@@ -35,9 +35,9 @@ pub fn ui_rv_090() {
     focus(&mut tui);
     tui.key(ENTER);
     tui.wait_text("Code review / scope");
-    tui.wait_text("< Whole project >");
-    tui.wait_text("[ Start review ]");
-    tui.wait_text("3 files,");
+    tui.wait_text("Every file of the project.");
+    tui.wait_text("Start review");
+    tui.wait_text("3 files");
     assert_eq!(offer_state(&fixture), "accepted");
     assert_eq!((reviews(&fixture), turns(&fixture)), (0, 0));
     escape(&mut tui);

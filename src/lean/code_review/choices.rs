@@ -5,7 +5,7 @@ use super::{Scope, Topic};
 use serde::{Deserialize, Serialize};
 
 /// How many reviewers work at the same time unless the user chooses otherwise.
-pub const DEFAULT_REVIEWERS: u32 = 16;
+pub const DEFAULT_REVIEWERS: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choices {

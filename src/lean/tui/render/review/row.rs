@@ -2,8 +2,9 @@
 
 use super::super::super::review::{Finding, Findings, Group, GroupKey, Grouping, Line, title_of};
 use super::super::super::theme::Theme;
+use super::super::super::{Modifier, Span, Style};
 use super::rows::grouped;
-use super::text::{fit_end, severity_letter};
+use super::text::{fit_end, severity_letter, severity_style};
 use crate::lean::code_review::FindingState;
 use unicode_width::UnicodeWidthStr;
 
@@ -12,28 +13,44 @@ pub(super) const NARROW: usize = 32;
 /// From this width a group also says where its findings come from.
 const ORIGIN_FROM: usize = 56;
 
-pub(super) fn line_text(findings: &Findings, line: Line, width: usize, theme: &Theme) -> String {
+pub(super) type Spans = Vec<Span<'static>>;
+
+pub(super) fn line_spans(findings: &Findings, line: Line, width: usize, theme: &Theme) -> Spans {
     // The cursor takes one column.
     let room = width.saturating_sub(1);
     match line {
-        Line::Group(at) => group_text(findings, &findings.index.groups[at], room, theme),
-        Line::Finding(row) => finding_text(findings, &findings.listing.rows[row], room, theme),
+        Line::Group(at) => group_spans(findings, &findings.index.groups[at], room, theme),
+        Line::Finding(row) => finding_spans(findings, &findings.listing.rows[row], room, theme),
     }
 }
 
-fn group_text(findings: &Findings, group: &Group, width: usize, theme: &Theme) -> String {
+fn group_spans(findings: &Findings, group: &Group, width: usize, theme: &Theme) -> Spans {
     let fold = theme.chrome(if findings.folded(&group.key) {
         "▸"
     } else {
         "▼"
     });
-    let mark = group_mark(group);
-    let left = format!("{fold} {mark} ");
+    let fold = format!("{fold} ");
+    let mark = format!("{} ", group_mark(group));
+    let left = fold.width() + mark.width();
     let right = group_counts(findings, group, width);
-    let room = width.saturating_sub(left.width() + right.width() + 1);
+    let room = width.saturating_sub(left + right.width() + 1);
     let title = group_title(findings, &group.key, room, theme);
-    let gap = width.saturating_sub(left.width() + title.width() + right.width());
-    format!("{left}{title}{}{right}", " ".repeat(gap))
+    let gap = width.saturating_sub(left + title.width() + right.width());
+    let bold = theme.title().add_modifier(Modifier::BOLD);
+    vec![
+        Span::styled(fold, theme.dim()),
+        Span::styled(mark, mark_style(group.marked > 0, theme)),
+        Span::styled(title, bold),
+        Span::styled(format!("{}{right}", " ".repeat(gap)), theme.dim()),
+    ]
+}
+
+pub(super) fn mark_style(marked: bool, theme: &Theme) -> Style {
+    match marked {
+        true => theme.accent(),
+        false => theme.dim(),
+    }
 }
 
 fn group_mark(group: &Group) -> &'static str {
@@ -90,37 +107,55 @@ fn mark_cell(findings: &Findings, finding: &Finding, narrow: bool) -> &'static s
     }
 }
 
-fn finding_text(findings: &Findings, finding: &Finding, width: usize, theme: &Theme) -> String {
+fn finding_spans(findings: &Findings, finding: &Finding, width: usize, theme: &Theme) -> Spans {
     let narrow = width + 1 < NARROW;
     let mark = mark_cell(findings, finding, narrow);
     let failed = finding.outcome_word().filter(|_| !finding.in_fix());
-    let (head, tail) = if narrow {
+    // The mark is as wide as "in fix" and the severity as "critical", so that
+    // the paths line up. Twelve columns leave the path its end only with short
+    // words.
+    let (mark, severity, tail) = if narrow {
         let letter = severity_letter(finding.severity);
-        // Twelve columns leave the path its end only with the word this short.
         let word = failed.map_or(" ", |word| &word[..4]);
-        (format!("{mark}{letter}{word}"), String::new())
+        (mark.to_owned(), format!("{letter}{word}"), String::new())
     } else {
+        let severity = format!(" {:<8} ", finding.severity.name());
         let tail = failed.map_or_else(String::new, |word| format!("  {word}"));
-        let severity = finding.severity.name();
-        // As wide as "in fix" and "critical", so that the paths line up.
-        (format!("{mark:>6} {severity:<8} "), tail)
+        (format!("{mark:>6}"), severity, tail)
     };
-    let room = width.saturating_sub(head.width() + tail.width());
-    let place = place(findings, finding, room, theme);
-    format!("{head}{place}{tail}")
+    let used = mark.width() + severity.width() + tail.width();
+    let marked = findings.marks.shown(finding) || finding.in_fix();
+    let mut spans = vec![
+        Span::styled(mark, mark_style(marked, theme)),
+        Span::styled(severity, severity_style(finding.severity, theme)),
+    ];
+    spans.extend(place(findings, finding, width.saturating_sub(used), theme));
+    spans.push(Span::styled(tail, theme.err()));
+    spans
+}
+
+/// A path whose directories step back behind the name of the file.
+pub(super) fn path_spans(path: &str, theme: &Theme) -> Spans {
+    let name = path.rfind('/').map_or(0, |slash| slash + 1);
+    let (directory, name) = path.split_at(name);
+    vec![
+        Span::styled(directory.to_owned(), theme.dim()),
+        Span::styled(name.to_owned(), theme.text()),
+    ]
 }
 
 /// Where a finding is; by file, its line and check, since the group names the
 /// file.
-fn place(findings: &Findings, finding: &Finding, room: usize, theme: &Theme) -> String {
+fn place(findings: &Findings, finding: &Finding, room: usize, theme: &Theme) -> Spans {
     let own_file =
         findings.grouping == Grouping::File && matches!(finding.state, FindingState::Open);
     if !own_file {
-        return fit_end(&finding.location(), room, theme);
+        return path_spans(&fit_end(&finding.location(), room, theme), theme);
     }
     let line = finding
         .line
         .map_or_else(|| "-".into(), |line| line.to_string());
     let title = title_of(&findings.checks, &finding.check);
-    theme.fit(&format!("{line:<5} {title}"), room)
+    let text = theme.fit(&format!("{line:<5} {title}"), room);
+    vec![Span::styled(text, theme.text())]
 }

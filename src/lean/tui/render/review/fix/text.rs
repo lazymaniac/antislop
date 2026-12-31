@@ -6,6 +6,7 @@ use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::row::NARROW;
 use super::super::rows::{count, grouped};
+use super::super::text::button_label;
 use unicode_width::UnicodeWidthStr;
 
 /// From this many findings a smaller batch is suggested.
@@ -27,7 +28,8 @@ pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &
         FixLine::Summary(counts) => summary(screen, counts, narrow, theme),
         FixLine::Agents => one(&agents(screen, narrow), theme.text()),
         FixLine::Heading(group, found) => {
-            one(&heading(screen, (group, found), narrow), theme.dim())
+            let bold = theme.title().add_modifier(Modifier::BOLD);
+            one(&heading(screen, (group, found), narrow), bold)
         }
         FixLine::Refused => refused(screen, theme),
         FixLine::Button => button(screen, width, theme),
@@ -167,7 +169,8 @@ fn none_on(start: &str) -> String {
 
 fn offer(shown: &FixShown, width: usize, theme: &Theme) -> Texts {
     let fixes = shown.fixes;
-    let long = format!("[ Create fix plan for {} ]", count(fixes, "finding"));
+    let long = format!("Create fix plan for {}", count(fixes, "finding"));
+    let long = button_label(&long, theme);
     // A wrapped button would take a click on its first row only. The cursor
     // has a column of its own.
     let button = if long.width() < width {

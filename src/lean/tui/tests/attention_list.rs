@@ -43,15 +43,15 @@ fn selected(app: &App) -> String {
 fn attention_badge_counts_every_entry_including_none() {
     let mut app = App::test_app();
     let theme = Theme::new(true, false);
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 0]"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 0]"));
     poll(
         &mut app,
         1,
         Ok(&[stop("a", "failed", 1), stop("b", "interrupted", 2)]),
     );
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 2]"));
-    assert!(draw(&mut app, 40, 24, &theme).contains("F9 Attn:2"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:2"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 2]"));
+    assert!(draw(&mut app, 40, 24, &theme).contains("J Attn:2"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:2"));
     draw(&mut app, 120, 40, &theme);
     let badge = app
         .brand_actions
@@ -218,7 +218,7 @@ fn attention_badge_counts_active_once_and_excludes_orchestrator_held_dialog() {
     poll(&mut app, 11, Ok(slice::from_ref(&active_decision)));
     let screen = draw(&mut app, 120, 40, &theme);
     assert!(
-        screen.contains("[F9 Attention: 1]"),
+        screen.contains("[J Attention: 1]"),
         "active decision must be counted once and orchestrator-held dialog excluded:\n{screen}"
     );
     assert!(
@@ -292,7 +292,7 @@ fn attention_badge_counts_active_once_and_excludes_orchestrator_held_dialog() {
         ]),
     );
     let screen = draw(&mut app, 120, 40, &theme);
-    assert!(screen.contains("[F9 Attention: 5]"));
+    assert!(screen.contains("[J Attention: 5]"));
     assert_eq!(app.conversation, "active");
 
     // Open modal: oldest first (bg-billing decision at seq 5), all statuses and raw reasons visible.
@@ -316,13 +316,13 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
 
     // Workbench
     app.open_details("conversation".into());
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 1]"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
 
     // Config editor
     app.open_config();
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 1]"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
     app.config_editor = None;
 
     // Plan history: shared brand renders the badge once without duplicating on row 0;
@@ -335,7 +335,7 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
             .unwrap();
         let rendered = terminal_text(&terminal);
         assert_eq!(
-            rendered.matches("[F9 Attention: 1]").count(),
+            rendered.matches("[J Attention: 1]").count(),
             1,
             "plan history at {width}x{height} must render exactly one attention badge:\n{rendered}"
         );
@@ -344,12 +344,12 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
                 .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
                 .collect();
             assert!(
-                row0.contains("00:00") && !row0.contains("[F9 Attention: 1]"),
+                row0.contains("00:00") && !row0.contains("[J Attention: 1]"),
                 "plan history 80x24 row 0 must keep status text intact: {row0:?}"
             );
         }
     }
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
 }
 
 #[test]
@@ -533,13 +533,13 @@ fn assert_shows_unknown(app: &mut App, wide: &str, compact: &str) -> String {
         .draw(|frame| app.draw_with_theme(frame, &theme))
         .unwrap();
     let text = terminal_text(&terminal);
-    assert!(text.contains(&format!("[F9 Attention: {wide}]")), "{text}");
+    assert!(text.contains(&format!("[J Attention: {wide}]")), "{text}");
     let area = badge(app);
     let cell = &terminal.backend().buffer()[(area.x, area.y)];
     assert_eq!(Some(cell.fg), theme.warning().fg);
     for (width, height) in [(40, 24), (12, 5)] {
         let text = draw(app, width, height, &theme);
-        assert!(text.contains(&format!("F9 Attn:{compact}")), "{text}");
+        assert!(text.contains(&format!("J Attn:{compact}")), "{text}");
     }
     press(app, KeyCode::F(9));
     let list = draw(app, 120, 40, &theme);
@@ -554,8 +554,8 @@ fn assert_shows_unknown(app: &mut App, wide: &str, compact: &str) -> String {
 fn assert_normal(app: &mut App, count: usize) {
     let theme = Theme::new(true, false);
     let text = draw(app, 120, 40, &theme);
-    assert!(text.contains(&format!("[F9 Attention: {count}]")), "{text}");
-    assert!(draw(app, 40, 24, &theme).contains(&format!("F9 Attn:{count} ")));
+    assert!(text.contains(&format!("[J Attention: {count}]")), "{text}");
+    assert!(draw(app, 40, 24, &theme).contains(&format!("J Attn:{count} ")));
     press(app, KeyCode::F(9));
     let list = draw(app, 120, 40, &theme);
     assert!(list.contains(&format!("Attention: {count} ")), "{list}");
@@ -588,8 +588,8 @@ fn attention_badge_leaves_the_smallest_settings_readable() {
                 for words in kept {
                     assert!(text.contains(words), "{count} {words}:\n{text}");
                 }
-                assert_eq!(text.contains("F9 Attn:1"), count == 1, "{text}");
-                assert_eq!(text.contains("F9 Attn"), count == 1, "{text}");
+                assert_eq!(text.contains("J Attn:1"), count == 1, "{text}");
+                assert_eq!(text.contains("J Attn"), count == 1, "{text}");
                 let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
                 assert_eq!(app.brand_actions.iter().any(shown), count == 1);
                 assert!(draw(&mut app, 120, 40, &theme).contains(&format!("Attention: {count}")));
