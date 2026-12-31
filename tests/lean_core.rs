@@ -1725,19 +1725,7 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
         .unwrap();
     let orphan_script = dir.path().join("orphan").join("codex");
     std::fs::create_dir(orphan_script.parent().unwrap()).unwrap();
-    std::fs::write(&orphan_script, "#!/bin/sh\nsleep 30\n").unwrap();
-    std::fs::set_permissions(
-        &orphan_script,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    let mut orphan = std::os::unix::process::CommandExt::process_group(
-        &mut std::process::Command::new(&orphan_script),
-        0,
-    )
-    .spawn()
-    .map(common::ChildGuard::new)
-    .unwrap();
+    let mut orphan = common::ChildGuard::new(spawn_script(&orphan_script, "sleep 30\n"));
     core.store.set_turn_pid(&turn.id, orphan.id()).unwrap();
     drop(core);
 
@@ -2453,17 +2441,23 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
     );
 }
 
-fn record_fake_cli(dir: &Path, name: &str, body: &str) -> Child {
-    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+/// Starts a new script in its own process group. `ps` shows it as if it ran by
+/// itself, which Linux refuses while a process that another thread starts
+/// still has the new file open for writing.
+fn spawn_script(script: &Path, body: &str) -> Child {
+    use std::os::unix::process::CommandExt;
 
-    let script = dir.join(name);
-    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
-    let child = Command::new(&script)
-        .current_dir(dir)
+    std::fs::write(script, body).unwrap();
+    Command::new("/bin/sh")
+        .arg(script)
+        .current_dir(script.parent().unwrap())
         .process_group(0)
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+fn record_fake_cli(dir: &Path, name: &str, body: &str) -> Child {
+    let child = spawn_script(&dir.join(name), body);
     Connection::open(dir.join("state/core.db"))
         .unwrap()
         .execute(
