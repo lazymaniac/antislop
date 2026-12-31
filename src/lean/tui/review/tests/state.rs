@@ -63,6 +63,7 @@ fn a_held_enter_does_not_start() {
 fn editing_makes_the_check_outdated_and_moving_does_not() {
     let (mut screen, _) = checked();
     press(&mut screen, KeyCode::Down);
+    press(&mut screen, KeyCode::Up);
     assert!(matches!(screen.check, ScopeCheck::Checked(_)));
     press(&mut screen, KeyCode::Right);
     assert_eq!(screen.check, ScopeCheck::Unchecked);

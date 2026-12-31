@@ -1,10 +1,11 @@
 //! One finding of the Fix tab, without the cursor's column.
 
+use super::super::super::super::Span;
 use super::super::super::super::review::{Finding, FixLine, ReviewScreen};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::view::wrap;
-use super::super::row::NARROW;
-use super::super::text::{fit_end, severity_letter};
+use super::super::row::{NARROW, Spans, mark_style, path_spans};
+use super::super::text::{fit_end, severity_letter, severity_style};
 use crate::lean::code_review::Outcome;
 use unicode_width::UnicodeWidthStr;
 
@@ -16,33 +17,47 @@ pub(super) fn finding_row(
     line: FixLine,
     width: usize,
     theme: &Theme,
-) -> String {
+) -> Spans {
     let rows = &screen.findings.listing.rows;
     let narrow = width + 1 < NARROW;
     match line {
         FixLine::Marked(row) => marked(&rows[row], (width, narrow), theme),
         FixLine::Started(row) => started(&rows[row], (width, narrow), theme),
-        _ => String::new(),
+        _ => Vec::new(),
     }
 }
 
 /// A finding of the new selection, which says when an earlier fix did not
 /// solve it.
-fn marked(finding: &Finding, (width, narrow): (usize, bool), theme: &Theme) -> String {
+fn marked(finding: &Finding, (width, narrow): (usize, bool), theme: &Theme) -> Spans {
     let before = before(finding.outcome);
+    let severity = severity_style(finding.severity, theme);
     if narrow {
         let letter = severity_letter(finding.severity);
         let word = before.map_or(" ", |(_, short)| short);
-        return placed(format!("[x]{letter}{word} "), finding, width, theme);
+        let head = vec![
+            Span::styled("[x]", mark_style(true, theme)),
+            Span::styled(format!("{letter}{word} "), severity),
+        ];
+        return placed(head, finding, width, theme);
     }
-    let head = marked_head(finding);
-    let tail = before.map_or(finding.check.as_str(), |(long, _)| long);
-    match room_beside(&head, tail, width) {
+    let (mark, word) = marked_head(finding);
+    let head = mark.width() + word.width();
+    let (tail, style) = match before {
+        Some((long, _)) => (long, theme.err()),
+        None => (finding.check.as_str(), theme.dim()),
+    };
+    let spans = vec![
+        Span::styled(mark, mark_style(true, theme)),
+        Span::styled(word, severity),
+    ];
+    match room_beside(head, tail, width) {
         Some(room) => {
-            let place = fit_end(&finding.location(), room, theme);
-            format!("{head}{place}  {tail}")
+            let mut spans = placed(spans, finding, head + room, theme);
+            spans.push(Span::styled(format!("  {tail}"), style));
+            spans
         }
-        None => placed(head, finding, width, theme),
+        None => placed(spans, finding, width, theme),
     }
 }
 
@@ -55,32 +70,44 @@ fn before(outcome: Option<Outcome>) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn marked_head(finding: &Finding) -> String {
-    format!("  [x] {:<8} ", finding.severity.name())
+/// The mark and the severity.
+fn marked_head(finding: &Finding) -> (&'static str, String) {
+    ("  [x]", format!(" {:<8} ", finding.severity.name()))
 }
 
 /// The columns a place gets while `tail` keeps its room behind it; `None` when
 /// that is too few.
-fn room_beside(head: &str, tail: &str, width: usize) -> Option<usize> {
-    let room = width.saturating_sub(head.width() + tail.width() + 2);
+fn room_beside(head: usize, tail: &str, width: usize) -> Option<usize> {
+    let room = width.saturating_sub(head + tail.width() + 2);
     (room >= PLACE).then_some(room)
 }
 
 /// A finding that was sent to a fix, with its state in words.
-fn started(finding: &Finding, (width, narrow): (usize, bool), theme: &Theme) -> String {
+fn started(finding: &Finding, (width, narrow): (usize, bool), theme: &Theme) -> Spans {
     let (mark, long, short) = state(finding.outcome);
     let head = if narrow {
         format!("{mark} {short} ")
     } else {
         format!("  {mark} {long:<14} ")
     };
-    placed(head, finding, width, theme)
+    let style = match finding.outcome {
+        Some(Outcome::Waiting | Outcome::Fixing | Outcome::Checking) => theme.accent(),
+        Some(Outcome::Failing) => theme.error(),
+        Some(Outcome::Left) => theme.warn(),
+        Some(Outcome::Fixed) | None => theme.ok(),
+    };
+    placed(vec![Span::styled(head, style)], finding, width, theme)
 }
 
 /// `head` and the place behind it, which keeps its end.
-fn placed(head: String, finding: &Finding, width: usize, theme: &Theme) -> String {
-    let room = width.saturating_sub(head.width());
-    head + &fit_end(&finding.location(), room, theme)
+fn placed(mut head: Spans, finding: &Finding, width: usize, theme: &Theme) -> Spans {
+    let used: usize = head.iter().map(|span| span.content.width()).sum();
+    let room = width.saturating_sub(used);
+    head.extend(path_spans(
+        &fit_end(&finding.location(), room, theme),
+        theme,
+    ));
+    head
 }
 
 /// The rows under a finding's own: the whole reason of a started fix, or the
@@ -104,7 +131,8 @@ pub(super) fn text_under(
 fn words_below(finding: &Finding, width: usize) -> Option<String> {
     let (words, _) = before(finding.outcome)?;
     // The finding's row is without the cursor's column.
-    let beside = room_beside(&marked_head(finding), words, width - 1);
+    let (mark, severity) = marked_head(finding);
+    let beside = room_beside(mark.width() + severity.width(), words, width - 1);
     beside.is_none().then(|| format!("      {words}"))
 }
 

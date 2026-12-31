@@ -6,15 +6,16 @@ mod row;
 mod words;
 mod written;
 
-use super::super::super::review::{Coverage, Findings, Grouping, Held, ReviewInfo};
+use super::super::super::review::{Coverage, CoverageLine, Findings, Grouping, Held, ReviewInfo};
 use super::super::super::review::{ReviewScreen, STATES, Skipped};
 use super::super::super::theme::Theme;
 use super::super::super::*;
 use super::findings::{areas, draw_notice, draw_search, notice};
-use super::list::in_view;
-use super::menu;
-use super::text::wrapped;
+use super::list::{draw_scrollbar, in_view, opens_part, with_gaps};
+use super::text::{cut, wrapped};
+use super::{menu, roomy};
 use crate::lean::code_review::CheckStatus;
+use std::iter;
 
 pub(super) fn draw_coverage(
     frame: &mut Frame,
@@ -72,15 +73,18 @@ fn draw_totals(
     let count = |status: CheckStatus| {
         let found = review.results.iter();
         let found = found.filter(|check| check.status == status).count();
-        format!("{found} {}", words::state_name(status))
+        let (.., style) = words::state_look(status, theme);
+        let style = if found == 0 { theme.dim() } else { style };
+        Span::styled(format!("{found} {}   ", words::state_name(status)), style)
     };
-    let totals = STATES.map(count).join("   ");
-    let text = match filter_text(coverage) {
-        filter if filter.is_empty() => format!(" {totals}"),
-        filter => format!(" filter: {}   {totals}", theme.clean(&filter)),
+    let filter = match filter_text(coverage) {
+        filter if filter.is_empty() => " ".to_owned(),
+        filter => format!(" filter: {}   ", theme.clean(&filter)),
     };
-    let text = theme.fit(&text, usize::from(row.width));
-    frame.render_widget(Paragraph::new(text).style(theme.dim()), row);
+    let spans = iter::once(Span::styled(filter, theme.dim()));
+    let spans = spans.chain(STATES.map(count)).collect();
+    let (spans, _) = cut(spans, usize::from(row.width), theme);
+    frame.render_widget(Paragraph::new(Line::from(spans)), row);
 }
 
 fn filter_text(coverage: &Coverage) -> String {
@@ -135,12 +139,16 @@ fn draw_list(
         frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
         return;
     }
-    coverage.top = in_view(coverage.top, coverage.at, coverage.height, lines.len());
+    let spaced = roomy(frame.area());
+    let group = |at: usize| matches!(lines[at], CoverageLine::Group(_));
+    let gap = |at: usize| spaced && opens_part(at, group);
+    let size = (coverage.height, lines.len());
+    coverage.top = in_view(coverage.top, coverage.at, size, gap);
     let rows = row::Rows::new(coverage, held, usize::from(area.width), theme);
-    let shown = lines.iter().enumerate().skip(coverage.top);
-    let shown = shown.take(coverage.height);
-    let drawn: Vec<Line> = shown
-        .map(|(at, &line)| rows.line(line, at == coverage.at))
-        .collect();
+    let shown = (coverage.top, lines.len());
+    let drawn = with_gaps(shown, coverage.height, gap, |at| {
+        rows.line(lines[at], at == coverage.at)
+    });
     frame.render_widget(Paragraph::new(drawn), area);
+    draw_scrollbar(frame, area, (lines.len(), coverage.top), theme);
 }

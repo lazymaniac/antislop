@@ -2,6 +2,7 @@
 //! Unicode-named files.
 
 mod safety;
+mod suggestions;
 mod symbols;
 
 use super::{Resolved, Scope, resolve};
@@ -292,7 +293,7 @@ fn paths_that_leave_the_project_are_refused() {
 }
 
 #[test]
-fn an_ambiguous_symbol_lists_every_match() {
+fn an_ambiguous_symbol_lists_every_match_and_takes_one_with_its_file() {
     let dir = project();
     write(dir.path(), "a.rs", "fn twice() {}\n");
     write(dir.path(), "b.py", "# twice\n\ndef twice():\n    pass\n");
@@ -303,4 +304,6 @@ fn an_ambiguous_symbol_lists_every_match() {
     assert!(error.ends_with("path:\n  a.rs:1\n  b.py:3"), "{error}");
     let error = refusal(dir.path(), Scope::Symbol("Twice".into()));
     assert!(error.ends_with("path:\n  c.ts:1\n  d.go:2"), "{error}");
+    let one = resolved(dir.path(), Scope::Symbol("b.py:twice".into()));
+    assert_eq!(one.files[0].path, "b.py");
 }

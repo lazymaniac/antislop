@@ -182,6 +182,32 @@ fn only_a_hint_that_is_still_seen_gets_a_key() {
 }
 
 #[test]
+fn a_hint_can_name_several_keys_or_a_chord() {
+    let theme = office();
+    for (hint, wide) in [
+        ("\u{2191}/\u{2193} move", 3),
+        ("1-3 tabs", 3),
+        ("+/- reviewers", 3),
+        ("ctrl+x stop", 6),
+        ("pgup/pgdn scroll", 9),
+        ("/ text", 1),
+        ("a all shown", 1),
+        ("again", 0),
+        ("read-only", 0),
+    ] {
+        let area = Rect::new(0, 0, hint.width() as u16, 1);
+        let mut buffer = Buffer::empty(area);
+        buffer.set_string(0, 0, hint, theme.bar());
+        let ground = evening(ayu::LINE);
+        let mut scenery = Scenery::default();
+        scenery.name_key(area, hint);
+        scenery.dress(&mut buffer, &View::default(), (&theme, 0));
+        let capped = buffer.content.iter().filter(|cell| cell.bg != ground);
+        assert_eq!(capped.count(), wide, "{hint}");
+    }
+}
+
+#[test]
 fn a_surface_has_an_edge_on_every_side_and_a_colored_row_has_none() {
     let theme = office();
     let area = Rect::new(0, 0, 20, 8);

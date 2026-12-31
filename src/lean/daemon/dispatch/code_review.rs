@@ -4,7 +4,9 @@
 //! lock for retried operations.
 
 use super::*;
-use crate::lean::code_review::{Choices, FixCheck, Preview, Reviewed, Scope, Topic, inventory};
+use crate::lean::code_review::{
+    Choices, FixCheck, Offered, Preview, Reviewed, Scope, Topic, inventory,
+};
 use crate::lean::core::Wanted;
 use crate::lean::tasks::AgentSet;
 
@@ -90,6 +92,16 @@ pub(super) fn preview(
         .previews
         .keep(context.client, &repository, shown);
     Ok(reply)
+}
+
+pub(super) fn suggest(
+    context: &Context<'_>,
+    conversation: &str,
+    offered: Offered,
+) -> Result<Value> {
+    context.check_conversation(conversation)?;
+    let found = context.core.suggest_review_scopes(conversation, offered)?;
+    Ok(serde_json::to_value(found)?)
 }
 
 pub(super) fn start(

@@ -2,7 +2,7 @@
 
 use super::movement::is_chord;
 use super::{Asked, Held, Hit, ReviewScreen, ScopeCheck, ScopeForm, Tab};
-use crate::lean::code_review::{Choices, Scope, Topic};
+use crate::lean::code_review::{Choices, Offered, Scope, Topic};
 use crate::lean::tasks::AgentSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::mem;
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 /// offers before the first repeat (1.8 s), and most terminals report each
 /// repeat as a new press.
 const HELD: Duration = Duration::from_millis(2000);
+/// Rows of the form that Page Up and Page Down scroll by.
+const PAGE: isize = 10;
 const RELEASE_ENTER: &str = "Release Enter for two seconds, then press it to start.";
 const STILL_RUNNING: &str = "This review is still running; stop it before starting another.";
 const OBSERVER: &str = "An observer cannot stop, continue or change a review.";
@@ -27,6 +29,8 @@ pub enum Act {
         scope: Scope,
         topic: Topic,
     },
+    /// What a field of the scope can be chosen from.
+    Suggest(Offered),
     Start {
         scope: Scope,
         commit: String,
@@ -152,10 +156,13 @@ impl ReviewScreen {
         matches!(self.check, ScopeCheck::Starting(_))
     }
 
-    /// One level back: from a new scope to the review, then off the screen.
+    /// One level back: out of the menu of a field, from a new scope to the
+    /// review, then off the screen.
     /// A start in flight keeps its step.
     fn back(&mut self) {
-        if self.renewing && !self.starting() && matches!(self.held, Held::Review(_)) {
+        if self.on_scope_step() && self.form.choosing() {
+            self.form.suggest.open = false;
+        } else if self.renewing && !self.starting() && matches!(self.held, Held::Review(_)) {
             self.renewing = false;
             self.scroll = 0;
         } else {
@@ -170,11 +177,33 @@ impl ReviewScreen {
         }
         match key.code {
             KeyCode::Enter => return self.enter(key.kind, now),
-            KeyCode::Up | KeyCode::PageUp => self.scroll_by(false),
-            KeyCode::Down | KeyCode::PageDown => self.scroll_by(true),
+            KeyCode::Up => self.move_by_one(false),
+            KeyCode::Down => self.move_by_one(true),
+            KeyCode::PageUp | KeyCode::PageDown => self.page(key.code == KeyCode::PageDown),
             _ => self.edit(|form| form.key(key)),
         }
         Act::None
+    }
+
+    /// Below the last and above the first field the arrows scroll.
+    fn move_by_one(&mut self, down: bool) {
+        self.follow_focus = true;
+        if !self.form.move_by_one(down) {
+            self.scroll_form(if down { 1 } else { -1 });
+        }
+    }
+
+    fn page(&mut self, down: bool) {
+        if self.form.choosing() {
+            self.form.suggest.page(down);
+        } else {
+            self.scroll_form(if down { PAGE } else { -PAGE });
+        }
+    }
+
+    fn scroll_form(&mut self, lines: isize) {
+        self.follow_focus = false;
+        self.scroll = self.scroll.saturating_add_signed(lines);
     }
 
     /// Another scope or topic makes the check outdated.
@@ -242,7 +271,8 @@ impl ReviewScreen {
         self.bring_up_form(paused)
     }
 
-    /// The first Enter checks the scope, the second starts the review.
+    /// Enter takes the entry of an open menu. Else the first one checks the
+    /// scope and the second starts the review.
     fn enter(&mut self, kind: KeyEventKind, now: Instant) -> Act {
         if kind != KeyEventKind::Press {
             return Act::None;
@@ -252,6 +282,13 @@ impl ReviewScreen {
         if held && matches!(self.check, ScopeCheck::Checked(_)) {
             self.hint = Some(RELEASE_ENTER.into());
             return Act::None;
+        }
+        if !self.starting() && self.form.choosing() {
+            let mut taken = false;
+            self.edit(|form| taken = form.take_entry());
+            if taken {
+                return Act::None;
+            }
         }
         self.confirm()
     }
@@ -350,6 +387,7 @@ impl ReviewScreen {
             return;
         }
         self.renewing = true;
+        self.form.suggest.forget_all();
         self.check = ScopeCheck::Unchecked;
         self.scroll = 0;
     }
@@ -369,9 +407,10 @@ impl ReviewScreen {
             }
         } else if self.on_fix() {
             self.fix_vertical(lines);
+        } else if self.form.choosing() {
+            self.form.suggest.step(down);
         } else {
-            self.follow_focus = false;
-            self.scroll = self.scroll.saturating_add_signed(lines);
+            self.scroll_form(lines);
         }
     }
 
@@ -380,7 +419,11 @@ impl ReviewScreen {
         match hit {
             Hit::Tab(tab) => self.show_tab(tab),
             _ if self.starting() => {}
-            Hit::Field(field) => self.edit(|form| form.focus = field),
+            Hit::Field(field) => self.edit(|form| form.focus_on(field)),
+            Hit::Kind(kind) => self.edit(|form| form.take_kind(kind)),
+            Hit::Topic(topic) => self.edit(|form| form.take_topic(topic)),
+            Hit::Trifles(trifles) => self.edit(|form| form.take_trifles(trifles)),
+            Hit::Offered(row) => self.edit(|form| form.take_row(row)),
             Hit::Turn { back } => self.edit(|form| form.turn(back)),
             Hit::Choose { field, back } => self.edit(|form| form.choose(field, back)),
             Hit::Start => return self.confirm(),

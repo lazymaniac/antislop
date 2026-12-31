@@ -4,7 +4,7 @@ use super::super::super::super::review::{CheckMeta, Coverage, CoverageLine, Find
 use super::super::super::super::review::{PartInfo, ReviewInfo, Skipped, title_of};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
-use super::super::detail::draw_paragraphs;
+use super::super::detail::{Texts, draw_paragraphs, free_row};
 use super::super::rows::count;
 use super::words::state_look;
 use super::written::{SUMMARY_TITLE, said_of_summary, summary_look};
@@ -21,7 +21,7 @@ pub(super) fn draw(
     let (review, findings) = held;
     let paragraphs = paragraphs(coverage, review, &findings.checks, theme);
     if let Some(scroll) = coverage.open.as_mut() {
-        draw_paragraphs(frame, area, &paragraphs, scroll);
+        draw_paragraphs(frame, area, paragraphs, scroll, theme);
     }
 }
 
@@ -30,7 +30,7 @@ fn paragraphs(
     review: &ReviewInfo,
     titles: &BTreeMap<String, CheckMeta>,
     theme: &Theme,
-) -> Vec<(String, Style)> {
+) -> Texts {
     let Some(CoverageLine::Row(group, row)) = coverage.current() else {
         return Vec::new();
     };
@@ -58,12 +58,12 @@ fn judged(
     note: &str,
     titles: &BTreeMap<String, CheckMeta>,
     theme: &Theme,
-) -> Vec<(String, Style)> {
+) -> Texts {
     let (_, word, _, style) = state_look(status, theme);
     described(title_of(titles, check), (word, style), note, theme)
 }
 
-fn left_out(skipped: &Skipped, at: usize, theme: &Theme) -> Vec<(String, Style)> {
+fn left_out(skipped: &Skipped, at: usize, theme: &Theme) -> Texts {
     let Skipped::Listed(files) = skipped else {
         return Vec::new();
     };
@@ -77,7 +77,7 @@ fn left_out(skipped: &Skipped, at: usize, theme: &Theme) -> Vec<(String, Style)>
 }
 
 /// The whole reason of a missing summary, or where a written one is.
-fn written(part: &PartInfo, theme: &Theme) -> Vec<(String, Style)> {
+fn written(part: &PartInfo, theme: &Theme) -> Texts {
     let (_, word, _, style) = summary_look(part, theme);
     let said = part
         .reason
@@ -86,19 +86,18 @@ fn written(part: &PartInfo, theme: &Theme) -> Vec<(String, Style)> {
     described(SUMMARY_TITLE, (word, style), said, theme)
 }
 
-fn described(
-    title: &str,
-    (word, style): (&str, Style),
-    reason: &str,
-    theme: &Theme,
-) -> Vec<(String, Style)> {
+fn described(title: &str, (word, style): (&str, Style), reason: &str, theme: &Theme) -> Texts {
     let reason = match reason {
         "" => "No reason was recorded.".into(),
         reason => theme.clean(reason),
     };
     vec![
-        (theme.clean(title), theme.title()),
+        (
+            theme.clean(title),
+            theme.title().add_modifier(Modifier::BOLD),
+        ),
         (word.to_owned(), style),
+        free_row(),
         (reason, theme.text()),
     ]
 }

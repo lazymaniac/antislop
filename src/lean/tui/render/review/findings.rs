@@ -6,8 +6,10 @@ use super::super::super::buffer::around_cursor;
 use super::super::super::review::{Findings, Grouping, Held, ReviewInfo, ReviewScreen};
 use super::super::super::theme::Theme;
 use super::super::super::*;
-use super::text::one_line;
-use super::{detail, list, menu, tall};
+use super::rows::grouped;
+use super::text::{one_line, severity_style};
+use super::{detail, list, menu, roomy, tall};
+use crate::lean::code_review::Severity;
 use unicode_width::UnicodeWidthStr;
 
 /// From this width the list and the detail are side by side.
@@ -67,18 +69,13 @@ fn beside(
     review: &ReviewInfo,
     theme: &Theme,
 ) {
-    let [left, line, right] = Layout::horizontal([
+    let [left, _, right] = Layout::horizontal([
         Constraint::Percentage(55),
-        Constraint::Length(1),
+        Constraint::Length(2),
         Constraint::Min(0),
     ])
     .areas(area);
     list::draw(frame, left, findings, review, theme);
-    let block = Block::default()
-        .borders(Borders::LEFT)
-        .border_set(theme.borders())
-        .border_style(theme.separator(false));
-    frame.render_widget(block, line);
     detail::draw(frame, right, findings, theme);
 }
 
@@ -92,12 +89,14 @@ pub(super) fn notice(size: Rect, failure: Option<String>, review: &ReviewInfo) -
 /// terminal keeps the line only while the text filter is typed.
 pub(super) fn areas(size: Rect, area: Rect, searching: bool, notice: bool) -> [Rect; 3] {
     let line = u16::from(tall(size) || searching);
-    Layout::vertical([
+    let [status, under, _, body] = Layout::vertical([
         Constraint::Length(line),
         Constraint::Length(u16::from(notice)),
+        Constraint::Length(u16::from(roomy(size))),
         Constraint::Min(0),
     ])
-    .areas(area)
+    .areas(area);
+    [status, under, body]
 }
 
 pub(super) fn draw_notice(frame: &mut Frame, row: Rect, notice: &str, theme: &Theme) {
@@ -106,6 +105,9 @@ pub(super) fn draw_notice(frame: &mut Frame, row: Rect, notice: &str, theme: &Th
     frame.render_widget(Paragraph::new(text).style(theme.warning()), row);
 }
 
+/// From this width the line holds the grouping and the counts.
+const BOTH_FROM: u16 = 56;
+
 fn draw_line(
     frame: &mut Frame,
     row: Rect,
@@ -113,8 +115,9 @@ fn draw_line(
     review: &ReviewInfo,
     theme: &Theme,
 ) {
-    let width = usize::from(row.width);
     let mut left = match findings.grouping {
+        // The counts say more where only one of both fits.
+        _ if row.width < BOTH_FROM => String::new(),
         Grouping::Check => " by check".to_owned(),
         Grouping::File => " by file".to_owned(),
     };
@@ -122,16 +125,60 @@ fn draw_line(
     if !filter.is_empty() {
         left = format!("{left}   filter: {}", theme.clean(&filter));
     }
-    let left = theme.fit(&left, width);
     let waiting = review.findings(Some("candidate"));
-    let right = (waiting > 0).then(|| format!("{waiting} wait for a 2nd agent "));
-    let room = width.saturating_sub(left.width() + 1);
-    let right = right
-        .filter(|right| right.width() <= room)
-        .unwrap_or_default();
-    let gap = width.saturating_sub(left.width() + right.width());
-    let text = format!("{left}{}{right}", " ".repeat(gap));
-    frame.render_widget(Paragraph::new(text).style(theme.dim()), row);
+    let waiting = (waiting > 0).then(|| {
+        let text = format!("{waiting} wait for a 2nd agent ");
+        vec![Span::styled(text, theme.warn())]
+    });
+    let left = Span::styled(left, theme.dim());
+    let right = [waiting.unwrap_or_default(), severities(findings, theme)];
+    draw_split(frame, row, left, right, theme);
+}
+
+/// How many of the shown findings have each severity.
+fn severities(findings: &Findings, theme: &Theme) -> Vec<Span<'static>> {
+    let count = |severity: Severity| {
+        let rows = findings
+            .index
+            .groups
+            .iter()
+            .flat_map(|group| &group.members);
+        rows.filter(|&&row| findings.listing.rows[row].severity == severity)
+            .count()
+    };
+    let counts = Severity::ALL.map(|severity| (severity, count(severity)));
+    let counts = counts.into_iter().filter(|(_, count)| *count > 0);
+    counts
+        .map(|(severity, count)| {
+            let text = format!("  {} {}", grouped(count as u64), severity.name());
+            Span::styled(text, severity_style(severity, theme))
+        })
+        .collect()
+}
+
+/// `left`, cut to the row, and at its end the parts of `right` that fit.
+pub(super) fn draw_split(
+    frame: &mut Frame,
+    row: Rect,
+    mut left: Span<'static>,
+    right: [Vec<Span<'static>>; 2],
+    theme: &Theme,
+) {
+    let width = usize::from(row.width);
+    left.content = theme.fit(&left.content, width).into();
+    let mut room = width.saturating_sub(left.content.width() + 1);
+    let mut shown = Vec::new();
+    for part in right {
+        let needed: usize = part.iter().map(|span| span.content.width()).sum();
+        if needed <= room {
+            room -= needed;
+            shown.extend(part);
+        }
+    }
+    let gap = if shown.is_empty() { 0 } else { room + 1 };
+    let mut spans = vec![left, Span::raw(" ".repeat(gap))];
+    spans.extend(shown);
+    frame.render_widget(Paragraph::new(Line::from(spans)), row);
 }
 
 pub(super) fn draw_search(

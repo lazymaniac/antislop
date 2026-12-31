@@ -7,6 +7,7 @@ use crate::lean::tui::tests::send_mouse;
 use crate::lean::tui::theme::Theme;
 use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, buffer::Cell};
+use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 
 const SIZES: [(u16, u16); 3] = [(12, 5), (80, 24), (120, 40)];
@@ -52,7 +53,13 @@ fn typed() -> App {
     let mut app = opened();
     focus_path(&mut app);
     app.paste(PATH);
-    screen(&mut app).check = ScopeCheck::Checked(Box::new(preview()));
+    let screen = screen(&mut app);
+    let Act::Check { request, .. } = screen.key(key_press(KeyCode::Enter), Instant::now(), false)
+    else {
+        panic!("no check");
+    };
+    let result = Ok(preview());
+    screen.apply(Reply::Checked { request, result });
     app
 }
 
@@ -111,13 +118,13 @@ fn the_scope_step_shows_what_the_check_found() {
     for expected in [
         "Code review / scope",
         "marked 0",
-        "< Path >",
-        "142 files, 48,210 lines. Snapshot 4f1c2ab: 3 uncommitted, 1 new.",
-        "141 more",
+        "One file, or everything in a directory.",
+        "142 files   48,210 lines   3 uncommitted   1 new",
+        "and 141 more",
         "1 file cannot be read",
         "src/old.bin: permission denied",
-        "size 5   project commands 2   risks 89   hygiene 5   gates 3",
-        "[ Start review ]",
+        "5 size   2 project commands   89 risks   5 hygiene   3 gates",
+        "Start review",
     ] {
         assert!(drawn.contains(expected), "{expected:?} missing in\n{drawn}");
     }
@@ -171,9 +178,9 @@ fn a_click_reaches_the_start_button() {
     let rows = lines(&mut app, (80, 24));
     let row = rows
         .iter()
-        .position(|row| row.contains("[ Start review ]"))
+        .position(|row| row.contains("Start review"))
         .unwrap();
-    let column = rows[row].find('[').unwrap() + 1;
+    let column = rows[row].find("Start").unwrap();
     send_mouse(
         &mut app,
         MouseEventKind::Down(MouseButton::Left),
@@ -216,4 +223,22 @@ fn a_field_fills_its_row_by_display_width() {
         let row = (0..12).find(|&y| buffer[(2, y)].symbol() == "P").unwrap();
         assert_eq!(Some(buffer[(39, row)].bg), theme.selected().bg, "{text}");
     }
+}
+
+/// The town behind the panels would run through the words of a list.
+#[test]
+fn the_office_look_keeps_a_calm_ground_under_the_lists_and_caps_the_keys() {
+    let mut app = super::coverage_drawn::app(super::findings::listing(Vec::new()));
+    app.office_view = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    let theme = Theme::new(true, false);
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &theme))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let lists: Vec<_> = (2..38).map(|y| buffer[(0, y)].bg).collect();
+    assert!(lists.iter().all(|ground| *ground == lists[0]), "{lists:?}");
+    let footer: String = (0..120).map(|x| buffer[(x, 39)].symbol()).collect();
+    let help = footer.chars().position(|key| key == '?').unwrap() as u16;
+    assert_ne!(buffer[(help, 39)].bg, buffer[(help + 3, 39)].bg, "{footer}");
 }

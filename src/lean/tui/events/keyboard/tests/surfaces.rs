@@ -234,7 +234,7 @@ fn keys_without_a_target_send_no_request() {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(directory.path())).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for key in "XxuRpIeSDlvcag ".chars() {
+    for key in "XxupIeSDlvcag ".chars() {
         let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
         app.set_focus(Focus::Graph);
         app.notice = None;
@@ -331,9 +331,9 @@ fn replaced_chords_are_inert() {
 #[test]
 fn a_key_that_moved_says_where_and_does_nothing() {
     let cases = [
-        (Surface::Graph, "ReSDlag,."),
-        (Surface::Workbench, "Rmz,."),
-        (Surface::Diff, "Rfrz,."),
+        (Surface::Graph, "eSDlag,."),
+        (Surface::Workbench, "mz,."),
+        (Surface::Diff, "frz,."),
         (Surface::Plan, "WVq"),
         (Surface::History, "q"),
     ];

@@ -225,6 +225,10 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             scope,
             topic,
         } => code_review::preview(context, &conversation, scope, topic)?,
+        SuggestReviewScopes {
+            conversation,
+            offered,
+        } => code_review::suggest(context, &conversation, offered)?,
         StartCodeReview {
             conversation,
             scope,

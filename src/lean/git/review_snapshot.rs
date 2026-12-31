@@ -90,9 +90,7 @@ fn unreadable(
     errors: &str,
 ) -> Result<BTreeMap<String, String>> {
     let prefix = project_prefix(dir)?;
-    // Not always `dir`: a private repository keeps its files elsewhere.
-    let root = ok(dir, &["rev-parse", "--show-toplevel"])?;
-    let files = Path::new(&root).join(&prefix);
+    let files = files_directory(dir, &prefix)?;
     let mut found: BTreeMap<String, String> = unlisted_directories(errors, &prefix).collect();
     found.extend(silently_unreadable(dir, &files, commit)?);
     for path in left {
@@ -102,6 +100,33 @@ fn unreadable(
         found.insert(path, raw);
     }
     Ok(found)
+}
+
+/// Where the files of `dir` are, which is not always `dir`: a private
+/// repository keeps them elsewhere.
+fn files_directory(dir: &Path, prefix: &str) -> Result<PathBuf> {
+    let root = ok(dir, &["rev-parse", "--show-toplevel"])?;
+    Ok(Path::new(&root).join(prefix))
+}
+
+/// The directory of the project's files and the paths Git knows there or does
+/// not ignore. A deleted file is among them until it is staged.
+pub(in crate::lean) fn working_files(dir: &Path) -> Result<(PathBuf, Vec<String>)> {
+    let list: &[&str] = &[
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ];
+    let output = git(dir, &[list, &SOURCE].concat())?;
+    let reason = String::from_utf8_lossy(&output.stderr);
+    require(output.status.success(), &format!("git ls-files: {reason}"))?;
+    let mut paths = nul_paths(&output.stdout)?;
+    paths.sort_unstable();
+    // A file in conflict has an entry for each side.
+    paths.dedup();
+    Ok((files_directory(dir, &project_prefix(dir)?)?, paths))
 }
 
 /// Files Git says nothing about because it believes them unchanged.

@@ -59,10 +59,10 @@ fn the_form_starts_with_the_usual_choices_and_keeps_those_of_the_user() {
     press(&mut screen, KeyCode::Tab);
     assert_eq!(screen.form.focus, Some(Field::Trifles));
     press(&mut screen, KeyCode::Left);
-    assert_eq!(screen.form.choices(), choices(20, true));
+    assert_eq!(screen.form.choices(), choices(10, true));
 
     // Another kind of scope has other usual choices, but not other wishes.
     press(&mut screen, KeyCode::Right);
     screen.form.turn(false);
-    assert_eq!(screen.form.choices(), choices(20, false));
+    assert_eq!(screen.form.choices(), choices(10, false));
 }

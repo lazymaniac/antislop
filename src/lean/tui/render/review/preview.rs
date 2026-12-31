@@ -2,10 +2,14 @@
 
 use super::super::super::review::{Preview, SkippedFile};
 use super::super::super::theme::Theme;
-use super::rows::{Rows, count};
+use super::super::super::*;
+use super::rows::{Row, Rows, count, grouped};
+use super::text::{fit_end, one_line};
 use crate::lean::code_review::{Check, Source};
 use crate::lean::tasks::work_kind_name;
 use std::collections::BTreeMap;
+use std::mem;
+use unicode_width::UnicodeWidthStr;
 
 /// How many paths and skipped files a preview lists.
 const LISTED: usize = 5;
@@ -21,70 +25,106 @@ const SOURCES: [(&str, &str); 7] = [
     ("dependency", "dependencies"),
 ];
 
-pub(super) fn preview_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
-    rows.text(1, &theme.chrome(&summary(preview)), theme.text());
-    path_rows(rows, preview, theme);
+/// The numbers, some of the paths, what is left out and the checks.
+pub(super) fn preview_rows(rows: &mut Rows, preview: &Preview, indent: usize, theme: &Theme) {
+    let spaced = indent == 0;
+    let gap = |rows: &mut Rows| {
+        if spaced {
+            rows.gap();
+        }
+    };
+    numbers(rows, &sizes(preview), indent, theme);
+    gap(rows);
+    path_rows(rows, preview, indent, theme);
     let (unreadable, other): (Vec<_>, Vec<_>) =
         preview.skipped.iter().partition(|file| file.unreadable);
-    skipped_rows(rows, &unreadable, "cannot be read", theme);
-    skipped_rows(rows, &other, "skipped", theme);
-    check_rows(rows, preview, theme);
+    for (files, what) in [(unreadable, "cannot be read"), (other, "skipped")] {
+        if !files.is_empty() {
+            gap(rows);
+            skipped_rows(rows, &files, what, indent, theme);
+        }
+    }
+    gap(rows);
+    check_rows(rows, preview, indent, theme);
     if preview.one_at_a_time {
-        rows.text(1, ONE_AT_A_TIME, theme.warning());
+        gap(rows);
+        rows.text(indent, ONE_AT_A_TIME, theme.warning());
     }
 }
 
-fn summary(preview: &Preview) -> String {
-    let pending = match (preview.uncommitted, preview.new) {
-        (Some(uncommitted), Some(new)) => format!(": {uncommitted} uncommitted, {new} new"),
-        _ => String::new(),
+/// The files, their lines and what of them is not committed.
+fn sizes(preview: &Preview) -> Vec<(u64, String)> {
+    let noun = |number: u64, noun: &str| {
+        let plural = if number == 1 { "" } else { "s" };
+        (number, format!("{noun}{plural}"))
     };
-    let commit = preview.commit.get(..7).unwrap_or(&preview.commit);
-    format!(
-        "{}, {}. Snapshot {commit}{pending}.",
-        count(preview.files, "file"),
-        count(preview.lines, "line"),
-    )
+    let pending = [(preview.uncommitted, "uncommitted"), (preview.new, "new")];
+    let pending = pending.into_iter().filter_map(|(number, word)| {
+        let number = number.filter(|number| *number > 0)?;
+        Some((number, word.to_owned()))
+    });
+    let sizes = [noun(preview.files, "file"), noun(preview.lines, "line")];
+    sizes.into_iter().chain(pending).collect()
 }
 
-fn path_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
-    let room = rows.width.saturating_sub(3);
+/// Numbers with their words, as many in a row as fit.
+fn numbers(rows: &mut Rows, numbers: &[(u64, String)], indent: usize, theme: &Theme) {
+    let start = || {
+        let mut row = Row::default();
+        row.push(" ".repeat(indent), theme.text());
+        row
+    };
+    let mut row = start();
+    for (number, word) in numbers {
+        let number = grouped(*number);
+        let used = usize::from(row.width());
+        let needed = number.width() + 1 + word.width();
+        if used > indent && used + needed > rows.width {
+            rows.push(mem::replace(&mut row, start()));
+        }
+        row.push(number, theme.title().add_modifier(Modifier::BOLD));
+        row.push(format!(" {word}   "), theme.dim());
+    }
+    rows.push(row);
+}
+
+fn path_rows(rows: &mut Rows, preview: &Preview, indent: usize, theme: &Theme) {
+    let room = rows.width.saturating_sub(indent);
     let shown = preview.paths.iter().take(LISTED);
     for path in shown.clone() {
-        rows.text(3, &theme.fit(&theme.clean(path), room), theme.dim());
+        let path = fit_end(&one_line(path, theme), room, theme);
+        rows.text(indent, &path, theme.text());
     }
     let more = preview.files.saturating_sub(shown.len() as u64);
     if more > 0 {
-        rows.text(3, &format!("{more} more"), theme.faint());
+        rows.text(indent, &format!("and {} more", grouped(more)), theme.dim());
     }
 }
 
-fn skipped_rows(rows: &mut Rows, files: &[&SkippedFile], what: &str, theme: &Theme) {
-    if files.is_empty() {
-        return;
-    }
+fn skipped_rows(rows: &mut Rows, files: &[&SkippedFile], what: &str, indent: usize, theme: &Theme) {
     let title = format!("{} {what}", count(files.len() as u64, "file"));
-    rows.text(1, &title, theme.warning());
+    rows.text(indent, &title, theme.warning());
     for file in files.iter().take(LISTED) {
         let line = format!("{}: {}", file.path, file.reason);
-        rows.text(3, &theme.clean(&line), theme.dim());
+        rows.text(indent + 2, &theme.clean(&line), theme.dim());
     }
     if files.len() > LISTED {
-        rows.text(3, &format!("{} more", files.len() - LISTED), theme.faint());
+        let more = format!("and {} more", files.len() - LISTED);
+        rows.text(indent + 2, &more, theme.dim());
     }
 }
 
-fn check_rows(rows: &mut Rows, preview: &Preview, theme: &Theme) {
-    rows.text(1, "Checks that will run", theme.title());
+fn check_rows(rows: &mut Rows, preview: &Preview, indent: usize, theme: &Theme) {
+    rows.text(indent, "Checks that will run", theme.title());
     let enabled = SOURCES.iter().filter_map(|(source, label)| {
         let number = preview.checks.get(*source).filter(|number| **number > 0)?;
-        Some(format!("{label} {number}"))
+        Some((*number, (*label).to_owned()))
     });
-    let enabled: Vec<String> = enabled.collect();
-    rows.text(3, &enabled.join("   "), theme.text());
+    let enabled: Vec<(u64, String)> = enabled.collect();
+    numbers(rows, &enabled, indent, theme);
     if !preview.switched_off.is_empty() {
         let off = switched_off(&preview.switched_off);
-        rows.text(3, &format!("switched off: {off}"), theme.dim());
+        rows.text(indent, &format!("switched off: {off}"), theme.dim());
     }
 }
 

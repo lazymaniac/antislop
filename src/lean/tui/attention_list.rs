@@ -273,7 +273,8 @@ impl App {
     /// user writes too; its letter only where letters are commands.
     pub(super) fn opens_attention(&self, key: &KeyEvent) -> bool {
         (keymap::attention_chord(*key)
-            || names_attention(key) && self.mode() == input_owner::Mode::Navigation)
+            || keymap::names(Command::Attention, key)
+                && self.mode() == input_owner::Mode::Navigation)
             && self.attention_reachable()
     }
 
@@ -312,7 +313,7 @@ impl App {
                     self.open_attention_entry(&key, JumpGuard::Enter);
                 }
             }
-            _ if names_attention(&key) || keymap::attention_chord(key) => {
+            _ if keymap::names(Command::Attention, &key) || keymap::attention_chord(key) => {
                 self.attention_list = None;
             }
             _ => {}
@@ -377,10 +378,6 @@ impl App {
             list.draw(frame, &self.attention, theme);
         }
     }
-}
-
-fn names_attention(key: &KeyEvent) -> bool {
-    keymap::global(*key).is_some_and(|binding| binding.command == Command::Attention)
 }
 
 #[cfg(test)]

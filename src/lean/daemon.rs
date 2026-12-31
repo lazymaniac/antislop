@@ -172,7 +172,7 @@ pub fn serve(project: &Path, config_path: &Path, state: &Path) -> Result<()> {
 pub fn version_info() -> Value {
     json!({"name":"antislop","version":env!("CARGO_PKG_VERSION"),
         "build":build(),"protocol":PROTOCOL_VERSION,
-        "capabilities":["runtime_preflight","runtime_activation_async_v1","completion_action_receipts_v1","code_review_v1"]})
+        "capabilities":["runtime_preflight","runtime_activation_async_v1","completion_action_receipts_v1","code_review_v1","review_suggestions_v1"]})
 }
 
 pub fn runtime_preflight(project: &Path, config: &Path, state: &Path) -> Result<Value> {

@@ -46,6 +46,7 @@ cases! {
     ui_rv_008_small_terminal => ("UI-RV-008", "small_terminal", scope::ui_rv_008);
     ui_rv_009_keys_over_it => ("UI-RV-009", "help_actions_and_sessions_over_it", scope::ui_rv_009);
     ui_rv_010_without_git => ("UI-RV-010", "second_review_without_git", scope::ui_rv_010);
+    ui_rv_011_chosen_path => ("UI-RV-011", "a_letter_opens_it_and_a_path_is_chosen", scope::ui_rv_011);
     ui_rv_020_marks_stay => ("UI-RV-020", "marks_after_restart_and_session_switch", findings::ui_rv_020);
     ui_rv_021_arriving_finding => ("UI-RV-021", "finding_arrives_above_cursor", findings::ui_rv_021);
     ui_rv_022_refused_mark => ("UI-RV-022", "refused_mark_is_undone", findings::ui_rv_022);
@@ -119,7 +120,7 @@ fn slash_command(tui: &mut Foreground) {
 /// The first Enter; waits for what the daemon found.
 fn check(tui: &mut Foreground) {
     tui.key(ENTER);
-    tui.wait_text("[ Start review ]");
+    tui.wait_text("Start review");
     tui.pump_for(RELEASED);
 }
 

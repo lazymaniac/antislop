@@ -38,7 +38,7 @@ pub(crate) use entries::{cancelled_by, entries_git, entries_ok, wait_for};
 pub use integration::*;
 pub(crate) use registry::add_detached;
 pub(in crate::lean) use review_snapshot::{
-    TreeFile, review_snapshot, tree_files, tree_line_counts, tree_regular_paths,
+    TreeFile, review_snapshot, tree_files, tree_line_counts, tree_regular_paths, working_files,
 };
 pub use session_merge::{SessionMergeOutcome, merge_session_into_main};
 pub(in crate::lean) use session_merge::{advance_branch, is_ancestor};

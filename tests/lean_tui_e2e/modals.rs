@@ -1231,9 +1231,7 @@ fn workflow_controls() {
     escape(&mut tui);
 
     // 4. Space resumes the stopped plan, keeping the draft and launching a
-    // live PTY again. The key that did it before names it.
-    tui.key(b"R");
-    tui.wait_text("Space resumes a plan");
+    // live PTY again.
     tui.wait_text("space resume plan");
     tui.key(b" ");
     tui.wait_text("running ·");

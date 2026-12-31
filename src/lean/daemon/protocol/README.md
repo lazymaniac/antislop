@@ -40,7 +40,7 @@ maintained separately from the production declaration.
 | Group | Operations |
 | --- | --- |
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
-| Conversation (39) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `choose_agents`, `resolve_review_scope`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `restart_review_agent`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
+| Conversation (39) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `choose_agents`, `resolve_review_scope`, `suggest_review_scopes`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `stop_code_review`, `continue_code_review`, `restart_review_agent`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -99,6 +99,13 @@ is refused with `check the scope again`. Its optional `choices` hold how many
 (`trifles`) and the `topic`. `choose_for_code_review` changes the first two while
 the review runs. Without Git every session has its own
 repository, so only the session that previewed can start.
+
+`suggest_review_scopes` (capability `review_suggestions_v1`) says what a scope can
+be chosen from. `offered` is `paths`, `symbols`, `commits` or `revisions`; it
+returns `{"entries":[{value, note}],"more"}`, where a scope takes the `value`, the
+`note` tells it from others, and `more` says that the list was cut to the size of a
+reply. A symbol that several files declare is listed as `path:name`. Without Git,
+commits and revisions are refused.
 
 `code_review` returns null without a review, otherwise `review`, `state`,
 `paused`, `reason`, `scope`, `commit`, `base`, `parts` (with the number of

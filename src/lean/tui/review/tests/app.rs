@@ -186,7 +186,6 @@ fn settings_open_from_another_session_are_drawn_instead_of_the_screen() {
     let mut app = opened();
     let first = app.conversation.clone();
     app.open("other".into());
-    app.key(key_press(KeyCode::F(8)));
     settings_reply(&mut app);
     app.open(first);
     assert!(app.review_visible());

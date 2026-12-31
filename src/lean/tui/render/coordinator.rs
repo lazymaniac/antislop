@@ -137,11 +137,6 @@ impl App {
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
-        if theme.office_cards() && self.review_visible() {
-            // The screen has no panel of its own under its lists.
-            let body = frame.area().inner(ratatui::layout::Margin::new(0, 1));
-            frame.render_widget(Block::default().style(theme.card()), body);
-        }
         // Settings take the keys ahead of the review screen, so they come first.
         if draw_review(self, frame, theme, head) {
             draw_over_review(self, frame, theme);

@@ -1,7 +1,9 @@
 //! The daemon's replies about a code review, as far as the screen reads them.
 
 use super::findings::{FindingText, Page};
-use crate::lean::code_review::{Check, CheckStatus, Choices, Scope, Source, Topic};
+use crate::lean::code_review::{
+    Check, CheckStatus, Choices, Offered, Scope, Source, Suggestions, Topic,
+};
 use crate::lean::store::{PartKind, PartState, ReviewState};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -242,6 +244,11 @@ pub enum Reply {
     Checked {
         request: u64,
         result: Result<Preview, String>,
+    },
+    /// What a field of the scope can be chosen from.
+    Suggested {
+        offered: Offered,
+        result: Result<Suggestions, String>,
     },
     Started(Result<Started, Failure>),
     /// A page of the findings that changed since the last listed one.

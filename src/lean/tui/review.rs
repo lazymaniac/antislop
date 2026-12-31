@@ -10,10 +10,11 @@ mod movement;
 mod reply;
 mod scope;
 mod start;
+mod suggest;
 #[cfg(test)]
 mod tests;
 
-use crate::lean::code_review::Choices;
+use crate::lean::code_review::{Choices, Topic};
 pub use coverage::{Asked, Coverage, Item, STATES, Skipped};
 pub use coverage::{Group as CoverageGroup, GroupKey as CoverageKey, Line as CoverageLine};
 pub use findings::{
@@ -27,6 +28,7 @@ pub use reply::{
     Preview, Read, Reply, ReviewInfo, SkippedFile, Started,
 };
 pub use scope::{CHOICES, Field, Kind, ScopeForm};
+pub use suggest::Listed;
 
 use ratatui::layout::{Position, Rect};
 use std::time::Instant;
@@ -81,6 +83,12 @@ pub enum ScopeCheck {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
     Field(Option<Field>),
+    Kind(Kind),
+    Topic(Topic),
+    /// Whether findings of low severity are reported.
+    Trifles(bool),
+    /// A row of the menu below a field.
+    Offered(usize),
     /// The arrow before or after the kind.
     Turn {
         back: bool,
@@ -222,6 +230,7 @@ impl ReviewScreen {
             Reply::Checked { request, result } if self.check == ScopeCheck::Checking(request) => {
                 self.checked(result);
             }
+            Reply::Suggested { offered, result } => self.form.take_list(offered, result),
             Reply::Started(Err(failure)) => return self.start_refused(failure),
             // The app handles a start that ran, which may be in another session.
             Reply::Read { .. } | Reply::Checked { .. } | Reply::Started(Ok(_)) => {}
@@ -258,13 +267,18 @@ impl ReviewScreen {
     }
 
     /// What the screen asks on its own: the check of a chosen scope once a
-    /// read was answered, else what the shown tab still has to read: the texts
-    /// of its finding, the files of the coverage or the preview of a fix.
+    /// read was answered, what the form can offer, else what the shown tab still
+    /// has to read: the texts of its finding, the files of the coverage or the
+    /// preview of a fix.
     pub fn follow(&mut self) -> Act {
         if self.held != Held::Unread
             && let Some(paused) = self.unshown.take()
         {
             return self.bring_up_form(paused);
+        }
+        if self.on_scope_step() {
+            let asked = self.form.ask_list();
+            return asked.map_or(Act::None, Act::Suggest);
         }
         if let Held::Review(review) = &self.held
             && self.on_coverage()
@@ -304,6 +318,7 @@ impl ReviewScreen {
     pub fn abandon(&mut self, act: &Act) {
         match act {
             Act::Check { .. } => self.check = ScopeCheck::Unchecked,
+            Act::Suggest(offered) => self.form.suggest.forget(*offered),
             Act::Load { .. } => {
                 self.findings.listing.answered();
             }

@@ -1,17 +1,19 @@
 //! The keys that work where the screen is.
 
 use super::super::super::app::jump_guard::move_hint;
+use super::super::super::graph::Scenery;
 use super::super::super::review::{Finding, Findings, FixButton, Grouping, Held, ReviewScreen};
 use super::super::super::theme::Theme;
 use super::super::super::view::fit_hint;
 use super::super::super::*;
 use super::Around;
 use crate::lean::store::ReviewState;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_footer(
     frame: &mut Frame,
     area: Rect,
-    screen: &ReviewScreen,
+    (screen, scenery): (&ReviewScreen, &mut Scenery),
     theme: &Theme,
     around: Around<'_>,
 ) {
@@ -19,20 +21,58 @@ pub(super) fn draw_footer(
     let hint = if around.held {
         move_hint(theme, width, true)
     } else {
-        theme.chrome(&fit_hint(&keys(screen, around.paused), width, true))
+        fit_hint(&keys(screen, around.paused), width, true)
     };
-    frame.render_widget(Paragraph::new(hint).style(theme.bar()), area);
+    name_keys(&hint, area, scenery, theme);
+    let line = keys_apart(&hint, theme);
+    frame.render_widget(Paragraph::new(line).style(theme.bar()), area);
 }
+
+/// Lets the office look show each key as one of a keyboard.
+fn name_keys(hint: &str, area: Rect, scenery: &mut Scenery, theme: &Theme) {
+    let dot = theme.chrome(DOT).width() as u16;
+    let mut x = area.x;
+    for part in hint.split(DOT) {
+        let part = theme.chrome(part);
+        let width = part.width() as u16;
+        scenery.name_key(Rect::new(x, area.y, width, 1), &part);
+        x += width + dot;
+    }
+}
+
+/// The keys stand out from what they do.
+fn keys_apart(hint: &str, theme: &Theme) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (at, part) in hint.split(DOT).enumerate() {
+        if at > 0 {
+            spans.push(Span::styled(theme.chrome(DOT), theme.dim()));
+        }
+        let key = part.find(' ').unwrap_or(part.len());
+        let (key, meaning) = part.split_at(key);
+        spans.push(Span::styled(theme.chrome(key), theme.accent()));
+        spans.push(Span::styled(theme.chrome(meaning), theme.dim()));
+    }
+    Line::from(spans)
+}
+
+/// Between two keys.
+const DOT: &str = " · ";
 
 const TYPING: &[&str] = &[
     "Enter check, again starts",
-    "Tab field",
+    "↑/↓ field",
     "←/→ cursor",
     "Esc back",
 ];
+const CHOOSING: &[&str] = &[
+    "Enter take",
+    "↑/↓ choose",
+    "Tab next field",
+    "Esc close the list",
+];
 const SCOPE: &[&str] = &[
     "Enter check, again starts",
-    "Tab field",
+    "↑/↓ field",
     "←/→ choose",
     ": actions",
     "? help",
@@ -41,6 +81,7 @@ const SCOPE: &[&str] = &[
 /// A row or a finding shown in full.
 const READING: &[&str] = &["↑/↓ scroll", "? help", "esc back"];
 const TABS: &[&str] = &[
+    "↑/↓ move",
     "1-3 tabs",
     "n new review",
     ": actions",
@@ -64,6 +105,8 @@ fn keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
         coverage_keys(screen, paused)
     } else if screen.on_fix() {
         fix_keys(screen, paused)
+    } else if screen.form.choosing() {
+        CHOOSING.to_vec()
     } else if screen.typing() {
         TYPING.to_vec()
     } else {
@@ -105,6 +148,7 @@ fn coverage_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
         return READING.to_vec();
     }
     let list = [
+        "↑/↓ move",
         group_key(coverage.grouping),
         "z fold",
         "f filter",
@@ -201,6 +245,7 @@ fn findings_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
 fn list_keys(findings: &Findings) -> Vec<&'static str> {
     let retry = findings.listing.failed.is_some().then_some("r read again");
     let list = [
+        "↑/↓ move",
         "space mark",
         "a all shown",
         group_key(findings.grouping),

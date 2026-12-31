@@ -543,27 +543,28 @@ fn light_name(art: &mut Art, (x, top): (i32, i32), (pixels, tick): (Pixels, u64)
     }
 }
 
-/// How many cells of a hint are the key it names: words that are keys, or
-/// single characters, up to what the key does.
-fn key_width(hint: &str) -> usize {
-    const NAMES: [&str; 11] = [
-        "space",
-        "enter",
-        "shift",
-        "ctrl",
-        "alt",
-        "tab",
-        "esc",
-        "del",
-        "pgup",
-        "pgdn",
-        "pgup/pgdn",
+/// Whether `word` is a key, several of them as in `↑/↓` and `1-3`, or a chord
+/// as in `ctrl+x`.
+fn is_key(word: &str) -> bool {
+    const NAMES: [&str; 10] = [
+        "space", "enter", "shift", "ctrl", "alt", "tab", "esc", "del", "pgup", "pgdn",
     ];
+    let one =
+        |key: &str| key.width() == 1 || NAMES.iter().any(|name| name.eq_ignore_ascii_case(key));
+    let some = |keys: &str| {
+        let pair = keys.split_once(['+', '-']);
+        one(keys) || pair.is_some_and(|(first, last)| one(first) && one(last))
+    };
+    one(word) || word.split('/').all(some)
+}
+
+/// How many cells of a hint are the key it names: words that are keys, up to
+/// what the key does.
+fn key_width(hint: &str) -> usize {
     let mut end = 0;
     let mut at = 0;
     for word in hint.split(' ') {
-        let is_key = word.width() == 1 || NAMES.iter().any(|name| name.eq_ignore_ascii_case(word));
-        if !is_key {
+        if !is_key(word) {
             break;
         }
         at += word.width();

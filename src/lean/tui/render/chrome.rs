@@ -16,6 +16,10 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
 
 /// The narrowest area that takes the badge's long form.
 pub(super) const LONG_BADGE_FROM: u16 = 60;
+/// Columns left of the attention badge from which the review badge is written
+/// out, and from which there is room for it at all.
+const REVIEW_BADGE_FROM: u16 = 110;
+const SHORT_REVIEW_BADGE_FROM: u16 = 12;
 
 /// The count of what needs the user, or that it is not known, always shown and
 /// always clickable.
@@ -39,6 +43,24 @@ pub(super) fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, them
     frame.render_widget(Paragraph::new(label).style(style), hit);
     app.brand_actions.push((hit, Command::Attention));
     hit
+}
+
+/// The key of the code review at the right end of `area`, which returns what is
+/// left of it. A narrow header has no room for it.
+fn review_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
+    let label = match area.width {
+        REVIEW_BADGE_FROM.. => "[R Code review]",
+        SHORT_REVIEW_BADGE_FROM.. => "R Review",
+        _ => return area,
+    };
+    let width = label.width() as u16;
+    let hit = Rect::new(area.right() - width, area.y, width, 1);
+    frame.render_widget(Paragraph::new(label).style(theme.accent()), hit);
+    app.brand_actions.push((hit, Command::CodeReview));
+    Rect {
+        width: area.width - width - 1,
+        ..area
+    }
 }
 
 /// Terminals too short for the header keep the count in a corner without
@@ -117,10 +139,23 @@ pub(super) fn brand(
     // session's status.
     if area.height > 2 {
         let row = Rect::new(area.x, area.y + 2, area.width, 1);
-        attention_badge(frame, row, app, theme);
+        let badge = attention_badge(frame, row, app, theme);
+        let beside = badge.x.saturating_sub(row.x + 2);
+        review_badge(
+            frame,
+            Rect {
+                width: beside,
+                ..row
+            },
+            app,
+            theme,
+        );
     } else {
         let badge = attention_badge(frame, area, app, theme);
         area.width = badge.x.saturating_sub(area.x + 2);
+        area.width = review_badge(frame, area, app, theme)
+            .width
+            .saturating_sub(1);
     }
     let active_project = app.projects.get(app.active_project);
     let project = view::clean_line(active_project.map_or(app.project.as_str(), |p| &p.name));
@@ -163,7 +198,9 @@ pub(super) fn brand(
     let session = theme.clean(&app.session_subject(theme.glyphs().dot));
     let agents = theme.chrome(&app.view.agents_label());
     let labels_width = agents.width() + session.width() + 2;
-    let inline_width = usize::from(left_width.saturating_sub(48));
+    // Short names leave more of the row to the labels.
+    let names_width = (project.width() + branch.width() + 16).min(48) as u16;
+    let inline_width = usize::from(left_width.saturating_sub(names_width));
     let labels_area = if area.height > 2 {
         let reserved = if app.decisions_waiting() > 0 && area.width >= 60 {
             22

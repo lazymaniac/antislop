@@ -42,7 +42,13 @@ one kind of work, and a project can replace them.
 - `Space` now always takes the session one step on: it pauses or continues work,
   resumes a stopped plan, restarts a failed orchestrator, or opens the question,
   plan or stopped task that waits for you. The bottom row says what it does now.
-  `R` is gone.
+  Before, `R` resumed a plan.
+- `R` opens the code review, and the header of the main screen says so. You can
+  click or tap it, which helps on a phone.
+- The code review screen is easier to read, with more space, colours for the
+  severities and a progress line, and the arrow keys move through its form. For a
+  path, a symbol, a commit or a range you now choose from a list that narrows as
+  you type.
 - One command, `/review`, opens every review, and "Looks for" says whether it looks
   for quality, security or both in one go. Questions that both would ask are asked
   once. `/code-review` and `/security-review` still work; the actions menu has one
@@ -129,7 +135,7 @@ one kind of work, and a project can replace them.
   have built, and only a few builds run at once, so that many agents do not use
   up the memory.
 - You choose how many reviewers work at once, before a code review and while it
-  runs (`+` and `-`). It starts at 16 and has no upper limit. Before, the number
+  runs (`+` and `-`). It starts at 8 and has no upper limit. Before, the number
   followed from your profiles and could not be changed.
 - A code review of the whole project reports findings of medium severity and
   above; `s` also asks for the low ones. A review of a change reports all.
@@ -260,8 +266,9 @@ one kind of work, and a project can replace them.
   machine too.
 - One list shows what needs you in every session of the open projects: decisions,
   questions, and stopped agents and tasks. The header counts them as
-  `[J Attention: n]`. `J`, or `Ctrl+G` while you write, opens the list, and `Enter`
-  jumps to the item. An `Enter` still held down after a jump answers nothing.
+  `[J Attention: n]`. `J`, a click there, or `Ctrl+G` while you write opens the
+  list, and `Enter` jumps to the item. An `Enter` still held down after a jump
+  answers nothing.
 - While antislop runs a project's own checks on a finished result, every view
   says so instead of "working": which command of how many, for how long, and
   whether it waits for another task's checks or compares with the code before

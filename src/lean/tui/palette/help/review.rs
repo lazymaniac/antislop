@@ -2,11 +2,13 @@
 
 const SCREEN: &[&str] = &[
     "Code review screen",
-    "Tab / Shift+Tab  next / previous field",
+    "↑/↓              previous / next field, or entry of the list below a field",
+    "Tab / Shift+Tab  next / previous field, past that list",
     "←/→              change the kind of scope or a choice; move in a text field",
-    "Enter            check the scope; press again to start the review",
+    "Type             search the paths, names, commits, branches and tags to choose from",
+    "Enter            take the chosen entry; check the scope; press again to start",
     "Looks for        quality, security with dependencies, or both",
-    "↑/↓, PgUp/PgDn   scroll",
+    "PgUp/PgDn        scroll",
     "1 / 2 / 3        Findings / Coverage / Fix",
 ];
 

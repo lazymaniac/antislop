@@ -1120,7 +1120,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Pause workflow via `Space` (or Command Palette / clicking keybar); observe header status (`paused`) and verify draft & worker PTY handle remain intact.
   2. Continue workflow via `Space`; observe header returns to `running`.
   3. Cancel workflow via `X` and confirm with `y`; observe clean cancellation without discarding unsent drafts.
-  4. Resume a resumable plan via `Space`; press the retired `R` and observe the notice that names `Space`.
+  4. Resume a resumable plan via `Space`.
 - **Expected Design Results:**
   1. The keybar names what `Space` does now (`space pause`, `space continue`, `space resume plan`, …). Pause/Continue/Cancel/Resume update header status and work unit states promptly, respect manual control, and preserve unsent drafts and PTY state cleanly.
   2. Under `policy.single_agent`, queued roles clearly indicate waiting/coordination state without falsely showing failure.
@@ -1172,7 +1172,7 @@ summary and `090–099` first-open offer.
   1. Type `/review` in the composer and press `Enter`.
   2. Press `Esc`.
 - **Expected Design Results:**
-  1. The screen `Code review / scope` opens with `< Whole project >`, `[ Check scope ]` and the hint `Enter check, again starts`.
+  1. The screen `Code review / scope` opens with `Every file of the project.` below the kind, `Check scope` and the hint `Enter check, again starts`.
   2. `Esc` hides the screen.
 
 ### Additional case `UI-RV-002`: The Actions Menu Opens the Scope Step
@@ -1184,7 +1184,7 @@ summary and `090–099` first-open offer.
   1. Leave the composer, open the actions menu (`:`), filter for `Code review: look` and press `Enter`.
 - **Expected Design Results:**
   1. The entry reads `Code review: look for quality, security or both`.
-  2. The scope step opens with `< Whole project >`.
+  2. The scope step opens with `Every file of the project.` below the kind.
 
 ### Additional case `UI-RV-003`: Check the Scope, Then Start
 - **Component / Surface:** Code Review Screen → Scope Step
@@ -1195,7 +1195,7 @@ summary and `090–099` first-open offer.
   1. On the scope step press `Enter`.
   2. Release the key for two seconds and press `Enter` again.
 - **Expected Design Results:**
-  1. The first `Enter` shows what the scope holds (`3 files,`, `: 1 uncommitted, 1 new.`, `src/new.rs`) and `Checks that will run`; no review is started.
+  1. The first `Enter` shows what the scope holds (`3 files`, `1 uncommitted   1 new`, `src/new.rs`) and `Checks that will run`; no review is started.
   2. The second `Enter` starts one review and shows `1 Findings` under `Code review / project`.
 
 ### Additional case `UI-RV-004`: A Held `Enter` Does Not Start a Review
@@ -1207,7 +1207,7 @@ summary and `090–099` first-open offer.
   1. On the scope step hold `Enter` down past the answer of the check.
 - **Expected Design Results:**
   1. The screen says `Release Enter for two seconds, then press it to start.`
-  2. `[ Start review ]` stays; no review and no agent turn starts.
+  2. `Start review` stays; no review and no agent turn starts.
 
 ### Additional case `UI-RV-005`: A Scope That Matches No File
 - **Component / Surface:** Code Review Screen → Scope Step
@@ -1215,7 +1215,7 @@ summary and `090–099` first-open offer.
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
-  1. Choose `< Path >` with `→`, press `Tab` and type `no/such/dir`.
+  1. Choose `Path` with `→`, press `Tab` and type `no/such/dir`.
   2. Press `Enter`, wait two seconds and press `Enter` again.
 - **Expected Design Results:**
   1. The screen gives the reason (no file matches the path) and says `No agent was started.`
@@ -1227,11 +1227,11 @@ summary and `090–099` first-open offer.
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
 - **User Actions:**
-  1. On the scope step type `q 123hspzt`, choose `< Path >`, press `Tab` and type it again.
+  1. On the scope step type `q 123hspzt`, choose `Path`, press `Tab` and type it again.
   2. Press `Esc` and open the screen with `/review`.
 - **Expected Design Results:**
   1. The characters run no command of the app (nothing quits or pauses); in the path field they appear as text.
-  2. The reopened screen still shows `< Path >` and the typed text.
+  2. The reopened screen still has `Path` chosen and the typed text.
 
 ### Additional case `UI-RV-007`: A Second Review Starts in a New Session
 - **Component / Surface:** Code Review Screen → Scope Step
@@ -1255,7 +1255,7 @@ summary and `090–099` first-open offer.
   2. Press `Esc`.
 - **Expected Design Results:**
   1. At `12×5` the screen still draws its header (`marked 0`).
-  2. At `80×24` the scope step is there again with `[ Check scope ]`.
+  2. At `80×24` the scope step is there again with `Check scope`.
 
 ### Additional case `UI-RV-009`: Help, Actions and Sessions Over the Screen
 - **Component / Surface:** Code Review Screen → Scope Step
@@ -1280,9 +1280,25 @@ summary and `090–099` first-open offer.
   2. Press `n`, check the scope and press `Enter`.
   3. Release the key for two seconds and press `Enter`.
 - **Expected Design Results:**
-  1. The preview counts `3 files,` and says nothing about new files.
-  2. The new session says `This new session checks the scope itself`, shows `[ Start review ]` and starts nothing yet.
+  1. The preview counts `3 files` and says nothing about new files.
+  2. The new session says `This new session checks the scope itself`, shows `Start review` and starts nothing yet.
   3. The next `Enter` starts the second review.
+
+### Additional case `UI-RV-011`: A Path Is Chosen From the List
+- **Component / Surface:** Main Screen → Code Review Screen → Scope Step
+- **Priority:** P0
+- **Configurations:** `120×40`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **User Actions:**
+  1. Leave the composer and press `R`.
+  2. Choose `Path` with `→` and press `↓`.
+  3. Type `new` and press `Enter`.
+  4. Check the scope with `Enter` and start with a second `Enter`.
+- **Expected Design Results:**
+  1. The header of the main screen shows `R Review`; `R` opens the scope step.
+  2. The list below the field offers `src/` with `2 files`.
+  3. The list narrows to one entry (`1 of 1`), and `Enter` puts `src/new.rs` into the field and closes it.
+  4. The preview counts `1 file`, and the review covers `src/new.rs` only.
 
 ### Additional case `UI-RV-020`: Marks Stay Across Sessions and Restarts
 - **Component / Surface:** Code Review Screen → `1 Findings`
@@ -1395,7 +1411,7 @@ summary and `090–099` first-open offer.
 - **Preconditions:** Three committed files each break the function size limit; a gate agent of the review is still working.
 - **User Actions:**
   1. Start the review and mark the findings of `src/a.rs` and `src/b.rs`.
-  2. Open `3 Fix` and confirm `[ Create fix plan for 2 findings ]`.
+  2. Open `3 Fix` and confirm `Create fix plan for 2 findings`.
   3. Press `p`, accept the plan with `a`, and let the fix solve `src/a.rs` only.
   4. Return to the review's session and open the screen.
 - **Expected Design Results:**
@@ -1410,7 +1426,7 @@ summary and `090–099` first-open offer.
 - **Configurations:** `120×40`.
 - **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
 - **User Actions:**
-  1. Choose `< Uncommitted changes >`, check the scope and start.
+  1. Choose `Uncommitted`, check the scope and start.
   2. Attach `antislop chat` through a pipe before the summary is written.
   3. Open `2 Coverage`, then the conversation of the session.
   4. Quit, restart the daemon and open the conversation again.
@@ -1443,7 +1459,7 @@ summary and `090–099` first-open offer.
   3. Press `Esc`.
 - **Expected Design Results:**
   1. The offer asks `Review the whole project?` with `1. Show the scope and checks first` and `2. No, do not offer this again`; the key row offers `tab offer`.
-  2. After `Enter` the scope step shows `< Whole project >`, already checked (`3 files,`, `[ Start review ]`); no review and no agent turn has started.
+  2. After `Enter` the scope step has `Whole project` chosen, already checked (`3 files`, `Start review`); no review and no agent turn has started.
   3. After `Esc` the offer is gone.
 
 ### Additional case `UI-RV-091`: A Declined Offer Does Not Come Back
@@ -1515,4 +1531,4 @@ summary and `090–099` first-open offer.
 | **Total** | | **70** | **All UI components, configurations, and cross-cutting invariants** |
 
 The table and its total count the 70 frozen ids only. Additional cases are not
-counted: `UI-CF-005` and the 26 `UI-RV` cases of section 13.
+counted: `UI-CF-005` and the 27 `UI-RV` cases of section 13.

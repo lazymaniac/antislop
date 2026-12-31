@@ -1,7 +1,10 @@
 mod common;
 mod support;
-use antislop::{config::Config, lean::Core};
-use common::wait_until;
+use antislop::{
+    config::Config,
+    lean::{Core, store::AgentMessage},
+};
+use common::{after_cleanup, wait_until};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -116,6 +119,12 @@ fn events(core: &Core, conversation: &str, kind: &str) -> Vec<Value> {
         .filter(|event| event.kind == kind)
         .map(|event| event.payload)
         .collect()
+}
+
+/// A finished session still removes its checkouts when it counts as idle.
+#[track_caller]
+fn send(core: &Arc<Core>, message: &AgentMessage) -> Value {
+    after_cleanup(|| core.send_to_agent(message))
 }
 
 fn run(core: &Arc<Core>, dir: &Path) -> String {
@@ -562,7 +571,6 @@ answer = "done" if "The plan finished. Results of each task follow." in prompt e
 
 #[test]
 fn direct_agent_messages_resume_work_and_recheck_without_receipt_only_turns() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -582,11 +590,8 @@ fn direct_agent_messages_resume_work_and_recheck_without_receipt_only_turns() {
         text: "make correction".into(),
         delivery: Default::default(),
     };
-    let receipt = core.send_to_agent(&message).unwrap();
-    assert_eq!(
-        core.send_to_agent(&message).unwrap()["mail"],
-        receipt["mail"]
-    );
+    let receipt = send(&core, &message);
+    assert_eq!(send(&core, &message)["mail"], receipt["mail"]);
     wait_until("corrected and reviewed", || {
         core.is_idle(&conversation)
             && core
@@ -606,7 +611,7 @@ fn direct_agent_messages_resume_work_and_recheck_without_receipt_only_turns() {
     message.operation_id = uuid::Uuid::new_v4().to_string();
     message.expected_round = Some(corrected.round);
     message.text = "recheck correction".into();
-    core.send_to_agent(&message).unwrap();
+    send(&core, &message);
     wait_until("rechecked", || {
         core.is_idle(&conversation)
             && core
@@ -637,7 +642,6 @@ fn direct_agent_messages_resume_work_and_recheck_without_receipt_only_turns() {
 
 #[test]
 fn direct_worker_correction_invalidates_and_recomputes_the_dependency_chain() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -677,17 +681,19 @@ def dependency_report():
     wait_until("initial chain", || core.is_idle(&conversation));
     let initial = core.store.latest_plan(&conversation).unwrap();
     let source = &initial[0];
-    core.send_to_agent(&AgentMessage {
-        conversation: conversation.clone(),
-        plan: Some(source.plan_id.clone()),
-        recipient: format!("worker:{}", source.id),
-        operation_id: uuid::Uuid::new_v4().to_string(),
-        expected_round: Some(source.round),
-        expected_run: None,
-        text: "make correction".into(),
-        delivery: Default::default(),
-    })
-    .unwrap();
+    send(
+        &core,
+        &AgentMessage {
+            conversation: conversation.clone(),
+            plan: Some(source.plan_id.clone()),
+            recipient: format!("worker:{}", source.id),
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            expected_round: Some(source.round),
+            expected_run: None,
+            text: "make correction".into(),
+            delivery: Default::default(),
+        },
+    );
     wait_until("recomputed chain", || {
         core.is_idle(&conversation)
             && core
@@ -756,7 +762,6 @@ answer = "ąe\u0301👩‍💻" * 300000 + "\n```plan\n" + json.dumps({"tasks": 
 
 #[test]
 fn worker_message_during_review_requires_another_round_before_approval() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -806,7 +811,6 @@ fn worker_message_during_review_requires_another_round_before_approval() {
 
 #[test]
 fn direct_orchestrator_message_uses_normal_workflow_and_validates_the_run() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -837,7 +841,7 @@ fn direct_orchestrator_message_uses_normal_workflow_and_validates_the_run() {
         // With no turn running, steering falls back to the next turn.
         delivery: antislop::lean::store::Delivery::Steer,
     };
-    let receipt = core.send_to_agent(&message).unwrap();
+    let receipt = send(&core, &message);
     assert_eq!(receipt["state"], "queued");
     assert!(
         receipt["note"]
@@ -865,7 +869,7 @@ fn direct_orchestrator_message_uses_normal_workflow_and_validates_the_run() {
             .iter()
             .any(|(_, prompt)| prompt.contains("receipt-only"))
     );
-    core.send_to_agent(&message).unwrap();
+    send(&core, &message);
     assert_eq!(
         core.store
             .messages_by(&conversation, "user", 0)
@@ -887,7 +891,6 @@ fn direct_orchestrator_message_uses_normal_workflow_and_validates_the_run() {
 
 #[test]
 fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_them() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -922,7 +925,7 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
         text: "please check again".into(),
         delivery: Default::default(),
     };
-    core.send_to_agent(&message).unwrap();
+    send(&core, &message);
     wait_until("unchanged recheck", || {
         core.is_idle(&conversation)
             && core
@@ -940,7 +943,7 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     message.operation_id = uuid::Uuid::new_v4().to_string();
     message.expected_round = Some(rechecked[0].round);
     message.text = "reject the old report".into();
-    core.send_to_agent(&message).unwrap();
+    send(&core, &message);
     wait_until("corrected recheck", || {
         core.is_idle(&conversation)
             && core
@@ -971,7 +974,6 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
 
 #[test]
 fn direct_worker_failure_remains_queued_and_is_never_consumed_by_a_receipt_turn() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("failed-once");
     let agent = format!(
@@ -1002,7 +1004,7 @@ fn direct_worker_failure_remains_queued_and_is_never_consumed_by_a_receipt_turn(
         text: "fail direct delivery".into(),
         delivery: Default::default(),
     };
-    let receipt = core.send_to_agent(&message).unwrap();
+    let receipt = send(&core, &message);
     wait_until("failed direct turn", || {
         core.is_idle(&conversation)
             && matches!(
@@ -1033,7 +1035,7 @@ fn direct_worker_failure_remains_queued_and_is_never_consumed_by_a_receipt_turn(
     message.operation_id = uuid::Uuid::new_v4().to_string();
     message.expected_round = Some(failed.round);
     message.text = "retry the correction".into();
-    core.send_to_agent(&message).unwrap();
+    send(&core, &message);
     wait_until("retried and reviewed", || {
         core.is_idle(&conversation)
             && core.store.task_by_id(&first.id).unwrap().unwrap().status == "approved"
@@ -1053,7 +1055,6 @@ fn direct_worker_failure_remains_queued_and_is_never_consumed_by_a_receipt_turn(
 
 #[test]
 fn direct_reviewers_receive_review_context_instead_of_receipt_only_instructions() {
-    use antislop::lean::store::AgentMessage;
     let dir = tempfile::tempdir().unwrap();
     let core = open(
         dir.path(),
@@ -1073,17 +1074,19 @@ fn direct_reviewers_receive_review_context_instead_of_receipt_only_instructions(
             .turn_id
             .clone();
         let before = prompts(dir.path()).len();
-        core.send_to_agent(&AgentMessage {
-            conversation: conversation.clone(),
-            plan: Some(task.plan_id.clone()),
-            recipient: role.into(),
-            operation_id: uuid::Uuid::new_v4().to_string(),
-            expected_round: None,
-            expected_run: Some(run.clone()),
-            text: "review this concern again".into(),
-            delivery: Default::default(),
-        })
-        .unwrap();
+        send(
+            &core,
+            &AgentMessage {
+                conversation: conversation.clone(),
+                plan: Some(task.plan_id.clone()),
+                recipient: role.into(),
+                operation_id: uuid::Uuid::new_v4().to_string(),
+                expected_round: None,
+                expected_run: Some(run.clone()),
+                text: "review this concern again".into(),
+                delivery: Default::default(),
+            },
+        );
         wait_until("direct reviewer", || {
             core.is_idle(&conversation)
                 && core
@@ -1419,7 +1422,7 @@ fn a_dependency_correction_cancels_the_old_consumer_and_releases_its_only_slot()
         entered.exists()
     });
     let before = core.store.latest_plan(&conversation).unwrap();
-    core.send_to_agent(&antislop::lean::store::AgentMessage {
+    core.send_to_agent(&AgentMessage {
         conversation: conversation.clone(),
         plan: Some(before[0].plan_id.clone()),
         recipient: format!("worker:{}", before[0].id),

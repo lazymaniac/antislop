@@ -513,10 +513,6 @@ fn responsive_breakpoints() {
     pty_tui.wait_text("2 PTY");
     pty_tui.key(b"2");
     pty_tui.wait_text("PTY-READY");
-    // These two resizes deliberately skip the settle pump above: PTY-READY is
-    // one-shot session output, and a pump gives the session's task prompt time
-    // to flow past it, so a later wait would search for a banner that has
-    // already scrolled out of the terminal tail.
     pty_tui.resize(120, 29);
     pty_tui.wait_text("PTY-READY");
     pty_tui.resize(120, 30);

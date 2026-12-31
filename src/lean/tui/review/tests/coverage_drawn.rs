@@ -149,7 +149,8 @@ fn two_and_a_half_thousand_files_are_listed_at_every_size() {
         press(&mut screen, KeyCode::End);
         let mut app = app(screen);
         let rows = themed(&mut app, size, Theme::new(false, false));
-        let marked = rows.iter().find(|row| row.starts_with('▸'));
+        let cursor = format!("{}▸", margin(size));
+        let marked = rows.iter().find(|row| row.starts_with(&cursor));
         assert!(marked.is_some_and(|row| row.contains("99.rs")), "{rows:?}");
     }
 }
@@ -211,6 +212,11 @@ fn every_row_is_reached_by_keyboard_at_every_size_and_mode() {
     }
 }
 
+/// What stands left of the lists.
+fn margin((width, _): (u16, u16)) -> &'static str {
+    if width < 72 { "" } else { " " }
+}
+
 /// Every line in turn, each drawn with the cursor on it.
 fn walk(app: &mut App, size: (u16, u16), theme: Theme) {
     press(screen(app), KeyCode::Home);
@@ -218,7 +224,8 @@ fn walk(app: &mut App, size: (u16, u16), theme: Theme) {
         assert_eq!(screen(app).coverage.at, at, "{size:?}");
         let rows = themed(app, size, theme);
         let marker = theme.chrome("▸");
-        let marked = |row: &String| row.starts_with(&marker);
+        let cursor = format!("{}{marker}", margin(size));
+        let marked = |row: &String| row.starts_with(&cursor);
         assert!(rows.iter().any(marked), "{size:?} {rows:?}");
         assert!(
             !theme.ascii || rows.iter().all(|row| ascii(row)),

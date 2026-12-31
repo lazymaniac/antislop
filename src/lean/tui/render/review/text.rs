@@ -54,6 +54,22 @@ pub(super) fn padded(text: &str, width: usize, theme: &Theme) -> String {
     text + &" ".repeat(gap)
 }
 
+/// The spans cut to `width` columns, and how many of these they take.
+pub(super) fn cut(
+    spans: Vec<Span<'static>>,
+    width: usize,
+    theme: &Theme,
+) -> (Vec<Span<'static>>, usize) {
+    let mut used = 0;
+    let mut kept = Vec::new();
+    for span in spans {
+        let text = theme.fit(&span.content, width - used);
+        used += text.width();
+        kept.push(Span::styled(text, span.style));
+    }
+    (kept, used)
+}
+
 /// Text from outside as one line.
 pub(super) fn one_line(text: &str, theme: &Theme) -> String {
     theme.clean(text).replace('\n', " ")
@@ -67,4 +83,22 @@ pub(super) fn wrapped(text: &str, width: u16) -> Vec<Line<'static>> {
 /// The severity where a line has room for one letter.
 pub(super) fn severity_letter(severity: Severity) -> String {
     severity.name()[..1].to_ascii_uppercase()
+}
+
+/// The colour a severity has everywhere on the screen.
+pub(super) fn severity_style(severity: Severity, theme: &Theme) -> Style {
+    match severity {
+        Severity::Critical => theme.error(),
+        Severity::High => theme.caution(),
+        Severity::Medium => theme.warn(),
+        Severity::Low => theme.dim(),
+    }
+}
+
+/// A filled button; brackets make it one where there is no colour.
+pub(super) fn button_label(text: &str, theme: &Theme) -> String {
+    match theme.color {
+        true => format!("  {text}  "),
+        false => format!("[ {text} ]"),
+    }
 }

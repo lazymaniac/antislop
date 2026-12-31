@@ -11,7 +11,8 @@ use super::super::super::*;
 use super::detail;
 use super::findings::{draw_notice, notice};
 use super::list::in_view;
-use super::text::{marker, padded};
+use super::roomy;
+use super::text::{cut, marker};
 use std::iter;
 use unicode_width::UnicodeWidthStr;
 
@@ -50,6 +51,9 @@ fn draw_list(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &T
     let at = screen.fix_cursor(&lines);
     let width = usize::from(area.width);
     let mut head = slots(screen, &lines, width, theme);
+    if roomy(frame.area()) {
+        head = with_free_rows(head, &lines);
+    }
     let height = usize::from(area.height);
     let body = head.split_off(pinned(&lines, &head, height));
     screen.fix.height = height - head.len();
@@ -69,6 +73,27 @@ fn draw_list(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &T
         })
         .collect();
     frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// A free row above each part of the list.
+fn with_free_rows(slots: Vec<Slot>, lines: &[FixLine]) -> Vec<Slot> {
+    let mut spaced: Vec<Slot> = Vec::new();
+    for slot in slots {
+        let part = matches!(
+            lines[slot.line],
+            FixLine::Heading(..) | FixLine::Refused | FixLine::Button
+        );
+        let above = spaced.last().map(|above| above.line);
+        if part && slot.first && above.is_some_and(|above| lines[above] != FixLine::Blank) {
+            spaced.push(Slot {
+                line: slot.line,
+                first: false,
+                text: Some((String::new(), Style::default())),
+            });
+        }
+        spaced.push(slot);
+    }
+    spaced
 }
 
 /// How many first rows stay while the list scrolls: the counts and the agents,
@@ -160,7 +185,8 @@ fn top(screen: &ReviewScreen, lines: &[FixLine], slots: &[Slot], at: Option<usiz
     if first && cursor < height {
         return 0;
     }
-    in_view(screen.fix.top, through, height, slots.len()).min(cursor)
+    let size = (height, slots.len());
+    in_view(screen.fix.top, through, size, |_| false).min(cursor)
 }
 
 fn drawn_row(
@@ -170,16 +196,27 @@ fn drawn_row(
     (current, width): (bool, usize),
     theme: &Theme,
 ) -> Line<'static> {
-    let (text, style) = match &slot.text {
-        Some((text, style)) => (text.clone(), *style),
+    let start = Span::styled(marker(current, theme), theme.accent());
+    let button = slot.first && line == FixLine::Button;
+    let spans = match &slot.text {
+        Some((text, style)) if button || !current => {
+            vec![start, Span::styled(text.clone(), *style)]
+        }
+        Some((text, _)) => vec![start, Span::raw(text.clone())],
         None => {
-            let room = width.saturating_sub(1);
-            (row::finding_row(screen, line, room, theme), theme.text())
+            let mut spans = row::finding_row(screen, line, width.saturating_sub(1), theme);
+            spans.insert(0, start);
+            spans
         }
     };
-    let text = marker(current, theme) + &text;
-    match current {
-        true => Line::styled(padded(&text, width, theme), theme.selected()),
-        false => Line::styled(theme.fit(&text, width), style),
+    let filled = current && !button;
+    let (mut spans, used) = cut(spans, width, theme);
+    if filled {
+        spans.push(Span::raw(" ".repeat(width - used)));
     }
+    let style = match filled {
+        true => theme.selected(),
+        false => theme.text(),
+    };
+    Line::from(spans).style(style)
 }

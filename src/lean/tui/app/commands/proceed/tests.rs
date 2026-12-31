@@ -99,8 +99,6 @@ fn space_opens_the_plan_that_waits_and_tells_when_nothing_does() {
         notice,
         Some("Nothing is running or stopped. Press i to write.")
     );
-    app.key(key_press(KeyCode::Char('R')));
-    assert_eq!(app.notice.as_deref(), Some("Space resumes a plan"));
 }
 
 #[test]

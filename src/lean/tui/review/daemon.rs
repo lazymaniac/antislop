@@ -4,7 +4,7 @@
 use super::reply::{FileChecks, FilesPage, SkippedPage};
 use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile};
 use super::{FileCheck, FileRow, FixCheck};
-use crate::lean::code_review::{Choices, Scope, Topic};
+use crate::lean::code_review::{Choices, Offered, Scope, Suggestions, Topic};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
 use crate::lean::tasks::AgentSet;
 use crate::lean::tui::details::AgentFinding;
@@ -16,6 +16,8 @@ pub use start::{Start, start};
 
 /// Findings in one reply.
 const PAGE: usize = 500;
+
+const NO_LISTS: &str = "this daemon offers nothing to choose from; restart the daemon";
 
 const UNSUPPORTED: &str =
     "this daemon does not offer code review (it lacks code_review_v1); restart the daemon";
@@ -48,6 +50,20 @@ pub fn check(
         true => Ok(preview),
         false => Err(NO_TOPICS.into()),
     }
+}
+
+/// What a field of the scope can be chosen from.
+pub fn suggest(
+    client: &Client,
+    conversation: &str,
+    offered: Offered,
+) -> Result<Suggestions, String> {
+    require_offered(client, "review_suggestions_v1", NO_LISTS)?;
+    let request = ConversationRequest::SuggestReviewScopes {
+        conversation: conversation.into(),
+        offered,
+    };
+    parsed(call(client, request)?)
 }
 
 /// The next page of the findings that changed after `after`, the last listed
@@ -222,11 +238,16 @@ pub fn choose(client: &Client, conversation: &str, choices: Choices) -> Result<(
 }
 
 fn supported(client: &Client) -> Result<(), String> {
+    require_offered(client, "code_review_v1", UNSUPPORTED)
+}
+
+/// Fails with `missing` when the daemon does not name `capability`.
+fn require_offered(client: &Client, capability: &str, missing: &str) -> Result<(), String> {
     let request = Request::Control(ControlRequest::Identity);
     let identity = client.call(&request).map_err(|error| error.to_string())?;
     let offered = identity["capabilities"].as_array();
-    let offered = offered.is_some_and(|all| all.iter().any(|name| name == "code_review_v1"));
-    offered.then_some(()).ok_or_else(|| UNSUPPORTED.to_owned())
+    let offered = offered.is_some_and(|all| all.iter().any(|name| name == capability));
+    offered.then_some(()).ok_or_else(|| missing.to_owned())
 }
 
 /// A request that starts work, which a lost reply leaves uncertain.

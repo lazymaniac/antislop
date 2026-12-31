@@ -16,7 +16,7 @@ const fn bind(key: char, command: Command, label: &'static str) -> Binding {
     }
 }
 
-pub(super) const GLOBAL: [Binding; 22] = [
+pub(super) const GLOBAL: [Binding; 23] = [
     bind(':', Command::Palette, "command palette"),
     bind('?', Command::Help, "help"),
     bind('i', Command::Compose, "write a message"),
@@ -30,6 +30,11 @@ pub(super) const GLOBAL: [Binding; 22] = [
         'J',
         Command::Attention,
         "attention: jump to what needs you in any session",
+    ),
+    bind(
+        'R',
+        Command::CodeReview,
+        "code review: quality, security or both",
     ),
     bind('p', Command::Plan, "open plan"),
     bind('h', Command::Plans, "plan history"),
@@ -64,11 +69,6 @@ pub(super) const GLOBAL: [Binding; 22] = [
 /// Keys that did something in an earlier version: where, which, and what does
 /// it now.
 const MOVED: &[(&[Help], &str, &str)] = &[
-    (
-        &[Help::Chat, Help::Graph, Help::Details, Help::Diff],
-        "R",
-        "Space resumes a plan",
-    ),
     (
         &[Help::Graph, Help::Details],
         "s",
@@ -200,6 +200,7 @@ pub(super) const PLAN: Keys = &[
     ('D', "retire task"),
     PANEL,
     everywhere('J'),
+    everywhere('R'),
     everywhere('y'),
     TOP,
     BOTTOM,
@@ -245,6 +246,11 @@ pub(super) fn plain_char(key: KeyEvent) -> Option<char> {
 pub(super) fn global(key: KeyEvent) -> Option<&'static Binding> {
     let ch = plain_char(key)?;
     GLOBAL.iter().find(|binding| binding.key == ch)
+}
+
+/// Whether `key` is the letter of `command`.
+pub(super) fn names(command: Command, key: &KeyEvent) -> bool {
+    global(*key).is_some_and(|binding| binding.command == command)
 }
 
 pub(super) fn name(key: char) -> String {

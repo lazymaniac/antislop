@@ -2,7 +2,7 @@
 
 use super::{RELEASED, check, open, prepare_sources, project, reviews, slash_code_review, turns};
 use crate::support::helpers::{
-    ENTER, ESC, RIGHT, TAB, escape, gone, leave_autofocused_composer, quit, settle,
+    DOWN, ENTER, ESC, RIGHT, TAB, escape, gone, leave_autofocused_composer, quit, settle,
 };
 use crate::support::{Fixture, Foreground, Keyboard};
 use std::fs;
@@ -12,8 +12,8 @@ pub fn ui_rv_001() {
     let mut fixture = project();
     let mut tui = open(&mut fixture);
     for label in [
-        "< Whole project >",
-        "[ Check scope ]",
+        "Every file of the project.",
+        "Check scope",
         "Enter check, again starts",
     ] {
         tui.wait_text(label);
@@ -35,7 +35,7 @@ pub fn ui_rv_002() {
     settle(&mut tui);
     tui.key(ENTER);
     tui.wait_text("Code review / scope");
-    tui.wait_text("< Whole project >");
+    tui.wait_text("Every file of the project.");
     quit(tui, &mut fixture);
 }
 
@@ -43,8 +43,8 @@ pub fn ui_rv_003() {
     let mut fixture = project();
     let mut tui = open(&mut fixture);
     check(&mut tui);
-    tui.wait_text("3 files,");
-    tui.wait_text(": 1 uncommitted, 1 new.");
+    tui.wait_text("3 files");
+    tui.wait_text("1 uncommitted   1 new");
     tui.wait_text("src/new.rs");
     tui.wait_text("Checks that will run");
     assert_eq!(reviews(&fixture), 0, "the check alone started a review");
@@ -85,7 +85,7 @@ pub fn ui_rv_004() {
         tui.pump_for(Duration::from_millis(30));
     }
     settle(&mut tui);
-    tui.wait_text("[ Start review ]");
+    tui.wait_text("Start review");
     assert_eq!((reviews(&fixture), turns(&fixture)), (0, 0));
     quit(tui, &mut fixture);
 }
@@ -94,7 +94,7 @@ pub fn ui_rv_005() {
     let mut fixture = project();
     let mut tui = open(&mut fixture);
     tui.key(RIGHT);
-    tui.wait_text("< Path >");
+    tui.wait_text("One file, or everything in a directory.");
     tui.key(TAB);
     tui.key(b"no/such/dir");
     tui.wait_text("no/such/dir");
@@ -122,7 +122,7 @@ pub fn ui_rv_006() {
     gone(&mut tui, "paused");
     slash_code_review(&mut tui);
     tui.wait_text("q 123hspzt");
-    tui.wait_text("< Path >");
+    tui.wait_text("One file, or everything in a directory.");
     quit(tui, &mut fixture);
 }
 
@@ -159,7 +159,7 @@ pub fn ui_rv_008() {
     tui.wait_text("marked 0");
     tui.resize(80, 24);
     tui.wait_text("Code review / scope");
-    tui.wait_text("[ Check scope ]");
+    tui.wait_text("Check scope");
     tui.key(ESC);
     settle(&mut tui);
     quit(tui, &mut fixture);
@@ -192,8 +192,8 @@ pub fn ui_rv_010() {
     );
     let mut tui = open(&mut fixture);
     check(&mut tui);
-    tui.wait_text("3 files,");
-    gone(&mut tui, " new.");
+    tui.wait_text("3 files");
+    gone(&mut tui, "1 new");
     tui.key(ENTER);
     tui.wait_text("finished");
     tui.key(b"n");
@@ -201,12 +201,43 @@ pub fn ui_rv_010() {
     check(&mut tui);
     tui.key(ENTER);
     tui.wait_text("This new session checks the scope itself");
-    tui.wait_text("[ Start review ]");
+    tui.wait_text("Start review");
     assert_eq!(reviews(&fixture), 1, "it started before a new Enter");
     tui.pump_for(RELEASED);
     tui.key(ENTER);
     tui.wait_text("1 Findings");
     tui.wait_text("finished");
     assert_eq!(reviews(&fixture), 2);
+    quit(tui, &mut fixture);
+}
+
+pub fn ui_rv_011() {
+    let mut fixture = project();
+    let mut tui = fixture.foreground(120, 40, Keyboard::Degraded);
+    tui.assert_active();
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("R Review");
+    tui.key(b"R");
+    tui.wait_text("Code review / scope");
+    tui.key(RIGHT);
+    tui.wait_text("One file, or everything in a directory.");
+    tui.key(DOWN);
+    tui.wait_text("src/");
+    tui.wait_text("2 files");
+    tui.key(b"new");
+    tui.wait_text("1 of 1");
+    tui.key(ENTER);
+    gone(&mut tui, "1 of 1");
+    tui.wait_text("src/new.rs");
+    check(&mut tui);
+    tui.wait_text("1 file ");
+    tui.key(ENTER);
+    tui.wait_text("1 Findings");
+    let db = fixture.db();
+    let scope: String = db
+        .query_row("SELECT scope FROM code_reviews", [], |row| row.get(0))
+        .unwrap();
+    assert!(scope.contains("src/new.rs"), "{scope}");
+    drop(db);
     quit(tui, &mut fixture);
 }

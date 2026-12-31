@@ -81,6 +81,10 @@ impl App {
         if owner == InputOwner::Review {
             return self.review_key(key);
         }
+        if self.opens_code_review(&key) {
+            self.open_code_review();
+            return true;
+        }
         if matches!(
             owner,
             InputOwner::Navigation | InputOwner::Composer | InputOwner::Decision
