@@ -83,6 +83,7 @@ pub(super) fn apply(
         "mail_rejected" => mail::on_mail_rejected(view, payload),
         "audit" => reviews::on_audit(view, payload),
         "code_review" => reviews::on_code_review(view, payload),
+        "code_review_progress" => view.code_reviewed = true,
         "code_review_work" => review_work::on_review_work(view, payload),
         "code_review_summary" => reviews::on_written_summary(view, payload),
         "review_offered" => reviews::on_review_offered(view, event, payload),

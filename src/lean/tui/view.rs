@@ -537,6 +537,8 @@ pub struct View {
     /// The orchestrator's current activity, while it works.
     pub activity: Option<String>,
     pub idle: bool,
+    /// A code review was started here, which needs no message and no goal.
+    pub code_reviewed: bool,
     pub after: u64,
     /// Source timestamp for cards produced by the event currently being projected.
     event_created_ms: Option<i64>,
