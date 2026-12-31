@@ -1333,7 +1333,7 @@ fn interrupted_final_audit_reconciles_committed_handoff() {
             .unwrap();
 
         let calls = read_calls();
-        let core = Core::open_with(&state_terminal, cfg.clone(), Startup::Hold).unwrap();
+        let core = common::reopen(&state_terminal, &cfg, Startup::Hold);
         std::thread::sleep(Duration::from_millis(250));
         assert_eq!(read_calls().len(), calls.len());
         continue_held(&core);

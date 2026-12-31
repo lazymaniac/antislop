@@ -111,8 +111,15 @@ fn confirm_location(lock: &File, state: &Path) -> Result<()> {
     }
 }
 
+/// How long a start waits for the state to be let go. A daemon frees it by
+/// ending its process, which its successor waits for before it starts. A test
+/// opens the state again in the same process, where another thread may still be
+/// closing the old core, and that takes long on a busy machine.
+const LOCK_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 60 } else { 2 });
+
 fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
     while !paths::try_lock(lock) {
         require(
             std::time::Instant::now() < deadline,

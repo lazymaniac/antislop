@@ -3,7 +3,10 @@ mod code_review;
 mod common;
 mod support;
 
-use antislop::{config::Config, lean::Core};
+use antislop::{
+    config::Config,
+    lean::{Core, Startup},
+};
 use std::time::{Duration, Instant};
 
 fn idle(core: &Core, conversation: &str) {
@@ -171,11 +174,7 @@ fn restart_resumes_scope_interview_and_starts_planning_after_confirmation() {
     assert_eq!(core.store.workflow(&waiting.id).unwrap().phase, "interview");
     assert!(core.store.latest_plan(&waiting.id).unwrap().is_empty());
     drop(core);
-    let core = Core::open(
-        &dir.path().join("state"),
-        Config::from_toml(&source).unwrap(),
-    )
-    .unwrap();
+    let core = guided(dir.path(), &source);
     idle(&core, &waiting.id);
     let confirmation = core
         .store
@@ -527,17 +526,8 @@ print(json.dumps({'type':'turn.completed'}))
 }
 
 fn guided(dir: &std::path::Path, source: &str) -> std::sync::Arc<Core> {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match Core::open(&dir.join("state"), Config::from_toml(source).unwrap()) {
-            // A worker of the previous core can still hold its state lock.
-            Err(error) if error.to_string().contains("another antislop process") => {
-                assert!(Instant::now() < deadline, "{error}");
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            opened => return opened.unwrap(),
-        }
-    }
+    let config = Config::from_toml(source).unwrap();
+    common::reopen(&dir.join("state"), &config, Startup::Resume)
 }
 
 /// JSON lines the CLI shim left next to the orchestrator fixture.

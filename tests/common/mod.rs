@@ -1,7 +1,10 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)]
 
+use antislop::config::Config;
+use antislop::lean::{Core, Startup};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 #[path = "../support/resources.rs"]
 mod resources;
@@ -24,14 +27,25 @@ pub fn wait_until_or(done: impl FnMut() -> bool, failure: impl Fn() -> String) {
 
 /// Retries work refused while the finished session removes its checkouts.
 #[track_caller]
-pub fn after_cleanup<T>(mut work: impl FnMut() -> antislop::Result<T>) -> T {
+pub fn after_cleanup<T>(work: impl FnMut() -> antislop::Result<T>) -> T {
+    retry_while("finalizing its result", work)
+}
+
+/// Opens a state that this test held until now. Another thread may still be
+/// closing the old core, which takes long on a busy machine.
+#[track_caller]
+pub fn reopen(state: &Path, config: &Config, startup: Startup) -> Arc<Core> {
+    retry_while("another antislop process", || {
+        Core::open_with(state, config.clone(), startup)
+    })
+}
+
+#[track_caller]
+fn retry_while<T>(refusal: &str, mut work: impl FnMut() -> antislop::Result<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         match work() {
-            Err(error)
-                if error.to_string().contains("finalizing its result")
-                    && Instant::now() < deadline =>
-            {
+            Err(error) if error.to_string().contains(refusal) && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             result => return result.unwrap(),

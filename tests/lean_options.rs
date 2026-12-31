@@ -1273,7 +1273,7 @@ impl ForceStopFixture {
     }
 
     /// Drop the last test handle and wait for background threads to release
-    /// theirs, so a reopen cannot find the old state lock still held.
+    /// theirs.
     fn close(&self, core: Arc<Core>) {
         let weak = Arc::downgrade(&core);
         drop(core);
@@ -1288,12 +1288,8 @@ impl ForceStopFixture {
     }
 
     fn reopen_held(&self, config_toml: &str) -> Arc<Core> {
-        Core::open_with(
-            &self.state,
-            Config::from_toml(config_toml).unwrap(),
-            Startup::Hold,
-        )
-        .unwrap()
+        let config = Config::from_toml(config_toml).unwrap();
+        common::reopen(&self.state, &config, Startup::Hold)
     }
 
     fn calls(&self) -> Vec<Value> {

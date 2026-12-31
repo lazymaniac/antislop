@@ -230,21 +230,6 @@ fn blocked_writers(state: &Path, project: &Path, config: Config) -> (Arc<Core>, 
     (core, conversation, plan_id)
 }
 
-fn reopen(state: &Path, config: &Config, startup: Startup) -> Arc<Core> {
-    let mut reopened = None;
-    common::wait_until("the state stayed locked", || {
-        match Core::open_with(state, config.clone(), startup) {
-            Ok(core) => reopened = Some(core),
-            Err(error) => assert!(
-                error.to_string().contains("another antislop process"),
-                "{error}"
-            ),
-        }
-        reopened.is_some()
-    });
-    reopened.unwrap()
-}
-
 #[test]
 fn reopening_keeps_every_compact_name() {
     let _exclusive = exclusive();
@@ -357,7 +342,7 @@ fn reopening_keeps_every_compact_name() {
     let reopened_state = paths::open_project_state(&project).unwrap().path;
     assert_eq!(reopened_state, state);
 
-    let reopened = reopen(&reopened_state, &config, Startup::Hold);
+    let reopened = common::reopen(&reopened_state, &config, Startup::Hold);
     let after_tasks: Vec<_> = reopened
         .store
         .plan(&plan_id)
@@ -490,7 +475,7 @@ fn an_interrupted_writer_continues_after_migration() {
     let earlier = runs().len();
     make_legacy(&state, &project, &task);
 
-    let core = reopen(&state, &config, Startup::Resume);
+    let core = common::reopen(&state, &config, Startup::Resume);
     let migrated = core.store.task_by_id(&task.id).unwrap().unwrap();
     assert_eq!(migrated.checkout, task.checkout);
 
@@ -796,7 +781,7 @@ fn over_bound_state_is_renamed_keeping_its_database_and_work() {
             "renamed state",
         );
         assert!(!former.exists());
-        let core = reopen(&state, &fixture.config, Startup::Hold);
+        let core = common::reopen(&state, &fixture.config, Startup::Hold);
         assert_eq!(
             core.store.conversation(&conversation).unwrap().id,
             conversation

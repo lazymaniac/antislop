@@ -224,7 +224,11 @@ fn comments_share_the_orchestrator_session_and_new_conversations_start_their_own
     let first_session = main.session_id;
     let state = dir.path().join("state");
     drop(core);
-    let reopened = Core::open(&state, config(&dir.path().join("comment-codex"))).unwrap();
+    let reopened = common::reopen(
+        &state,
+        &config(&dir.path().join("comment-codex")),
+        Startup::Resume,
+    );
     reopened
         .send(&conversation.id, "Continue after daemon restart")
         .unwrap();
@@ -647,7 +651,7 @@ fn a_session_resumed_after_a_restart_gets_the_restart_notice() {
     drop(core);
 
     // A new build may have changed the role's instructions.
-    let core = Core::open(&state, config(&codex)).unwrap();
+    let core = common::reopen(&state, &config(&codex), Startup::Resume);
     core.send(&conversation.id, "second message").unwrap();
     wait_idle(&core, &conversation.id);
     core.send(&conversation.id, "third message").unwrap();
@@ -1259,7 +1263,7 @@ fn a_question_cut_off_by_a_restart_is_answered_after_it() {
         .unwrap();
     drop(core);
 
-    let core = Core::open(&state, config(&codex)).unwrap();
+    let core = common::reopen(&state, &config(&codex), Startup::Resume);
     wait_idle(&core, &conversation.id);
     let last = core
         .store
@@ -1294,7 +1298,7 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         .unwrap();
     drop(core);
 
-    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
+    let core = common::reopen(&state, &config(&codex), Startup::Hold);
     assert!(core.store.paused(&conversation.id).unwrap());
     let notices = core
         .store
@@ -1322,7 +1326,7 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
     );
 
     drop(core);
-    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
+    let core = common::reopen(&state, &config(&codex), Startup::Hold);
     std::thread::sleep(Duration::from_millis(500));
     assert!(core.store.paused(&conversation.id).unwrap());
     assert_eq!(
@@ -1403,7 +1407,7 @@ fn held_before_submission(dir: &Path, request: &str) -> (Arc<Core>, String, Stri
     )
     .unwrap();
     drop(db);
-    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
+    let core = common::reopen(&state, &config(&codex), Startup::Hold);
     assert!(core.store.paused(&conversation).unwrap());
     (core, conversation, turn.id)
 }
@@ -1729,7 +1733,7 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
     core.store.set_turn_pid(&turn.id, orphan.id()).unwrap();
     drop(core);
 
-    let _core = Core::open(&state, config(&codex)).unwrap();
+    let _core = common::reopen(&state, &config(&codex), Startup::Resume);
     let deadline = Instant::now() + Duration::from_secs(120);
     while orphan.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the orphaned CLI still runs");

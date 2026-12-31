@@ -1,6 +1,9 @@
 mod common;
 mod support;
-use antislop::{config::Config, lean::Core};
+use antislop::{
+    config::Config,
+    lean::{Core, Startup},
+};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -889,7 +892,7 @@ else:
         // The pin persists across reopen with the same generation.
         let config = (*core.config_snapshot()).clone();
         drop(core);
-        let reopened = Core::open(&dir.path().join("state"), config).unwrap();
+        let reopened = common::reopen(&dir.path().join("state"), &config, Startup::Resume);
         assert_eq!(obligation_ids_of(&reopened, &task.plan_id, "t1"), ids);
     }
 }
@@ -989,7 +992,7 @@ else:
     // Reopen retains A even though B is now active.
     let config = (*core.config_snapshot()).clone();
     drop(core);
-    let reopened = Core::open(&dir.path().join("state"), config).unwrap();
+    let reopened = common::reopen(&dir.path().join("state"), &config, Startup::Resume);
     assert_eq!(
         obligation_ids_of(&reopened, &task.plan_id, "t1"),
         ["goal", "C1", "R9001", "R086", "H011"]
