@@ -530,6 +530,11 @@ fn ui_pk_005() {
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
     fg.assert_active();
 
+    // The proposed plan opens by itself once the session has loaded, over
+    // whatever is open by then.
+    fg.wait_text("Palette plan witness");
+    escape(&mut fg);
+
     // The needle is not on screen before the search.
     fg.wait_for("needle initially off-screen", |display| {
         display.find("needle-alpha history entry").is_none()
