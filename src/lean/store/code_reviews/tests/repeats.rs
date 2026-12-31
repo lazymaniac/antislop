@@ -45,6 +45,8 @@ impl Judging {
         let mut size = created.parts[0].clone();
         size.kind = PartKind::Size;
         created.parts.push(size);
+        created.parts[0].checks = ["R001", "D001", "D002", "D003"].map(String::from).into();
+        created.parts[1].checks = ["R002", "R003"].map(String::from).into();
         let store = &fixture.store;
         let review = store.create_code_review(&fixture.conversation, &created);
         let review = review.unwrap();
@@ -225,7 +227,7 @@ fn places_outside_the_scope_stay_apart() {
     let judging = Judging::new();
     let elsewhere = NewFinding {
         path: Some("src/other.rs".into()),
-        ..reported("R001", Severity::High)
+        ..reported("R002", Severity::High)
     };
     judging.report(2, vec![elsewhere]);
     judging.decide(2, vec![tested("F4", Tested::Holds, Severity::High)]);
@@ -246,6 +248,20 @@ fn an_unknown_finding_changes_nothing() {
         "{error}"
     );
     assert_eq!(judging.states(), candidates);
+}
+
+#[test]
+fn a_report_on_the_checks_of_another_part_finishes_nothing() {
+    let judging = Judging::new();
+    let other = TurnResult::CheckReport {
+        checks: vec![result(CheckStatus::Passed, "")],
+        findings: Vec::new(),
+    };
+    let error = judging.save("code-reviewer:1", 2, &other).unwrap_err();
+    let expected = "checks.R001: not a check of this part; report exactly: R002";
+    assert!(error.to_string().contains(expected), "{error}");
+    let store = &judging.fixture.store;
+    assert!(!store.judged_reported(&judging.review, 2).unwrap());
 }
 
 #[test]

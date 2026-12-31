@@ -154,17 +154,22 @@ fn finding_line(finding: &NewFinding) -> String {
     format!("{} {place}: {}", finding.check, finding.problem)
 }
 
-fn require_checks(checks: &[CheckResult], part: &Part) -> Result<()> {
-    let listed = part.checks.join(", ");
-    let unknown = checks
-        .iter()
-        .find(|entry| !part.checks.contains(&entry.check));
-    if let Some(unknown) = unknown {
-        return Err(invalid(format!(
-            "checks.{}: not a check of this part; report exactly: {listed}",
-            unknown.check
-        )));
+/// Refuses a report on checks that are not those of the part.
+pub(crate) fn require_own_checks<'a>(
+    mut reported: impl Iterator<Item = &'a String>,
+    own: &[String],
+) -> Result<()> {
+    match reported.find(|check| !own.contains(check)) {
+        Some(other) => Err(invalid(format!(
+            "checks.{other}: not a check of this part; report exactly: {}",
+            own.join(", ")
+        ))),
+        None => Ok(()),
     }
+}
+
+fn require_checks(checks: &[CheckResult], part: &Part) -> Result<()> {
+    require_own_checks(checks.iter().map(|entry| &entry.check), &part.checks)?;
     let reported = |id: &&String| checks.iter().any(|entry| entry.check == **id);
     let missing = part.checks.iter().filter(|id| !reported(id));
     let missing: Vec<&str> = missing.map(String::as_str).collect();

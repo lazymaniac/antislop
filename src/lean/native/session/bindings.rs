@@ -6,8 +6,10 @@ use crate::lean::mcp::Gateway;
 use crate::lean::store::ReviewRiskBinding;
 use crate::lean::task_role;
 
-/// Binds the part of the review that a check or confirm agent works on. Each
-/// of their turns ends its CLI, so binding it once for a CLI is enough.
+/// Binds the part of the review that a check or confirm agent works on. A new
+/// CLI needs it, as it reads its tools once, and so does each turn: a CLI is
+/// older than its turn when the user opened the terminal of the agent between
+/// two of its lists of checks.
 pub(super) fn bind_part_of_role(
     core: &Core,
     conversation: &str,
@@ -25,11 +27,13 @@ pub(super) fn bind_part_of_role(
     gateway.set_review_part(part)
 }
 
-/// Refresh the gateway's reviewer selection from the exact turn
-/// binding for `turn`. Non-reviewer turns clear it; reviewer turns
-/// use the pinned (or legacy-derived) selection, erroring on a
-/// missing/corrupt pin instead of rebuilding from live defaults.
-pub(super) fn update_review_selection(core: &Core, turn: &str, gateway: &Gateway) -> Result<()> {
+/// Binds what the agent of `turn` has to report on.
+pub(super) fn bind_turn(
+    core: &Core,
+    conversation: &str,
+    turn: &str,
+    gateway: &Gateway,
+) -> Result<()> {
     let role = core
         .store
         .db()
@@ -38,7 +42,16 @@ pub(super) fn update_review_selection(core: &Core, turn: &str, gateway: &Gateway
     let Some(role) = role else {
         return gateway.clear_review_selection();
     };
-    let Some((_, reviewer)) = task_role(&role) else {
+    bind_part_of_role(core, conversation, &role, gateway)?;
+    update_review_selection(core, turn, &role, gateway)
+}
+
+/// Refresh the gateway's reviewer selection from the exact turn
+/// binding for `turn`. Non-reviewer turns clear it; reviewer turns
+/// use the pinned (or legacy-derived) selection, erroring on a
+/// missing/corrupt pin instead of rebuilding from live defaults.
+fn update_review_selection(core: &Core, turn: &str, role: &str, gateway: &Gateway) -> Result<()> {
+    let Some((_, reviewer)) = task_role(role) else {
         return gateway.clear_review_selection();
     };
     if !reviewer {

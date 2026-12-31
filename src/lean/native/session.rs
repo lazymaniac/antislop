@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::ProviderKind;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
-use bindings::{bind_part_of_role, configure_tool_phase, update_review_selection};
+use bindings::{bind_part_of_role, bind_turn, configure_tool_phase};
 use std::cell::{Cell, LazyCell};
 mod bindings;
 mod detection;
@@ -1035,7 +1035,7 @@ impl Session {
         // Update the gateway schema for the next reviewer turn under the
         // existing session guards: the exact turn binding, not live
         // configuration, decides the required checks.
-        update_review_selection(&core, turn, &self.gateway)?;
+        bind_turn(&core, &self.conversation, turn, &self.gateway)?;
         configure_tool_phase(&core, &self.conversation, &self.gateway)?;
         let footer = self.gateway.completion_footer(pi_alias, turn)?;
         Ok(turn_text(prompt, &footer))

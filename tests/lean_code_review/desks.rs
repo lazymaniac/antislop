@@ -137,8 +137,9 @@ fn desks_open_and_close_while_the_review_runs() {
 /// One profile judges everything, by more checks than fit one turn: a portion
 /// has a list of risks and one of hygiene checks. The agents are of Claude,
 /// which is started with the name of its conversation.
-fn two_lists(files: &[(&str, String)]) -> Agents {
-    Agents::configured(files, |config| {
+fn two_lists() -> Agents {
+    let source = "fn a() {} \n// PLANTED\n";
+    Agents::configured(&[("src/a.rs", source.into())], |config| {
         let cli = config.providers[&ProviderKind::Codex].clone();
         config.providers.insert(ProviderKind::Claude, cli);
         let profiles = config.profiles.values_mut();
@@ -157,8 +158,7 @@ fn two_lists(files: &[(&str, String)]) -> Agents {
 
 #[test]
 fn a_reviewer_reads_its_files_once_for_all_their_lists_of_checks() {
-    let source = "fn a() {} \n// PLANTED\n";
-    let agents = two_lists(&[("src/a.rs", source.into())]);
+    let agents = two_lists();
     agents.start();
     let finished = agents.finished();
 
@@ -176,6 +176,29 @@ fn a_reviewer_reads_its_files_once_for_all_their_lists_of_checks() {
     let tests = marks.iter().filter(|mark| !mark.role.starts_with(REVIEWER));
     assert!(tests.clone().all(|mark| !mark.resumed), "{marks:?}");
     assert_eq!(tests.count(), 2);
+}
+
+#[test]
+fn a_reviewer_whose_terminal_was_opened_between_two_lists_reports_on_the_second() {
+    let agents = two_lists();
+    agents.set(".hold.code-verifier", "src/a.rs\n");
+    agents.start();
+    agents.wait_for_starts("the first list is tested", |marks| {
+        marks.iter().any(|mark| mark.role == "code-verifier:1")
+    });
+    let (core, session) = (&agents.project.core, &agents.project.conversation);
+
+    // Starts the CLI of the reviewer again, which its next turn then uses.
+    let opened = core.terminal_open(session, "code-reviewer:1", 120, 40, false);
+    opened.unwrap();
+    agents.unset(".hold.code-verifier");
+    let finished = agents.finished();
+
+    assert_eq!(finished.state, ReviewState::Complete);
+    let parts = judged_parts(&finished);
+    let unfinished = parts.iter().filter(|part| part.state != PartState::Done);
+    assert_eq!(unfinished.count(), 0, "{parts:?}");
+    assert_confirmed_and_rejected(&agents, &finished, 2);
 }
 
 #[test]

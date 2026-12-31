@@ -8,7 +8,7 @@ use crate::lean::content::Bundle;
 use crate::lean::store::code_reviews::texts::Written;
 use crate::lean::store::code_reviews::work::{Taken, taken};
 use crate::lean::store::turn_results::keep_first_result;
-use crate::lean::turn_result::TurnResult;
+use crate::lean::turn_result::{TurnResult, require_own_checks};
 use rulings::{Ruling, ruling, save_rulings};
 
 mod reads;
@@ -81,11 +81,29 @@ fn save_judged(
     };
     match judged {
         Judged::Report { checks, findings } => {
+            require_checks_of(tx, &part, checks, findings)?;
             save_clear_checks(tx, &part, checks)?;
             insert_findings(tx, &part, findings)
         }
         Judged::Confirmation(rulings) => save_rulings(tx, &part, rulings),
     }
+}
+
+/// Refuses the report on another list of checks: saved here it would finish
+/// this part, although nobody judged the files by the checks of this one.
+fn require_checks_of(
+    tx: &Transaction<'_>,
+    part: &Finished<'_>,
+    checks: &[CheckResult],
+    findings: &[FindingRow<'_>],
+) -> Result<()> {
+    let own: Vec<String> = tx.query_row(
+        "SELECT checks FROM code_review_parts WHERE review=?1 AND position=?2",
+        params![part.review, part.position],
+        |row| json(row, 0),
+    )?;
+    let found = findings.iter().map(|row| &row.finding.check);
+    require_own_checks(checks.iter().map(|entry| &entry.check).chain(found), &own)
 }
 
 /// Whether `turn` is one that checks a finding again after its fix.
