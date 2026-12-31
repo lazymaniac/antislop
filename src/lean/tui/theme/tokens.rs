@@ -66,6 +66,15 @@ pub const UNICODE: Glyphs = Glyphs {
     ],
 };
 
+/// Blocks instead of thin lines, for a screen that is pixel art.
+pub const PIXELS: Glyphs = Glyphs {
+    logo: "▚",
+    thumb: "█",
+    track: "░",
+    spinner: &["▖", "▌", "▘", "▀", "▝", "▐", "▗", "▄"],
+    ..UNICODE
+};
+
 pub const ASCII: Glyphs = Glyphs {
     logo: "*",
     bar: "|",
@@ -129,8 +138,8 @@ pub fn tone(status: &str) -> Tone {
 pub struct Theme {
     pub color: bool,
     pub ascii: bool,
-    /// Graph cards show their agent as a pixel-art office worker. Needs color
-    /// and Unicode; without them cards keep the classic look.
+    /// The whole screen is pixel art, and the graph an office building. Needs
+    /// color and Unicode; without them everything keeps the classic look.
     pub office: bool,
     /// Whether pictures use the finest pixels, when the user chose; else the
     /// terminal decides.
@@ -148,6 +157,10 @@ pub mod ayu {
     pub const TERMINAL: Color = Color::Rgb(0x0A, 0x11, 0x14);
     pub const ROUTE: Color = Color::Rgb(0x36, 0x50, 0x58);
     pub const BG: Color = Color::Rgb(0x10, 0x16, 0x19);
+    /// Around what lies on top of everything else in the look of the office.
+    pub const FRAME: Color = Color::Rgb(0xF0, 0xE6, 0xC8);
+    /// Behind everything in the look of the office, where the evening is.
+    pub const BACKDROP: Color = Color::Rgb(0x10, 0x16, 0x1A);
     pub const WORKBENCH_TAB_BAR: Color = Color::Rgb(0x0B, 0x0D, 0x0E);
     pub const PANEL: Color = Color::Rgb(0x19, 0x22, 0x26);
     pub const LINE: Color = Color::Rgb(0x19, 0x22, 0x26);

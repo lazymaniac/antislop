@@ -3,6 +3,8 @@ use super::{InputBuffer, Theme, sanitize_paste};
 use crate::lean::interview::Question;
 
 const EMPTY_ANSWER: &str = "Enter your answer first.";
+/// What an empty field for the user's own answer suggests writing.
+const OWN_ANSWER_HINT: &str = "Type a different answer here…";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 struct ScopeCache {
@@ -67,6 +69,16 @@ pub struct Form {
 }
 
 impl Form {
+    /// What the empty input suggests: it takes letters only while the row for
+    /// the user's own answer is selected.
+    pub(in crate::lean::tui) fn hint(&self) -> &'static str {
+        if self.selected == self.question.options.len() {
+            OWN_ANSWER_HINT
+        } else {
+            "Choose Other to type your own answer…"
+        }
+    }
+
     pub fn new(event: u64, question: Question) -> Self {
         Self {
             event,

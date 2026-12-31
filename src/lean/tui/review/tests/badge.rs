@@ -36,7 +36,7 @@ fn something_waiting_shows_and_opens_at_every_size() {
         let mut app = opened();
         something_waits(&mut app);
         let header = rendering::lines(&mut app, size).remove(0);
-        assert!(header.contains("F9 Att"), "{size:?}: {header}");
+        assert!(header.contains("J Att"), "{size:?}: {header}");
         let area = badge(&app).unwrap();
         let click = MouseEventKind::Down(MouseButton::Left);
         send_mouse(&mut app, click, (area.x, area.y));
@@ -51,7 +51,7 @@ fn a_wide_header_keeps_its_words_beside_the_badge() {
     let mut app = opened();
     something_waits(&mut app);
     let header = rendering::lines(&mut app, (80, 24)).remove(0);
-    for part in ["Code review / scope", "marked 0", "F9 Attn:1"] {
+    for part in ["Code review / scope", "marked 0", "J Attn:1"] {
         assert!(header.contains(part), "{part:?}: {header}");
     }
 }
@@ -60,7 +60,7 @@ fn a_wide_header_keeps_its_words_beside_the_badge() {
 fn a_badge_with_nothing_to_report_leaves_a_narrow_header_alone() {
     let mut app = opened();
     let header = rendering::lines(&mut app, (80, 24)).remove(0);
-    assert!(header.contains("F9 Attn:0"), "{header}");
+    assert!(header.contains("J Attn:0"), "{header}");
     for size in [(12, 5), (40, 24)] {
         let header = rendering::lines(&mut app, size).remove(0);
         assert!(

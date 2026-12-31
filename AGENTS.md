@@ -59,7 +59,7 @@ src
     confirm Candidate(C) +confirm_prompt
     summary Summarised(C) +summary_prompt
    brief.rs CommandResult(C) +check_prompt
-   choices Choices(C)
+   choices Choices,Wishes(C)
    filter +mentions
    fix FixScope(C) +confirmed_fix
    fix_agents +recommend
@@ -424,7 +424,7 @@ src
    doing +detect
    readiness +classify,is_composer
    registry
-    history_view +restore_view_directory
+    history_view +restore_directory
     moved_tests
    registry.rs
    reset_time ParkTiming(C) +next_reset_ms
@@ -442,7 +442,7 @@ src
    startup StartupTracker(C)
    stops StopCause(E) +fresh_stop
    transport SubmissionRecord,SubmissionTracker(C)
-  native.rs Registry(C) +recover
+  native.rs Registry(C) +role_session_scope
   paths +present,project_identity
   plan_revision
    apply/tasks
@@ -565,7 +565,7 @@ src
    plan +{order,planned}_graph
    prompts
     instructions +planner_instructions
-    plan_review ApprovedWork(C) +plan_review_prompt
+    plan_review ApprovedWork(C) +plan_obligations
     requirements +findings_{key,text}
     review +reviewer_{followup,prompt}
     worker +has_options_prerequisite,worker_turn_prompt
@@ -600,7 +600,7 @@ src
     commands.rs
     compose
      reopening +reopened
-     send CommentSend(C) +address
+     send CommentSend(C) +comment_text
     compose.rs
     confirm/destructive_keys_confirm +daemon_app,one_sent
     confirm.rs +linked
@@ -628,7 +628,7 @@ src
     review.rs
     telling
     workflow
-   approval
+   approval ApprovalMode(E)
    attention AttentionQueue,ConversationKey(C)
    attention_list
    away_card
@@ -817,7 +817,6 @@ src
    render
     chat
     chrome +direction,inset
-    composer +draw_panel,panel_wrap_width
     coordinator +clear_of_mode_badge
     direction/offer +head
     direction.rs Head(C) +paint_head_line
@@ -894,12 +893,12 @@ src
      replies
     fix.rs FixTab(C)
     keys
-    movement +is_chord,travel
+    movement +travel
     reply/fix
     reply.rs ReviewInfo,Started(C)
-    scope ScopeForm(C)
+    scope
     start
-   review.rs Requested,ReviewScreen(C)
+   review.rs ReviewScreen(C)
    sanitize +sanitize,sanitize_line
    selection TextSelection(C)
    shell
@@ -929,11 +928,11 @@ src
     comments
     conversation/progress +progress_line
     conversation.rs
-    goals +scope_goal
+    goals +first_sentence,scope_goal
     header/footer +main_footer_hint
-    model Agent(C)
+    model Agent,CommentProgress(C)
     news
-    presentation +truncate
+    presentation +clean_line,truncate
     projection
      agents +on_agent_final
      approvals +on_approval_resolved
@@ -970,6 +969,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 391,004 LOC · input 3,609,585 · output 5,986 tokens · state 93dc480eb289 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 390,529 LOC · input 3,606,772 · output 5,986 tokens · state 4affe931c66f · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

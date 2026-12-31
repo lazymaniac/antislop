@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::approval::ApprovalMode;
 use serde_json::Value;
 
 pub(super) fn on_approval_requested(view: &mut View, event: &Value, payload: &Value) {
@@ -56,5 +57,5 @@ pub(super) fn on_approval_escalated(view: &mut View, event: &Value, payload: &Va
 }
 
 pub(super) fn on_approval_mode_changed(view: &mut View, payload: &Value) {
-    view.autonomous = matches!(payload["mode"].as_str(), Some("autonomous" | "automatic"));
+    view.approval_mode = ApprovalMode::from_name(event_text(payload, "mode"));
 }

@@ -190,6 +190,9 @@ impl App {
     }
 
     fn app_answers(&self, owner: InputOwner, key: &KeyEvent) -> bool {
+        if self.opens_attention(key) {
+            return true;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return match key.code {
                 KeyCode::Char('c') => true,
@@ -197,17 +200,16 @@ impl App {
                 _ => false,
             };
         }
-        self.opens_attention(key)
-            || match owner {
-                InputOwner::Review => self.command_over_review(*key).is_some(),
-                InputOwner::Plan => {
-                    matches!(keymap::plain_char(*key), Some(':' | '?' | 'y'))
-                }
-                InputOwner::Config => {
-                    keymap::plain_char(*key) == Some('?') && self.mode() == Mode::Navigation
-                }
-                _ => false,
+        match owner {
+            InputOwner::Review => self.command_over_review(*key).is_some(),
+            InputOwner::Plan => {
+                matches!(keymap::plain_char(*key), Some(':' | '?' | 'y'))
             }
+            InputOwner::Config => {
+                keymap::plain_char(*key) == Some('?') && self.mode() == Mode::Navigation
+            }
+            _ => false,
+        }
     }
 
     /// Whether a typed key goes no further because it repeats what was spent.

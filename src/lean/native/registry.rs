@@ -3,7 +3,7 @@ use crate::lean::git;
 mod history_view;
 #[cfg(test)]
 mod moved_tests;
-use history_view::restore_view_directory;
+use history_view::restore_directory;
 
 impl Registry {
     pub(crate) fn reap_idle(&self) -> Result<()> {
@@ -52,12 +52,21 @@ impl Registry {
             .store
             .run_context(conversation, &turn_id)?
             .ok_or_else(|| invalid("this run recorded no working directory to resume in"))?;
-        let (spec, signature) = restored_spec(core, &context, round)?;
+        let ended = turn_ended(core, &turn_id)?;
+        let restored = restored_spec(core, &context, ended)?;
+        let spec = &restored.spec;
         require(
             spec.resume.is_some(),
             "the provider has not reported this session's identifier yet",
         )?;
-        review_execution(core, &turn_id, role, round, &signature)?;
+        let same = restored.signature.is_some()
+            && (round.is_some()
+                || (!ended && super::super::task_role(role).is_none())
+                || ran_with(core, &turn_id, role, restored.signature.as_deref())?);
+        require(
+            same || ended,
+            "the execution profile changed; start a fresh task turn before attaching",
+        )?;
         // Rounds may share one provider session. A second CLI on it would
         // write the same history, so show the one that is running.
         if let Some(live) = self.get(conversation, role)?
@@ -66,20 +75,20 @@ impl Registry {
         {
             return Ok(live);
         }
-        let scope = turn_scope(core, &turn_id)?
-            .map(|(task, round)| {
-                format!(
-                    "{:?}:{}:{}",
-                    super::super::SessionPolicy::TaskRound { task, round },
-                    context.profile,
-                    signature
-                )
-            })
-            .unwrap_or_else(|| {
-                // Match the per-phase scope the launch used, so attaching
-                // finds the live session instead of replacing it.
-                super::role_session_scope(core, conversation, role, &context.profile)
-            });
+        let scope = match (turn_scope(core, &turn_id)?, &restored.signature) {
+            // The settings changed since. No later turn uses this scope, so
+            // none continues a session it would have started afresh.
+            _ if !same => format!("ended:{turn_id}"),
+            (Some((task, round)), Some(signature)) => format!(
+                "{:?}:{}:{}",
+                super::super::SessionPolicy::TaskRound { task, round },
+                context.profile,
+                signature
+            ),
+            // Match the per-phase scope the launch used, so attaching
+            // finds the live session instead of replacing it.
+            _ => super::role_session_scope(core, conversation, role, &context.profile),
+        };
         let _pin = core.try_pin_worktree(&context.cwd).ok_or_else(|| {
             Error::Invalid("worktree cleanup is in progress; retry native restore".into())
         })?;
@@ -87,9 +96,9 @@ impl Registry {
         let _context = git::cancelled_by(&operation.cancel, || {
             recorded_context(core, conversation, &turn_id)
         })?;
-        let session = self.prepare_scoped(core, conversation, role_key, &spec, &scope);
+        let session = self.prepare_scoped(core, conversation, role_key, spec, &scope);
         match core.store.cwd_moved_from(&turn_id, &spec.cwd)? {
-            Some(former) => report_moved(core, conversation, role_key, &former, &spec, session),
+            Some(former) => report_moved(core, conversation, role_key, &former, spec, session),
             None => session,
         }
     }
@@ -484,44 +493,80 @@ fn recorded_context(core: &Core, conversation: &str, turn: &str) -> Result<store
         .run_context(conversation, turn)?
         .ok_or_else(|| invalid("this run recorded no working directory to resume in"))?;
     if !context.cwd.is_dir() {
-        restore_view_directory(core, &context)?;
+        restore_directory(core, &context)?;
     }
     Ok(context)
 }
 
-fn restored_spec(
-    core: &Core,
-    context: &store::RunContext,
-    round: Option<u32>,
-) -> Result<(agent::Spec, String)> {
+struct Restored {
+    spec: agent::Spec,
+    /// `None` when the profile the session ran with is gone or has another
+    /// provider now.
+    signature: Option<String>,
+}
+
+/// How to start the recorded CLI again. A session that `ended` can always be
+/// looked at: when its profile has another provider now, the provider it ran
+/// with starts with its own defaults.
+fn restored_spec(core: &Core, context: &store::RunContext, ended: bool) -> Result<Restored> {
     let config = core.config_snapshot();
-    let profile = config
-        .profiles
-        .get(&context.profile)
-        .ok_or_else(|| invalid("the session's profile no longer exists"))?;
-    validate_profile(profile, context)?;
+    let profile = current_profile(&config, context);
+    let (profile, current) = match profile {
+        Ok(profile) => (profile.clone(), true),
+        Err(_) if ended => (provider_defaults(context)?, false),
+        Err(error) => return Err(error),
+    };
     let provider = config
         .providers
         .get(&profile.provider)
         .ok_or_else(|| invalid("the session's provider is not configured"))?;
-    let (binary, args) = crate::config::resolve_command(provider, profile)?;
-    let spec = restored_agent_spec(core, context, profile, round, binary, args);
+    let (binary, args) = crate::config::resolve_command(provider, &profile)?;
+    let mut spec = restored_agent_spec(core, context, &profile, binary, args);
+    if !current {
+        spec.effort = None;
+        return Ok(Restored {
+            spec,
+            signature: None,
+        });
+    }
     let signature = super::super::rounds::spec_signature(&context.profile, profile.effort, &spec)?;
-    Ok((spec, signature))
+    Ok(Restored {
+        spec,
+        signature: Some(signature),
+    })
 }
 
-fn validate_profile(profile: &crate::config::Profile, context: &store::RunContext) -> Result<()> {
+fn current_profile<'a>(
+    config: &'a crate::config::Config,
+    context: &store::RunContext,
+) -> Result<&'a crate::config::Profile> {
+    let profile = config
+        .profiles
+        .get(&context.profile)
+        .ok_or_else(|| invalid("the session's profile no longer exists"))?;
     require(
         agent::name(profile.provider) == context.provider,
         "the session's provider changed; start a new turn before attaching",
-    )
+    )?;
+    Ok(profile)
+}
+
+fn provider_defaults(context: &store::RunContext) -> Result<crate::config::Profile> {
+    Ok(crate::config::Profile {
+        provider: agent::provider(&context.provider)?,
+        binary: None,
+        args: Vec::new(),
+        command: None,
+        model: None,
+        effort: crate::config::Effort::Medium,
+        fallback: Vec::new(),
+    })
 }
 
 fn restored_agent_spec(
     core: &Core,
     context: &store::RunContext,
     profile: &crate::config::Profile,
-    _round: Option<u32>,
     binary: std::path::PathBuf,
     args: Vec<String>,
 ) -> agent::Spec {
@@ -544,16 +589,15 @@ fn restored_agent_spec(
     }
 }
 
-fn review_execution(
-    core: &Core,
-    turn: &str,
-    role: &str,
-    round: Option<u32>,
-    signature: &str,
-) -> Result<()> {
-    if round.is_some() || super::super::task_role(role).is_none() {
-        return Ok(());
-    }
+/// Whether no turn can still be waiting for this session.
+fn turn_ended(core: &Core, turn: &str) -> Result<bool> {
+    let query = "SELECT status NOT IN ('running','parked') FROM turns WHERE id=?1";
+    Ok(core.store.db().query_value(query, [turn])?)
+}
+
+/// Whether the turn ran with the settings `signature` stands for. Turns of
+/// roles without a task may have recorded none, which says nothing.
+fn ran_with(core: &Core, turn: &str, role: &str, signature: Option<&str>) -> Result<bool> {
     let recorded: Option<String> = core
         .store
         .db()
@@ -564,8 +608,8 @@ fn review_execution(
         )
         .optional()?
         .flatten();
-    require(
-        recorded.as_deref() == Some(signature),
-        "the execution profile changed; start a fresh task turn before attaching",
-    )
+    if recorded.is_none() && super::super::task_role(role).is_none() {
+        return Ok(true);
+    }
+    Ok(recorded.as_deref() == signature)
 }

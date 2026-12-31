@@ -2,7 +2,7 @@
 
 use super::super::sanitize::sanitize;
 use super::rendering_variable;
-use super::tokens::{ASCII, Glyphs, UNICODE};
+use super::tokens::{ASCII, Glyphs, PIXELS, UNICODE};
 use super::tokens::{Theme, Tone, ayu, tone};
 use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
@@ -31,14 +31,14 @@ impl Theme {
         self
     }
 
-    /// The same theme with the office card look switched on or off.
+    /// The same theme with the look of the office switched on or off.
     pub fn with_office(mut self, office: bool) -> Self {
         self.office = office;
         self
     }
 
-    /// Whether cards can really show the office look: it is all color and
-    /// block glyphs, so `NO_COLOR` and ASCII mode keep the classic card.
+    /// Whether the screen can really show the look of the office: it is all
+    /// color and block glyphs, so `NO_COLOR` and ASCII mode stay classic.
     pub fn office_cards(&self) -> bool {
         self.office && self.color && !self.ascii
     }
@@ -67,7 +67,13 @@ impl Theme {
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
-        if self.ascii { &ASCII } else { &UNICODE }
+        if self.ascii {
+            &ASCII
+        } else if self.office_cards() {
+            &PIXELS
+        } else {
+            &UNICODE
+        }
     }
 
     /// One frame of the busy indicator for the given UI tick.
@@ -144,6 +150,28 @@ impl Theme {
         self.pick(card_style(ayu::BG, ayu::FG), Style::default())
     }
 
+    /// What is behind all panels.
+    pub(in crate::lean::tui) fn backdrop(&self) -> Style {
+        if self.office_cards() {
+            card_style(ayu::BACKDROP, ayu::FG)
+        } else {
+            self.overlay()
+        }
+    }
+
+    /// An empty panel on top of the others.
+    pub(in crate::lean::tui) fn dialog(
+        &self,
+        frame: &mut ratatui::Frame,
+        area: ratatui::layout::Rect,
+    ) {
+        frame.render_widget(ratatui::widgets::Clear, area);
+        frame.render_widget(ratatui::widgets::Block::new().style(self.card()), area);
+        if self.office_cards() {
+            crate::lean::tui::graph::frame_dialog(frame.buffer_mut(), area);
+        }
+    }
+
     pub fn terminal(&self) -> Style {
         self.pick(card_style(ayu::TERMINAL, ayu::FG), Style::default())
     }
@@ -210,6 +238,15 @@ impl Theme {
 
     pub fn separator(&self, _focused: bool) -> Style {
         self.pick(fg(ayu::FAINT), Style::default())
+    }
+
+    /// The frame of a dialog on top of everything else.
+    pub(in crate::lean::tui) fn frame(&self) -> Style {
+        if self.office_cards() {
+            fg(ayu::FRAME)
+        } else {
+            self.separator(true)
+        }
     }
 
     pub fn focus_surface(&self) -> Style {
@@ -366,8 +403,22 @@ impl Theme {
                 horizontal_top: "-",
                 horizontal_bottom: "-",
             }
+        } else if self.office_cards() {
+            ratatui::symbols::border::QUADRANT_OUTSIDE
         } else {
             ratatui::symbols::border::PLAIN
+        }
+    }
+
+    /// The lines of `borders` for a rule inside a panel.
+    pub(in crate::lean::tui) fn rules(&self) -> ratatui::symbols::border::Set<'static> {
+        if self.office_cards() {
+            ratatui::symbols::border::Set {
+                horizontal_top: "▂",
+                ..self.borders()
+            }
+        } else {
+            self.borders()
         }
     }
 

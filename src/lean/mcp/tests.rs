@@ -303,7 +303,7 @@ mod role_tests {
                 "current_turn",
                 "ask_user",
                 "submit_requirements",
-                "open_code_review",
+                "start_code_review",
                 "read_dependency_result", "read_planning_result",
                 "read_plan_context",
                 "read_task_contract",
@@ -350,8 +350,17 @@ mod role_tests {
                 "{reviewer}"
             );
             let review = &tool_list(reviewer)[0]["inputSchema"];
-            assert_eq!(review["required"], json!(["turn", "report", "findings"]));
-            assert!(review["properties"]["checks"].is_null());
+            if reviewer == "plan-reviewer" {
+                assert_eq!(review["required"], json!(["turn", "report", "checks", "findings"]));
+                let checks = &review["properties"]["checks"];
+                assert_eq!(checks["required"], json!(["P1", "P2", "P3", "P4", "P5", "P6", "P7"]));
+                assert_eq!(checks["additionalProperties"], false);
+                let finding = &review["properties"]["findings"]["items"];
+                assert_eq!(finding["properties"]["check"]["enum"], checks["required"]);
+            } else {
+                assert_eq!(review["required"], json!(["turn", "report", "findings"]));
+                assert!(review["properties"]["checks"].is_null());
+            }
         }
         let criterion = &schema::planned_task()["properties"]["acceptance_criteria"]["items"];
         assert_eq!(criterion["required"],json!(["id","text"]));
@@ -1250,7 +1259,7 @@ fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
 }
 
 #[test]
-fn every_interview_can_open_the_review_screen() {
+fn every_interview_can_start_a_code_review() {
     use crate::lean::mcp::tools::scoped_tools;
     let offered = |role: &str, interviewing, reframing| {
         let state = State {
@@ -1259,10 +1268,10 @@ fn every_interview_can_open_the_review_screen() {
             reframing,
             ..State::default()
         };
-        scoped_tools(&state).contains(&"open_code_review")
+        scoped_tools(&state).contains(&"start_code_review")
     };
     assert!(offered("orchestrator", true, false));
     assert!(!offered("orchestrator", false, false));
-    assert!(!offered("orchestrator", true, true));
+    assert!(offered("orchestrator", true, true), "a review needs no reframing");
     assert!(!offered("planner", true, false));
 }

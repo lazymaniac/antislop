@@ -145,13 +145,8 @@ impl App {
         if !layout.settle(text.len(), area) {
             return;
         }
-        let borders = if theme.office_cards() {
-            ratatui::symbols::border::QUADRANT_OUTSIDE
-        } else {
-            theme.borders()
-        };
         let block = Block::bordered()
-            .border_set(borders)
+            .border_set(theme.borders())
             .border_style(ink.frame)
             .style(ink.paper);
         let inner = block.inner(layout.card);

@@ -36,11 +36,6 @@ impl App {
     fn focus_offer(&mut self) -> bool {
         let head = self.offer_is_head();
         if head {
-            // The workbench message field would keep the keys of a focused
-            // offer and hand them over once it closed.
-            if self.details.as_ref().is_some_and(|details| details.editing) {
-                self.leave_text_fields();
-            }
             self.prompt_focus = PromptFocus::Offer;
         }
         head

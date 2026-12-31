@@ -49,7 +49,7 @@ const ANYWHERE: &[&str] = &[
     "Outside a text field:",
     ":                command palette",
     "o                switch session",
-    "J                what needs you; F9 also from a text field",
+    "J                what needs you; Ctrl+G also from a text field",
     "?                help",
     "Ctrl+C           quit frontend; daemon work continues",
 ];

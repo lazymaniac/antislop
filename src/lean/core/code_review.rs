@@ -2,6 +2,7 @@
 //! wakes no orchestrator and holds the session's review slot while it runs.
 //! The same job checks fixed findings again; it may run nothing else.
 
+mod asked;
 mod by_file;
 mod command;
 mod desks;

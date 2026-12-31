@@ -1,6 +1,5 @@
 mod chat;
 pub(super) mod chrome;
-mod composer;
 mod coordinator;
 pub(in crate::lean::tui) use coordinator::clear_of_mode_badge;
 pub(super) mod direction;

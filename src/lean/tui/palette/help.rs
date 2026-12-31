@@ -2,7 +2,7 @@ mod review;
 
 use super::super::keymap::{self, Keys};
 use super::*;
-use crate::lean::tui::visual_text_lines;
+use crate::lean::tui::{theme::Theme, visual_text_lines};
 use ratatui::layout::Margin;
 use std::{iter, mem};
 use unicode_width::UnicodeWidthStr;
@@ -52,7 +52,7 @@ impl Help {
             )
             .chain(
                 [
-                    "F9               attention: what needs you, also while writing",
+                    "Ctrl+G           attention: what needs you, also while writing",
                     "Ctrl+Y           copy selection while writing",
                     "Ctrl+C           quit frontend; daemon work continues",
                     "Editors keep their text-editing keys; Esc leaves the editor first",
@@ -88,6 +88,10 @@ impl Help {
     }
 
     pub fn draw_scroll(self, frame: &mut Frame, scroll: usize) {
+        self.draw_themed(frame, scroll, &Theme::from_env());
+    }
+
+    pub(in crate::lean::tui) fn draw_themed(self, frame: &mut Frame, scroll: usize, theme: &Theme) {
         let area = frame.area();
         if area.width == 0 || area.height == 0 {
             return;
@@ -95,7 +99,7 @@ impl Help {
         let (width, margin) = help_width(area.width);
         let inner = usize::from(width - 2 * margin);
         let lines = self.lines_for_width(inner);
-        draw_help_box(frame, area, (width, margin), lines, scroll);
+        draw_help_box(frame, area, (width, margin), (lines, scroll), theme);
     }
 }
 
@@ -111,10 +115,9 @@ fn draw_help_box(
     frame: &mut Frame,
     area: Rect,
     (width, margin): (u16, u16),
-    lines: Vec<String>,
-    scroll: usize,
+    (lines, scroll): (Vec<String>, usize),
+    theme: &Theme,
 ) {
-    let theme = crate::lean::tui::theme::Theme::from_env();
     let height = (lines.len() as u16 + 2).min(area.height).max(1);
     let box_area = help_box_area(area, width, height);
     let visible = usize::from(height.saturating_sub(2));
@@ -123,13 +126,17 @@ fn draw_help_box(
         .iter()
         .skip(scroll.min(max_scroll))
         .take(visible)
-        .map(|line| Line::raw(theme.chrome(line)))
+        .map(|line| key_colored(theme.chrome(line), theme))
         .collect::<Vec<_>>();
     let title = help_title(width, max_scroll > 0);
-    frame.render_widget(Clear, box_area);
-    frame.render_widget(Block::default().style(theme.card()), box_area);
+    theme.dialog(frame, box_area);
+    let heading = if theme.office_cards() {
+        theme.card_header()
+    } else {
+        theme.title()
+    };
     frame.render_widget(
-        Paragraph::new(theme.chrome(title)).style(theme.title()),
+        Paragraph::new(theme.chrome(title)).style(heading),
         Rect::new(
             box_area.x + margin,
             box_area.y,
@@ -141,6 +148,29 @@ fn draw_help_box(
         Paragraph::new(shown).style(theme.text()),
         box_area.inner(Margin::new(margin, 1)),
     );
+}
+
+/// In the look of the office the keys stand out from what they do, and a line
+/// that names no key is a heading.
+fn key_colored(line: String, theme: &Theme) -> Line<'static> {
+    if !theme.office_cards() {
+        return Line::raw(line);
+    }
+    // A narrow box has a colon there instead of a column.
+    let key = |mark: &str, longest| line.find(mark).filter(|end| (1..=longest).contains(end));
+    let Some(end) = key("  ", 40).or_else(|| key(": ", 18)) else {
+        let style = if line.starts_with(' ') {
+            theme.text()
+        } else {
+            theme.title().add_modifier(Modifier::BOLD)
+        };
+        return Line::styled(line, style);
+    };
+    let (key, rest) = line.split_at(end);
+    Line::from(vec![
+        Span::styled(key.to_owned(), theme.accent().add_modifier(Modifier::BOLD)),
+        Span::raw(rest.to_owned()),
+    ])
 }
 
 fn help_box_area(area: Rect, width: u16, height: u16) -> Rect {
@@ -302,9 +332,9 @@ fn help_graph() -> &'static [&'static str] {
 fn help_details() -> &'static [&'static str] {
     &[
         "1–9              select a Workbench tab",
-        "Left/Right, Shift+Left/Right  previous / next Workbench tab",
+        "←/→              previous / next Workbench tab",
         "Shift+Up/Down    previous / next agent from any Workbench pane",
-        "Tab/Shift+Tab    sidebar / content / terminal focus",
+        "Tab              ↑/↓ move in the list of agents, or in the content again",
         ": split, zoom    command palette: split view, or one panel alone",
         "Alt+Up/Down      resize terminal in split view",
         "Alt+Left/Right   previous / next result document",
@@ -319,11 +349,10 @@ fn help_details() -> &'static [&'static str] {
 fn help_diff() -> &'static [&'static str] {
     &[
         "↑/↓ PgUp/PgDn    select line (or file)",
-        "←/→              previous / next file",
-        "Workbench: Tab   sidebar / content / terminal (Shift+Tab reverses)",
-        "Shift+Left/Right  previous / next Workbench tab",
+        "←/→              Workbench: previous / next tab; graph inspector: file",
+        "Tab              Workbench: ↑/↓ move in the list of agents, or here again",
         "Ctrl+R           refresh",
-        "Alt+Up/Down / P  resize split / pin terminal owner",
+        "Alt+Up/Down / P  resize split / keep its terminal while you browse",
         "t                focus and enter native PTY; Ctrl+] returns",
         "Esc              Workbench Summary / back from graph inspector",
     ]
@@ -379,7 +408,7 @@ fn help_config() -> &'static [&'static str] {
         "Enter            cycle a choice",
         "Ctrl+N / Ctrl+D  add / delete provider, profile or route",
         "Ctrl+O           models: discover and pick one on a model field",
-        "F2               detail pages: Diagnostics, Source, Actions",
+        "Ctrl+L           detail pages: Diagnostics, Source, Actions",
         "PgUp/PgDn, ↑/↓   scroll an open detail page; Esc back",
         "Add chooser      ↑/↓/Tab choose, Enter add, Esc cancel",
         "Model picker     ↑/↓ move, Enter pick, Esc cancel",
@@ -388,8 +417,8 @@ fn help_config() -> &'static [&'static str] {
         "Reopen           refreshes; preserves a dirty draft",
         "Compact view (<40 columns or <9 rows)",
         "Second row       section position; ↑/↓ scrolls the field window",
-        "Long errors      wrap below their field; F2 Diagnostics shows them in full",
-        "Short of rows    F2 detail stays visible; its Actions page lists every key",
+        "Long errors      wrap below their field; Ctrl+L Diagnostics shows them in full",
+        "Short of rows    ^L detail stays visible; its Actions page lists every key",
         "Every action works from the keyboard; pointer use is optional",
     ]
 }

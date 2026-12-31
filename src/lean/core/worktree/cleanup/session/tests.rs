@@ -63,14 +63,9 @@ fn assert_released(conversation: &str, project: &Path, scratch: &(PathBuf, Strin
     let (path, branch) = scratch;
     assert!(!path.exists());
     assert!(!git::branch_exists(project, branch).unwrap());
-    let view = hash(path.as_os_str().as_encoded_bytes());
-    let session = hash(conversation.as_bytes());
     for history in [
-        format!("refs/antislop/view-history/{view}"),
-        format!(
-            "refs/antislop/session-history/{session}/{}",
-            hash(branch.as_bytes())
-        ),
+        git::view_snapshot_ref(path),
+        git::session_history_ref(conversation, branch),
     ] {
         // The view history is a snapshot commit of the checkout, so compare content.
         assert_eq!(

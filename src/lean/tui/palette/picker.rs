@@ -73,10 +73,6 @@ fn extended_command_items() -> Vec<(String, Action)> {
             Action::Run(Command::LinkTask),
         ),
         (
-            "Steer selected task's agent (queue / steer / interrupt) · s".into(),
-            Action::Run(Command::SteerAgent),
-        ),
-        (
             "Graph: follow the agents who work; again: the next one".into(),
             Action::Run(Command::FocusNext(None)),
         ),
@@ -625,8 +621,7 @@ fn draw_picker(
     theme: &Theme,
 ) {
     let area = layout.box_area;
-    frame.render_widget(Clear, area);
-    frame.render_widget(Block::default().style(theme.card()), area);
+    theme.dialog(frame, area);
     let text_width = area.width.saturating_sub(2 * layout.horizontal_padding);
     if layout.show_title && text_width > 0 && area.height > 0 {
         frame.render_widget(

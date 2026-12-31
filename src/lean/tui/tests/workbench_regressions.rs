@@ -519,3 +519,115 @@ fn pty_tab_owns_the_terminal_and_summary_keeps_the_full_content_area() {
         assert!(!app.native_focused());
     }
 }
+
+fn workbench_of_two_tasks() -> App {
+    let mut app = test_app();
+    app.view.tasks = ["t1", "t2"]
+        .map(|id| view::TaskRow {
+            id: id.into(),
+            uuid: Some(format!("uuid-{id}")),
+            title: format!("Task {id}"),
+            ..Default::default()
+        })
+        .into();
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().task_uuid = Some("uuid-t1".into());
+    app
+}
+
+#[test]
+fn a_terminal_that_has_the_keys_says_so_and_says_whose_it_is() {
+    for (color, ascii) in [(true, false), (false, true)] {
+        let theme = Theme::new(color, ascii);
+        for (width, height) in [(160, 50), (80, 24)] {
+            let mut app = workbench_of_two_tasks();
+            app.key(key_press(KeyCode::Char('2')));
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut shown = |app: &mut App| {
+                let frame = terminal.draw(|frame| app.draw_with_theme(frame, &theme));
+                let buffer = frame.unwrap().buffer.clone();
+                let area = app.workbench_areas.terminal;
+                let bar = buffer[(area.x, area.y)].symbol().to_owned();
+                let band = buffer[(area.x, area.bottom() - 1)].modifier;
+                let band = band.contains(Modifier::REVERSED);
+                (terminal_text(&terminal), bar, band)
+            };
+
+            let (idle, bar, band) = shown(&mut app);
+            assert!(idle.contains("t focus terminal") && idle.contains("i type"));
+            assert!(bar == " " && !band, "{width}x{height}: {bar:?}");
+
+            app.key(key_press(KeyCode::Char('t')));
+            assert!(app.native_focused());
+            let (typing, bar, band) = shown(&mut app);
+            assert!(typing.contains("Typing to t1 worker"), "{typing}");
+            assert!(typing.contains("Your keys go to t1 worker"), "{typing}");
+            assert!(typing.contains("Esc can stop the agent"), "{typing}");
+            assert!(!typing.contains("i type"), "{typing}");
+            assert!(bar == theme.glyphs().bar && band, "{width}x{height}");
+
+            app.key(key_ctrl(']'));
+            let (left, bar, band) = shown(&mut app);
+            assert!(!left.contains("Typing to") && left.contains("i type"));
+            assert!(bar == " " && !band, "{width}x{height}: {bar:?}");
+        }
+    }
+}
+
+#[test]
+fn the_bottom_row_offers_tab_and_the_pin_only_where_they_do_something() {
+    let mut app = workbench_of_two_tasks();
+    let drawn = |app: &mut App, height| terminal_text(&drawn_app(app, 200, height));
+    let reversed_rows = |app: &mut App| {
+        let buffer = drawn_app(app, 200, 50).backend().buffer().clone();
+        let list = app.workbench_areas.list;
+        let rows = (list.y..list.bottom()).filter(|&y| {
+            let modifier = buffer[(list.x, y)].modifier;
+            modifier.contains(Modifier::REVERSED)
+        });
+        rows.count()
+    };
+    let screen = drawn(&mut app, 50);
+    assert!(screen.contains("tab to agents"), "{screen}");
+    assert!(!screen.contains("P pin") && !screen.contains("P · "));
+    assert_eq!(reversed_rows(&mut app), 0);
+
+    app.key(key_press(KeyCode::Tab));
+    assert!(drawn(&mut app, 50).contains("tab to content"));
+    assert_eq!(
+        reversed_rows(&mut app),
+        1,
+        "the list shows that it has the keys"
+    );
+    app.key(key_press(KeyCode::Tab));
+    assert_eq!(reversed_rows(&mut app), 0);
+
+    app.key(key_press(KeyCode::Char('b')));
+    assert!(!drawn(&mut app, 50).contains("tab to"));
+    app.key(key_press(KeyCode::Char('b')));
+
+    app.toggle_split_view();
+    let screen = drawn(&mut app, 50);
+    assert!(screen.contains("P pin terminal"), "{screen}");
+    assert!(screen.contains("P · keep it while you browse"), "{screen}");
+    app.key(key_press(KeyCode::Char('P')));
+    app.open_details("worker:t2".into());
+    let screen = drawn(&mut app, 50);
+    assert!(screen.contains("P unpin terminal"), "{screen}");
+    assert!(screen.contains("TERMINAL PINNED TO"), "{screen}");
+    assert!(screen.contains("Task t1 / worker"), "{screen}");
+}
+
+#[test]
+fn a_comment_on_an_agent_names_the_orchestrator_as_its_reader() {
+    let mut app = workbench_of_two_tasks();
+    app.key(key_press(KeyCode::Char('c')));
+    let screen = terminal_text(&drawn_app(&mut app, 120, 40));
+    assert!(
+        screen.contains("for the orchestrator to decide on:"),
+        "{screen}"
+    );
+    app.editor = Some(Editor::new("diff:t1:src/a.rs:2", InputBuffer::new()));
+    let screen = terminal_text(&drawn_app(&mut app, 120, 40));
+    assert!(!screen.contains("orchestrator to decide"), "{screen}");
+}

@@ -6,13 +6,11 @@
 
 use super::*;
 use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
-use crate::lean::tui::tests::left_press;
 use crate::lean::tui::tests::{
     approval_event, chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
     chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
 };
 use crossterm::event::KeyModifiers;
-use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug)]
@@ -592,84 +590,17 @@ fn composer_returns_to_previous_surface() {
     app.details.as_mut().unwrap().task_uuid = Some("uuid".into());
     app.navigation.focus = NavigationFocus::WorkbenchList;
     let background = app.navigation.background_focus;
-    app.key(key_press(KeyCode::Char('i')));
-    assert!(app.details.as_ref().unwrap().editing);
-    assert_eq!(app.mode(), Mode::Text);
-    app.key(key_press(KeyCode::Char('x')));
-    app.key(key_press(KeyCode::Esc));
-    assert!(!app.details.as_ref().unwrap().editing);
-    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
-    assert_eq!(app.navigation.background_focus, background);
-    let details = app.details.as_ref().unwrap();
-    assert_eq!(
-        details.drafts.borrow()[&details.composer_key()].input.text,
-        "x"
-    );
-
     app.details.as_mut().unwrap().selected_round = Some(1);
     app.key(key_press(KeyCode::Char('i')));
-    app.key(ctrl_k);
+    assert_eq!(app.mode(), Mode::Text);
     assert_eq!(
-        app.notice.as_deref(),
-        Some("Select the live round to send a message.")
+        app.notice, None,
+        "an earlier round does not close the field"
     );
-    assert!(!app.details.as_ref().unwrap().editing);
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
-}
-
-#[test]
-fn sending_before_the_task_loads_says_so_and_keeps_the_message() {
-    let mut app = App::test_app();
-    app.open("loading".into());
-    app.open_details("worker:t1".into());
-
-    app.key(key_press(KeyCode::Char('i')));
-    app.key(key_press(KeyCode::Enter));
-    assert_eq!(app.notice, None);
-
-    app.key(key_press(KeyCode::Char('x')));
-    app.key(key_press(KeyCode::Enter));
-    assert_eq!(
-        app.notice.as_deref(),
-        Some("✗ the task is still loading; the message is kept")
-    );
-    for (width, height) in [(100, 30), (80, 24)] {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        let buffer = terminal.backend().buffer();
-        let (y, row) = (0..height)
-            .map(|y| {
-                let cells = (0..width).map(|x| buffer[(x, y)].symbol());
-                (y, cells.collect::<String>())
-            })
-            .find(|(_, row)| row.contains("✗ the task is still loading"))
-            .unwrap();
-        let shown = row.trim_end().trim_end_matches("TXT").trim();
-        assert_eq!(shown, "✗ the task is still loading; the message is kept");
-        for column in 0..width {
-            app.mouse(left_press(column, y));
-            let details = app.details.as_ref().unwrap();
-            assert!(
-                details.editing
-                    && app.picker.is_none()
-                    && details.drafts.borrow()[&details.composer_key()].input.text == "x",
-                "a click at {column} under the notice sent a hidden key at {width}x{height}"
-            );
-        }
-    }
-
-    app.details.as_mut().unwrap().fetch_failed("disk is gone");
-    app.key(key_press(KeyCode::Enter));
-    assert_eq!(
-        app.notice.as_deref(),
-        Some("✗ disk is gone; the message is kept")
-    );
-    let details = app.details.as_ref().unwrap();
-    assert!(details.editing);
-    assert_eq!(
-        details.drafts.borrow()[&details.composer_key()].input.text,
-        "x"
-    );
+    assert_eq!(app.navigation.background_focus, background);
+    assert_eq!(app.input, draft);
 }
 
 #[test]
@@ -680,7 +611,7 @@ fn composer_returns_to_the_surface_the_entry_point_left() {
     app.navigation.screen = Screen::Graph;
     app.navigation.focus = NavigationFocus::Graph;
 
-    app.open_live_steer();
+    app.key(key_press(KeyCode::Char('i')));
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     app.key(key_press(KeyCode::Esc));
     assert_eq!(app.navigation.focus, NavigationFocus::Graph);
@@ -704,7 +635,7 @@ const PRINTABLE: &str = "12q?:/@ sphzxy 👩\u{200d}💻";
 fn text_owners_insert_every_printable() {
     type Setup = fn(&mut App);
     type Read = fn(&App) -> String;
-    let owners: [(&str, Setup, Read); 7] = [
+    let owners: [(&str, Setup, Read); 6] = [
         (
             "composer",
             |app| enter(app, Field::Composer),
@@ -716,11 +647,6 @@ fn text_owners_insert_every_printable() {
                 app.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
             },
             |app| app.editor.as_ref().unwrap().input.text.clone(),
-        ),
-        (
-            "agent message",
-            |app| enter(app, Field::AgentMessage),
-            |app| written(app, Field::AgentMessage),
         ),
         (
             "search",
@@ -815,7 +741,6 @@ fn arrive(app: &mut App, event: Value) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Field {
     Composer,
-    AgentMessage,
     Search,
 }
 
@@ -830,11 +755,6 @@ fn typing_in(field: Field) -> App {
 fn enter(app: &mut App, field: Field) {
     match field {
         Field::Composer => app.enter_composer(),
-        Field::AgentMessage => {
-            app.open_details("worker:t1".into());
-            app.details.as_mut().unwrap().editing = true;
-            app.enter_composer();
-        }
         Field::Search => {
             app.open_details("worker:t1".into());
             app.details.as_mut().unwrap().searching = true;
@@ -845,11 +765,6 @@ fn enter(app: &mut App, field: Field) {
 fn written(app: &App, field: Field) -> String {
     match field {
         Field::Composer => app.input.text.clone(),
-        Field::AgentMessage => {
-            let details = app.details.as_ref().unwrap();
-            let drafts = details.drafts.borrow();
-            drafts[&details.composer_key()].input.text.clone()
-        }
         Field::Search => app.details.as_ref().unwrap().query.clone(),
     }
 }
@@ -873,7 +788,7 @@ fn prompt_arriving_mid_typing_keeps_the_draft() {
                 approval_event()
             }
         };
-        for field in [Field::Composer, Field::AgentMessage, Field::Search] {
+        for field in [Field::Composer, Field::Search] {
             let mut app = typing_in(field);
             app.key(key_press(KeyCode::Char('a')));
             arrive(&mut app, prompt());
@@ -950,11 +865,7 @@ fn a_question_summoned_behind_an_approval_leaves_the_composer_its_keys() {
 
 #[test]
 fn entering_a_text_field_releases_a_summoned_question() {
-    for command in [
-        Command::SteerAgent,
-        Command::Comment,
-        Command::AddressMessage,
-    ] {
+    for command in [Command::Comment, Command::AddressMessage] {
         let mut app = test_app();
         app.set_focus(Focus::Chat);
         app.navigation.focus = NavigationFocus::Composer;
@@ -975,7 +886,6 @@ fn entering_a_text_field_releases_a_summoned_question() {
         }
 
         let typed = match command {
-            Command::SteerAgent => written(&app, Field::AgentMessage),
             Command::Comment => app.editor.as_ref().unwrap().input.text.clone(),
             _ => app.input.text.clone(),
         };

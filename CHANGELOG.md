@@ -25,11 +25,20 @@ agents that check the whole result once it is written. The *hygiene checks*
 comments and duplicates. The *risks* (numbers with R) are failures to rule out for
 one kind of work, and a project can replace them.
 
+- The pixel-art look now covers the whole screen, not only the graph. The header,
+  the message field, the inspector, the Workbench, the plan, the help, the settings
+  and all dialogs have its colors and edges, the evening sky goes on behind them,
+  and the inspector and the Workbench show a portrait of the agent you look at.
+  The entry in the actions menu (`:`) is called "Screen style" now, no longer
+  "Graph style". The classic look stays as it was.
 - `antislop.toml` needs no `[routing.*]` tables any more. The profile of
   `[orchestrator]` does and reviews all work, and a table names only what differs
   from that, for example `[routing.orchestration]` with a `reviewer` for
   everything. A table for every kind of work still works. The list of agents (`M`)
   now shows which profile each agent uses, and `p` changes it.
+- `A` changes who decides what agents may do: you, the orchestrator, or antislop
+  itself. The bottom row of the main screen always shows who it is, and a click on it
+  does the same. The three entries for it in the actions menu (`:`) are gone.
 - `Space` now always takes the session one step on: it pauses or continues work,
   resumes a stopped plan, restarts a failed orchestrator, or opens the question,
   plan or stopped task that waits for you. The bottom row says what it does now.
@@ -46,12 +55,37 @@ one kind of work, and a project can replace them.
     `,` and `.`;
   - `b` shows and hides the side panel everywhere, also the list of changed files,
     which was `f`; with that list on the screen, `[` and `]` change the file;
-  - `s` writes to the agent in the Workbench, too; `Ctrl+S` sends your comments on a
-    plan, which was `V`, and `Ctrl+R` refreshes the changes, which was `r`;
+  - `s` is gone: you write to an agent in its terminal (`t`);
+  - `Ctrl+S` sends your comments on a plan, which was `V`, and `Ctrl+R` refreshes the
+    changes, which was `r`;
   - `Esc` closes the plan and the plan history, `q` no longer does;
   - in the actions menu (`:`) you now find following the agents (`a`), grouping the
     graph (`g`), the split view (`s`) and the zoom (`z`) of the Workbench, and the
     comment on the whole plan (`W`).
+- The empty text field keeps its hint about what to write while you are in it. It
+  used to go away as soon as the field had the keyboard, so a new session started
+  with a blank line.
+- There is one field to write in, on every screen. The Workbench had a second one,
+  "Give direction to this task", which did what the terminal of the agent does. To
+  write to an agent that has finished, choose it with `Ctrl+R`.
+- A terminal shows when it gets your keys: a bar on its left and a line that names the
+  agent and says that `Esc` can stop it. Before, only the small `PTY` in the corner did.
+- The bottom row of the Workbench names the keys that work: `←` and `→` change the tab
+  without Shift, `Tab` shows only when there is another pane to go to, and the list
+  of agents lights up while it has the keys. `P` shows only beside a terminal in the
+  split view, which it keeps on the screen while you look at other agents.
+- A comment on an agent says that the orchestrator reads it.
+- No shortcut needs a function key any more, so antislop works from a phone: `Ctrl+G`
+  opens the attention list while you write, which was `F9`, and `Ctrl+L` turns the
+  detail pages of the settings, which was `F2`.
+- You can open the terminal of an agent that has finished. `t` opens its session again,
+  also of an earlier round, also when its checkout was removed after the approval (it
+  comes back from the branch of the task) and when the profile has another provider
+  now. `t` also tries again after a failed start; `L` and `T` are gone.
+- The plan reviewer shows what it checks. Its Summary lists seven checks, such as scope
+  coverage, owners and dependencies, and feasibility against the real code, each with
+  what the reviewer found. Every review has to settle all of them, and one that is
+  not met sends the plan back.
 - antislop takes much less disk space. When a task is approved, the directories
   it left among its working files, such as copies of the project with their build
   output, are deleted unless a report cites them by path; loose files stay. The
@@ -173,9 +207,10 @@ one kind of work, and a project can replace them.
   code review" in the README.
 - `/code-review` opens the review screen; "Code review: choose the scope and
   start" in the actions menu does the same. It no longer stands for only a
-  written report. A review you ask for in chat fills in that screen and starts
-  nothing until you confirm it there. A written report without the list of
-  findings is still available when you ask for one.
+  written report. A review you ask for in chat starts at once: the orchestrator
+  takes the scope, what to look for, the number of reviewers and the severities
+  from your words. A written report without the list of findings is still
+  available when you ask for one.
 - The first session of a repository with source code offers to review the whole
   project. The offer takes no key until you focus it, nothing starts before you
   confirm the scope, and it is made once.
@@ -225,7 +260,7 @@ one kind of work, and a project can replace them.
   machine too.
 - One list shows what needs you in every session of the open projects: decisions,
   questions, and stopped agents and tasks. The header counts them as
-  `[F9 Attention: n]`. `J`, or `F9` while you write, opens the list, and `Enter`
+  `[J Attention: n]`. `J`, or `Ctrl+G` while you write, opens the list, and `Enter`
   jumps to the item. An `Enter` still held down after a jump answers nothing.
 - While antislop runs a project's own checks on a finished result, every view
   says so instead of "working": which command of how many, for how long, and

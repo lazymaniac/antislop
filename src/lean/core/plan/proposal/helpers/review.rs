@@ -95,8 +95,8 @@ impl Core {
             return Ok(false);
         }
         if let Some(previous) = self.store.previous_plan_rejection(conversation)? {
-            let before = super::super::progress::open_obligations(&previous);
-            let now = super::super::progress::open_obligations(verdict);
+            let before = super::super::progress::open_findings(&previous);
+            let now = super::super::progress::open_findings(verdict);
             let mut progress = super::super::progress::Progress::default();
             progress.record(before.clone());
             if before.is_empty() || now.is_empty() || progress.record(now) {

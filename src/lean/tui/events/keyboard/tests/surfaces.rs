@@ -234,7 +234,7 @@ fn keys_without_a_target_send_no_request() {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(directory.path())).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for key in "XxuRpIeASDlvcag ".chars() {
+    for key in "XxuRpIeSDlvcag ".chars() {
         let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
         app.set_focus(Focus::Graph);
         app.notice = None;
@@ -302,10 +302,10 @@ fn keys_without_a_target_on_a_surface_say_so() {
 #[test]
 fn replaced_chords_are_inert() {
     let chord = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
-    let replaced: Vec<KeyEvent> = "pktfnoglxmybwudi"
+    let replaced: Vec<KeyEvent> = "pktfnolxmybwudi"
         .chars()
         .map(chord)
-        .chain((1..=8).map(|n| key_press(KeyCode::F(n))))
+        .chain((1..=12).map(|n| key_press(KeyCode::F(n))))
         .collect();
     let mut acted = Vec::new();
     for surface in SURFACES {
@@ -331,7 +331,7 @@ fn replaced_chords_are_inert() {
 #[test]
 fn a_key_that_moved_says_where_and_does_nothing() {
     let cases = [
-        (Surface::Graph, "ReASDlag,."),
+        (Surface::Graph, "ReSDlag,."),
         (Surface::Workbench, "Rmz,."),
         (Surface::Diff, "Rfrz,."),
         (Surface::Plan, "WVq"),
@@ -408,14 +408,14 @@ fn what_left_the_keys_works_from_the_palette() {
 }
 
 #[test]
-fn s_writes_to_the_agent_on_the_graph_and_in_the_workbench() {
+fn s_names_the_terminal_as_the_place_to_write_to_an_agent() {
     for surface in [Surface::Graph, Surface::Workbench] {
         let mut app = test_app();
         on(surface, &mut app);
         app.key(key_press(KeyCode::Char('s')));
-        let details = app.details.as_ref().unwrap();
-        assert!(details.editing && details.key == "worker:t1", "{surface:?}");
-        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+        let notice = app.notice.take().unwrap();
+        assert!(notice.contains("t opens the terminal"), "{notice}");
+        assert_ne!(app.navigation.focus, NavigationFocus::Composer);
     }
 }
 
@@ -480,8 +480,8 @@ fn y_copies_the_selection_wherever_copy_is_listed() {
 #[test]
 fn hints_match_keymap() {
     let removed = [
-        "Ctrl+F", "Ctrl+G", "Ctrl+L", "Ctrl+M", "Ctrl+X", "Ctrl+B", "F1", "F3", "F4", "F5", "F6",
-        "F7", "F8", "ctrl p", "ctrl b", "ctrl k",
+        "Ctrl+F", "Ctrl+M", "Ctrl+X", "Ctrl+B", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8",
+        "F9", "ctrl p", "ctrl b", "ctrl k",
     ];
     let named = |text: &str, place: &str| {
         for command in removed {

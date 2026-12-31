@@ -10,7 +10,6 @@ impl App {
         idle: bool,
         observer: bool,
     ) {
-        self.apply_delivery_events(&conversation, &events);
         if self.is_current_update(&conversation, generation) {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
@@ -20,57 +19,6 @@ impl App {
             self.mark_attention_replay_observed(&conversation, generation);
             self.try_complete_attention_landing();
             self.follow_code_review(&events);
-        }
-    }
-
-    fn apply_delivery_events(&mut self, conversation: &ConversationKey, events: &[Value]) {
-        for event in events {
-            match event["kind"].as_str() {
-                Some("mail_delivered") => self.apply_mail_delivered(conversation, event),
-                Some("mail_delivery_failed") => {
-                    self.apply_mail_delivery_failed(conversation, event)
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn apply_mail_delivered(&mut self, conversation: &ConversationKey, event: &Value) {
-        for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
-            if owner != conversation || !delivery_matches(composer, event) {
-                continue;
-            }
-            composer.delivery = Some(
-                match event["payload"]["state"].as_str() {
-                    Some("steered") => "steered into the running turn",
-                    _ => "delivered",
-                }
-                .into(),
-            );
-            composer.error = None;
-            composer.delivery_failure = None;
-            composer.delivery_receipts.extend(
-                event["payload"]["ids"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_u64),
-            );
-        }
-    }
-
-    fn apply_mail_delivery_failed(&mut self, conversation: &ConversationKey, event: &Value) {
-        for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
-            if owner != conversation || !failure_matches(composer, event) {
-                continue;
-            }
-            composer.error = Some(format!(
-                "Delivery failed; queued: {}",
-                event["payload"]["reason"]
-                    .as_str()
-                    .unwrap_or("unknown error")
-            ));
-            save_delivery_failure(composer, event);
         }
     }
 
@@ -240,32 +188,4 @@ impl App {
             }
         }
     }
-}
-
-fn delivery_matches(composer: &details::Composer, event: &Value) -> bool {
-    let ids_match = event["payload"]["ids"].as_array().is_some_and(|ids| {
-        ids.iter()
-            .any(|id| id.as_u64() == composer.mail && composer.mail.is_some())
-    });
-    let address_match = composer.sending
-        && composer.address.is_some()
-        && composer.address.as_deref() == event["payload"]["recipient"].as_str();
-    ids_match || address_match
-}
-
-fn failure_matches(composer: &details::Composer, event: &Value) -> bool {
-    composer.address.as_deref() == event["payload"]["recipient"].as_str()
-        && event["payload"]["ids"].as_array().is_none_or(|ids| {
-            composer.mail.is_none()
-                || composer.sending
-                || ids.iter().any(|id| id.as_u64() == composer.mail)
-        })
-}
-
-fn save_delivery_failure(composer: &mut details::Composer, event: &Value) {
-    let Some(ids) = event["payload"]["ids"].as_array() else {
-        return;
-    };
-    let error = composer.error.clone().expect("delivery error");
-    composer.delivery_failure = Some((ids.iter().filter_map(Value::as_u64).collect(), error));
 }

@@ -36,7 +36,7 @@ impl ReadFor {
                 | (Self::Summary, "finish_turn")
                 | (
                     Self::Interview,
-                    "ask_user" | "submit_requirements" | "open_code_review" | "finish_turn"
+                    "ask_user" | "submit_requirements" | "start_code_review" | "finish_turn"
                 )
                 | (
                     Self::ScopeChange,

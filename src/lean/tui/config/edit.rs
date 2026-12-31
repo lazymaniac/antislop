@@ -1,6 +1,7 @@
 use super::model::kind_names;
 use super::model::{DetailPage, PresentationStop};
 use super::*;
+use crate::lean::tui::keymap;
 
 impl ConfigEditor {
     pub(in crate::lean::tui) fn accepts_text(&self) -> bool {
@@ -505,12 +506,12 @@ impl ConfigEditor {
         stops
     }
 
-    /// Pager keys: F2 cycles Diagnostics/Source/Actions detail pages;
+    /// Pager keys: Ctrl+L cycles Diagnostics/Source/Actions detail pages;
     /// while a page is open Up/Down and PgUp/PgDn scroll it, Tab cycles,
     /// Esc closes without touching the draft or selection. PgDn/PgUp with
     /// no page open opens Diagnostics. Returns true when consumed.
     fn pager_key(&mut self, key: KeyEvent) -> bool {
-        if key.code == KeyCode::F(2) {
+        if keymap::detail_chord(key) {
             self.pager_detail = Some(match self.pager_detail {
                 None => DetailPage::Diagnostics,
                 Some(page) => page.next(),

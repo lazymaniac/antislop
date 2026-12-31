@@ -246,7 +246,6 @@ fn with_finished_tasks(app: &mut App) {
 fn a_message_that_sets_finished_work_back_waits_for_a_yes() {
     let (mut app, requests, _directory) = daemon_app();
     with_finished_tasks(&mut app);
-    let asked = |finished, message| ConfirmAction::Reopen { finished, message };
     for (text, finished) in [("@t1 note", 2), ("@t2 note", 1), ("@all note", 2)] {
         let open = |app: &mut App| {
             app.input = InputBuffer::with_text(text);
@@ -255,25 +254,11 @@ fn a_message_that_sets_finished_work_back_waits_for_a_yes() {
         swallows_and_dismisses(&mut app, open, &requests);
         assert_eq!(app.input.text, text, "the draft stays");
         open(&mut app);
-        asks(&app, &asked(finished, Outgoing::Chat));
+        asks(&app, &ConfirmAction::Reopen { finished });
         press(&mut app, KeyCode::Char('y'));
         assert_eq!(one_sent(&requests)["text"], text);
         app.sending = false;
     }
-
-    let mut details = crate::lean::tui::Details::new("worker:t1".into());
-    details.bind(app.active_conversation_key());
-    details.drafts = app.agent_drafts.clone();
-    details.task = Some(json!({"id": app.view.tasks[0].uuid, "round": 1}));
-    let draft = details.composer_key();
-    app.details = Some(details);
-    let drafts = app.agent_drafts.clone();
-    drafts.borrow_mut().entry(draft).or_default().input = InputBuffer::with_text("note");
-    app.submit_agent_message();
-    asks(&app, &asked(2, Outgoing::Agent));
-    nothing_sent(&requests);
-    press(&mut app, KeyCode::Char('y'));
-    assert_eq!(one_sent(&requests)["message"]["text"], "note");
 }
 
 #[test]
@@ -425,11 +410,8 @@ fn quit_asks_when_anything_is_unsent() {
         |app| app.input = InputBuffer::with_text("draft"),
         |app| {
             let other = app.conversation_key("other");
-            app.agent_drafts
-                .borrow_mut()
-                .entry((other, "orchestrator".into()))
-                .or_default()
-                .input = InputBuffer::with_text("draft");
+            app.undelivered
+                .insert((other, "orchestrator".into()), "draft".into());
         },
         |app| {
             app.comment_drafts.insert("key".into(), "draft".into());
@@ -538,10 +520,7 @@ fn the_modal_fits_the_smallest_terminal() {
                 source: "t1".into(),
                 target: "t2".into(),
             },
-            ConfirmAction::Reopen {
-                finished: 12,
-                message: Outgoing::Chat,
-            },
+            ConfirmAction::Reopen { finished: 12 },
             ConfirmAction::Quit,
         ] {
             let mut app = App::test_app();
@@ -617,11 +596,8 @@ fn unlink_by_clicking_the_linked_task() {
 fn a_deleted_conversation_leaves_nothing_to_confirm() {
     let mut app = App::test_app();
     let gone = app.conversation_key("gone");
-    app.agent_drafts
-        .borrow_mut()
-        .entry((gone.clone(), "orchestrator".into()))
-        .or_default()
-        .input = InputBuffer::with_text("draft");
+    app.undelivered
+        .insert((gone.clone(), "orchestrator".into()), "draft".into());
     app.image_drafts
         .insert(gone.clone(), vec!["shot.png".into()]);
     app.apply_conversation_deleted(gone, "project".into(), Ok(json!({})));

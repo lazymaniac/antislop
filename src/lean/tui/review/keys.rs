@@ -1,7 +1,7 @@
 //! What a key or a click on the review screen means.
 
 use super::movement::is_chord;
-use super::{Asked, Held, Hit, Requested, ReviewScreen, ScopeCheck, ScopeForm, Tab};
+use super::{Asked, Held, Hit, ReviewScreen, ScopeCheck, ScopeForm, Tab};
 use crate::lean::code_review::{Choices, Scope, Topic};
 use crate::lean::tasks::AgentSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -209,7 +209,7 @@ impl ReviewScreen {
         self.renewing = true;
         self.scroll = 0;
         self.last_enter = Some(now);
-        self.edit(|form| form.fill(&Scope::Project, Topic::Quality));
+        self.edit(|form| form.choose_project(Topic::Quality));
         self.begin_check()
     }
 
@@ -221,7 +221,7 @@ impl ReviewScreen {
             return Act::None;
         }
         self.last_enter = Some(now);
-        self.edit(|form| form.fill(&Scope::Project, Topic::Security));
+        self.edit(|form| form.choose_project(Topic::Security));
         self.bring_up_once_read(paused)
     }
 
@@ -263,23 +263,6 @@ impl ReviewScreen {
             ScopeCheck::Unchecked | ScopeCheck::Refused(_) => self.begin_check(),
             ScopeCheck::Checking(_) | ScopeCheck::Starting(_) => Act::None,
         }
-    }
-
-    /// Whether the form was already filled with this request or a later one.
-    pub fn has_taken(&self, requested: &Requested) -> bool {
-        requested.seq <= self.prepared
-    }
-
-    /// Puts a prepared scope on the form and asks for its check. Each request
-    /// does so once, so a later visit keeps what the user made of the form.
-    pub fn adopt(&mut self, requested: &Requested, paused: bool) -> Act {
-        if self.has_taken(requested) || self.starting() {
-            return Act::None;
-        }
-        self.prepared = requested.seq;
-        self.form.fill(&requested.scope, Topic::Quality);
-        self.check = ScopeCheck::Unchecked;
-        self.bring_up_once_read(paused)
     }
 
     /// Brings up the filled form and checks it. A review that still runs stays

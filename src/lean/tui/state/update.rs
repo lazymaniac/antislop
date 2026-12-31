@@ -82,7 +82,6 @@ impl App {
             WorkbenchSessions { conversation, generation, request_id, result } =>
                 apply_workbench_sessions,
             PlanHistory { conversation, generation, offset, reply } => apply_plan_history,
-            AgentMessage { conversation, recipient, operation, text, result } => apply_agent_message,
             Config { project, save, reply } => apply_config,
             AgentProfiles { conversation, saved, reply } => apply_agent_profiles,
             ModelCandidates { project, editor_path, profile_path, target, generation, result } =>
@@ -103,6 +102,7 @@ impl App {
             InterviewResult { conversation, question, result } => apply_interview_result,
             ApprovalResult { conversation, request, operation_id, result, delivery_uncertain } =>
                 apply_approval_result,
+            ApprovalMode { conversation, mode, result } => apply_approval_mode,
             OfferAnswer { conversation, operation_id, accept, result } => apply_offer_answer,
             SendResult { conversation, request_id, sent_text, result } => apply_send_result,
             CommentResult { conversation, plan, operation_id, request_id, editor, result } =>

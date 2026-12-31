@@ -6,13 +6,12 @@ mod picker;
 mod picker_layout;
 
 use super::view::{View, agent_name, truncate};
-#[cfg(test)]
-use ratatui::style::Modifier;
 use ratatui::{
     Frame,
     layout::Rect,
-    text::Line,
-    widgets::{Block, Clear, Paragraph},
+    style::Modifier,
+    text::{Line, Span},
+    widgets::Paragraph,
 };
 use unicode_width::UnicodeWidthStr;
 

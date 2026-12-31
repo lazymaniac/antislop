@@ -184,9 +184,10 @@ def without(text, block):
     return (text[: block.start()] + text[block.end() :]).strip()
 
 
-def plain_review_args(text, verdict):
+def plain_review_args(text, verdict, inputs):
     """`review` arguments for a plan, audit or code reviewer, from the
-    verdict block the fixture wrote; the runtime derives the approval."""
+    verdict block the fixture wrote; the runtime derives the approval. A plan
+    reviewer settles its checks too: the first one takes every finding."""
     findings = []
     for finding in verdict.get("findings", []):
         if isinstance(finding, str):
@@ -203,7 +204,16 @@ def plain_review_args(text, verdict):
                 finding["severity"] = "low"
     elif not any(f["severity"] in blocking for f in findings):
         findings.append({"severity": "high", "issue": text.strip() or "The fixture rejected it", "where": "fixture verdict"})
-    return {"report": text.strip() or "Reviewed", "findings": findings}
+    result = {"report": text.strip() or "Reviewed", "findings": findings}
+    if "checks" in inputs:
+        listed = inputs["checks"]["required"]
+        checks = {key: {"status": "ok", "note": "Fixture source inspection"} for key in listed}
+        for finding in findings:
+            finding["check"] = listed[0]
+            if finding["severity"] in blocking:
+                checks[listed[0]] = {"status": "issue", "note": finding["issue"]}
+        result["checks"] = checks
+    return result
 
 
 def judged_result():
@@ -252,13 +262,15 @@ def words_result(text, prompt=""):
                 verdict = None
         if not isinstance(verdict, dict) or "approved" not in verdict:
             verdict = {"approved": False, "findings": []}
-        return "review", plain_review_args(without(text, block) if block else text, verdict)
+        listed = rpc("tools/list", {}, 20)["result"]["tools"]
+        inputs = next(tool for tool in listed if tool["name"] == "review")["inputSchema"]["properties"]
+        return "review", plain_review_args(without(text, block) if block else text, verdict, inputs)
     reframing = fenced(text, "reframing")
     if reframing is not None and "submit_reframing" in tools:
         return "submit_reframing", json.loads(reframing.group(1))
     review_request = fenced(text, "code_review")
-    if review_request is not None and "open_code_review" in tools:
-        return "open_code_review", json.loads(review_request.group(1))
+    if review_request is not None and "start_code_review" in tools:
+        return "start_code_review", json.loads(review_request.group(1))
     if "ask_user" in tools:
         block = fenced(text, "question")
         if block is not None:

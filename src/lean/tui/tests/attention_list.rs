@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::tui::tests::{left_press, mouse_event, terminal_text};
+use crate::lean::tui::tests::{key_ctrl, left_press, mouse_event, terminal_text};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -43,15 +43,15 @@ fn selected(app: &App) -> String {
 fn attention_badge_counts_every_entry_including_none() {
     let mut app = App::test_app();
     let theme = Theme::new(true, false);
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 0]"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 0]"));
     poll(
         &mut app,
         1,
         Ok(&[stop("a", "failed", 1), stop("b", "interrupted", 2)]),
     );
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 2]"));
-    assert!(draw(&mut app, 40, 24, &theme).contains("F9 Attn:2"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:2"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 2]"));
+    assert!(draw(&mut app, 40, 24, &theme).contains("J Attn:2"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:2"));
     draw(&mut app, 120, 40, &theme);
     let badge = app
         .brand_actions
@@ -107,7 +107,7 @@ fn attention_list_isolates_input_and_escape_restores_the_composer() {
     app.input = InputBuffer::with_text("draft 👩‍💻");
     poll(&mut app, 1, Ok(&[stop("a", "failed", 1)]));
     let navigation = app.navigation.clone();
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Attention);
     press(&mut app, KeyCode::Char('x'));
     app.paste("leak");
@@ -117,7 +117,7 @@ fn attention_list_isolates_input_and_escape_restores_the_composer() {
     assert_eq!(app.navigation, navigation);
     assert_eq!(app.attention.records().len(), 1);
     app.show_help(Help::Chat);
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     assert!(app.attention_list.is_none(), "help keeps its keys");
 }
 
@@ -126,7 +126,7 @@ fn attention_selection_follows_its_entry_and_then_its_neighbour() {
     let mut app = App::test_app();
     let [a, b, c] = [("a", 1), ("b", 2), ("c", 3)].map(|(id, seq)| stop(id, "failed", seq));
     poll(&mut app, 3, Ok(&[a.clone(), b.clone(), c.clone()]));
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     press(&mut app, KeyCode::Down);
     assert_eq!(selected(&app), "session:planner:b");
     let theme = Theme::new(true, false);
@@ -152,7 +152,7 @@ fn attention_list_stays_readable_at_every_size_and_mode() {
                 2,
                 Ok(&[stop("a", "failed", 1), stop("b", "failed", 2)]),
             );
-            press(&mut app, KeyCode::F(9));
+            app.key(key_ctrl('g'));
             let text = draw(&mut app, width, height, &theme);
             assert!(text.contains("failed") && text.contains("raw"), "{text}");
             let screen = Rect::new(0, 0, width, height);
@@ -218,7 +218,7 @@ fn attention_badge_counts_active_once_and_excludes_orchestrator_held_dialog() {
     poll(&mut app, 11, Ok(slice::from_ref(&active_decision)));
     let screen = draw(&mut app, 120, 40, &theme);
     assert!(
-        screen.contains("[F9 Attention: 1]"),
+        screen.contains("[J Attention: 1]"),
         "active decision must be counted once and orchestrator-held dialog excluded:\n{screen}"
     );
     assert!(
@@ -292,11 +292,11 @@ fn attention_badge_counts_active_once_and_excludes_orchestrator_held_dialog() {
         ]),
     );
     let screen = draw(&mut app, 120, 40, &theme);
-    assert!(screen.contains("[F9 Attention: 5]"));
+    assert!(screen.contains("[J Attention: 5]"));
     assert_eq!(app.conversation, "active");
 
     // Open modal: oldest first (bg-billing decision at seq 5), all statuses and raw reasons visible.
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     let modal = draw(&mut app, 120, 40, &theme);
     assert!(modal.contains("Attention: 5"));
     assert!(modal.contains("Approve schema migration"));
@@ -316,13 +316,13 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
 
     // Workbench
     app.open_details("conversation".into());
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 1]"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
 
     // Config editor
     app.open_config();
-    assert!(draw(&mut app, 120, 40, &theme).contains("[F9 Attention: 1]"));
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
     app.config_editor = None;
 
     // Plan history: shared brand renders the badge once without duplicating on row 0;
@@ -335,7 +335,7 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
             .unwrap();
         let rendered = terminal_text(&terminal);
         assert_eq!(
-            rendered.matches("[F9 Attention: 1]").count(),
+            rendered.matches("[J Attention: 1]").count(),
             1,
             "plan history at {width}x{height} must render exactly one attention badge:\n{rendered}"
         );
@@ -344,12 +344,12 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
                 .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
                 .collect();
             assert!(
-                row0.contains("00:00") && !row0.contains("[F9 Attention: 1]"),
+                row0.contains("00:00") && !row0.contains("[J Attention: 1]"),
                 "plan history 80x24 row 0 must keep status text intact: {row0:?}"
             );
         }
     }
-    assert!(draw(&mut app, 12, 5, &theme).contains("F9 Attn:1"));
+    assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
 }
 
 #[test]
@@ -371,10 +371,13 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
     app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
     assert!(app.native_focused());
 
-    // Native PTY owns F9 while focused; Attention must not open.
-    press(&mut app, KeyCode::F(9));
+    // Native PTY owns Ctrl+G while focused; Attention must not open.
+    app.key(key_ctrl('g'));
     assert!(app.attention_list.is_none());
-    assert!(native_rx.try_recv().is_ok(), "native PTY must receive F9");
+    assert!(
+        native_rx.try_recv().is_ok(),
+        "native PTY must receive Ctrl+G"
+    );
 
     // Clicking the badge while native PTY is focused requires exiting native input first.
     draw(&mut app, 120, 40, &theme);
@@ -393,13 +396,13 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
     );
 
     // Exit native input with Ctrl+], return to Conversation with a retained search query;
-    // now F9 opens Attention, scroll moves selection, ? opens Help over it, and typing/paste
+    // now Ctrl+G opens Attention, scroll moves selection, ? opens Help over it, and typing/paste
     // cannot disturb drafts or search.
     app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
     assert!(!app.native_focused());
     app.workbench_select_tab(WorkbenchTab::Conversation);
     app.details.as_mut().unwrap().query = "find 👩‍💻 é".into();
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     assert!(app.attention_list.is_some());
     assert_eq!(selected(&app), "session:planner:a");
     press(&mut app, KeyCode::Char('z'));
@@ -435,7 +438,7 @@ fn attention_native_f9_ownership_modal_priority_toggle_and_search_preservation()
 fn attention_below_minimum_guard_and_no_color_ascii_zwj() {
     let mut app = App::test_app();
     poll(&mut app, 1, Ok(&[stop("a", "failed", 1)]));
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
 
     // Render at normal size first so row hit targets are populated, then shrink below 12x5:
     // the minimum-size guard must render and clear stale out-of-viewport hits.
@@ -533,15 +536,15 @@ fn assert_shows_unknown(app: &mut App, wide: &str, compact: &str) -> String {
         .draw(|frame| app.draw_with_theme(frame, &theme))
         .unwrap();
     let text = terminal_text(&terminal);
-    assert!(text.contains(&format!("[F9 Attention: {wide}]")), "{text}");
+    assert!(text.contains(&format!("[J Attention: {wide}]")), "{text}");
     let area = badge(app);
     let cell = &terminal.backend().buffer()[(area.x, area.y)];
     assert_eq!(Some(cell.fg), theme.warning().fg);
     for (width, height) in [(40, 24), (12, 5)] {
         let text = draw(app, width, height, &theme);
-        assert!(text.contains(&format!("F9 Attn:{compact}")), "{text}");
+        assert!(text.contains(&format!("J Attn:{compact}")), "{text}");
     }
-    press(app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     let list = draw(app, 120, 40, &theme);
     assert!(list.contains(&format!("Attention: {wide}")), "{list}");
     assert!(!list.contains("No sessions need attention"), "{list}");
@@ -554,9 +557,9 @@ fn assert_shows_unknown(app: &mut App, wide: &str, compact: &str) -> String {
 fn assert_normal(app: &mut App, count: usize) {
     let theme = Theme::new(true, false);
     let text = draw(app, 120, 40, &theme);
-    assert!(text.contains(&format!("[F9 Attention: {count}]")), "{text}");
-    assert!(draw(app, 40, 24, &theme).contains(&format!("F9 Attn:{count} ")));
-    press(app, KeyCode::F(9));
+    assert!(text.contains(&format!("[J Attention: {count}]")), "{text}");
+    assert!(draw(app, 40, 24, &theme).contains(&format!("J Attn:{count} ")));
+    app.key(key_ctrl('g'));
     let list = draw(app, 120, 40, &theme);
     assert!(list.contains(&format!("Attention: {count} ")), "{list}");
     assert!(
@@ -579,17 +582,17 @@ fn attention_badge_leaves_the_smallest_settings_readable() {
             poll(&mut app, serial, Ok(&items));
             for detail in [false, true] {
                 let kept: &[&str] = if detail {
-                    press(&mut app, KeyCode::F(2));
+                    app.key(key_ctrl('l'));
                     &["Diagnostics", "Esc back", "? help"]
                 } else {
-                    &["Config", "1/", "F2 detail"]
+                    &["Config", "1/", "^L detail"]
                 };
                 let text = draw(&mut app, 12, 5, &theme);
                 for words in kept {
                     assert!(text.contains(words), "{count} {words}:\n{text}");
                 }
-                assert_eq!(text.contains("F9 Attn:1"), count == 1, "{text}");
-                assert_eq!(text.contains("F9 Attn"), count == 1, "{text}");
+                assert_eq!(text.contains("J Attn:1"), count == 1, "{text}");
+                assert_eq!(text.contains("J Attn"), count == 1, "{text}");
                 let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
                 assert_eq!(app.brand_actions.iter().any(shown), count == 1);
                 assert!(draw(&mut app, 120, 40, &theme).contains(&format!("Attention: {count}")));
@@ -691,7 +694,7 @@ fn attention_long_session_label_leaves_the_error_on_its_row() {
             1,
             Ok(complete(1, &[stop("a", "failed", 1)])),
         );
-        press(&mut app, KeyCode::F(9));
+        app.key(key_ctrl('g'));
         for (width, height) in [(80, 24), (120, 40)] {
             let text = draw(&mut app, width, height, &theme);
             let row: String = text
@@ -743,7 +746,7 @@ fn attention_problem_row_is_read_but_never_opened() {
             Ok(complete(1, &[stop("a", "failed", 1)])),
         );
         reply(&mut app, SECOND, 1, Err("E_SECOND daemon is busy"));
-        press(&mut app, KeyCode::F(9));
+        app.key(key_ctrl('g'));
         assert_eq!(selected(&app), "session:planner:a", "the first entry");
         assert!(draw(&mut app, 120, 40, &theme).contains("Enter open"));
         if key {
@@ -780,7 +783,7 @@ fn attention_long_error_scrolls_to_its_end_at_the_minimum_size() {
     for theme in [Theme::new(true, false), Theme::new(false, true)] {
         let mut app = App::test_app();
         reply(&mut app, "/dev/null", 1, Err(&error));
-        press(&mut app, KeyCode::F(9));
+        app.key(key_ctrl('g'));
         assert!(!draw(&mut app, 12, 5, &theme).contains("END_MARK"));
         for _ in 0..60 {
             press(&mut app, KeyCode::PageDown);
@@ -804,7 +807,7 @@ fn attention_selection_survives_problems_coming_and_going() {
     let mut app = App::test_app();
     let entries = [stop("a", "failed", 1), stop("b", "failed", 2)];
     let first = reply(&mut app, "/dev/null", 1, Err("E_FIRST"));
-    press(&mut app, KeyCode::F(9));
+    app.key(key_ctrl('g'));
     assert_eq!(
         selected_problem(&app),
         Some(first.display().to_string()),

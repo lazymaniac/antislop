@@ -37,7 +37,7 @@ fn render_plan_review(
             project = project,
             request = request,
             plan = contracts,
-            checks = plan_checks(plan),
+            checks = plan_checks(),
             generated_nodes = generated_nodes_section(plan),
             extra_rules = extra_review_rules(plan),
             review_format = prompts::PLAN_REVIEW_FORMAT,
@@ -60,15 +60,19 @@ fn render_plan_review(
     }
 }
 
-/// The explicit checks list plus the code-transition rule, emitted only for
-/// plans that actually change code.
-fn plan_checks(plan: &[TaskContract]) -> String {
-    let mut checks = String::from(prompts::PLAN_CHECKS);
-    if plan
+/// The checks every plan review settles, as the tool, the prompt and the
+/// reviewer's Summary name them.
+pub fn plan_obligations() -> Vec<(String, String)> {
+    prompts::PLAN_CHECKS
         .iter()
-        .any(|task| task.change_kind() == ChangeKind::Code)
-    {
-        checks.push_str(prompts::CODE_TRANSITION_PLAN_CHECKS);
+        .map(|(id, text, _)| ((*id).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+fn plan_checks() -> String {
+    let mut checks = String::from("Check:\n");
+    for (id, text, how) in prompts::PLAN_CHECKS {
+        checks.push_str(&format!("- {id} {text}{how}\n"));
     }
     checks
 }
@@ -368,7 +372,7 @@ fn render_revision_prompt(
         prompts::template!(PLAN_REVISION_REVIEW_PROMPT),
         opening = opening,
         plan = plan_slot,
-        checks = plan_checks(plan),
+        checks = plan_checks(),
         generated_nodes = if initial {
             generated_nodes_section(plan)
         } else {

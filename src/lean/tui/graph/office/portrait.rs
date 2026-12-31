@@ -63,7 +63,7 @@ pub(in crate::lean::tui) fn receptionist(
     tick: u64,
 ) {
     let (width, height) = (i32::from(RECEPTIONIST.0) * 2, i32::from(RECEPTIONIST.1) * 4);
-    let tick = (tick % 10_000_000) as i32;
+    let tick = small(tick);
     let mut picture = Art::new(width, height);
     for y in 0..height {
         for x in 0..width {
@@ -99,10 +99,11 @@ fn show(picture: &Art, area: Rect, (size, pixels): ((u16, u16), Pixels), buffer:
 }
 
 impl Resident {
-    /// The size of the picture in cells.
+    /// The size of the picture in cells, where there is place for it.
     pub(in crate::lean::tui) const SIZE: (u16, u16) = (30, 14);
 
-    /// Paints the person at twice the size they have in their room.
+    /// Paints the person in the middle of `area`, at twice the size they have
+    /// in their room and as far down as it goes.
     pub(in crate::lean::tui) fn draw(
         &self,
         area: Rect,
@@ -110,8 +111,10 @@ impl Resident {
         theme: &Theme,
         tick: u64,
     ) {
-        let (width, height) = (i32::from(Self::SIZE.0) * 2, i32::from(Self::SIZE.1) * 4);
-        let tick = (tick % 10_000_000) as i32;
+        let size = (area.width, area.height.min(Self::SIZE.1));
+        let (width, height) = (i32::from(size.0) * 2, i32::from(size.1) * 4);
+        let middle = width / 2;
+        let tick = small(tick);
         let mut picture = Art::new(width, height);
         let signal = colors::signal(self.attention);
         let wall = match self.condition {
@@ -124,7 +127,7 @@ impl Resident {
         let glare = mix(signal, 0xffffff, 0.2);
         for y in 0..height {
             for x in 0..width {
-                let far = ((x - 24) as f32 / 44.0).hypot((y - 22) as f32 / 40.0);
+                let far = ((x - middle + 6) as f32 / 44.0).hypot((y - 22) as f32 / 40.0);
                 let step = ((1.0 - far) * 4.0 + dither(x, y) * 0.5).floor().max(0.0) / 4.0;
                 picture.set(x, y, mix(wall, glare, step * 0.38));
             }
@@ -136,15 +139,16 @@ impl Resident {
             State::Done => Pose::Sip,
             _ => Pose::Stand,
         };
-        let mut person = Art::window((-9, 0), (width / 2, height / 2));
+        let left = middle / 2 - 6;
+        let mut person = Art::window((-left, 0), (middle, height / 2));
         Person::new(self.look, pose, tick).stand(&mut person, 0, 36);
         for y in 0..height / 2 {
-            for x in 0..width / 2 {
-                if let Some(color) = person.get(x - 9, y) {
+            for x in 0..middle {
+                if let Some(color) = person.get(x - left, y) {
                     picture.rect(x * 2, y * 2, 2, 2, color);
                 }
             }
         }
-        show(&picture, area, (Self::SIZE, Pixels::of(theme)), buffer);
+        show(&picture, area, (size, Pixels::of(theme)), buffer);
     }
 }

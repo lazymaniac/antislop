@@ -27,21 +27,6 @@ impl App {
             })
     }
 
-    pub(in crate::lean::tui) fn specialist_turn(&self, role: &str) -> Option<String> {
-        self.details
-            .as_ref()
-            .filter(|details| details.displayed_run_role() == Some(role))
-            .and_then(|details| details.task.as_ref()?["_run"].as_str())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.view
-                    .newest_planning_attempts
-                    .values()
-                    .find(|attempt| attempt.role == role)
-                    .map(|attempt| attempt.turn.clone())
-            })
-    }
-
     pub(in crate::lean::tui) fn notify_unaddressable(&mut self, key: &str) {
         let name = view::agent_name(key);
         let unloaded = self

@@ -1,6 +1,6 @@
 //! The form that names what to review.
 
-use crate::lean::code_review::{Choices, Scope, Topic};
+use crate::lean::code_review::{Choices, Scope, Topic, Wishes};
 use crate::lean::tui::{InputBuffer, sanitize_single_line_paste};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -103,8 +103,6 @@ pub struct ScopeForm {
     reviewers: Option<u32>,
     trifles: Option<bool>,
     texts: [InputBuffer; 5],
-    /// The paths of a prepared scope, which may be more than one.
-    listed: Vec<String>,
 }
 
 impl ScopeForm {
@@ -113,12 +111,12 @@ impl ScopeForm {
     }
 
     pub fn choices(&self) -> Choices {
-        let usual = Choices::usual(&self.scope(), self.topic);
-        Choices {
-            reviewers: self.reviewers.unwrap_or(usual.reviewers),
-            trifles: self.trifles.unwrap_or(usual.trifles),
-            ..usual
-        }
+        let wishes = Wishes {
+            topic: self.topic,
+            reviewers: self.reviewers,
+            trifles: self.trifles,
+        };
+        wishes.choices(&self.scope())
     }
 
     /// Whether the focused field takes what is typed.
@@ -144,48 +142,16 @@ impl ScopeForm {
         }
     }
 
-    /// The listed paths while their field still shows them, else the one typed.
     fn paths(&self) -> Vec<String> {
-        let typed = self.typed(Field::Path);
-        if typed == self.listed.join(", ") {
-            return self.listed.clone();
-        }
-        let typed = Some(typed).filter(|path| !path.is_empty());
+        let typed = Some(self.typed(Field::Path)).filter(|path| !path.is_empty());
         typed.into_iter().collect()
     }
 
-    /// Puts a scope that was named elsewhere on the form, for a review that
-    /// looks for `topic`.
-    pub fn fill(&mut self, scope: &Scope, topic: Topic) {
+    /// Chooses the whole project for a review that looks for `topic`.
+    pub fn choose_project(&mut self, topic: Topic) {
         self.focus = None;
         self.topic = topic;
-        self.kind = match scope {
-            Scope::Project => Kind::Project,
-            Scope::WorkingDiff => Kind::Uncommitted,
-            Scope::Paths(paths) => {
-                let paths = paths.iter();
-                self.listed = paths.map(|path| sanitize_single_line_paste(path)).collect();
-                self.set(Field::Path, &self.listed.join(", "));
-                Kind::Path
-            }
-            Scope::Symbol(name) => {
-                self.set(Field::Symbol, name);
-                Kind::Symbol
-            }
-            Scope::Commit(name) => {
-                self.set(Field::Commit, name);
-                Kind::Commit
-            }
-            Scope::Range { from, to } => {
-                self.set(Field::From, from);
-                self.set(Field::To, to);
-                Kind::Range
-            }
-        };
-    }
-
-    fn set(&mut self, field: Field, text: &str) {
-        self.texts[field as usize] = InputBuffer::with_text(sanitize_single_line_paste(text));
+        self.kind = Kind::Project;
     }
 
     pub fn turn(&mut self, back: bool) {

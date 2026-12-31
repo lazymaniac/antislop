@@ -23,13 +23,21 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn draw_with_theme(&mut self, frame: &mut Frame, theme: &Theme) {
-        let theme = &theme.with_fine_pixels(self.fine_pixels);
+        let theme = &theme
+            .with_fine_pixels(self.fine_pixels)
+            .with_office(self.office_view);
+        self.scenery = Default::default();
         self.draw_surfaces(frame, theme);
         if frame.area().width >= view::MIN_TERM_WIDTH
             && frame.area().height >= view::MIN_TERM_HEIGHT
         {
             self.draw_confirm(frame, theme);
             self.paint_mode_badge(frame, theme);
+        }
+        if theme.office_cards() {
+            let look = (theme, self.scene_tick());
+            let scenery = std::mem::take(&mut self.scenery);
+            scenery.dress(frame.buffer_mut(), &self.view, look);
         }
     }
 
@@ -85,7 +93,7 @@ impl App {
         self.graph_area = None;
         self.now_area = None;
         self.text_area = None;
-        frame.render_widget(Block::default().style(theme.overlay()), frame.area());
+        frame.render_widget(Block::default().style(theme.backdrop()), frame.area());
         if draw_min_term_guard(frame, frame.area()) {
             self.text_selection = Default::default();
             return;
@@ -128,6 +136,11 @@ impl App {
             super::chrome::settings_attention_badge(frame, self, shared, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
+        }
+        if theme.office_cards() && self.review_visible() {
+            // The screen has no panel of its own under its lists.
+            let body = frame.area().inner(ratatui::layout::Margin::new(0, 1));
+            frame.render_widget(Block::default().style(theme.card()), body);
         }
         // Settings take the keys ahead of the review screen, so they come first.
         if draw_review(self, frame, theme, head) {
@@ -300,36 +313,28 @@ mod tests {
     }
 
     #[test]
-    fn workbench_navigation_keeps_agent_and_comment_editor_text() {
+    fn workbench_navigation_keeps_message_and_comment_editor_text() {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft");
         app.open_details("worker:t1".into());
         let initial_tab = app.navigation.presentation().tab;
-        app.details.as_mut().unwrap().editing = true;
+        app.key(key_press(KeyCode::Char('i')));
         for character in "pz,.".chars() {
             app.key(key_press(KeyCode::Char(character)));
         }
-        let details = app.details.as_ref().unwrap();
-        let draft_key = details.composer_key();
-        assert_eq!(details.drafts.borrow()[&draft_key].input.text, "pz,.");
-        assert_eq!(details.selected_round, None);
+        assert_eq!(app.input.text, "chat draftpz,.");
+        assert_eq!(app.details.as_ref().unwrap().selected_round, None);
         assert_eq!(app.navigation.presentation().tab, initial_tab);
         assert!(!app.navigation.presentation().zoomed);
         assert!(!app.navigation.presentation().pinned);
 
-        app.details.as_mut().unwrap().editing = false;
+        app.key(key_press(KeyCode::Esc));
         app.editor = Some(Editor::new("worker:t1", InputBuffer::with_text("")));
         for character in "pz,.".chars() {
             app.key(key_press(KeyCode::Char(character)));
         }
         assert_eq!(app.editor.as_ref().unwrap().input.text, "pz,.");
-        assert_eq!(
-            app.details.as_ref().unwrap().drafts.borrow()[&draft_key]
-                .input
-                .text,
-            "pz,."
-        );
-        assert_eq!(app.input.text, "chat draft");
+        assert_eq!(app.input.text, "chat draftpz,.");
     }
 
     #[test]
@@ -345,13 +350,12 @@ mod tests {
         assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Diff);
         assert_eq!(app.input.text, "chat draft");
         app.diff = None;
-        app.details.as_mut().unwrap().editing = true;
+        app.key(key_press(KeyCode::Char('i')));
         app.key(project_key);
         assert!(app.picker.is_none());
-        assert!(app.details.as_ref().unwrap().editing);
-        assert_eq!(app.input.text, "chat draft");
-
-        app.details.as_mut().unwrap().editing = false;
+        assert_eq!(app.input.text, "chat draftO");
+        app.key(key_press(KeyCode::Esc));
+        app.input = InputBuffer::with_text("chat draft");
         app.navigation
             .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
         app.details

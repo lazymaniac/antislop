@@ -25,7 +25,7 @@ fn a_panel_without_a_terminal_says_what_it_waits_for() {
     details.native.clear();
     details.selected_round = Some(1);
     terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-    assert!(screen(&terminal).contains("L resume this session"));
+    assert!(screen(&terminal).contains("t opens its session again"));
 }
 
 #[test]
@@ -375,8 +375,8 @@ fn tab_window_keeps_the_active_tab_visible_at_minimum_width() {
 #[test]
 fn details_footer_hints_prioritized_by_width() {
     // CONVERSATION tab
-    assert!(details_footer_hint(CONVERSATION, 100).contains("Shift+→ changes"));
-    assert!(!details_footer_hint(CONVERSATION, 30).contains("Shift+→ changes"));
+    assert!(details_footer_hint(CONVERSATION, 100).contains("v changes"));
+    assert!(!details_footer_hint(CONVERSATION, 30).contains("v changes"));
     assert!(details_footer_hint(CONVERSATION, 30).contains("Esc"));
 
     // Other tabs
@@ -534,7 +534,6 @@ fn switching_roles_preserves_round_and_each_roles_search() {
     assert!(!details.fetch_in_flight);
     assert_eq!(details.key, "reviewer:t1");
     assert_eq!(details.tab, REVIEWER);
-    assert_eq!(details.composer_key().1, "reviewer:uuid");
     assert_eq!(details.selected_round, Some(2));
     assert!(details.query.is_empty());
     details.query = "reviewer query".into();
@@ -1309,4 +1308,73 @@ fn run_agent_details_keep_switched_attempts_after_the_run_snapshot_loads() {
     ] {
         assert!(text.contains(expected), "{expected:?} missing from {text}");
     }
+}
+
+#[test]
+fn the_plan_reviewers_summary_lists_what_it_checks_and_what_it_found() {
+    let obligations: Value = crate::lean::tasks::plan_obligations()
+        .into_iter()
+        .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
+        .collect();
+    let mut view = View::default();
+    let mut details = Details::new(super::super::view::PLAN_REVIEWER.into());
+    details.prepare_workbench_details(None, WorkbenchTab::Summary);
+    let shown = |details: &mut Details, view: &View, task: Value| {
+        details.load_task(task);
+        let lines = details.lines(view).into_iter().map(|(_, line)| line);
+        lines.collect::<Vec<_>>().join("\n")
+    };
+
+    let running = serde_json::json!({"obligations": obligations, "_run": "t",
+        "turns": [{"status": "running"}]});
+    let text = shown(&mut details, &view, running);
+    assert!(text.contains("0/7 checks settled"), "{text}");
+    assert!(text.contains("at the end of its review"), "{text}");
+    assert!(
+        text.contains("P1 check: Scope coverage: every requirement"),
+        "{text}"
+    );
+    assert_eq!(details.selected_check().as_deref(), Some("P1"));
+    assert_eq!(details.check_count(), 7);
+
+    let mut coverage = serde_json::Map::new();
+    for id in ["P1", "P2", "P3", "P4", "P5", "P6", "P7"] {
+        coverage.insert(
+            id.into(),
+            serde_json::json!({"status": "ok", "note": "Read it"}),
+        );
+    }
+    coverage["P2"] = serde_json::json!({"status": "issue", "note": "Two tasks own one file"});
+    let finding = serde_json::json!({"check": "P2", "severity": "high",
+        "issue": "Merge the two tasks", "where": "t1"});
+    let mut done = serde_json::json!({"obligations": obligations, "_run": "t",
+        "turns": [{"status": "done"}],
+        "verdict": {"approved": false, "findings": [finding], "coverage": coverage}});
+    let text = shown(&mut details, &view, done.clone());
+    for part in [
+        "Merge the two tasks (t1)",
+        "7/7 checks settled · 1 with issues · 6 accepted",
+        "✗ P2 check: Ownership and dependencies",
+        "evidence: Two tasks own one file",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    // A review from before the checks were recorded says so.
+    done["verdict"]["coverage"] = serde_json::json!({});
+    let text = shown(&mut details, &view, done);
+    assert!(text.contains("Merge the two tasks (t1)"), "{text}");
+    assert!(text.contains("before the checks were recorded"), "{text}");
+    assert!(!text.contains("P1 check"), "{text}");
+
+    view.stop_reasons
+        .insert(details.key.clone(), "login required".into());
+    let stopped = serde_json::json!({"obligations": obligations, "_run": "t",
+        "turns": [{"status": "failed"}]});
+    let text = shown(&mut details, &view, stopped);
+    assert!(text.contains("Reason: login required"), "{text}");
+    assert!(
+        text.contains("ended before the checks were settled"),
+        "{text}"
+    );
 }

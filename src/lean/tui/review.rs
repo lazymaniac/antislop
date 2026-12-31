@@ -13,7 +13,7 @@ mod start;
 #[cfg(test)]
 mod tests;
 
-use crate::lean::code_review::{Choices, Scope};
+use crate::lean::code_review::Choices;
 pub use coverage::{Asked, Coverage, Item, STATES, Skipped};
 pub use coverage::{Group as CoverageGroup, GroupKey as CoverageKey, Line as CoverageLine};
 pub use findings::{
@@ -49,14 +49,6 @@ impl Tab {
             Self::Fix => "3 Fix",
         }
     }
-}
-
-/// A scope that an agent prepared for the screen.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Requested {
-    /// The event that asked for it, which tells one request from the next.
-    pub seq: u64,
-    pub scope: Scope,
 }
 
 /// What the session holds, as far as the daemon has said.
@@ -133,10 +125,8 @@ pub struct ReviewScreen {
     reads: u64,
     /// The newest read answered; older replies are dropped.
     answered: u64,
-    /// The newest prepared request the form was filled with.
-    prepared: u64,
-    /// Set while a prepared scope waits for the first read, which says what the
-    /// screen holds; the value is whether the session is paused.
+    /// Set while a scope chosen by a command waits for the first read, which
+    /// says what the screen holds; the value is whether the session is paused.
     unshown: Option<bool>,
 }
 
@@ -267,7 +257,7 @@ impl ReviewScreen {
         }
     }
 
-    /// What the screen asks on its own: the check of a prepared scope once a
+    /// What the screen asks on its own: the check of a chosen scope once a
     /// read was answered, else what the shown tab still has to read: the texts
     /// of its finding, the files of the coverage or the preview of a fix.
     pub fn follow(&mut self) -> Act {

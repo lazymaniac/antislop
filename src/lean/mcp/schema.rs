@@ -69,12 +69,12 @@ pub(super) fn suggested_agents() -> Value {
     json!({"type":"array","items":suggested,"description":description})
 }
 
-/// `open_code_review`: what to review, in the wire form of the review scope.
+/// `start_code_review`: what to review, in the wire form of the review scope.
 pub(super) fn scope() -> Value {
     let text = json!({"type":"string","minLength":1});
     let one = |kind: &str, value: Value| object(json!({kind: value}), &[kind]);
     let range = object(json!({"from":text,"to":text}), &["from", "to"]);
-    json!({"description":prompts::TOOL_OPEN_CODE_REVIEW_SCOPE,"anyOf":[
+    json!({"description":prompts::TOOL_START_CODE_REVIEW_SCOPE,"anyOf":[
         {"enum":["project","working_diff"]},
         one("paths", json!({"type":"array","minItems":1,"items":text})),
         one("symbol", text.clone()),
@@ -125,8 +125,32 @@ pub(super) fn review() -> Value {
     })
 }
 
-/// `review` of a plan, an audit or a code change: the problems found; the
-/// runtime approves when none is critical, high or medium.
+/// `review` of a plan: the fixed plan checks and the problems found; the
+/// runtime derives the verdict from both.
+pub(super) fn plan_review() -> Value {
+    let checks = crate::lean::tasks::plan_obligations();
+    let ids: Vec<_> = checks.iter().map(|(id, _)| id).collect();
+    let settled: serde_json::Map<_, _> = checks
+        .iter()
+        .map(|(id, text)| {
+            let mut check = object(
+                json!({"status":{"enum":["ok","issue","blocked","n/a"]},"note":{"type":"string","description":prompts::REVIEW_NOTE}}),
+                &["status", "note"],
+            );
+            check["description"] = json!(text);
+            (id.clone(), check)
+        })
+        .collect();
+    let mut review = plain_review();
+    review["checks"] = json!({"type":"object","properties":settled,"required":ids,"additionalProperties":false,"description":prompts::REVIEW_CHECKS});
+    let finding = &mut review["findings"]["items"];
+    finding["properties"]["check"] = json!({"enum":ids,"description":prompts::REVIEW_CHECK});
+    finding["required"] = json!(["check", "severity", "issue", "where"]);
+    review
+}
+
+/// `review` of an audit or a code change: the problems found; the runtime
+/// approves when none is critical, high or medium.
 pub(super) fn plain_review() -> Value {
     let finding = object(
         json!({"severity":{"enum":["critical","high","medium","low"],"description":prompts::PLAIN_REVIEW_SEVERITY},"issue":{"type":"string"},"where":{"type":"string","description":prompts::PLAIN_REVIEW_WHERE}}),

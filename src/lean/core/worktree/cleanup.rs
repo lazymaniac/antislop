@@ -184,12 +184,11 @@ impl Core {
                     release_view(&path)?;
                 } else {
                     let project = git::worktree_project(&path)?;
-                    git::remove_clean_writer(
-                        &project,
-                        &path,
-                        &format!("antislop/{name}"),
-                        &self.store.artifact_output_history(&task)?,
-                    )?;
+                    let branch = format!("antislop/{name}");
+                    let outputs = self.store.artifact_output_history(&task)?;
+                    git::remove_clean_writer(&project, &path, &branch, &outputs)?;
+                    let conversation = self.store.plan_conversation(&task.plan_id)?;
+                    git::delete_released_branch(&project, &conversation, &branch)?;
                 }
                 Ok(true)
             })();

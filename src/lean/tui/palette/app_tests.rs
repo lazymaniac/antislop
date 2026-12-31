@@ -384,7 +384,7 @@ fn palette_command_switches_the_graph_between_classic_and_office() {
     assert!(app.notice.as_deref().unwrap_or("").contains("office"));
     assert!(app.run(Command::ToggleOfficeView));
     assert!(!app.office_view);
-    assert_eq!(app.notice.as_deref(), Some("Graph style: classic"));
+    assert_eq!(app.notice.as_deref(), Some("Screen style: classic"));
 }
 
 use super::super::{App, Theme};
@@ -411,7 +411,7 @@ fn click_label(app: &mut App, label: &str) {
 fn mouse_picks_the_painted_item_of_commands_history_and_scrolled_lists() {
     let mut app = App::test_app();
     app.picker = Some(Picker::new(Kind::Commands));
-    click_label(&mut app, "Graph style");
+    click_label(&mut app, "Screen style");
     assert!(app.picker.is_none());
     assert!(app.office_view, "toggled exactly once");
 

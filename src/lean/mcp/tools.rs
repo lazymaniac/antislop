@@ -1,5 +1,5 @@
 use super::gateway::{
-    ASK, ASK_USER, OPEN_CODE_REVIEW, REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS,
+    ASK, ASK_USER, REVIEW, START_CODE_REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS,
     State, TOOL, WAIT,
 };
 use super::{judged, schema};
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 pub(super) type ToolSpec = (String, Value, Vec<&'static str>);
 
-/// The roles that review plans, audits, or code changes without check coverage.
+/// The roles that review a plan, an audit or a code change, not one task.
 fn plain_reviewer(role: &str) -> bool {
     matches!(role, "plan-reviewer" | "auditor") || role.starts_with("code-review:")
 }
@@ -163,15 +163,15 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
                 )
             });
         } else {
-            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | OPEN_CODE_REVIEW));
+            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | START_CODE_REVIEW));
         }
         // Scoped reframing mode (set from the real turn boundary) offers
         // `submit_reframing` and suppresses the generic requirements
-        // finishing path; ordinary mode never lists it.
+        // finishing path; ordinary mode never lists it. A review of code needs
+        // no reframing, so it can start from here.
         if state.reframing && state.interviewing {
             names.push(SUBMIT_REFRAMING);
-            names
-                .retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | OPEN_CODE_REVIEW | ASK_USER));
+            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | ASK_USER));
         }
         // Both need finished work. Only the merge is also possible right after
         // delivery, before the session is finalized.
@@ -387,7 +387,7 @@ fn orchestrator_tools() -> Vec<&'static str> {
         "current_turn",
         ASK_USER,
         SUBMIT_REQUIREMENTS,
-        OPEN_CODE_REVIEW,
+        START_CODE_REVIEW,
         "read_dependency_result",
         "read_planning_result",
         "read_plan_context",
@@ -571,11 +571,14 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             }),
             vec!["turn", "markdown", "branch"],
         ),
-        "open_code_review" => (
-            format!(prompts::template!(TOOL_OPEN_CODE_REVIEW), RETRY = RETRY),
+        "start_code_review" => (
+            format!(prompts::template!(TOOL_START_CODE_REVIEW), RETRY = RETRY),
             json!({
                 "scope":schema::scope(),
-                "note":{"type":"string","description":prompts::TOOL_OPEN_CODE_REVIEW_NOTE}
+                "looks_for":{"enum":["quality","security","both"],"description":prompts::TOOL_START_CODE_REVIEW_LOOKS_FOR},
+                "reviewers":{"type":"integer","minimum":1,"description":prompts::TOOL_START_CODE_REVIEW_REVIEWERS},
+                "low_severity":{"type":"boolean","description":prompts::TOOL_START_CODE_REVIEW_LOW_SEVERITY},
+                "note":{"type":"string","description":prompts::TOOL_START_CODE_REVIEW_NOTE}
             }),
             vec!["turn", "scope", "note"],
         ),
@@ -596,6 +599,11 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
                 "rationale",
                 "user_summary",
             ],
+        ),
+        "review" if role == "plan-reviewer" => (
+            format!(prompts::template!(PLAN_REVIEW_TOOL), RETRY = RETRY),
+            schema::plan_review(),
+            vec!["turn", "report", "checks", "findings"],
         ),
         "review" if plain_reviewer(role) => (
             prompts::template!(PLAIN_REVIEW_TOOL).into(),

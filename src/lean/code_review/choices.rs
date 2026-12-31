@@ -18,6 +18,28 @@ pub struct Choices {
     pub topic: Topic,
 }
 
+/// What was asked for besides the scope. What is left open is as usual for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wishes {
+    #[serde(default, skip_serializing_if = "Topic::is_quality")]
+    pub topic: Topic,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trifles: Option<bool>,
+}
+
+impl Wishes {
+    pub fn choices(self, scope: &Scope) -> Choices {
+        let usual = Choices::usual(scope, self.topic);
+        Choices {
+            reviewers: self.reviewers.unwrap_or(usual.reviewers),
+            trifles: self.trifles.unwrap_or(usual.trifles),
+            ..usual
+        }
+    }
+}
+
 impl Choices {
     /// A change is small, so trifles in it are few and cheap to fix at once. In
     /// a whole project they bury what matters.
@@ -70,6 +92,25 @@ mod tests {
             assert_eq!(pair[1].stepped(false), pair[0]);
         }
         assert_eq!(start.stepped(false), start);
+    }
+
+    #[test]
+    fn what_was_not_asked_for_is_as_usual_for_the_scope() {
+        let open = Wishes::default();
+        for scope in [Scope::Project, Scope::WorkingDiff] {
+            assert_eq!(open.choices(&scope), Choices::for_scope(&scope));
+        }
+        let asked = Wishes {
+            topic: Topic::Security,
+            reviewers: Some(3),
+            trifles: Some(false),
+        };
+        let expected = Choices {
+            topic: Topic::Security,
+            reviewers: 3,
+            trifles: false,
+        };
+        assert_eq!(asked.choices(&Scope::Project), expected);
     }
 
     #[test]

@@ -284,8 +284,7 @@ impl Unblock {
         }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame) {
-        let theme = Theme::from_env();
+    pub(in crate::lean::tui) fn draw(&mut self, frame: &mut Frame, theme: &Theme) {
         let separator = theme.chrome("·");
         let area = frame.area();
         let width = box_width(area);
@@ -296,7 +295,7 @@ impl Unblock {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_set(theme.borders())
-            .border_style(theme.separator(false))
+            .border_style(theme.frame())
             .title(format!(
                 " Task actions {} {separator} {} ",
                 clean(&self.task),
@@ -551,10 +550,10 @@ mod tests {
         let mut modal = Unblock::new("p1", &row("needs_user", true));
         for (w, h) in [(80, 24), (40, 12), (12, 5), (2, 2)] {
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-            term.draw(|f| modal.draw(f)).unwrap();
+            term.draw(|f| modal.draw(f, &Theme::from_env())).unwrap();
         }
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        term.draw(|f| modal.draw(f)).unwrap();
+        term.draw(|f| modal.draw(f, &Theme::from_env())).unwrap();
         let text: String = term
             .backend()
             .buffer()
@@ -584,7 +583,7 @@ mod tests {
         for (w, h) in [(80, 24), (40, 12), (12, 5)] {
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
             let mut draw = |modal: &mut Unblock| {
-                term.draw(|f| modal.draw(f)).unwrap();
+                term.draw(|f| modal.draw(f, &Theme::from_env())).unwrap();
                 terminal_text(&term)
             };
             assert!(draw(&mut modal).contains("row 0"));

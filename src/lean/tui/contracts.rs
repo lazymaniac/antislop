@@ -61,6 +61,12 @@ pub enum Update {
         result: std::result::Result<(), String>,
         delivery_uncertain: bool,
     },
+    /// The daemon's reply to a change of who decides approvals.
+    ApprovalMode {
+        conversation: ConversationKey,
+        mode: super::approval::ApprovalMode,
+        result: std::result::Result<(), String>,
+    },
     /// The daemon's reply to an answer to the review offer.
     OfferAnswer {
         conversation: ConversationKey,
@@ -73,13 +79,6 @@ pub enum Update {
         conversation: ConversationKey,
         role: String,
         result: std::result::Result<Vec<details::AgentFinding>, String>,
-    },
-    AgentMessage {
-        conversation: ConversationKey,
-        recipient: String,
-        operation: String,
-        text: String,
-        result: std::result::Result<Value, String>,
     },
     Config {
         project: String,

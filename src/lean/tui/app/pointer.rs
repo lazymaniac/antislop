@@ -340,8 +340,7 @@ impl App {
             && dock_uncovered
             && (self.navigation.focus == NavigationFocus::Composer
                 || owner == InputOwner::Decision
-                || self.interview_visible()
-                || self.details.as_ref().is_some_and(|details| details.editing))
+                || self.interview_visible())
             && let Some((target, code, modifiers)) = self
                 .chrome_keys
                 .iter()
@@ -359,9 +358,7 @@ impl App {
             return true;
         }
         if dock_uncovered
-            && (self.navigation.focus == NavigationFocus::Composer
-                || self.details.as_ref().is_some_and(|details| details.editing)
-                || self.interview_visible())
+            && (self.navigation.focus == NavigationFocus::Composer || self.interview_visible())
         {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && let Some((send, cancel)) = self.direction_actions
@@ -376,8 +373,6 @@ impl App {
                 if send.contains(position) {
                     if self.interview_visible() {
                         self.press_hint(KeyCode::Enter, KeyModifiers::NONE, highlight_only);
-                    } else if self.details.as_ref().is_some_and(|details| details.editing) {
-                        self.submit_agent_message();
                     } else {
                         self.submit();
                     }

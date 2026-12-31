@@ -6,6 +6,7 @@ const DISCONNECTED: &str = "native terminal disconnected; retry attachment";
 const UNKNOWN_HANDLE: &str = "unknown or detached terminal handle";
 const SEQUENCE_GAP: &str = "terminal input sequence has a gap";
 const SESSION_ENDED: &str = "native session ended";
+const ONE_AGENT: &str = "single-agent execution";
 const DAEMON_DISCONNECTED: &str = "daemon disconnected";
 
 pub(super) struct WorkerStart {
@@ -398,6 +399,9 @@ fn absence(message: &str) -> String {
     if message.contains("has not reported this session's identifier") {
         return super::super::UNREPORTED.into();
     }
+    if message.contains(ONE_AGENT) {
+        return super::super::WAITS.into();
+    }
     message.lines().next().unwrap_or_default().to_owned()
 }
 
@@ -408,6 +412,10 @@ fn an_empty_terminal_keeps_a_reason_the_user_can_read() {
     assert_eq!(
         absence("the provider has not reported this session's identifier yet"),
         "the agent has not reported a session yet"
+    );
+    assert_eq!(
+        absence("single-agent execution: worker:t2 is still active"),
+        "it opens when the agent that works now finishes: single_agent runs one at a time"
     );
     assert_eq!(
         absence("[process_exit] claude exited (1): secret\nscreen"),
@@ -457,7 +465,7 @@ fn is_transient_open_error(error: &Error) -> bool {
                     DAEMON_DISCONNECTED,
                     "worktree cleanup is in progress; retry native restore",
                     "too many attached terminal views",
-                    "single-agent execution",
+                    ONE_AGENT,
                     "terminal has no screen",
                 ]
                 .iter()

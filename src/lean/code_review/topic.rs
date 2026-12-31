@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum Topic {
     /// Stored and sent under the name it had while it was alone.
     #[default]
-    #[serde(rename = "everything")]
+    #[serde(rename = "everything", alias = "quality")]
     Quality,
     /// Weaknesses in the code, and dependencies that are behind or unsafe.
     Security,

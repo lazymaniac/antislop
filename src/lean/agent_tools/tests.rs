@@ -801,3 +801,46 @@ fn interview_reframing_handoff_waits_after_failures_and_resumes_only_its_fresh_s
         (Some("old".into()), false, false)
     );
 }
+
+#[test]
+fn a_plan_review_settles_every_check_and_an_open_one_rejects_the_plan() {
+    let (_directory, core, conversation) = Core::example_session();
+    let turn = core
+        .store
+        .start_turn(&conversation, PLAN_REVIEWER, "codex", 0, None)
+        .unwrap();
+    let review = |checks: &Value, findings: Value| {
+        let args = json!({"report": "Read the plan", "checks": checks, "findings": findings});
+        core.agent_tool(&conversation, PLAN_REVIEWER, &turn.id, "review", &args)
+    };
+    let mut checks: Value = tasks::plan_obligations()
+        .into_iter()
+        .map(|(id, _)| {
+            (
+                id,
+                json!({"status": "ok", "note": "Compared with the code"}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+
+    let mut incomplete = checks.clone();
+    incomplete.as_object_mut().unwrap().remove("P3");
+    let error = review(&incomplete, json!([])).unwrap_err().to_string();
+    assert!(error.contains("missing: P3"), "{error}");
+    let finding = json!({"check": "P2", "severity": "high", "issue": "No owner", "where": "t1"});
+    let error = review(&checks, json!([finding])).unwrap_err().to_string();
+    assert!(error.contains("checks.P2"), "{error}");
+
+    checks["P2"] = json!({"status": "issue", "note": "Nobody owns the migration"});
+    review(&checks, json!([])).unwrap();
+    let Some(TurnResult::Review { verdict, .. }) = core.store.turn_result(&turn.id).unwrap() else {
+        panic!("a review");
+    };
+    assert!(!verdict.approved);
+    assert_eq!(verdict.coverage["P2"], checks["P2"]);
+    assert_eq!(verdict.findings.len(), 1);
+    assert_eq!(verdict.findings[0]["check"], "P2");
+    let issue = verdict.findings[0]["issue"].as_str().unwrap();
+    assert!(issue.contains("Nobody owns the migration"), "{issue}");
+}

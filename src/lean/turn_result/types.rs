@@ -1,7 +1,7 @@
 // Typed task results. Prose is evidence, never a control protocol.
 use super::findings::Decision;
 use crate::lean::{
-    code_review::{CheckResult, NewFinding, Scope},
+    code_review::{CheckResult, NewFinding, Scope, Wishes},
     interview,
     tasks::{PlannedTask, SuggestedAgent, Verdict},
 };
@@ -57,9 +57,11 @@ pub enum TurnResult {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         agents: Vec<SuggestedAgent>,
     },
-    /// What `open_code_review` hands to the review screen; no review starts.
+    /// The code review that `start_code_review` started.
     CodeReviewRequest {
         scope: Scope,
+        #[serde(default)]
+        wishes: Wishes,
         note: String,
     },
     Completed {

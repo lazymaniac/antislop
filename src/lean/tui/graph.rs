@@ -276,6 +276,8 @@ pub type EdgeRoute<'a> = (&'a str, &'a str, Vec<(u16, u16)>);
 mod canvas;
 mod grouped;
 mod plan;
+#[cfg(test)]
+pub(super) use office::evening;
 pub(super) use plan::PlanGraph;
 mod health;
 mod layout;
@@ -286,8 +288,8 @@ mod routing;
 pub use canvas::Canvas;
 pub use health::{Health, health, mark, providers};
 pub(super) use office::{
-    Attention, RECEPTIONIST, Resident, Tale, attention, draws_fine_pixels, names, receptionist,
-    resident, sign_style, tale,
+    Attention, RECEPTIONIST, Resident, Room, Scenery, Tale, attention, draws_fine_pixels,
+    frame_dialog, names, receptionist, resident, sign_style, tale,
 };
 #[cfg(test)]
 mod tests;

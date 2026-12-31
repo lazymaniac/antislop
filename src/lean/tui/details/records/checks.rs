@@ -2,6 +2,10 @@ use super::super::super::view::Comment;
 use super::*;
 
 pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
+    if details.reviews_plan() {
+        plan_checks(details, view, records);
+        return;
+    }
     let task = details.task_id().and_then(|id| view.task_by_id(id));
     let task_id = details.task_id().unwrap_or_default().to_owned();
     match (&details.task, task) {
@@ -20,6 +24,33 @@ pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<De
             append_checks(&mut details.check, view, &task_id, stored, records)
         }
     }
+}
+
+/// The plan reviewer checks no task: its verdict comes first, then every check
+/// of the plan with what it showed.
+fn plan_checks(details: &mut Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
+    if details.selected_round.is_none()
+        && let Some(reason) = view.stop_reasons.get(&details.key)
+    {
+        records.push(record(super::overview::reason_lines(reason), " "));
+    }
+    let Some(stored) = &details.task else {
+        records.push(record(vec![(dim(), "Loading…".into())], " "));
+        return;
+    };
+    let verdict = &stored["verdict"];
+    if !verdict.is_null() {
+        records.push(super::outcomes::reviewer_result(verdict, false));
+        if verdict["coverage"]
+            .as_object()
+            .is_none_or(|done| done.is_empty())
+        {
+            let older = "This review is from before the checks were recorded one by one.";
+            records.push(record(vec![(dim(), older.into())], " "));
+            return;
+        }
+    }
+    append_checks(&mut details.check, view, &details.key, stored, records);
 }
 
 fn append_checks(
@@ -73,7 +104,16 @@ fn append_not_started(lines: &mut Vec<(Style, String)>, stored: &Value) {
     if stored["verdict"].is_null() && stored["checks"].as_array().is_none_or(Vec::is_empty) {
         lines.push((
             dim(),
-            "Reviewer has not started yet; all required checks are listed below.".into(),
+            match stored["turns"][0]["status"].as_str() {
+                Some("running") if stored["_run"].is_string() => {
+                    "The reviewer settles all the checks at the end of its review."
+                }
+                Some(_) if stored["_run"].is_string() => {
+                    "This review ended before the checks were settled."
+                }
+                _ => "Reviewer has not started yet; all required checks are listed below.",
+            }
+            .into(),
         ));
     }
 }

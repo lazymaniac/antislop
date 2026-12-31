@@ -65,7 +65,7 @@ const FOOTER_ACTIONS: [&str; 8] = [
     "Esc close",
     "Ctrl+N add",
     "Ctrl+D delete",
-    "F2 detail",
+    "^L detail",
     "Shift+Left/Right section",
 ];
 
@@ -74,12 +74,12 @@ const COMPACT_ACTIONS: [&str; 6] = [
     "Ctrl+R reload",
     "Ctrl+O models",
     "Ctrl+D delete",
-    "F2 detail",
+    "^L detail",
     "Esc close",
 ];
 const COMPACT_NAVIGATION: [&str; 2] = ["Shift+←/→ sections", "↑/↓ fields"];
 const COMPACT_PRIORITY: [&str; 8] = [
-    "F2 detail",
+    "^L detail",
     "Esc close",
     "Ctrl+S save",
     "Ctrl+R reload",
@@ -91,7 +91,7 @@ const COMPACT_PRIORITY: [&str; 8] = [
 const DETAIL_ACTIONS: [&str; 7] = [
     "Esc back",
     "? help",
-    "F2 next",
+    "^L next",
     "↑/↓ scroll",
     "PgUp/PgDn page",
     "Ctrl+S save",
@@ -300,7 +300,7 @@ impl ConfigEditor {
         }
         frame.render_widget(Clear, area);
         frame.render_widget(
-            ratatui::widgets::Block::default().style(theme.overlay()),
+            ratatui::widgets::Block::default().style(theme.backdrop()),
             area,
         );
         let panel = self.panel_with_locations(global, project);
@@ -893,7 +893,7 @@ impl ConfigEditor {
                 "Ctrl+D delete selected entry".into(),
                 "Ctrl+O discover models on a model field".into(),
                 "Enter edit the list on a fallback field".into(),
-                "F2 next page: Diagnostics, Source, Actions".into(),
+                "^L next page: Diagnostics, Source, Actions".into(),
                 "↑/↓ fields; PgUp/PgDn scroll an open detail page".into(),
                 "Shift+←/→ switch section".into(),
                 "? full help on this page".into(),

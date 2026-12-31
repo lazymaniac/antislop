@@ -7,6 +7,7 @@ mod closed;
 mod pictures;
 mod queue;
 mod review;
+mod screen;
 mod stories;
 
 fn office() -> Theme {

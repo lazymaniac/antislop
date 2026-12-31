@@ -73,7 +73,7 @@ pub(super) fn orchestrator_prompt_text(
         if context.finished_session {
             instructions.push_str(prompts::FINISHED_SESSION_REQUESTS);
         }
-        // The reframing turn only records the request.
+        instructions.push_str(prompts::CODE_REVIEW_INSTRUCTIONS);
         if !context.reframing {
             instructions.push_str(prompts::CODE_REVIEW_INTERVIEW_INSTRUCTIONS);
         }
@@ -391,6 +391,8 @@ mod tests {
             "assumptions or proposals",
             "do not widen the scope silently",
             "information and there is no work request, answer with finish_turn",
+            "A request to review code is not reframed",
+            "cannot tell what to review",
         ] {
             assert!(
                 prompts::REFRAMING_INSTRUCTIONS.contains(required),
@@ -729,6 +731,12 @@ mod tests {
             assert_eq!(
                 prompt.contains(prompts::FINISHED_SESSION_REQUESTS),
                 finished_session
+            );
+            assert!(prompt.contains(prompts::CODE_REVIEW_INSTRUCTIONS));
+            assert_eq!(
+                prompt.contains(prompts::CODE_REVIEW_INTERVIEW_INSTRUCTIONS),
+                !reframing,
+                "the reframing turn has no ask_user"
             );
         }
     }

@@ -120,7 +120,7 @@ fn describe_status(kind: &str, payload: &Value) -> Option<String> {
                 question.context, question.question, choices, question.id
             ))
         }
-        "code_review_requested" => describe_review_request(payload),
+        "code_review_started" => describe_started_review(payload),
         "paused" if payload["paused"] == true => {
             Some("⏸ paused: new steps wait, /continue resumes".into())
         }
@@ -173,12 +173,16 @@ pub fn summary_card(payload: &Value) -> Option<(String, String)> {
     Some((title, value(payload, "report")))
 }
 
-/// `antislop chat` has no review screen, so it says where the review starts.
-fn describe_review_request(payload: &Value) -> Option<String> {
+/// `antislop chat` has no review screen, so it says where the findings are.
+fn describe_started_review(payload: &Value) -> Option<String> {
     let scope: Scope = serde_json::from_value(payload["scope"].clone()).ok()?;
+    let place = match payload["moved_to"]["conversation"].as_str() {
+        Some(session) => format!(" in a new session, {session}"),
+        None => String::new(),
+    };
     Some(format!(
-        "A code review of {scope} is prepared. Start it in the terminal UI with /review. \
-         For a written report without the list of findings, ask for one here."
+        "A code review of {scope} started{place}. The terminal UI lists its findings with /review. \
+         For a written report without that list, ask for one here."
     ))
 }
 

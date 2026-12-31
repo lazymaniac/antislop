@@ -63,7 +63,8 @@ impl App {
     }
 
     fn session_is_stale(&self, details: &Details) -> bool {
-        !details.shows_checks()
+        // The checks of a task announce their changes; those of a plan do not.
+        !(details.shows_checks() && details.task_id().is_some())
             && (matches!(
                 details.content_tab(),
                 Some(WorkbenchTab::Summary | WorkbenchTab::Conversation | WorkbenchTab::Diff)
@@ -111,5 +112,19 @@ mod tests {
         details.fetched_events = app.view.after;
         details.fetched_checks = app.view.task_check_events["t1"];
         assert!(!app.details_are_stale(&details));
+    }
+
+    #[test]
+    fn the_plan_reviewers_summary_refreshes_with_its_session() {
+        let mut app = App::test_app();
+        app.view.after = 10;
+        let mut details = Details::new(view::PLAN_REVIEWER.into());
+        details.prepare_workbench_details(None, WorkbenchTab::Summary);
+        assert!(details.shows_checks());
+        details.fetched_round = Some(0);
+        details.fetched_events = 10;
+        assert!(!app.details_are_stale(&details));
+        app.view.after = 11;
+        assert!(app.details_are_stale(&details));
     }
 }

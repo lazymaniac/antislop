@@ -27,8 +27,10 @@ mod pixmap;
 mod portrait;
 mod props;
 mod rooms;
+mod screen;
 mod screens;
 mod site;
+mod sky;
 mod stage;
 mod story;
 mod talk;
@@ -42,12 +44,16 @@ pub(super) use building::{
     roof_rows, rooms_across,
 };
 use building::{Floor, strip};
-use pixmap::{Pixels, Rgb};
+use pixmap::{CELL_H, CELL_W, Pixels, Rgb};
 use rooms::{Picture, Scene, State, Suite};
 use screens::Act;
+use sky::Sky;
 use stage::{Bubble, Stage};
 
 pub(in crate::lean::tui) use portrait::{RECEPTIONIST, Resident, receptionist, resident};
+#[cfg(test)]
+pub(in crate::lean::tui) use screen::evening;
+pub(in crate::lean::tui) use screen::{Scenery, frame_dialog};
 pub(in crate::lean::tui) use story::Tale;
 
 /// The column of a room where the tubes of its dependencies meet it, clear of
@@ -225,6 +231,21 @@ fn house_seed(view: &View) -> u64 {
     seed(session.unwrap_or_default())
 }
 
+/// The evening of a session over `width` by `height` cells.
+fn sky_over(view: &View, (width, height): (u16, u16), tick: u64) -> Sky {
+    Sky {
+        width: i32::from(width) * CELL_W as i32,
+        height: i32::from(height) * CELL_H as i32,
+        tick: small(tick),
+        seed: (house_seed(view) & 0xffff) as i32,
+    }
+}
+
+/// The tick as the pictures count it.
+fn small(tick: u64) -> i32 {
+    (tick % 10_000_000) as i32
+}
+
 /// A painted room and the step of the animation it shows.
 struct Painted {
     scene: Scene,
@@ -276,7 +297,7 @@ fn forget_unseen_rooms() {
 }
 
 /// One frame of the building.
-pub(super) struct Room<'a> {
+pub(in crate::lean::tui) struct Room<'a> {
     graph: &'a Graph,
     view: &'a View,
     theme: &'a Theme,
@@ -287,7 +308,7 @@ pub(super) struct Room<'a> {
 }
 
 impl<'a> Room<'a> {
-    pub(super) fn new(
+    pub(in crate::lean::tui) fn new(
         graph: &'a Graph,
         view: &'a View,
         theme: &'a Theme,
@@ -305,7 +326,7 @@ impl<'a> Room<'a> {
     }
 
     fn tick(&self) -> i32 {
-        (self.tick % 10_000_000) as i32
+        small(self.tick)
     }
 
     fn occupied(&self) -> impl Iterator<Item = (&'a Node, &'a WorkUnit)> {
@@ -323,19 +344,23 @@ impl<'a> Room<'a> {
         self.stage(canvas, relations).show(canvas, pixels);
     }
 
+    /// The town with the building in it, for a viewport `rows` rows high.
+    fn site(&self, rows: u16) -> site::Site<'a> {
+        // The sky goes on below a graph that ends above the viewport.
+        let size = (self.graph.width, self.graph.height.max(rows));
+        let sky = sky_over(self.view, size, self.tick);
+        let mut site = site::Site::new(&self.graph.building, sky);
+        site.score = score(self.view);
+        site.party = self.view.stage() == Phase::Done;
+        site
+    }
+
     /// Everything in the part of the building that `canvas` shows.
     fn stage(&self, canvas: &Canvas, relations: Relations) -> Stage {
         let mut stage = Stage::new(canvas);
         let seed = house_seed(self.view);
-        let building = &self.graph.building;
-        let size = (i32::from(self.graph.width), i32::from(self.graph.height));
-        // The sky goes on below a graph that ends above the viewport.
-        let size = (size.0, size.1.max(i32::from(canvas.height)));
-        let party = self.view.stage() == Phase::Done;
-        let mut site = site::Site::new(building, size, self.tick());
-        site.seed = (seed & 0xffff) as i32;
-        site.score = score(self.view);
-        site.party = party;
+        let site = self.site(canvas.height);
+        let party = site.party;
         site.paint(&mut stage.art);
         let briefs: Vec<_> = self
             .occupied()

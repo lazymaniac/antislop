@@ -1,6 +1,5 @@
 //! Release of the checkouts and branches a completed session allocated.
 use super::allocations::{Allocation, Names, entry_names};
-use crate::hash;
 use crate::lean::core::worktree::paths::worktree_directory;
 use crate::lean::*;
 use std::fs;
@@ -39,11 +38,7 @@ fn remove_keeping_history(project: &Path, path: &Path, outputs: &[String]) -> Re
 }
 
 fn delete_keeping_history(project: &Path, conversation: &str, branch: &str) -> Result<()> {
-    let history = format!(
-        "refs/antislop/session-history/{}/{}",
-        hash(conversation.as_bytes()),
-        hash(branch.as_bytes())
-    );
+    let history = git::session_history_ref(conversation, branch);
     git::ok(project, &["update-ref", &history, branch])?;
     git::delete_branch(project, branch)
 }

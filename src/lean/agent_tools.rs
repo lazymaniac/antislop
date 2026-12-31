@@ -84,7 +84,7 @@ impl Core {
             }
             "review" | "finish_turn" => self.finish_tool(conversation, role, turn, tool, args),
             "report_findings" | "confirm_findings" => self.judged_tool(turn, tool, args),
-            "ask_user" | "submit_requirements" | "open_code_review" => {
+            "ask_user" | "submit_requirements" | "start_code_review" => {
                 self.interview_tool(conversation, role, turn, tool, args)
             }
             "submit_reframing" => self.reframing_tool(conversation, role, turn, args),

@@ -66,9 +66,14 @@ The canvas shows the running job: orchestration, planning and each task with its
 worker and reviewer stages. It follows who works until you select a card; "Follow
 the agents" in the palette (`:`) lets it follow again. `m` or a right click opens
 the menu of a card, from which you also edit the graph: change, add, split, link, hold
-or retire a task. In the palette, "Graph style" turns the cards into the rooms of an
-office building, and antislop starts with that look from then on. Whoever you select
-there tells their story from the start, page by page; `[` and `]` turn the pages.
+or retire a task.
+
+In the palette, "Screen style" switches the whole screen to pixel art, and antislop
+starts with that look from then on. The cards become the rooms of an office building
+in the evening, and the header, the Workbench, the plan, the help and every dialog
+are drawn in the same style. It needs a terminal with color and Unicode. Whoever you
+select in the building tells their story from the start, page by page; `[` and `]`
+turn the pages.
 The pictures use the finest pixels where the terminal draws them itself. Inside
 Zellij, tmux or screen they use coarser ones, which every font has, because a phone
 may attach to the same session. "Pixels" in the palette switches between the two, for
@@ -169,7 +174,8 @@ with the scope, and confirming the scope takes them.
 
 A code review looks at code that already exists and lists findings, with the
 result of every check beside them. You choose what is reviewed, nothing starts
-before you confirm it, and you decide which findings get fixed.
+before you confirm it or ask for it in chat, and you decide which findings get
+fixed.
 
 Findings that agents report can be wrong or incomplete, also after a second agent
 has confirmed them. Read them as claims to check, and do not take a review
@@ -189,12 +195,16 @@ work on it at once](#who-works-on-it).
   first" opens the screen with the whole project already checked; "No, do not
   offer this again" removes it. `Esc` leaves it waiting. A repository is offered
   this once.
-- Ask in chat, before a scope is confirmed. The orchestrator fills in the review
-  screen with the scope you named and starts nothing. The screen opens by itself
-  when it would cover nothing and you have no unsent text; otherwise a notice
-  names `/review`. A request that also asks for changes, or asks for a
+- Ask in chat, before a scope is confirmed, for example "review the last commit
+  for security with 4 reviewers". The orchestrator reads the scope and the
+  settings from what you write and starts the review at once. What you do not
+  name is as usual for the scope, and it asks only when it cannot tell what you
+  mean. The screen opens by itself when it would cover nothing and you have no
+  unsent text; otherwise a notice names `/review`. `Ctrl+X` on the screen stops
+  the review. A session that already holds a review keeps it, and the new one
+  starts in a new session. A request that also asks for changes, or asks for a
   written report without a list of findings, runs as a planned task instead.
-  `antislop chat` has no review screen: it says what was prepared, and you can
+  `antislop chat` has no review screen: it says what was started, and you can
   ask there for the written report.
 
 ### Scope
@@ -586,7 +596,7 @@ switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
 the model picker becomes a full-area bounded window. Every action stays
 keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
-refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F2 detail pages,
+refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, Ctrl+L detail pages,
 `?` help from a detail page or a list) and pointer use is optional. Terminals
 below 12×5 show a minimum-size guard instead of the panel.
 
@@ -1010,8 +1020,9 @@ results it builds on. In detail:
 
 An agent CLI asks before it does something that its own settings do not allow, such
 as running a command or changing a file outside of its folder. You choose per
-session who answers, in the command palette (`:`): you (supervised, the default),
-the orchestrator (autonomous), or antislop itself (automatic).
+session who answers: you (supervised, the default), the orchestrator (autonomous),
+or antislop itself (automatic). The bottom row of the main screen shows it, for
+example `A approval: you`, and `A` or a click on it goes to the next one.
 
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
 execution. Automatic mode selects recognized one-time permissions directly,
@@ -1071,18 +1082,30 @@ decision's highlighted choice (a failed action takes `Alt+R` first).
 | `o` | switch session | `M` | agents of this goal |
 | `O` | open projects | `C` | configuration |
 | `y` | copy selection | `J` | what needs you, in every session |
-| `q` | quit; daemon work continues | | |
+| `q` | quit; daemon work continues | `A` | who decides approvals |
 
 Each screen adds a few keys, and a letter means the same on all of them:
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| `s` | write to the agent | `b` | side panel: agents, tasks or changed files |
-| `t` | its terminal | `[` `]` | previous / next round, page, file or plan |
-| `v` | its changes | `m` | menu of a card on the graph |
-| `c` | comment on what is selected | `W` | switch worker / reviewer |
-| `r` | resolve or reopen a comment | `V` | review of the change on screen |
-| `d` | delete a comment | `a` | accept the plan on screen |
+| `t` | terminal of the agent, where you write to it | `b` | side panel: agents, tasks or changed files |
+| `v` | its changes | `[` `]` | previous / next round, page, file or plan |
+| `c` | comment on what is selected | `m` | menu of a card on the graph |
+| `r` | resolve or reopen a comment | `W` | switch worker / reviewer |
+| `d` | delete a comment | `V` | review of the change on screen |
+| | | `a` | accept the plan on screen |
+
+There are two ways to tell an agent something, and a comment is a third thing:
+
+- In its terminal (`t`) you talk to the agent directly while it runs. A bar and the
+  line `Typing to …` show that it gets every key, also `Esc`, which can stop it.
+  `Ctrl+]` gives the keys back to antislop. The terminal of an agent that has finished
+  opens too: `t` starts its CLI again with the same session, in the files of that task.
+- A message (`i`) goes to the orchestrator. `Ctrl+R` picks another recipient, such
+  as an agent that has finished.
+- A comment (`c`) on an agent, a task or a check goes to the orchestrator, which
+  decides what to do about it. It stays on the list until somebody resolves it. A
+  comment on a line of the changes goes to the worker who wrote them.
 
 `Ctrl+S` in the plan sends your comments for review. What has no key is in the
 palette, such as splitting or zooming the Workbench, grouping the graph and a comment
@@ -1097,13 +1120,13 @@ restarts an orchestrator or planner that failed. The bottom row says which of
 these it does now.
 
 `J` lists the decisions, stopped agents and questions that wait for you in any
-session of the open projects, and jumps to the one you pick. `F9` opens the same
-list while you write; `[F9 Attention: n]` in the header shows how many wait.
+session of the open projects, and jumps to the one you pick. `Ctrl+G` opens the same
+list while you write; `[J Attention: n]` in the header shows how many wait.
 
 While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
 `Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
 further keys of its own, which its footer and `?` show, and the palette keeps plan acceptance,
-task editing, recovery, the choice of agents and approval mode one search away.
+task editing, recovery and the choice of agents one search away.
 
 A message to an agent of a finished task counts as a correction: the task starts
 again, and so does the finished work that builds on it. antislop asks before it

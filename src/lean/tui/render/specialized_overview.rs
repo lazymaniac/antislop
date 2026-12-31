@@ -1,6 +1,9 @@
 use super::super::*;
 use ratatui::layout::Margin;
 
+/// What the terminal of an earlier round shows until the user opens it.
+pub(super) const ENDED_ROUND: &str = "This round has ended · t opens its session again";
+
 /// What stands in for an agent's terminal while the runtime checks its result.
 #[derive(Clone, Copy, Default)]
 pub(super) struct TerminalStand<'a> {
@@ -8,6 +11,8 @@ pub(super) struct TerminalStand<'a> {
     pub check_log: Option<&'a std::path::Path>,
     /// The agent's turn runs, so a session may still appear.
     pub running: bool,
+    /// The agent that gets every key now.
+    pub typing_to: Option<&'a str>,
 }
 
 impl Details {
@@ -23,6 +28,7 @@ impl Details {
             notice,
             check_log,
             running,
+            typing_to,
         } = stand;
         if area.is_empty() {
             self.native_areas = [Rect::default(); 2];
@@ -33,7 +39,6 @@ impl Details {
         frame.render_widget(Block::default().style(theme.terminal()), area);
         let (inner, footer) = terminal_areas(area);
         self.native_areas[0] = inner;
-        let editing = std::mem::replace(&mut self.editing, false);
         let rendered = if let Some(log) = check_log {
             self.check_output.draw(frame, inner, log, theme);
             true
@@ -58,8 +63,14 @@ impl Details {
         }
         let error = error.filter(|_| rendered || inner.is_empty());
         let notice = notice.filter(|_| rendered);
-        frame.render_widget(terminal_footer(error, notice, theme), footer);
-        self.editing = editing;
+        frame.render_widget(terminal_footer(error, notice, typing_to, theme), footer);
+        if typing_to.is_some() && inner.x > area.x {
+            let bar = vec![Line::raw(theme.glyphs().bar); usize::from(inner.height)];
+            frame.render_widget(
+                Paragraph::new(bar).style(theme.accent()),
+                Rect::new(area.x, inner.y, 1, inner.height),
+            );
+        }
         self.text_area = content_area;
         self.scroll = content_scroll;
         self.native_areas[1] = Rect::default();
@@ -69,6 +80,22 @@ impl Details {
         let snapshot = self.native.get(key)?;
         let screen_error = || snapshot.screen.as_ref()?.error.as_deref();
         snapshot.error.as_deref().or_else(screen_error)
+    }
+
+    /// Why the panel shows no terminal.
+    fn missing_terminal(&self, key: &str) -> String {
+        if let Some(error) = self
+            .native
+            .get(key)
+            .and_then(|snapshot| snapshot.error.as_deref())
+        {
+            return error.to_owned();
+        }
+        if self.selected_round.is_some() {
+            ENDED_ROUND.into()
+        } else {
+            "Attaching terminal… · t tries again".into()
+        }
     }
 
     pub(super) fn draw_overview(
@@ -113,7 +140,17 @@ impl Details {
         if self.draw_native_panel(frame, key, panel, active, inner, theme) {
             return;
         }
-        self.draw_composer_panel(frame, key, panel, active, inner, theme);
+        if active {
+            self.text_area = inner;
+            self.scroll = 0;
+        }
+        let status = theme.clean(&self.missing_terminal(key));
+        frame.render_widget(
+            Paragraph::new(status)
+                .style(theme.dim())
+                .wrap(ratatui::widgets::Wrap { trim: true }),
+            inner,
+        );
     }
 
     fn draw_native_panel(
@@ -125,9 +162,6 @@ impl Details {
         inner: Rect,
         theme: &Theme,
     ) -> bool {
-        if self.editing {
-            return false;
-        }
         let Some(snapshot) = self.native.get(key) else {
             return false;
         };
@@ -151,64 +185,6 @@ impl Details {
         }
         true
     }
-
-    fn draw_composer_panel(
-        &mut self,
-        frame: &mut Frame,
-        key: &str,
-        panel: usize,
-        active: bool,
-        inner: Rect,
-        theme: &Theme,
-    ) {
-        if active {
-            self.text_area = inner;
-            self.scroll = 0;
-        }
-        let area = composer_status_area(inner);
-        let draft_key = (self.conversation_key(), self.draft_owner(key));
-        let drafts = self.drafts.borrow();
-        let composer = drafts.get(&draft_key);
-        let title = format!(
-            "To {} {} {} {}",
-            theme.glyphs().dot,
-            self.composer_recipient(key),
-            theme.glyphs().dot,
-            composer_mode_label(composer.map_or_else(Default::default, |composer| composer.mode))
-        );
-        let editor = super::composer::panel_editor_area(area);
-        let wrap_width = super::composer::panel_wrap_width(area);
-        self.input_width[panel] = wrap_width;
-        let status = composer_status(self, key, composer, active, theme);
-        let lines = composer
-            .map(|composer| wrap(&theme.clean(&composer.input.text), wrap_width))
-            .unwrap_or_default();
-        let cursor = composer.and_then(|composer| {
-            (active && self.editing && editor.width > 0 && editor.height > 0).then(|| {
-                let (column, row) = composer.input.visual_cursor(wrap_width);
-                let first_line = row.saturating_sub(usize::from(editor.height.saturating_sub(1)));
-                (column, row, first_line)
-            })
-        });
-        super::composer::draw_panel(
-            frame,
-            area,
-            super::composer::Panel {
-                title: &title,
-                status: &status,
-                lines: &lines,
-                focused: active && self.editing,
-                cursor,
-            },
-            theme,
-        );
-    }
-}
-
-fn composer_status_area(inner: Rect) -> Rect {
-    let [_, area] = Layout::vertical([Constraint::Min(1), Constraint::Length(7.min(inner.height))])
-        .areas(inner);
-    area
 }
 
 fn session_areas(keys: &[String], body: Rect) -> Vec<Rect> {
@@ -274,16 +250,31 @@ fn absent_terminal(
     Paragraph::new(format!(
         "{}{}",
         theme.clean(absent.unwrap_or("native session has not started")),
-        theme.chrome(" · t terminal · T retry · i direction")
+        theme.chrome(" · t tries again")
     ))
     .style(theme.dim())
 }
 
-fn terminal_footer(error: Option<&str>, notice: Option<&str>, theme: &Theme) -> Paragraph<'static> {
-    let (text, style) = match (error, notice) {
-        (Some(error), _) => (theme.clean(error).to_string(), theme.warning()),
-        (None, Some(notice)) => (theme.clean(notice).to_string(), theme.text()),
-        (None, None) => {
+fn terminal_footer(
+    error: Option<&str>,
+    notice: Option<&str>,
+    typing_to: Option<&str>,
+    theme: &Theme,
+) -> Paragraph<'static> {
+    let (text, style) = match (error, notice, typing_to) {
+        (Some(error), ..) => (theme.clean(error).to_string(), theme.warning()),
+        (None, Some(notice), _) => (theme.clean(notice).to_string(), theme.text()),
+        (None, None, Some(agent)) => {
+            let agent = theme.clean(agent);
+            let keys = format!("  Typing to {agent} · Ctrl+] return · Esc can stop the agent");
+            (
+                theme.chrome(&keys).to_string(),
+                theme
+                    .accent()
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+            )
+        }
+        (None, None, None) => {
             let keys = "  t focus terminal    PgUp scrollback    Ctrl+] return";
             (theme.chrome(keys).to_string(), theme.dim())
         }
@@ -304,7 +295,7 @@ fn native_status(
         .unwrap_or(if details.native_focus && active {
             "Ctrl+] preview"
         } else {
-            "t native input · i message · T retry"
+            "t native input"
         })
         .to_owned()
 }
@@ -321,80 +312,9 @@ fn draw_session_status(frame: &mut Frame, area: Rect, text: &str, theme: &Theme)
     );
 }
 
-fn composer_status(
-    details: &Details,
-    key: &str,
-    composer: Option<&super::super::details::Composer>,
-    active: bool,
-    theme: &Theme,
-) -> String {
-    if let Some(status) = primary_composer_status(composer, active && details.editing, theme) {
-        return status;
-    }
-    if let Some(error) = details
-        .native
-        .get(key)
-        .and_then(|snapshot| snapshot.error.as_deref())
-    {
-        return error.to_owned();
-    }
-    if details.history_unavailable {
-        return "No retained historical CLI snapshot; press L to open that earlier CLI session."
-            .into();
-    }
-    if details.selected_round.is_some() {
-        theme.chrome("Earlier round · L resume this session (read-only)")
-    } else {
-        theme.chrome("Attaching terminal… · T retry")
-    }
-}
-
-fn primary_composer_status(
-    composer: Option<&super::super::details::Composer>,
-    editing: bool,
-    theme: &Theme,
-) -> Option<String> {
-    let mode = composer.map_or_else(Default::default, |composer| composer.mode);
-    if let Some(composer) = composer {
-        if composer.sending {
-            return Some("Sending...".into());
-        }
-        if let Some(error) = &composer.error {
-            return Some(error.clone());
-        }
-    }
-    if editing {
-        return Some(theme.chrome(&format!(
-            "Enter {} · Ctrl+T mode · Alt+Enter newline · Esc navigation",
-            mode_label(mode)
-        )));
-    }
-    composer?.delivery.clone()
-}
-
-/// What Enter does with the message in `mode`.
-fn mode_label(mode: crate::lean::store::Delivery) -> &'static str {
-    use crate::lean::store::Delivery;
-    match mode {
-        Delivery::Queue => "queue for next turn",
-        Delivery::Steer => "steer the running turn",
-        Delivery::Interrupt => "interrupt and steer",
-    }
-}
-
-fn composer_mode_label(mode: crate::lean::store::Delivery) -> &'static str {
-    use crate::lean::store::Delivery;
-    match mode {
-        Delivery::Queue => "Queue",
-        Delivery::Steer => "Steer",
-        Delivery::Interrupt => "Interrupt",
-    }
-}
-
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
-    use crate::lean::store::Delivery;
 
     #[test]
     fn terminal_preview_preserves_content_scroll_and_excludes_inline_composer() {
@@ -506,25 +426,5 @@ mod delivery_tests {
             ..Default::default()
         };
         assert!(terminal_text(&mut details, running).contains(unreported));
-    }
-
-    #[test]
-    fn the_composer_says_how_enter_delivers_the_message() {
-        let mut composer = super::super::super::details::Composer::default();
-        let hint = |composer: &super::super::super::details::Composer| {
-            primary_composer_status(Some(composer), true, &Theme::new(true, false)).unwrap()
-        };
-        assert!(hint(&composer).starts_with("Enter queue for next turn · Ctrl+T mode"));
-        composer.mode = Delivery::Interrupt;
-        assert!(hint(&composer).starts_with("Enter interrupt and steer"));
-        assert_eq!(
-            primary_composer_status(None, true, &Theme::new(true, false)).as_deref(),
-            Some("Enter queue for next turn · Ctrl+T mode · Alt+Enter newline · Esc navigation")
-        );
-        composer.delivery = Some("steered into the running turn".into());
-        assert_eq!(
-            primary_composer_status(Some(&composer), false, &Theme::new(true, false)).as_deref(),
-            Some("steered into the running turn")
-        );
     }
 }

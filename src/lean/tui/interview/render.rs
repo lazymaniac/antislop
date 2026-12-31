@@ -1,5 +1,7 @@
 use super::super::view::wrap;
-use super::{Form, InputBuffer, Question, ScopeCache, ScopeCacheKey, ScopeWindow, Theme};
+use super::{
+    Form, InputBuffer, OWN_ANSWER_HINT, Question, ScopeCache, ScopeCacheKey, ScopeWindow, Theme,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -895,7 +897,7 @@ fn append_input_rows(
     theme: &Theme,
 ) {
     if input.is_empty() {
-        rows.push(Line::styled("Type a different answer here…", theme.dim()));
+        rows.push(Line::styled(OWN_ANSWER_HINT, theme.dim()));
     } else {
         rows.extend(
             super::super::visual_text_lines(&input.text, width)

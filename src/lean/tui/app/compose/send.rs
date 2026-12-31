@@ -132,77 +132,8 @@ impl CommentSend {
     }
 }
 
-pub(super) struct AgentMessageTarget {
-    pub(super) conversation: ConversationKey,
-    pub(super) recipient: String,
-    pub(super) addressed: String,
-    pub(super) plan: Option<String>,
-    pub(super) expected_run: Option<String>,
-    pub(super) expected_round: Option<u32>,
-    pub(super) delivery: crate::lean::store::Delivery,
-}
-
-pub(super) struct AgentMessageSend {
-    pub(super) client: Client,
-    pub(super) updates: UpdateSender,
-    pub(super) target: AgentMessageTarget,
-    pub(super) operation: String,
-    pub(super) text: String,
-    pub(super) broadcast: Option<Vec<crate::lean::store::AgentMessage>>,
-}
-
-impl AgentMessageSend {
-    pub(super) fn spawn(self) {
-        std::thread::spawn(move || self.send());
-    }
-
-    fn send(self) {
-        let result = if let Some(messages) = self.broadcast {
-            send_addressed_deliveries(&self.client, messages)
-        } else if self.target.recipient == "all"
-            && self.target.delivery == crate::lean::store::Delivery::Queue
-        {
-            self.client
-                .call(&Request::Conversation(
-                    crate::lean::daemon::ConversationRequest::Send {
-                        conversation: self.target.conversation.conversation.clone(),
-                        operation_id: Some(self.operation.clone()),
-                        text: self.text.clone(),
-                        to: Some("all".into()),
-                        images: Vec::new(),
-                    },
-                ))
-                .map_err(|error| error.to_string())
-        } else {
-            self.client
-                .call(&Request::Conversation(
-                    crate::lean::daemon::ConversationRequest::SendToAgent {
-                        message: crate::lean::store::AgentMessage {
-                            conversation: self.target.conversation.conversation.clone(),
-                            plan: self.target.plan,
-                            recipient: self.target.addressed,
-                            operation_id: self.operation.clone(),
-                            expected_round: self.target.expected_round,
-                            expected_run: self.target.expected_run,
-                            delivery: self.target.delivery,
-                            text: self.text.clone(),
-                        },
-                    },
-                ))
-                .map_err(|error| error.to_string())
-        };
-        let _ = self.updates.send(Update::AgentMessage {
-            conversation: self.target.conversation,
-            recipient: self.target.recipient,
-            operation: self.operation,
-            text: self.text,
-            result,
-        });
-    }
-}
-
 /// Who a message goes to and what it says.
-pub(super) fn address(text: &str) -> (&str, &str) {
+pub(in crate::lean::tui) fn address(text: &str) -> (&str, &str) {
     text.strip_prefix('@')
         .and_then(|rest| rest.split_once(char::is_whitespace))
         .unwrap_or((ORCHESTRATOR, text))

@@ -368,7 +368,7 @@ mod approvals;
 mod operations;
 pub(in crate::lean) mod parked_turns;
 mod pauses;
-pub(in crate::lean) use approvals::{AUTOMATIC, AUTONOMOUS, ApprovalRequest};
+pub(in crate::lean) use approvals::{AUTOMATIC, AUTONOMOUS, ApprovalRequest, SUPERVISED};
 mod comment_mail_state;
 mod comments_and_mail;
 pub(in crate::lean) use comments_and_mail::CommentAnchor;

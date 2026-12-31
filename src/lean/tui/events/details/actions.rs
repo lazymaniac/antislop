@@ -8,7 +8,7 @@ impl App {
         if self.details_close_or_search(key) {
             return true;
         }
-        if (plain && self.details_comment_status(key)) || self.details_overview_key(key, plain) {
+        if plain && self.details_comment_status(key) {
             return true;
         }
         if plain && key.code == KeyCode::Char('u') {
@@ -31,7 +31,6 @@ impl App {
             return true;
         }
         let missing = match key.code {
-            KeyCode::Char('L' | 'T') => true,
             KeyCode::Char('e') => !self
                 .details
                 .as_ref()
@@ -121,60 +120,6 @@ impl App {
             }
             _ => false,
         }
-    }
-
-    fn details_overview_key(&mut self, key: KeyEvent, plain: bool) -> bool {
-        self.details_resume_round(key, plain)
-            || self.details_retry_native(key, plain)
-            || self.details_start_composer(key, plain)
-    }
-
-    fn details_resume_round(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if key.code != KeyCode::Char('L') || !details.overview() || !plain {
-            return false;
-        }
-        if details.selected_round.is_none() {
-            self.notice = Some("✗ select an earlier round with [ before resuming it".into());
-        } else {
-            details.resume_round = true;
-        }
-        true
-    }
-
-    fn details_retry_native(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let Some(details) = &self.details else {
-            return false;
-        };
-        if key.code != KeyCode::Char('T') || !details.overview() || !plain {
-            return false;
-        }
-        self.native_retry();
-        true
-    }
-
-    fn details_start_composer(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let overview = self.details.as_ref().is_some_and(Details::overview);
-        if key.code != KeyCode::Char('i') || !overview || !plain {
-            return false;
-        }
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if details.key == "conversation"
-            || details.selected_round.is_some()
-            || (details.task_id().is_some() && details.task_uuid.is_none())
-        {
-            return false;
-        }
-        details.editing = true;
-        let key = details.composer_key();
-        details.drafts.borrow_mut().entry(key).or_default();
-        self.enter_composer();
-        self.rearm_dismissed_decision();
-        true
     }
 
     fn details_open_comment(&mut self) {

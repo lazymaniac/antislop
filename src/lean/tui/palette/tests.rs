@@ -18,10 +18,10 @@ fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
 fn typing_narrows_commands_by_every_word() {
     let view = View::default();
     let mut picker = Picker::new(Kind::Commands);
-    picker.query = "approvals orchestrator".into();
+    picker.query = "style office".into();
     let items = picker.items(&view);
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].1, Action::Run(Command::ApprovalsAutonomous));
+    assert_eq!(items[0].1, Action::Run(Command::ToggleOfficeView));
 }
 
 #[test]
@@ -34,9 +34,6 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
     assert_eq!(
         actions,
         [
-            Action::Run(Command::ApprovalsSupervised),
-            Action::Run(Command::ApprovalsAutonomous),
-            Action::Run(Command::ApprovalsAutomatic),
             Action::Run(Command::ConversationDetails),
             Action::Run(Command::CodeReview),
             Action::Run(Command::TakeControl),
@@ -50,7 +47,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::Attention),
         ]
     );
-    assert_eq!(COMMANDS.len(), 14);
+    assert_eq!(COMMANDS.len(), 11);
     assert!(
         Help::Chat
             .lines_for_width(100)
@@ -98,7 +95,6 @@ fn typed_commands_are_selectable_from_the_palette() {
         ("hold", Command::HoldTask),
         ("retire", Command::RetireTask),
         ("link", Command::LinkTask),
-        ("steer", Command::SteerAgent),
         ("follow", Command::FocusNext(None)),
         ("group", Command::GroupGraph),
         ("split view", Command::SplitView),
@@ -392,7 +388,7 @@ fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
     let theme = crate::lean::tui::theme::Theme::new(true, false);
     let mut picker = Picker::new(Kind::Commands);
     let items = picker.items(&view);
-    assert_eq!(items.len(), 14);
+    assert_eq!(items.len(), 11);
     picker.selected = items.len() - 1;
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal
@@ -408,7 +404,7 @@ fn picker_on_a_tall_terminal_renders_all_core_commands_and_a_filtered_list() {
     let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
     assert!(cursor_x < 160 && cursor_y < 50);
 
-    picker.query = "approvals orchestrator".into();
+    picker.query = "style office".into();
     picker.selected = 0;
     let filtered = picker.items(&view);
     assert_eq!(filtered.len(), 1);
@@ -466,7 +462,7 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
         let rows = buffer_rows(buffer);
         assert!(rows[1].contains("STATUS"), "status row: {rows:?}");
         assert!(rows[2].contains(">"), "query row: {rows:?}");
-        assert!(rows[3].contains("Appro"), "selected row: {rows:?}");
+        assert!(rows[3].contains("Conver"), "selected row: {rows:?}");
         assert!(
             (0..12).any(|x| {
                 let cell = &buffer[(x, 3)];
@@ -503,7 +499,7 @@ fn picker_tiny_frames_keep_the_selected_item_and_bound_the_cursor() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let rows = buffer_rows(buffer);
-    assert!(rows.iter().any(|row| row.contains("Graph")), "{rows:?}");
+    assert!(rows.iter().any(|row| row.contains("Notif")), "{rows:?}");
     let (cursor_x, cursor_y) = terminal.get_cursor_position().unwrap().into();
     assert!(cursor_x < 10 && cursor_y < 4);
 
@@ -688,11 +684,11 @@ fn a_wide_help_box_wraps_a_long_description_under_its_column() {
 fn workbench_help_documents_navigation_and_native_key_ownership() {
     let help = Help::Details.lines_for_width(200).join("\n");
     for entry in [
-        "Shift+Left/Right",
-        "Tab/Shift+Tab",
+        "previous / next Workbench tab",
+        "move in the list of agents",
         "side panel: show, hide",
         "Alt+Up/Down",
-        "pin terminal owner",
+        "keep this terminal while you browse",
         "Alt+Left/Right",
         "Ctrl+]",
         "command palette",
@@ -767,7 +763,7 @@ fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
             let buffer = terminal.backend().buffer();
             text.extend(buffer.content.iter().map(|cell| cell.symbol()));
         }
-        for entry in ["Ctrl+R", "discards", "F2", "optional"] {
+        for entry in ["Ctrl+R", "discards", "Ctrl+L", "optional"] {
             assert!(
                 text.contains(entry),
                 "{entry} not reachable at {width}x{height}: {text}"

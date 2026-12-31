@@ -3,27 +3,6 @@ use super::super::review::ReviewScreen;
 use super::super::*;
 
 impl App {
-    pub(super) fn apply_agent_message(
-        &mut self,
-        conversation: ConversationKey,
-        recipient: String,
-        operation: String,
-        text: String,
-        result: std::result::Result<Value, String>,
-    ) {
-        let receipt_view = (conversation == self.active_conversation_key()).then_some(&self.view);
-        let mut drafts = self.agent_drafts.borrow_mut();
-        let composer = drafts.entry((conversation, recipient)).or_default();
-        if composer.operation.as_ref() != Some(&operation) {
-            return;
-        }
-        composer.sending = false;
-        match result {
-            Ok(receipt) => apply_agent_receipt(composer, &text, receipt, receipt_view),
-            Err(error) => composer.error = Some(error),
-        }
-    }
-
     pub(super) fn apply_interview_result(
         &mut self,
         conversation: ConversationKey,
@@ -314,46 +293,4 @@ fn preserve_background_comment(
         state.comment_draft_anchors.remove(&key);
     }
     state.failed_comment = Some(editor);
-}
-
-fn apply_agent_receipt(
-    composer: &mut details::Composer,
-    text: &str,
-    receipt: Value,
-    view: Option<&View>,
-) {
-    composer.mail = receipt["mail"].as_u64();
-    composer.delivery = Some(receipt["state"].as_str().unwrap_or("queued").to_owned());
-    if composer
-        .mail
-        .is_some_and(|id| composer.delivery_receipts.contains(&id))
-    {
-        composer.delivery = Some("delivered".into());
-    }
-    if view.is_some_and(|view| receipt_is_delivered(composer, view)) {
-        composer.delivery = Some("delivered".into());
-    }
-    if composer.input.text == text {
-        composer.input.clear();
-    }
-    composer.operation = None;
-    composer.error = pending_delivery_error(composer);
-    composer.delivery_receipts.clear();
-}
-
-fn receipt_is_delivered(composer: &details::Composer, view: &View) -> bool {
-    view.messages.iter().any(|message| {
-        composer.mail.is_some_and(|id| message.id == id.to_string()) && message.state == "delivered"
-    })
-}
-
-fn pending_delivery_error(composer: &details::Composer) -> Option<String> {
-    composer
-        .delivery_failure
-        .as_ref()
-        .filter(|(ids, _)| {
-            composer.mail.is_some_and(|mail| ids.contains(&mail))
-                && composer.delivery.as_deref() != Some("delivered")
-        })
-        .map(|(_, error)| error.clone())
 }

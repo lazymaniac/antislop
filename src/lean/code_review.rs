@@ -26,7 +26,7 @@ mod size;
 mod topic;
 
 pub use agent_work::{AgentWork, Step};
-pub use choices::{Choices, DEFAULT_REVIEWERS};
+pub use choices::{Choices, DEFAULT_REVIEWERS, Wishes};
 pub use filter::{admits, mentions};
 pub(in crate::lean) use fix::{
     FixScope, confirmed_fix, fix_plan_refusal, fix_planning_rules, plan_names_finding,

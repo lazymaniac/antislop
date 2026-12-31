@@ -15,6 +15,9 @@ mod agent;
 mod fix;
 mod requested;
 
+const IN_NEW_SESSION: &str = "Started in a new session.";
+const STARTED_ELSEWHERE: &str = "✓ the code review started in a new session";
+
 impl App {
     /// Opens the session's review screen as it was left.
     pub(in crate::lean::tui) fn open_code_review(&mut self) {
@@ -29,10 +32,7 @@ impl App {
         let screen = self.review.get_or_insert_default();
         screen.visible = true;
         screen.reopen_fix();
-        let requested = self.view.requested_review.as_ref();
-        let act = requested.map_or(Act::None, |found| screen.adopt(found, self.view.paused));
         self.read_code_review();
-        self.perform_review(act);
     }
 
     /// What was answered while another session was shown asked no further, so
@@ -335,7 +335,7 @@ impl App {
             Some(failure) => screen.take_over(failure, started.review),
             None => {
                 screen.started(started.review);
-                screen.hint = Some("Started in a new session.".into());
+                screen.hint = Some(IN_NEW_SESSION.into());
                 Act::Read
             }
         };
@@ -350,7 +350,7 @@ fn left_notice(started: &Started) -> &'static str {
             "✗ reply lost; a code review may run in a new session"
         }
         Some(_) => "✗ no code review started; check the scope in the new session",
-        None => "✓ the code review started in a new session",
+        None => STARTED_ELSEWHERE,
     }
 }
 

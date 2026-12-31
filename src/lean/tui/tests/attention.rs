@@ -1,9 +1,7 @@
 use super::*;
 use crate::lean::daemon::Client;
 use crate::lean::terminal::Input;
-use crate::lean::tui::{
-    App, InputBuffer, Kind, Picker, Update, details::Composer, workspace::ProjectConn,
-};
+use crate::lean::tui::{App, InputBuffer, Kind, Picker, Update, workspace::ProjectConn};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 
@@ -467,15 +465,6 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
             answer: "allow".into(),
         },
     );
-    app.agent_drafts.borrow_mut().insert(
-        (key_a.clone(), "orchestrator".into()),
-        Composer {
-            sending: true,
-            operation: Some("mail-op-a".into()),
-            address: Some("orchestrator".into()),
-            ..Default::default()
-        },
-    );
     app.history_bounds
         .entry(key_a.clone())
         .or_default()
@@ -633,15 +622,7 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
         Some(Submit::Failed { error, .. }) if error == "A refused"
     ));
     assert_eq!(
-        app.agent_drafts.borrow()[&(key_a.clone(), "orchestrator".into())]
-            .delivery
-            .as_deref(),
-        Some("delivered")
-    );
-    assert_eq!(
-        app.agent_drafts.borrow()[&(key_a.clone(), "orchestrator".into())]
-            .input
-            .text,
+        app.undelivered[&(key_a.clone(), "orchestrator".into())],
         "recovered A"
     );
 

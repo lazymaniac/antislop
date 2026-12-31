@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::code_review::Scope;
+use crate::lean::code_review::{Choices, Scope};
 
 impl Core {
     pub(in crate::lean) fn require_open_agent_turn(
@@ -155,7 +155,14 @@ impl Core {
             self.require_refused_plan(conversation, args)?;
         }
         let args = self.default_audit_ref(conversation, turn, role, args)?;
-        let result = turn_result::tool_result(tool, &args)?;
+        let mut result = turn_result::tool_result(tool, &args)?;
+        if role == PLAN_REVIEWER {
+            let checks = tasks::plan_obligations();
+            result.validate_checks(&checks)?;
+            if let TurnResult::Review { verdict, .. } = &mut result {
+                tasks::settle(verdict, &checks);
+            }
+        }
         if let TurnResult::Report { audit_response, .. } = &result {
             if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
                 let report = self.plan_report_for_turn(conversation, turn)?;
@@ -229,7 +236,7 @@ impl Core {
     }
 
     pub(super) fn interview_tool(
-        &self,
+        self: &Arc<Self>,
         conversation: &str,
         role: &str,
         turn: &str,
@@ -244,8 +251,13 @@ impl Core {
             question.id = format!("{PLANNER_DECISION_PREFIX}{turn}-{}", question.id);
         }
         match &result {
-            TurnResult::CodeReviewRequest { scope, note } => {
-                self.request_code_review(conversation, turn, scope, note, &result)
+            TurnResult::CodeReviewRequest {
+                scope,
+                wishes,
+                note,
+            } => {
+                let asked = (scope, wishes.choices(scope), note.as_str());
+                self.review_tool(conversation, turn, asked, &result)
             }
             _ => self.record_result(turn, result),
         }
@@ -265,34 +277,45 @@ impl Core {
             _ => orchestrator && interviewing,
         };
         require(allowed, "the tool is unavailable for this role or phase")?;
-        if orchestrator && interviewing {
+        // The user said what to review; there is no work to deepen first.
+        if orchestrator && interviewing && tool != "start_code_review" {
             require(
                 !self.reframing_eligible_turn(conversation, turn)?,
-                "a work request is reframed first: call submit_reframing, or finish_turn for an information-only answer",
+                "a work request is reframed first: call submit_reframing, start_code_review for a review of code, or finish_turn for an information-only answer",
             )?;
         }
         Ok(())
     }
 
-    /// Resolves the scope at once, so that the agent can ask the user about a
-    /// refused one, and hands it to the review screen.
-    fn request_code_review(
-        &self,
+    /// Starts the review within the turn, so that the agent can ask the user
+    /// about a refused scope. A repeated call starts no second one.
+    fn review_tool(
+        self: &Arc<Self>,
         conversation: &str,
         turn: &str,
-        scope: &Scope,
-        note: &str,
+        (scope, choices, note): (&Scope, Choices, &str),
         result: &TurnResult,
     ) -> Result<Value> {
-        self.resolve_review_scope(conversation, scope)?;
-        let recorded = self.record_result(turn, result.clone())?;
+        let lock = self.locks.turn(conversation, "start-code-review");
+        let _one = lock.lock().expect("start code review mutex");
+        if self.store.turn_result(turn)?.is_some() {
+            return self.record_result(turn, result.clone());
+        }
+        let started = self.start_asked_review(conversation, scope, choices)?;
+        let moved = started.conversation != conversation;
+        let holder = self.store.conversation(&started.conversation)?;
         self.store.append_event(
             conversation,
             Some(turn),
             None,
-            "code_review_requested",
-            &json!({"scope": scope, "note": note}),
+            "code_review_started",
+            &json!({
+                "scope": scope,
+                "note": note,
+                "review": started.review,
+                "moved_to": moved.then(|| json!({"conversation": holder.id, "project": holder.project})),
+            }),
         )?;
-        Ok(recorded)
+        self.record_result(turn, result.clone())
     }
 }

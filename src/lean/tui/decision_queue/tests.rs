@@ -3,7 +3,7 @@ use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket
 use crate::lean::tui::render::direction::Action;
 use crate::lean::tui::tests::{
     approval_requested, chat_app_with_a_queued_approval, event, frame_text,
-    interview_question_event, key_press as key, raised,
+    interview_question_event, key_ctrl, key_press as key, raised,
 };
 use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::workspace::ProjectConn;
@@ -4585,7 +4585,7 @@ fn attention_app(target: Target, loading: bool) -> (App, UpdateReceiver) {
 }
 
 fn jump_by_enter(app: &mut App) {
-    assert!(app.key(key(KeyCode::F(9))));
+    assert!(app.key(key_ctrl('g')));
     assert!(app.key(key(KeyCode::Enter)));
     assert!(app.attention_list.is_none(), "{:?}", app.notice);
 }
@@ -4729,7 +4729,7 @@ fn a_problem_row_arms_no_jump_guard() {
         serial,
         reply: Err("E_BUSY".into()),
     });
-    assert!(app.key(key(KeyCode::F(9))));
+    assert!(app.key(key_ctrl('g')));
     assert!(app.key(key(KeyCode::Up)));
     assert!(app.key(key(KeyCode::Enter)));
     assert!(app.attention_list.is_some() && app.jump_guard.is_none());
@@ -4859,7 +4859,7 @@ fn takes_a_choice(app: &App, target: Target, cell: (u16, u16)) -> bool {
 
 /// Clicks the list row of the entry under test, and returns that cell.
 fn click_entry(app: &mut App, size: (u16, u16)) -> (u16, u16) {
-    assert!(app.key(key(KeyCode::F(9))));
+    assert!(app.key(key_ctrl('g')));
     let rows = draw_at(app, size, &Theme::new(true, false));
     let row = rows
         .iter()

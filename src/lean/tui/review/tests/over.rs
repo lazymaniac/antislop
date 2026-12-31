@@ -4,6 +4,7 @@ use super::*;
 use crate::lean::tui::Screen;
 use crate::lean::tui::input_owner::{InputKind, InputOwner};
 use crate::lean::tui::review::Started;
+use crate::lean::tui::tests::key_ctrl;
 use crate::lean::tui::theme::Theme;
 use ratatui::{Terminal, backend::TestBackend};
 
@@ -61,7 +62,7 @@ fn a_field_under_the_attention_list_shows_no_cursor() {
     let mut app = opened();
     focus_path(&mut app);
     assert_ne!(cursor(&mut app), (0, 0));
-    app.key(key_press(KeyCode::F(9)));
+    app.key(key_ctrl('g'));
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Attention);
     assert_eq!(cursor(&mut app), (0, 0));
 }

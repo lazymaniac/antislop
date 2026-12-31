@@ -22,9 +22,9 @@ pub(super) const LONG_BADGE_FROM: u16 = 60;
 pub(super) fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
     let queue = app.attention_queue();
     let label = if area.width >= LONG_BADGE_FROM {
-        format!("[F9 Attention: {}]", queue.mark(true))
+        format!("[J Attention: {}]", queue.mark(true))
     } else {
-        format!("F9 Attn:{}", queue.mark(false))
+        format!("J Attn:{}", queue.mark(false))
     };
     let style = if queue.uncertain() {
         theme.warning()
@@ -111,6 +111,8 @@ pub(super) fn brand(
     if area.is_empty() {
         return None;
     }
+    let lit = app.scenery.hang_name(area, theme);
+    let mark = lit.unwrap_or("> antislop  ".len() as u16);
     // A narrow header has a third row free; a wide one has room beside the
     // session's status.
     if area.height > 2 {
@@ -208,7 +210,7 @@ pub(super) fn brand(
             app.brand_actions.push((hit, command));
         }
     }
-    let available = usize::from(left_width.saturating_sub(12));
+    let available = usize::from(left_width.saturating_sub(mark));
     // Reserve room for both identities when possible, while short names leave
     // all remaining space for the other label.
     let project_width = if available >= 4 {
@@ -226,6 +228,10 @@ pub(super) fn brand(
         Span::styled("> ", theme.accent()),
         Span::styled("antislop", theme.text()),
     ];
+    if lit.is_some() {
+        // The name hangs there in lights.
+        spans = vec![Span::raw(" ".repeat(usize::from(mark - 2)))];
+    }
     if !project.is_empty() {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(
@@ -233,7 +239,7 @@ pub(super) fn brand(
             theme.text().add_modifier(Modifier::UNDERLINED),
         ));
         app.brand_actions.push((
-            Rect::new(area.x + 12, area.y, project.width() as u16, 1),
+            Rect::new(area.x + mark, area.y, project.width() as u16, 1),
             Command::Projects,
         ));
     }
@@ -258,21 +264,19 @@ pub(super) fn brand(
     right
 }
 
+/// What the empty message field suggests writing.
+pub(super) const DIRECTION_HINT: &str = "Give direction, change scope, ask a question…";
+
 pub(super) fn direction(
     frame: &mut Frame,
     area: Rect,
-    session: bool,
     failure: Option<&str>,
+    typing_to: Option<&str>,
     theme: &Theme,
 ) {
     if area.is_empty() {
         return;
     }
-    let label = if session {
-        "Give direction, change scope, ask a question…"
-    } else {
-        "Give direction to this task…"
-    };
     frame.render_widget(Block::default().style(theme.raised()), area);
     let y = area.y + u16::from(area.height >= 3);
     let padding = u16::from(area.width >= 20) * 2;
@@ -283,11 +287,20 @@ pub(super) fn direction(
             theme.fit(&theme.clean(failure), usize::from(available)),
             theme.error(),
         )
+    } else if let Some(agent) = typing_to {
+        let keys = format!("Your keys go to {} · Ctrl+] return", theme.clean(agent));
+        Line::styled(
+            theme.fit(&theme.chrome(&keys), usize::from(width)),
+            theme.accent(),
+        )
     } else {
         Line::from(vec![
             Span::styled(":  ", theme.accent()),
             Span::styled(
-                theme.fit(&theme.chrome(label), usize::from(width.saturating_sub(12))),
+                theme.fit(
+                    &theme.chrome(DIRECTION_HINT),
+                    usize::from(width.saturating_sub(12)),
+                ),
                 theme.dim(),
             ),
         ])
@@ -296,7 +309,7 @@ pub(super) fn direction(
         Paragraph::new(line),
         Rect::new(area.x + padding, y, width, 1),
     );
-    if width >= 24 {
+    if width >= 24 && typing_to.is_none() {
         frame.render_widget(
             Paragraph::new("i type").style(theme.text()),
             Rect::new(area.right().saturating_sub(padding + 6), y, 6, 1),
@@ -323,6 +336,7 @@ pub(super) fn keybar(
             break;
         }
         let hit = Rect::new(x, area.y, width, 1);
+        app.scenery.name_key(hit, &label);
         frame.render_widget(Paragraph::new(label).style(theme.dim()), hit);
         let prints = matches!(code, KeyCode::Char(_))
             && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);

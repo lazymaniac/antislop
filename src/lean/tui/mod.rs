@@ -9,7 +9,7 @@ mod app {
     mod agent_choice;
     pub(super) mod attention_jump;
     mod commands;
-    mod compose;
+    pub(super) mod compose;
     pub(super) mod confirm;
     mod conversation;
     mod diff;

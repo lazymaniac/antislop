@@ -1,8 +1,6 @@
 use super::super::{dashboard, document, native_view};
 use super::*;
 use crate::lean::store::SessionInfo;
-use crate::lean::tui::ConversationKey;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -166,24 +164,6 @@ impl LayoutCache {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Composer {
-    pub input: super::super::InputBuffer,
-    pub sending: bool,
-    pub operation: Option<String>,
-    pub error: Option<String>,
-    pub sent_text: Option<String>,
-    pub mail: Option<u64>,
-    pub delivery: Option<String>,
-    pub delivery_receipts: Vec<u64>,
-    pub delivery_failure: Option<(Vec<u64>, String)>,
-    pub address: Option<String>,
-    /// How the next message reaches an agent in the middle of a turn.
-    pub mode: crate::lean::store::Delivery,
-}
-
-pub type Drafts = Rc<RefCell<HashMap<(ConversationKey, String), Composer>>>;
-
-#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Details {
     pub native: HashMap<String, native_view::Snapshot>,
     pub native_focus: bool,
@@ -223,9 +203,6 @@ pub struct Details {
     pub task_uuid: Option<String>,
     pub daemon: PathBuf,
     pub conversation: String,
-    pub drafts: Drafts,
-    pub editing: bool,
-    pub input_width: [usize; 2],
     pub key: String,
     /// Legacy standalone selection; ignored while a Workbench tab is supplied.
     pub tab: usize,

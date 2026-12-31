@@ -570,7 +570,7 @@ impl FlowEditor {
         let border = if matches!(self.mode, FlowEditMode::Retire { .. }) {
             theme.warning()
         } else {
-            theme.separator(true)
+            theme.frame()
         };
         let block = Block::default()
             .borders(Borders::ALL)

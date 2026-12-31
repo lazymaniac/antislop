@@ -63,7 +63,7 @@ fn stop_reason<'a>(view: &'a View, task: &'a TaskRow) -> Option<&'a str> {
     full.or(task.reason.as_ref()).map(String::as_str)
 }
 
-fn reason_lines(reason: &str) -> Vec<(Style, String)> {
+pub(super) fn reason_lines(reason: &str) -> Vec<(Style, String)> {
     let reason = format!("Reason: {reason}");
     reason.lines().map(|line| plain(line.to_owned())).collect()
 }

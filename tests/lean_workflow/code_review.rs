@@ -1,4 +1,4 @@
-//! A review asked for in chat goes to the review screen.
+//! A review asked for in chat starts at once, with the settings named there.
 
 use super::{common, shim_records, support};
 use antislop::lean::daemon::{ControlRequest, ConversationRequest, HistoryRequest, Request};
@@ -13,10 +13,8 @@ const ORCHESTRATOR: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 prompt = sys.argv[-1]
 def review(scope):
-    return '```code_review\n' + json.dumps({'scope': scope, 'note': 'The last commit.'}) + '\n```'
-if 'Then call submit_reframing' in prompt:
-    answer = '```reframing\n' + json.dumps({k: 'none' for k in ['expert_contrast', 'rawest_material', 'methods_and_tools', 'independent_evidence', 'reframed_request']}) + '\n```'
-elif 'open_code_review was refused' in prompt:
+    return '```code_review\n' + json.dumps({'scope': scope, 'looks_for': 'both', 'reviewers': 2, 'note': 'The last commit.'}) + '\n```'
+if 'start_code_review was refused' in prompt:
     answer = review({'commit': 'HEAD'})
 else:
     answer = review({'paths': ['nowhere.rs']})
@@ -103,40 +101,38 @@ fn of_kind<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// The refused scope went back to the agent within the turn that then
-/// recorded the request.
-fn assert_recorded_after_a_refusal(daemon: &Daemon, root: &Path, conversation: &str) {
+/// The refused scope went back to the agent within the turn that then started
+/// the review. Returns what the event says of it.
+fn started_after_a_refusal(daemon: &Daemon, root: &Path, conversation: &str) -> Value {
     let rejections = shim_records(root, ".rejections");
-    let [refused] = rejections.as_slice() else {
-        panic!("{rejections:?}");
-    };
+    let refused = rejections.last().expect("a refused scope");
     let reason = refused["error"].as_str().unwrap();
     assert!(
         reason.contains("path `nowhere.rs` matches no file"),
         "{reason}"
     );
-
     let events = daemon.events(conversation);
-    let [requested] = of_kind(&events, "code_review_requested")[..] else {
-        panic!("{events:?}");
-    };
-    assert_eq!(requested["turn_id"], refused["turn"]);
-    assert_eq!(
-        requested["payload"],
-        json!({"scope": {"commit": "HEAD"}, "note": "The last commit."})
-    );
+    let started = of_kind(&events, "code_review_started");
+    let started = started.last().expect("a started review");
+    assert_eq!(started["turn_id"], refused["turn"]);
+    let payload = started["payload"].clone();
+    assert_eq!(payload["scope"], json!({"commit": "HEAD"}));
+    payload
 }
 
-fn assert_no_review_started(daemon: &Daemon, conversation: &str) {
-    assert!(of_kind(&daemon.events(conversation), "code_review_progress").is_empty());
+/// The session holds the review that the event names.
+fn assert_holds(daemon: &Daemon, conversation: &str, started: &Value) {
     let review = daemon.ask(ConversationRequest::CodeReview {
         conversation: conversation.into(),
     });
-    assert_eq!(review, Value::Null);
+    assert_eq!(review["review"], started["review"], "{review}");
+    assert_eq!(review["scope"], json!({"commit": "HEAD"}));
+    let choices = json!({"reviewers": 2, "trifles": true, "topic": "both"});
+    assert_eq!(review["choices"], choices);
 }
 
 #[test]
-fn a_review_asked_for_in_chat_prepares_the_screen_and_starts_no_review() {
+fn a_review_asked_for_in_chat_starts_and_the_next_one_gets_a_new_session() {
     let directory = common::tempdir();
     let root = directory.path().canonicalize().unwrap();
     let project = project(&root);
@@ -146,9 +142,16 @@ fn a_review_asked_for_in_chat_prepares_the_screen_and_starts_no_review() {
     let conversation = session["id"].as_str().unwrap();
 
     daemon.send(conversation, "Review the last commit");
-    let launches = shim_records(&root, ".launches");
-    let offered = |launch: &Value| launch["tools"].to_string().contains("open_code_review");
-    assert!(launches.iter().any(offered), "{launches:?}");
-    assert_recorded_after_a_refusal(&daemon, &root, conversation);
-    assert_no_review_started(&daemon, conversation);
+    let first = started_after_a_refusal(&daemon, &root, conversation);
+    assert_eq!(first["moved_to"], Value::Null);
+    assert_holds(&daemon, conversation, &first);
+    let reframed = of_kind(&daemon.events(conversation), "interview_reframing").len();
+    assert_eq!(reframed, 0, "a review is not reframed");
+
+    daemon.send(conversation, "Review it once more");
+    let second = started_after_a_refusal(&daemon, &root, conversation);
+    let other = second["moved_to"]["conversation"].as_str().unwrap();
+    assert_ne!(other, conversation);
+    assert_holds(&daemon, other, &second);
+    assert_holds(&daemon, conversation, &first);
 }

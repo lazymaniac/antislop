@@ -1,4 +1,4 @@
-//! The modal list of everything that needs the user, opened with F9 or from
+//! The modal list of everything that needs the user, opened with Ctrl+G or from
 //! the header badge. It holds only a selection: the entries stay in the
 //! attention queue, and closing the list settles none of them. What the queue
 //! does not know is listed above them and can be read, but not opened.
@@ -111,8 +111,7 @@ impl AttentionList {
         self.sync(&rows);
         self.hits.clear();
         let area = panel_area(frame.area(), 100);
-        frame.render_widget(Clear, area);
-        frame.render_widget(Block::default().style(theme.card()), area);
+        theme.dialog(frame, area);
         let inner = if area.width >= 40 && area.height >= 10 {
             area.inner(Margin::new(2, 1))
         } else {
@@ -270,10 +269,10 @@ impl App {
         self.attention_list = Some(list);
     }
 
-    /// Whether `key` asks for the list where it can open. F9 does so while the
+    /// Whether `key` asks for the list where it can open. Ctrl+G does so while the
     /// user writes too; its letter only where letters are commands.
     pub(super) fn opens_attention(&self, key: &KeyEvent) -> bool {
-        (key.code == KeyCode::F(9)
+        (keymap::attention_chord(*key)
             || names_attention(key) && self.mode() == input_owner::Mode::Navigation)
             && self.attention_reachable()
     }
@@ -299,7 +298,7 @@ impl App {
         };
         list.sync(&rows);
         match key.code {
-            KeyCode::Esc | KeyCode::F(9) => self.attention_list = None,
+            KeyCode::Esc => self.attention_list = None,
             KeyCode::Up => list.select(&rows, list.index.saturating_sub(1)),
             KeyCode::Down => list.select(&rows, list.index + 1),
             KeyCode::Home => list.select(&rows, 0),
@@ -313,7 +312,9 @@ impl App {
                     self.open_attention_entry(&key, JumpGuard::Enter);
                 }
             }
-            _ if names_attention(&key) => self.attention_list = None,
+            _ if names_attention(&key) || keymap::attention_chord(key) => {
+                self.attention_list = None;
+            }
             _ => {}
         }
     }

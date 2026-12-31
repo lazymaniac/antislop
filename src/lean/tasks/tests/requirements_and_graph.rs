@@ -69,7 +69,10 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     assert!(prompt.contains("distinct outcomes have independently checkable owners"));
     assert!(prompt.contains("reject with a high finding naming the missing input"));
     assert!(prompt.contains("Intermediate code states"));
-    assert!(prompt.contains("Task size: reject a code task that combines outcomes"));
+    assert!(prompt.contains("Task size: no code task combines outcomes"));
+    for (id, text) in plan_obligations() {
+        assert!(prompt.contains(&format!("- {id} {text}")), "{id}");
+    }
     // The dedicated evidence contract closes the prompt.
     assert!(prompt.contains("End with `review`"));
     assert!(prompt.trim_end().ends_with("Return `[]` when approved."));

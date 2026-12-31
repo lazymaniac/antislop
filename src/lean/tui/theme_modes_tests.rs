@@ -548,7 +548,6 @@ fn native_cli_keeps_its_cells(theme: &Theme) {
     app.navigation.update_presentation(|p| p.split = true);
     let mut details = Details::new("orchestrator".into());
     details.native_areas[0] = Rect::new(25, 2, 50, 10);
-    details.editing = false;
     app.details = Some(details);
     app.workbench_sessions
         .push(crate::lean::store::SessionInfo {

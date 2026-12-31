@@ -22,7 +22,7 @@ mod records;
 pub use found::AgentFinding;
 pub(in crate::lean::tui) use model::ChatPage;
 pub use model::DetailRecord;
-pub use model::{Composer, Details, Drafts};
+pub use model::Details;
 pub use presentation::{
     CheckRow, check_rows, details_footer_hint, details_footer_hint_for, format_tabs,
 };
@@ -81,11 +81,16 @@ impl Details {
         self.content_tab() == Some(tab)
     }
 
-    /// Reviewer Workbench summaries expose the same live checks and actions.
+    /// The Workbench summaries of a task's reviewer and of the plan reviewer
+    /// list their checks, with the same actions.
     pub(in crate::lean::tui) fn shows_checks(&self) -> bool {
         self.on_tab(super::WorkbenchTab::Checks)
             || (self.workbench_tab == Some(super::WorkbenchTab::Summary)
-                && self.key.starts_with("reviewer:"))
+                && (self.reviews_plan() || self.key.starts_with("reviewer:")))
+    }
+
+    fn reviews_plan(&self) -> bool {
+        self.key == super::view::PLAN_REVIEWER
     }
 
     /// Whether the findings of a code review's agent are on screen.
@@ -184,7 +189,6 @@ impl Details {
         Details {
             tab: tabs_for(&key)[0],
             key,
-            input_width: [1; 2],
             follow: true,
             ..Details::default()
         }

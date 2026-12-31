@@ -546,7 +546,6 @@ impl super::App {
             && self.editor.is_none()
             && self.plan_view.is_none()
             && !self.review_visible()
-            && !self.details.as_ref().is_some_and(|details| details.editing)
             && self.graph_expanded.is_none()
     }
 
@@ -554,9 +553,10 @@ impl super::App {
         self.navigation.screen == Screen::Workbench
             && self.navigation.focus == NavigationFocus::WorkbenchContent
             && self.navigation.presentation().tab == WorkbenchTab::Summary
-            && self.details.as_ref().is_some_and(|details| {
-                details.key == "conversation" && !details.editing && !details.searching
-            })
+            && self
+                .details
+                .as_ref()
+                .is_some_and(|details| details.key == "conversation" && !details.searching)
     }
 
     /// What the decision at the head of the queue claims of the chat surface's

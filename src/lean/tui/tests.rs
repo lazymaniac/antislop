@@ -2,7 +2,6 @@
 mod backend;
 pub(super) use backend::{key_ctrl, key_press, left_press, mouse_event, terminal_text};
 
-use super::details::Composer;
 use super::input_owner::{InputKind, InputOwner};
 use super::*;
 use ratatui::buffer::Buffer;
@@ -80,28 +79,14 @@ fn shared_surface_palette_and_panel_geometry_follow_d3_bounds() {
 }
 
 #[test]
-fn ctrl_t_cycles_delivery_while_details_composer_is_editing() {
+fn ctrl_t_cycles_the_delivery_of_the_message_being_written() {
+    use crate::lean::store::Delivery;
     let mut app = test_app();
-    let mut details = Details::new("worker:t1".into());
-    details.editing = true;
-    app.details = Some(details);
-    let draft_key = app.details.as_ref().unwrap().composer_key();
-    app.details
-        .as_ref()
-        .unwrap()
-        .drafts
-        .borrow_mut()
-        .entry(draft_key)
-        .or_default();
-
-    app.key(key_ctrl('t'));
-
-    let details = app.details.as_ref().unwrap();
-    let composer = details.drafts.borrow();
-    assert_eq!(
-        composer.values().next().unwrap().mode,
-        crate::lean::store::Delivery::Steer
-    );
+    app.key(key_press(KeyCode::Char('i')));
+    for delivery in [Delivery::Steer, Delivery::Interrupt, Delivery::Queue] {
+        app.key(key_ctrl('t'));
+        assert_eq!(app.navigation.session_delivery, delivery);
+    }
     assert_eq!(app.navigation.screen, Screen::Graph);
 }
 
@@ -116,66 +101,6 @@ fn compose_key_opens_the_shared_composer_without_changing_its_session_draft() {
     assert_eq!(app.navigation.screen, Screen::Graph);
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     assert_eq!(app.navigation.target, WorkbenchTarget::Session);
-}
-
-#[test]
-fn failed_agent_send_keeps_its_draft_error_and_retry_identity() {
-    let mut app = App::test_app();
-    let (updates_sender, updates) = update_channel(8);
-    app.updates = updates_sender;
-    let mut details = Details::new("worker:task-key".into());
-    details.bind(app.active_conversation_key());
-    details.task_uuid = Some("task-uuid".into());
-    details.task = Some(serde_json::json!({"id":"task-uuid", "round":3}));
-    let key = details.composer_key();
-    app.agent_drafts = details.drafts.clone();
-    app.agent_drafts
-        .borrow_mut()
-        .entry(key.clone())
-        .or_default()
-        .input = InputBuffer::with_text("retry this agent message");
-    app.details = Some(details);
-
-    app.submit_agent_message();
-    let Update::AgentMessage {
-        operation,
-        result: Err(error),
-        ..
-    } = updates
-        .recv_timeout(std::time::Duration::from_secs(120))
-        .unwrap()
-    else {
-        panic!("the unavailable daemon must report the raw send failure");
-    };
-    assert!(!error.is_empty());
-    app.apply_update(Update::AgentMessage {
-        conversation: key.0.clone(),
-        recipient: key.1.clone(),
-        operation: operation.clone(),
-        text: "retry this agent message".into(),
-        result: Err(error),
-    });
-    {
-        let drafts = app.agent_drafts.borrow();
-        let composer = &drafts[&key];
-        assert!(!composer.sending);
-        assert_eq!(composer.input.text, "retry this agent message");
-        assert_eq!(composer.operation.as_deref(), Some(operation.as_str()));
-        assert!(composer.error.is_some());
-    }
-
-    app.submit_agent_message();
-    let Update::AgentMessage {
-        operation: retry_operation,
-        result: Err(_),
-        ..
-    } = updates
-        .recv_timeout(std::time::Duration::from_secs(120))
-        .unwrap()
-    else {
-        panic!("the retry must still report its send failure");
-    };
-    assert_eq!(retry_operation, operation);
 }
 
 #[test]
@@ -427,7 +352,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     for (tab, expected) in [
         (WorkbenchTab::Summary, "retained round one goal"),
-        (WorkbenchTab::Pty, "Historical PTY is read-only"),
+        (WorkbenchTab::Pty, "t opens its session again"),
         (WorkbenchTab::Conversation, "result for retained round one"),
         (WorkbenchTab::Diff, "No historical diff is retained"),
     ] {
@@ -466,14 +391,18 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         {
             app.key(key_press(KeyCode::Tab));
             app.key(key_press(KeyCode::Char('t')));
-            assert!(!app.native_focused());
+            assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
             app.native_send(crate::lean::terminal::Input::Key {
                 event: key_press(KeyCode::Char('x')),
             });
             assert!(
                 app.native_views.is_empty(),
-                "historical PTY must not attach a process"
+                "an earlier round never attaches the live terminal"
             );
+            app.key(key_ctrl(']'));
+            assert!(!app.native_focused());
+            // The next tab is looked at as if the terminal was never asked for.
+            app.details.as_mut().unwrap().resume_round = false;
         }
         app.key(key_press(KeyCode::Tab));
         app.workbench_select_tab(tab);
@@ -1601,7 +1530,7 @@ fn configuration_types_the_palette_and_help_keys_into_its_fields() {
     for key in ["Ctrl+N add", "Ctrl+D delete"] {
         assert!(screen.contains(key), "{key} is missing: {screen}");
     }
-    assert!(app.key_inner(key_press(KeyCode::F(2))));
+    assert!(app.key_inner(key_ctrl('l')));
     assert!(app.key_inner(key_press(KeyCode::Char('?'))));
     assert_eq!(app.help, Some(Help::Config));
     assert!(
@@ -1711,35 +1640,21 @@ fn interview_escape_closes_the_form_before_restoring_zoomed_split() {
 }
 
 #[test]
-fn ctrl_k_deletes_to_end_in_editing_details_composer() {
+fn ctrl_k_deletes_to_end_in_the_composer_of_the_workbench() {
     let mut app = test_app();
-    let mut details = Details::default();
-    details.editing = true;
-    details.key = "worker:t1".into();
-    details.conversation = app.conversation.clone();
-    details.input_width = [40, 40];
-    let composer_key = details.composer_key();
-    details.drafts.borrow_mut().insert(
-        composer_key,
-        Composer {
-            input: InputBuffer {
-                text: "keep delete this".into(),
-                cursor: "keep ".len(),
-                preferred_col: None,
-            },
-            ..Composer::default()
-        },
-    );
-    app.details = Some(details);
+    app.open_details("worker:t1".into());
+    app.key(key_press(KeyCode::Char('i')));
+    app.input = InputBuffer {
+        text: "keep delete this".into(),
+        cursor: "keep ".len(),
+        preferred_col: None,
+    };
 
     assert!(app.key_inner(key_ctrl('k')));
 
-    let details = app.details.as_ref().unwrap();
-    let composer = details.drafts.borrow();
-    let input = &composer[&details.composer_key()].input;
-    assert_eq!(input.text, "keep ");
-    assert_eq!(input.cursor, "keep ".len());
-    assert!(details.editing);
+    assert_eq!(app.input.text, "keep ");
+    assert_eq!(app.input.cursor, "keep ".len());
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
 }
 
 #[test]
@@ -1808,10 +1723,9 @@ fn reopening_a_workbench_target_does_not_restore_a_closed_composer_focus() {
     app.open_details("worker:t1".into());
     app.details.as_mut().unwrap().task_uuid = Some("task-uuid".into());
     app.key(key_press(KeyCode::Char('i')));
-    assert!(app.details.as_ref().unwrap().editing);
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     app.open_details("reviewer:t1".into());
     app.open_details("worker:t1".into());
-    assert!(!app.details.as_ref().unwrap().editing);
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
     app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
@@ -1830,7 +1744,7 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             "Address the submitted comments",
         ),
         (crate::lean::PLANNER, "Turn the agreed scope into a plan"),
-        (view::PLAN_REVIEWER, "Review the proposed plan"),
+        (view::PLAN_REVIEWER, "0/1 checks settled"),
         (view::AUDITOR, "Verify the completed work"),
         ("worker:t1", "Write the export"),
         ("reviewer:t1", "checks settled"),
@@ -1858,6 +1772,11 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             app.details.as_mut().unwrap().load_task(serde_json::json!({
                 "spec": {"goal":"Write the export"},
                 "checks": [{"id":"goal","state":"settled","status":"ok"}]
+            }));
+        }
+        if target == view::PLAN_REVIEWER {
+            app.details.as_mut().unwrap().load_task(serde_json::json!({
+                "obligations": [{"id":"P1","text":"Scope coverage"}]
             }));
         }
         app.workbench_select_tab(WorkbenchTab::Summary);
@@ -2128,17 +2047,17 @@ fn workbench_alt_resize_and_mouse_drag_share_the_saved_split_ratio() {
 }
 
 #[test]
-fn escape_closes_details_editor_before_restoring_zoomed_split() {
+fn escape_closes_the_composer_before_restoring_zoomed_split() {
     let mut app = test_app();
     app.navigation.screen = Screen::Workbench;
     app.navigation.update_presentation(|p| p.split = true);
     app.navigation.zoom(true);
-    let mut details = Details::default();
-    details.editing = true;
-    app.details = Some(details);
+    app.details = Some(Details::default());
+    app.navigation.focus = NavigationFocus::WorkbenchContent;
+    app.key(key_press(KeyCode::Char('i')));
 
     assert!(app.key_inner(key_press(KeyCode::Esc)));
-    assert!(!app.details.as_ref().unwrap().editing);
+    assert_ne!(app.navigation.focus, NavigationFocus::Composer);
     assert!(app.navigation.presentation().zoomed);
     assert!(app.navigation.presentation().split);
 
@@ -5073,7 +4992,7 @@ fn session_send_opens_conversation_only_if_navigation_has_not_moved() {
 }
 
 #[test]
-fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
+fn every_surface_writes_the_same_message() {
     let mut app = test_app();
     app.view.tasks = vec![view::TaskRow {
         id: "t1".into(),
@@ -5092,27 +5011,14 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
     app.key(key_press(KeyCode::Esc));
     app.open_details("reviewer:t1".into());
+    app.paste("dropped, because no field is open");
     app.key(key_press(KeyCode::Char('i')));
-    app.paste("Review draft");
-    app.key(key_ctrl('j'));
+    app.paste(", more");
     app.key(key_press(KeyCode::Char('h')));
     assert!(app.plan_history.is_none());
-    let key = app.details.as_ref().unwrap().composer_key();
-    assert_eq!(
-        app.agent_drafts.borrow()[&key].input.text,
-        "Review draft\nh"
-    );
     app.key(key_press(KeyCode::Esc));
     app.open_details("worker:t1".into());
-    app.key(key_press(KeyCode::Char('i')));
-    app.paste("Worker draft");
-    app.key(key_press(KeyCode::Esc));
-    app.open_details("reviewer:t1".into());
-    assert_eq!(
-        app.agent_drafts.borrow()[&key].input.text,
-        "Review draft\nh"
-    );
-    assert_eq!(app.input.text, "Session 👩‍💻 é\nd");
+    assert!(app.input.text.ends_with("\nd, moreh"));
 }
 
 #[test]
@@ -6271,6 +6177,6 @@ fn the_look_of_the_graph_is_the_one_chosen_last() {
     // Tests and other screens without a place to keep it change nothing.
     let mut app = test_app();
     app.run_workflow(Command::ToggleOfficeView);
-    assert_eq!(app.notice.as_deref(), Some("Graph style: office"));
+    assert_eq!(app.notice.as_deref(), Some("Screen style: office"));
     assert_eq!(Kept::at(config.path()).read(), Preferences::default());
 }

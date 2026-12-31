@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[cfg(test)]
-pub(super) mod destructive_keys_confirm;
+pub(in crate::lean::tui) mod destructive_keys_confirm;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean::tui) enum ConfirmAction {
@@ -17,16 +17,8 @@ pub(in crate::lean::tui) enum ConfirmAction {
     /// The message that waits would start so many finished tasks again.
     Reopen {
         finished: usize,
-        message: Outgoing,
     },
     Quit,
-}
-
-/// Where the text of a message waits to be sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::lean::tui) enum Outgoing {
-    Chat,
-    Agent,
 }
 
 #[derive(Debug, Clone)]
@@ -49,11 +41,11 @@ impl ConfirmAction {
                 format!("Unlink {source} from {target}?"),
                 "The plan loses this dependency.",
             ),
-            Self::Reopen { finished: 1, .. } => (
+            Self::Reopen { finished: 1 } => (
                 "Start 1 finished task again?".into(),
                 "Your message counts as a correction. For a note to the whole session, write to the orchestrator.",
             ),
-            Self::Reopen { finished, .. } => (
+            Self::Reopen { finished } => (
                 format!("Start {finished} finished tasks again?"),
                 "Your message counts as a correction, also for what builds on it. For a note to the whole session, write to the orchestrator.",
             ),
@@ -168,7 +160,7 @@ impl App {
             ConfirmAction::UnlinkDependency { source, target } => {
                 self.unlink_dependency(&source, &target)
             }
-            ConfirmAction::Reopen { message, .. } => self.send_agreed(message),
+            ConfirmAction::Reopen { .. } => self.begin_chat_send(),
             ConfirmAction::Quit => return false,
         }
         true
@@ -200,11 +192,7 @@ impl App {
         active
             || other_saved
             || unvisited
-            || self
-                .agent_drafts
-                .borrow()
-                .values()
-                .any(|composer| written(&composer.input.text))
+            || self.undelivered.values().any(|text| written(text))
             || self.image_drafts.values().any(|images| !images.is_empty())
             || self.interview_forms.values().any(may_hold_unsent_answer)
             || self
@@ -241,7 +229,7 @@ impl App {
                 Borders::NONE
             })
             .border_set(theme.borders())
-            .border_style(theme.separator(false))
+            .border_style(theme.frame())
             .style(theme.overlay());
         let inner = block.inner(area);
         frame.render_widget(block, area);

@@ -14,7 +14,6 @@ impl App {
         spacer_above: bool,
         theme: &Theme,
     ) -> usize {
-        let theme = &theme.with_office(self.office_view);
         // Keys and the pointer lay the graph out for the theme on screen.
         self.graph_theme = Some(*theme);
         let (inner, inspector) = self.graph_areas(frame, area, theme);
@@ -47,6 +46,7 @@ impl App {
             inner.y > area.y || spacer_above,
             inner.bottom() < area.bottom(),
         );
+        let tick = self.scene_tick();
         let summary = Rect::new(inner.x, area.y.saturating_sub(1), inner.width, 1);
         let told = if spacer_above && theme.office_cards() && !inner.is_empty() {
             self.draw_graph_summary(frame, summary, &graph, theme)
@@ -66,7 +66,7 @@ impl App {
                 page,
             },
             theme,
-            self.scene_tick(),
+            tick,
         );
         canvas.show_with_theme(
             frame.buffer_mut(),
@@ -75,6 +75,15 @@ impl App {
             self.offset.1,
             theme,
         );
+        if theme.office_cards() {
+            let focus = graph::InFocus {
+                card: &self.selected,
+                page,
+            };
+            let room = graph::Room::new(&graph, &self.view, theme, tick, focus);
+            self.scenery
+                .show_graph(&room, (frame.area(), inner), self.offset);
+        }
         if let Some(inspector) = inspector {
             self.draw_graph_inspector(frame, inspector, &graph, theme);
         }
@@ -415,7 +424,22 @@ impl App {
             self.inspector_preview_offset = 0;
         }
         self.inspector_preview_more = false;
-        let content = area.inner(ratatui::layout::Margin::new(2, 2));
+        let mut below = area;
+        let rows = super::portrait::inspector_height(area.height);
+        if theme.office_cards() && rows > 0 {
+            // One more for the plate under the picture.
+            let place = area.inner(ratatui::layout::Margin::new(2, 1));
+            let place = Rect::new(place.x, place.y, place.width, rows + 1);
+            super::portrait::draw_portrait(
+                frame,
+                place,
+                (&self.view, &graph.work.units, unit),
+                (theme, self.scene_tick()),
+            );
+            below.y += rows + 1;
+            below.height -= rows + 1;
+        }
+        let content = below.inner(ratatui::layout::Margin::new(2, 2));
         if content.is_empty() {
             return;
         }
@@ -515,7 +539,7 @@ impl App {
         {
             return area;
         }
-        let fill = theme.overlay();
+        let fill = theme.backdrop();
         let title = if let Some(src) = &self.graph_link_source {
             truncate(
                 &format!(" 🔗 LINKING FROM {src} (Enter: toggle edge, Esc: cancel) "),

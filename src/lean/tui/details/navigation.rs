@@ -1,4 +1,3 @@
-use super::super::view::planning_family;
 use super::*;
 use crate::lean::tui::ConversationKey;
 
@@ -145,19 +144,6 @@ impl Details {
         }
     }
 
-    pub fn composer_key(&self) -> (ConversationKey, String) {
-        let keys = self.session_keys();
-        let key = keys.get(self.active_panel).unwrap_or(&self.key);
-        (self.conversation_key(), self.draft_owner(key))
-    }
-
-    pub(in crate::lean::tui) fn draft_owner(&self, key: &str) -> String {
-        let recipient = self.composer_recipient(key);
-        planning_family(&recipient)
-            .map(str::to_owned)
-            .unwrap_or(recipient)
-    }
-
     pub(in crate::lean::tui) fn displayed_run_role(&self) -> Option<&str> {
         self.task.as_ref()?["turns"][0]["role"].as_str()
     }
@@ -191,7 +177,6 @@ impl Details {
             }
             self.selected_round = (round != latest).then_some(round);
             self.clear_task_content();
-            self.editing = false;
             self.scroll = 0;
             self.follow = false;
         }

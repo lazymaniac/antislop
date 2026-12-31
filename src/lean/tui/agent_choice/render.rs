@@ -43,7 +43,7 @@ impl AgentChoice {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_set(theme.borders())
-            .border_style(theme.separator(true))
+            .border_style(theme.frame())
             .style(theme.card())
             .title(theme.fit(self.title(), text_width));
         let mut body = block.inner(boxed);

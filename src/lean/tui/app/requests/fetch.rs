@@ -454,7 +454,6 @@ impl App {
             self.details = Some(saved);
             if let Some(details) = &mut self.details {
                 details.fetch_in_flight = false;
-                details.editing = false;
                 details.native_focus = false;
                 details.result_loading = None;
                 details.prepare_workbench_details(None, self.navigation.presentation().tab);
@@ -469,7 +468,6 @@ impl App {
         } else {
             let mut details = Details::new(key.to_owned());
             details.bind(self.active_conversation_key());
-            details.drafts = std::rc::Rc::clone(&self.agent_drafts);
             details.scroll_memory = self
                 .details_scroll_memory
                 .iter()

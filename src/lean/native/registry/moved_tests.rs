@@ -172,3 +172,53 @@ fn a_restored_session_whose_directory_stayed_reports_no_move() {
     );
     fixture.core.native.shutdown().unwrap();
 }
+
+/// The daemon after the user gave the session's profile another provider.
+fn with_other_provider(fixture: Moved) -> Moved {
+    let mut config = (*fixture.core.config_snapshot()).clone();
+    config.profiles.get_mut("agent").unwrap().provider = ProviderKind::Codex;
+    let Moved {
+        directory,
+        core,
+        conversation,
+        former,
+    } = fixture;
+    drop(core);
+    let core = Core::open(&directory.path().join("state"), config).unwrap();
+    Moved {
+        directory,
+        core,
+        conversation,
+        former,
+    }
+}
+
+#[test]
+fn an_ended_session_opens_after_its_profile_got_another_provider() {
+    let fixture = opened(idle_cli);
+    let turn = record_turn(&fixture, &fixture.former, None);
+    let fixture = with_other_provider(fixture);
+
+    let session = fixture.restore().unwrap();
+
+    assert_eq!(session.spec.provider, ProviderKind::Opencode);
+    assert_eq!(session.spec.resume.as_deref(), Some("ses_moved"));
+    assert_eq!((&session.spec.model, &session.spec.effort), (&None, &None));
+    // The next turn starts its own session instead of continuing this one.
+    let scope = crate::lean::native::role_session_scope(
+        &fixture.core,
+        &fixture.conversation,
+        ORCHESTRATOR,
+        "agent",
+    );
+    let next = session.serves(&fixture.core, ORCHESTRATOR, &session.spec, &scope);
+    assert!(!next.unwrap());
+    fixture.core.native.shutdown().unwrap();
+
+    // A turn that runs is not replaced by a CLI with other settings.
+    let running = "UPDATE turns SET status='running' WHERE id=?1";
+    let store = &fixture.core.store;
+    store.db().execute(running, [&turn]).unwrap();
+    let error = fixture.restore().map(drop).unwrap_err().to_string();
+    assert!(error.contains("provider changed"), "{error}");
+}

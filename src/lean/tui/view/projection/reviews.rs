@@ -1,8 +1,6 @@
 use super::*;
 use crate::lean::cli::summary_card;
-use crate::lean::tui::review::Requested;
 use serde_json::Value;
-use std::mem;
 
 pub(super) fn on_review_offered(view: &mut View, event: &Value, payload: &Value) {
     let size = |name: &str| payload[name].as_u64().unwrap_or_default();
@@ -99,17 +97,4 @@ pub(super) fn on_written_summary(view: &mut View, payload: &Value) {
         false => Tone::Waiting,
     };
     view.system_card(&title, text, tone);
-}
-
-pub(super) fn on_review_requested(view: &mut View, event: &Value, payload: &Value) {
-    if let Ok(scope) = serde_json::from_value(payload["scope"].clone()) {
-        let seq = arrival_seq(view, event);
-        view.requested_review = Some(Requested { seq, scope });
-    }
-}
-
-pub(super) fn on_review_progress(view: &mut View, payload: &Value) {
-    if payload["review"].is_string() && !mem::replace(&mut view.review_announced, true) {
-        view.requested_review = None;
-    }
 }

@@ -323,32 +323,6 @@ fn refresh_app_from_core(app: &mut App, client: &Client, conversation: &str) {
     });
 }
 
-fn wait_agent_confirmation(
-    app: &mut App,
-    updates: &antislop::lean::tui::UpdateReceiver,
-    operation: &str,
-) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < deadline {
-        let update = updates
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .expect("agent message confirmation");
-        if let Update::AgentMessage {
-            operation: confirmed,
-            result,
-            ..
-        } = &update
-            && confirmed == operation
-        {
-            let result = result.clone().expect("Core confirms agent message");
-            app.apply_update(update);
-            return result;
-        }
-        app.apply_update(update);
-    }
-    panic!("timed out waiting for agent message confirmation {operation}");
-}
-
 #[test]
 fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     let run = common::tempdir();
@@ -660,138 +634,49 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         .map(|task| task.id.clone())
         .collect::<Vec<_>>();
     task_ids.sort();
-    for (task_id, mode, toggles, text) in [
-        (&task_ids[0], "steer", 1, "steer while the worker is active"),
-        (&task_ids[1], "interrupt", 2, "halt active worker"),
+    for (task_id, mode, text) in [
+        (&task_ids[0], "steer", "steer while the worker is active"),
+        (&task_ids[1], "interrupt", "halt active worker"),
     ] {
-        if workbench_app
-            .details
-            .as_ref()
-            .is_some_and(|details| details.editing)
-        {
-            workbench_app.key(key_press(KeyCode::Esc));
-        }
-        assert!(
-            workbench_app
-                .details
-                .as_ref()
-                .is_none_or(|details| !details.editing),
-            "close the previous agent composer through App input before selecting another task"
-        );
         workbench_app.open_details(format!("worker:{task_id}"));
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while workbench_app
-            .details
-            .as_ref()
-            .is_none_or(|details| details.task.is_none())
-            && Instant::now() < deadline
-        {
-            let update = workbench_updates
-                .recv_timeout(Duration::from_millis(250))
-                .expect("real task details from daemon");
-            workbench_app.apply_update(update);
-        }
-        let task = workbench_app
-            .details
-            .as_ref()
-            .and_then(|details| details.task.clone())
-            .expect("workbench loaded the real task record");
-        if workbench_app.picker.is_some() {
-            workbench_app.key(key_press(KeyCode::Esc));
-        }
-        assert!(
-            workbench_app.picker.is_none(),
-            "close any restored picker before editing"
-        );
-        if workbench_app.details.as_ref().unwrap().searching {
-            workbench_app.key(key_press(KeyCode::Esc));
-        }
-        assert!(!workbench_app.details.as_ref().unwrap().searching);
-        assert!(
-            workbench_app.details.as_ref().unwrap().overview(),
-            "agent composer shortcut requires the Summary view"
-        );
-        assert!(
-            workbench_app.details.as_ref().unwrap().task_uuid.is_some(),
-            "Core task event must resolve the recipient UUID"
-        );
-        assert!(
-            !workbench_app.details.as_ref().unwrap().editing,
-            "agent composer begins closed"
-        );
-        // 'a' is the real Summary-view action that opens the agent composer.
-        // Keep the transition on App::key so a shortcut/routing regression
-        // fails before any draft or send assertions can mask it.
+        // Keep the transition on App::key so a shortcut or routing regression
+        // fails before any draft or send assertion can mask it.
         workbench_app.key(key_press(KeyCode::Char('i')));
-        assert!(
-            workbench_app.details.as_ref().unwrap().editing,
-            "agent composer opens from the Summary-view 'i' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
-            workbench_app.details.as_ref().unwrap().tab,
-            workbench_app.details.as_ref().unwrap().task_uuid,
-            workbench_app.navigation.focus,
-            workbench_app.details.as_ref().unwrap().selected_round,
-            workbench_app.details.as_ref().unwrap().native_focus,
-            workbench_app.navigation.presentation().native_input,
-            workbench_app.diff.is_some()
-        );
-        for ch in text.chars() {
+        workbench_app.key(key_ctrl('t'));
+        for ch in format!("@worker:{task_id} {text}").chars() {
             workbench_app.key(key_press(KeyCode::Char(ch)));
         }
-        for _ in 0..toggles {
-            workbench_app.key(key_ctrl('t'));
-        }
-        let draft_key = workbench_app.details.as_ref().unwrap().composer_key();
-        assert_eq!(
-            workbench_app
-                .details
-                .as_ref()
-                .unwrap()
-                .drafts
-                .borrow()
-                .get(&draft_key)
-                .map(|composer| composer.input.text.as_str()),
-            Some(text),
-            "workbench keystrokes build the agent draft before send"
-        );
         workbench_app.key(key_press(KeyCode::Enter));
         let request = proxy.request("send_to_agent");
         let message = &request["message"];
+        let task = workbench_app.view.tasks.iter();
+        let task = task.clone().find(|task| task.id == *task_id).unwrap();
         assert_eq!(message["conversation"], conversation);
         assert_eq!(message["plan"], workbench_app.view.plan.as_deref().unwrap());
         assert_eq!(
             message["recipient"],
-            format!("worker:{}", task["id"].as_str().unwrap())
+            format!("worker:{}", task.uuid.as_deref().unwrap())
         );
         assert_eq!(message["delivery"], mode);
         assert_eq!(message["text"], text);
-        assert_eq!(message["expected_round"], task["round"]);
-        assert_eq!(message["expected_run"], task["_latest_run"]);
-        let operation = message["operation_id"].as_str().unwrap().to_owned();
-        assert!(!operation.is_empty());
-        let receipt = wait_agent_confirmation(&mut workbench_app, &workbench_updates, &operation);
-        assert_eq!(
-            receipt["state"], "steered",
-            "{mode} must reach the active provider turn"
-        );
-        let delivered_turn = receipt["delivered_turn"]
-            .as_str()
-            .filter(|turn| !turn.is_empty())
-            .expect("Core binds the delivery to a real running turn")
-            .to_owned();
+        assert_eq!(message["expected_round"], task.round);
+        assert!(!message["operation_id"].as_str().unwrap().is_empty());
+        pump_send(&mut workbench_app, &workbench_updates).unwrap();
+        assert!(workbench_app.input.is_empty());
         let history = daemon
             .client
             .call(&Request::History(HistoryRequest::Mail {
                 conversation: conversation.clone(),
             }))
             .unwrap();
-        let delivered = history.as_array().unwrap().iter().find(|entry| {
-            entry["text"] == text
-                && entry["recipient"] == message["recipient"]
-                && entry["id"] == receipt["mail"]
-                && entry["delivered_turn"] == delivered_turn
-        });
+        let mut mail = history.as_array().unwrap().iter();
+        let mail = mail
+            .find(|entry| entry["text"] == text && entry["recipient"] == message["recipient"])
+            .unwrap_or_else(|| panic!("Core history must keep the message: {history}"));
         assert!(
-            delivered.is_some(),
+            mail["delivered_turn"]
+                .as_str()
+                .is_some_and(|turn| !turn.is_empty()),
             "Core history must bind {mode} to the running turn: {history}"
         );
         assert!(
@@ -803,17 +688,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
                         && event["payload"]["recipient"] == message["recipient"]
                         && event["payload"]["ids"]
                             .as_array()
-                            .is_some_and(|ids| ids.contains(&receipt["mail"]))
+                            .is_some_and(|ids| ids.contains(&mail["id"]))
                 })
         );
-        let details = workbench_app.details.as_ref().unwrap();
-        let draft_key = details.composer_key();
-        let drafts = details.drafts.borrow();
-        assert_eq!(drafts[&draft_key].delivery.as_deref(), Some("steered"));
-        assert!(drafts[&draft_key].input.is_empty());
-        eprintln!(
-            "sequence {mode}: request={message} receipt={receipt} delivered_turn={delivered_turn}"
-        );
+        eprintln!("sequence {mode}: request={message} mail={mail}");
     }
     // The provider notes each line after it has read it. An interrupt must send
     // the terminal Escape control before its message.

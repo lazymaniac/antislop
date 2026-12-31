@@ -139,10 +139,9 @@ impl FilterMenu {
         &mut self,
         frame: &mut Frame,
         providers: &[String],
-        relations: Relations,
-        scope: &Scope,
+        (relations, scope): (Relations, &Scope),
+        theme: &Theme,
     ) {
-        let theme = Theme::from_env();
         let rows = rows(providers);
         self.cursor = self.cursor.min(rows.len().saturating_sub(1));
         let area = frame.area();
@@ -154,12 +153,12 @@ impl FilterMenu {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_set(theme.borders())
-            .border_style(theme.separator(true))
+            .border_style(theme.frame())
             .title(" Graph filters ");
         let mut inner = block.inner(boxed);
         frame.render_widget(block, boxed);
         if self.held {
-            inner = draw_move_hint(frame, &theme, inner);
+            inner = draw_move_hint(frame, theme, inner);
         }
         let lines = self.draw_rows(&rows, relations, scope, inner);
         frame.render_widget(Paragraph::new(lines), inner);

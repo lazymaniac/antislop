@@ -1,9 +1,11 @@
 use super::super::decision_queue::HeadKeys;
 use super::super::input_owner::{InputOwner, Mode};
 use super::super::*;
+use super::specialized_overview::ENDED_ROUND;
 use ratatui::layout::Alignment;
 
 mod graph;
+mod portrait;
 
 pub(super) fn draw_secondary_or_main(
     app: &mut App,
@@ -96,12 +98,19 @@ fn draw_workbench(
     // below when none does.
     draw_workbench_dock(app, frame, areas.footer, theme, head);
     if areas.list_visible {
+        if theme.office_cards() {
+            draw_list_panel(app, frame, areas.list, theme);
+        }
         draw_workbench_list(
             frame,
             areas.list,
             &app.view,
             &app.navigation.target,
             &terminal_owner,
+            ListKeys {
+                focused: app.navigation.focus == NavigationFocus::WorkbenchList,
+                pin: app.pin_hint(),
+            },
             theme,
         );
     }
@@ -194,6 +203,7 @@ fn draw_workbench(
     let native_input = presentation.native_input && !app.native_input_blocked();
     let notice = super::super::taskinfo::terminal_notice(&app.view, &terminal_view_role);
     let check_log = app.check_log(&terminal_view_role);
+    let typing_to = app.typing_to();
     if let Some(details) = &mut app.details {
         if historical_terminal {
             draw_historical_terminal(frame, areas.terminal, details, theme);
@@ -207,6 +217,7 @@ fn draw_workbench(
                     notice: notice.as_deref(),
                     check_log: check_log.as_deref(),
                     running: agent_runs(&app.view, &terminal_view_role),
+                    typing_to: typing_to.as_deref(),
                 },
                 theme,
             );
@@ -273,24 +284,29 @@ fn draw_workbench_dock(
     } else {
         "b tasks"
     };
-    super::chrome::keybar(
-        app,
-        frame,
-        keys,
-        &[
-            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
-            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
-            (panel, KeyCode::Char('b'), KeyModifiers::NONE),
-            ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
-            ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
-            ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
-            ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
-            ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
-            ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
-        ],
-        theme,
-    );
+    let mut hints = vec![
+        (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+        ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+        (panel, KeyCode::Char('b'), KeyModifiers::NONE),
+        ("←", KeyCode::Left, KeyModifiers::NONE),
+        ("→ tabs", KeyCode::Right, KeyModifiers::NONE),
+    ];
+    if let Some(pane) = app.next_pane_hint() {
+        hints.push((pane, KeyCode::Tab, KeyModifiers::NONE));
+    }
+    hints.push(("t terminal", KeyCode::Char('t'), KeyModifiers::NONE));
+    if let Some(pin) = app.pin_hint() {
+        let label = match pin {
+            PinHint::Pin => "P pin terminal",
+            PinHint::Unpin => "P unpin terminal",
+        };
+        hints.push((label, KeyCode::Char('P'), KeyModifiers::NONE));
+    }
+    hints.extend([
+        ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+        ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+    ]);
+    super::chrome::keybar(app, frame, keys, &hints, theme);
 }
 
 fn agent_runs(view: &View, role: &str) -> bool {
@@ -316,13 +332,55 @@ fn draw_historical_terminal(
     details.native_focus = false;
     details.native_areas = [Rect::default(); 2];
     frame.render_widget(
-        Paragraph::new(
-            theme.clean("Historical PTY is read-only; no retained terminal snapshot is available."),
-        )
-        .style(theme.dim()),
+        Paragraph::new(theme.clean(ENDED_ROUND)).style(theme.dim()),
         area,
     );
 }
+
+#[derive(Clone, Copy)]
+struct ListKeys {
+    /// ↑/↓ choose the agent.
+    focused: bool,
+    pin: Option<PinHint>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PinHint {
+    Pin,
+    Unpin,
+}
+
+/// What the list of the look of the office lies on, with whoever is chosen
+/// above the lines about the terminal.
+fn draw_list_panel(app: &App, frame: &mut Frame, list: Rect, theme: &Theme) {
+    let panel = list.outer(ratatui::layout::Margin::new(1, 0));
+    frame.render_widget(
+        Block::default().style(theme.card()),
+        panel.intersection(frame.area()),
+    );
+    let work = super::super::work_units::WorkUnits::new(&app.view);
+    let rows = super::super::workbench::sidebar_with_units(&app.view, &work);
+    let key = match &app.navigation.target {
+        WorkbenchTarget::Session => ORCHESTRATOR,
+        WorkbenchTarget::Agent(key) => key,
+    };
+    let taken = u16::try_from(rows.len() + LIST_FOOT + 2).unwrap_or(u16::MAX);
+    // The plate under the picture has a row of its own.
+    let height = portrait::portrait_height(list.height.saturating_sub(taken + 1));
+    if let Some(unit) = work.for_stage(key).filter(|_| height > 0) {
+        let foot = LIST_FOOT as u16 + 1;
+        let top = list.bottom() - foot - height - 1;
+        portrait::draw_portrait(
+            frame,
+            Rect::new(list.x, top, list.width, height + 1),
+            (&app.view, &work.units, unit),
+            (theme, app.scene_tick()),
+        );
+    }
+}
+
+/// Rows that tell which terminal is shown, below the list.
+const LIST_FOOT: usize = 4;
 
 fn draw_workbench_list(
     frame: &mut Frame,
@@ -330,6 +388,7 @@ fn draw_workbench_list(
     view: &View,
     target: &WorkbenchTarget,
     owner: &str,
+    keys: ListKeys,
     theme: &Theme,
 ) {
     let work = super::super::work_units::WorkUnits::new(view);
@@ -361,7 +420,12 @@ fn draw_workbench_list(
         } else {
             theme.text()
         };
-        let style = if group_selected {
+        let chosen = current && (row.stage || row.key == "conversation");
+        let style = if chosen && keys.focused {
+            theme
+                .accent()
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else if group_selected {
             theme.selected().patch(style)
         } else {
             style
@@ -404,7 +468,11 @@ fn draw_workbench_list(
         let title = task.map_or("Session", |task| task.title.as_str());
         let role = owner.split(':').next().unwrap_or(owner);
         frame.render_widget(
-            Paragraph::new("TERMINAL FOLLOWS").style(theme.dim()),
+            Paragraph::new(match keys.pin {
+                Some(PinHint::Unpin) => "TERMINAL PINNED TO",
+                _ => "TERMINAL FOLLOWS",
+            })
+            .style(theme.dim()),
             Rect::new(area.x, area.bottom() - 4, area.width, 1),
         );
         frame.render_widget(
@@ -412,14 +480,43 @@ fn draw_workbench_list(
                 .style(theme.text()),
             Rect::new(area.x, area.bottom() - 3, area.width, 1),
         );
-        frame.render_widget(
-            Paragraph::new(theme.chrome("P · pin this terminal")).style(theme.dim()),
-            Rect::new(area.x, area.bottom() - 1, area.width, 1),
-        );
+        if let Some(pin) = keys.pin {
+            let label = match pin {
+                PinHint::Pin => "P · keep it while you browse",
+                PinHint::Unpin => "P · follow the agent again",
+            };
+            frame.render_widget(
+                Paragraph::new(theme.chrome(label)).style(theme.dim()),
+                Rect::new(area.x, area.bottom() - 1, area.width, 1),
+            );
+        }
     }
 }
 
 impl App {
+    /// Where Tab moves ↑/↓; `None` while nothing else on the screen takes them.
+    fn next_pane_hint(&self) -> Option<&'static str> {
+        let in_list = self.navigation.focus == NavigationFocus::WorkbenchList;
+        if self.shows_changed_files() && !in_list {
+            return Some("tab files / lines");
+        }
+        self.workbench_areas.list_visible.then_some(if in_list {
+            "tab to content"
+        } else {
+            "tab to agents"
+        })
+    }
+
+    /// The pin matters beside other content: elsewhere no terminal is on the
+    /// screen while another agent is.
+    fn pin_hint(&self) -> Option<PinHint> {
+        if self.navigation.presentation().pinned {
+            Some(PinHint::Unpin)
+        } else {
+            self.workbench_areas.split.then_some(PinHint::Pin)
+        }
+    }
+
     fn draw_footer(
         &mut self,
         frame: &mut Frame,
@@ -447,8 +544,14 @@ impl App {
         } else {
             "b inspector"
         };
+        let room = super::clear_of_mode_badge(footer, frame.area()).width;
         let mut hints = vec![
             (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            (
+                self.view.approval_mode.hint(room),
+                KeyCode::Char('A'),
+                KeyModifiers::NONE,
+            ),
             ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
             ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
             ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
@@ -464,14 +567,13 @@ impl App {
             confirm,
         ];
         if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
-            hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
-            hints.insert(2, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
+            hints.insert(2, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
+            hints.insert(3, ("m menu", KeyCode::Char('m'), KeyModifiers::NONE));
         }
         // A narrow row drops its last keys, and this one matters most.
         if let Some((_, step)) = self.next_step() {
             hints.insert(1, (step, KeyCode::Char(' '), KeyModifiers::NONE));
         }
-        let room = super::clear_of_mode_badge(footer, frame.area()).width;
         super::direction::hold_enter(self, claimed, &mut hints, room);
         super::chrome::keybar(self, frame, footer, &hints, theme);
     }

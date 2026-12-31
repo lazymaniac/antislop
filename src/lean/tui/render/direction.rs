@@ -46,8 +46,7 @@ const NO_OPTION: &str = "nothing to confirm";
 fn editing(app: &App) -> bool {
     app.interview_visible()
         || (app.input_owner(InputKind::Key) != InputOwner::Decision
-            && (app.navigation.focus == NavigationFocus::Composer
-                || app.details.as_ref().is_some_and(|details| details.editing)))
+            && app.navigation.focus == NavigationFocus::Composer)
 }
 
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
@@ -681,12 +680,6 @@ fn input_height(app: &App, viewport: Rect) -> u16 {
     let lines = if app.interview_visible() {
         app.live_question()
             .map_or(1, |form| form.input.text.lines().take(5).count().max(1))
-    } else if let Some(details) = app.details.as_ref().filter(|details| details.editing) {
-        details
-            .drafts
-            .borrow()
-            .get(&details.composer_key())
-            .map_or(1, |draft| draft.input.text.lines().take(5).count().max(1))
     } else {
         app.input.text.lines().take(5).count().max(1)
     };
@@ -951,23 +944,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .or(history_wait)
             .or(app.notice.as_deref());
         let prompt_only = failure.is_none();
-        super::chrome::direction(
-            frame,
-            input_area,
-            matches!(app.navigation.target, WorkbenchTarget::Session)
-                || app.navigation.screen == Screen::Graph,
-            failure,
-            theme,
-        );
+        let agent = app.typing_to();
+        super::chrome::direction(frame, input_area, failure, agent.as_deref(), theme);
         app.composer_opener = Some(input_area);
+        app.scenery.name_dock_key(input_area);
         if prompt_only {
             super::chrome::keep_attention_mark(frame, app, input_area, theme);
         }
         return;
     }
     let answering = app.interview_visible();
-    let agent = !answering && app.details.as_ref().is_some_and(|details| details.editing);
-    let session = !agent && !answering;
+    let session = !answering;
     let meta = u16::from(input_area.height >= 3);
     let inner = Rect::new(
         input_area.x + u16::from(input_area.width >= 6) * 2,
@@ -998,22 +985,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
                     "Tab choices · type your own answer".into()
                 }
             }),
-        )
-    } else if agent {
-        let details = app.details.as_mut().unwrap();
-        details.input_width[details.active_panel] = wrap_width;
-        let key = details.composer_key();
-        let composer = details
-            .drafts
-            .borrow()
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
-        (
-            composer.input,
-            composer.address.unwrap_or(key.1),
-            composer.mode.name().to_owned(),
-            composer.error.or(composer.delivery).unwrap_or_default(),
         )
     } else {
         app.input_width = wrap_width;
@@ -1132,12 +1103,23 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     if session {
         app.input_shown = first;
     }
-    let lines = visual_text_lines(&input.text, wrap_width)
-        .into_iter()
-        .skip(first)
-        .take(usize::from(inner.height))
-        .map(Line::raw)
-        .collect::<Vec<_>>();
+    let lines = if input.is_empty() {
+        let hint = match app.live_question().filter(|_| answering) {
+            Some(form) => form.hint(),
+            None => super::chrome::DIRECTION_HINT,
+        };
+        vec![Line::styled(
+            theme.fit(&theme.chrome(hint), wrap_width),
+            theme.dim(),
+        )]
+    } else {
+        visual_text_lines(&input.text, wrap_width)
+            .into_iter()
+            .skip(first)
+            .take(usize::from(inner.height))
+            .map(Line::raw)
+            .collect()
+    };
     frame.render_widget(Paragraph::new(lines).style(theme.text()), inner);
     if !app.foreground_open() {
         frame.set_cursor_position((

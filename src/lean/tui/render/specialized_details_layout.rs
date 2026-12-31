@@ -58,9 +58,9 @@ pub(super) fn round_label(details: &Details, selected: u64) -> String {
     let mode = if details.selected_round.is_none() {
         "current"
     } else {
-        "history · return to current to send"
+        "history"
     };
-    format!("Round {selected} · {availability}{mode} · [/] choose · Shift+←/→ tabs")
+    format!("Round {selected} · {availability}{mode} · [/] choose · ←/→ tabs")
 }
 
 pub(super) fn detail_block(details: &Details, body: Rect, theme: &Theme) -> Block<'static> {
@@ -199,9 +199,8 @@ pub(super) fn overview_split_hint(
             "↑/↓ card",
             "Enter fold",
             "t terminal",
-            "i message",
             "e all",
-            "Shift+←/→ tabs",
+            "←/→ tabs",
             "[/] rounds",
             "W stage",
             "Esc back",
@@ -218,7 +217,6 @@ pub(super) fn overview_hint(searching: bool, query: &str, width: u16, theme: &Th
     theme.chrome(&fit_hint(
         &[
             "t terminal",
-            "i message",
             "L resume earlier round",
             "Ctrl+] release",
             "Esc back",

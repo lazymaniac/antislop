@@ -26,8 +26,8 @@ pub(super) fn draw_remaining(
     }
     super::direction::draw(app, frame, theme, head);
     draw_interview(app, frame, theme);
-    modal::draw_unblock(app, frame);
-    modal::draw_graph_filters(app, frame);
+    modal::draw_unblock(app, frame, theme);
+    modal::draw_graph_filters(app, frame, theme);
     draw_foreground(app, frame, theme);
 }
 
@@ -35,7 +35,7 @@ pub(super) fn draw_remaining(
 /// screen, so it is drawn over it.
 pub(super) fn draw_over_review(app: &mut App, frame: &mut Frame, theme: &Theme) {
     draw_selection(app, frame);
-    modal::draw_unblock(app, frame);
+    modal::draw_unblock(app, frame, theme);
     draw_foreground(app, frame, theme);
 }
 
@@ -46,7 +46,7 @@ pub(super) fn draw_foreground(app: &mut App, frame: &mut Frame, theme: &Theme) {
         choice.draw(frame, theme);
     }
     draw_picker(app, frame, theme);
-    draw_help(app, frame);
+    draw_help(app, frame, theme);
 }
 
 fn draw_selection(app: &mut App, frame: &mut Frame) {
@@ -101,9 +101,9 @@ fn draw_picker(app: &mut App, frame: &mut Frame, theme: &Theme) {
     }
 }
 
-fn draw_help(app: &mut App, frame: &mut Frame) {
+fn draw_help(app: &mut App, frame: &mut Frame, theme: &Theme) {
     if let Some(help) = app.help {
         app.help_scroll = app.help_scroll.min(help.max_scroll(frame.area()));
-        help.draw_scroll(frame, app.help_scroll);
+        help.draw_themed(frame, app.help_scroll, theme);
     }
 }

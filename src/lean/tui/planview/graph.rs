@@ -168,7 +168,7 @@ impl PlanView {
         ));
         let block = Block::default()
             .borders(Borders::TOP)
-            .border_set(theme.borders())
+            .border_set(theme.rules())
             .border_style(theme.dim())
             .title(format!(
                 " {} ",

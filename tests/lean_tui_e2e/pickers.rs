@@ -66,8 +66,12 @@ fn ui_pk_001() {
     // extended workflow and flow-editor commands are hidden.
     escape(&mut fg);
     fg.key(b":");
-    fg.wait_text("Approvals: you decide what agents may do");
+    fg.wait_text("Conversation details");
     fg.wait_text("Take control");
+    assert!(
+        fg.display.find("Approvals:").is_none(),
+        "the key row, not the palette, changes who decides approvals"
+    );
     assert!(
         fg.display.find("Flow editor").is_none(),
         "empty query must not expose extended commands"
@@ -82,7 +86,7 @@ fn ui_pk_001() {
     fg.wait_text("> flow");
     fg.wait_text("Flow editor: edit selected task contract");
     assert!(
-        fg.display.find("Approvals: you decide").is_none(),
+        fg.display.find("Take control").is_none(),
         "a query must filter out non-matching core actions"
     );
 
@@ -582,10 +586,8 @@ fn ui_pk_006() {
     // Client 1 claims the conversation lease with a Change (the approval mode;
     // pause is refused while there is nothing to pause) and keeps an unsent
     // draft behind it.
-    fg1.key(b":");
-    fg1.key(b"Approvals: you decide");
-    fg1.key(ENTER);
-    settle(&mut fg1);
+    fg1.key(b"A");
+    fg1.wait_text("A approval: orchestrator");
     fg1.key(b"i");
     fg1.key(b"fg1-draft");
     fg1.wait_text("fg1-draft");

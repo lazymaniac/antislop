@@ -1243,23 +1243,22 @@ fn historical_rounds_readonly_and_pty_guards() {
         tui.display.text()
     );
 
-    // Viewing 2 PTY on historical Round 1 shows read-only notice (never attaches live PTY).
+    // 2 PTY on historical Round 1 says how to open its session (never attaches live PTY).
+    const ENDED: &str = "This round has ended · t opens its session again";
     tui.key(b"2");
-    tui.wait_text("Historical PTY is read-only; no retained terminal snapshot is available.");
+    tui.wait_text(ENDED);
 
-    // Attempt to send a message on historical Round 1 via `i` -> must NOT open agent composer or send.
+    // `i` writes to the orchestrator here too, and Esc leaves the round open.
     tui.key(b"i");
-    settle(&mut tui);
-    assert_eq!(fixture.sent_count("should not send"), 0);
+    tui.wait_text("Give direction, change scope");
+    escape(&mut tui);
+    tui.wait_text(ENDED);
 
     // Step forward `]` twice to return to live Round 3.
     tui.key(b"]");
     settle(&mut tui);
     tui.key(b"]");
-    gone(
-        &mut tui,
-        "Historical PTY is read-only; no retained terminal snapshot is available.",
-    );
+    gone(&mut tui, ENDED);
 
     quit(tui, &mut fixture);
 }
@@ -1337,23 +1336,29 @@ fn native_input_rejected_recovery_and_retry() {
     silent(&tui, "rejected input");
     tui.wait_text("this session has ended");
 
-    // Ctrl+] leaves the terminal; the manual retry stays quiet as well.
+    // Ctrl+] leaves the terminal; opening it again stays quiet as well.
     tui.key(CTRL_RBRACKET);
     settle(&mut tui);
-    tui.key(b"T");
+    tui.key(b"t");
     settle(&mut tui);
     silent(&tui, "manual retry");
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
+
+    // The empty composer holds the text the terminal did not take, unsent.
+    tui.key(b"i");
+    tui.wait_text("recovered-pty-draft");
+    assert_eq!(fixture.sent_count("recovered-pty-draft"), 0);
+    tui.key(b"\x15");
+    gone(&mut tui, "recovered-pty-draft");
 
     // The next orchestrator turn starts a fresh CLI and the view attaches to
     // it. The recovered text is never replayed into it.
     let restarted = "restart pty";
-    tui.key(b"i");
     tui.key(restarted.as_bytes());
     tui.key(ENTER);
     escape(&mut tui);
     wait_for_prompt_read(&mut tui, &exit_log, restarted);
-    tui.key(b"T");
-    settle(&mut tui);
     tui.key(b"t");
     settle(&mut tui);
     tui.paste("reattached-probe");
@@ -1361,19 +1366,12 @@ fn native_input_rejected_recovery_and_retry() {
     silent(&tui, "reattached");
     tui.key(CTRL_RBRACKET);
     settle(&mut tui);
-
-    // The orchestrator's explicit composer holds the text, unsent.
-    tui.key(SHIFT_DOWN);
-    settle(&mut tui);
-    tui.key(b"i");
-    tui.wait_text("recovered-pty-draft");
     let log = std::fs::read_to_string(&exit_log).unwrap();
     assert!(
         !log.contains("recovered-pty-draft"),
         "recovered text must not be replayed:\n{log}"
     );
     assert_eq!(fixture.sent_count("recovered-pty-draft"), 0);
-    escape(&mut tui);
 
     quit(tui, &mut fixture);
 }

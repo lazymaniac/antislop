@@ -112,8 +112,13 @@ impl RecoveryConsent {
 
     /// Draws the consent box inside `area`, which callers with a queued
     /// decision shrink above the dock so the queue's head line stays visible.
-    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect, held: bool) {
-        let theme = Theme::from_env();
+    pub(in crate::lean::tui) fn draw_within(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        held: bool,
+        theme: &Theme,
+    ) {
         let separator = theme.chrome("·");
         let area = centered(area);
         frame.render_widget(Clear, area);
@@ -125,6 +130,11 @@ impl RecoveryConsent {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_set(theme.borders())
+            .border_style(if theme.office_cards() {
+                theme.frame()
+            } else {
+                Style::default()
+            })
             .title(title);
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -232,7 +242,7 @@ impl RecoveryConsent {
             content,
         );
         let hint = if held {
-            move_hint(&theme, width, true)
+            move_hint(theme, width, true)
         } else if inner.width < 40 {
             "Enter/Esc".to_owned()
         } else if self.confirming {
@@ -320,7 +330,7 @@ mod tests {
         state.confirming = true;
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
         terminal
-            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .draw(|frame| state.draw_within(frame, frame.area(), false, &Theme::from_env()))
             .unwrap();
         let rendered = terminal_text(&terminal);
         for path in paths {
@@ -330,7 +340,7 @@ mod tests {
         let path = format!("{}END-OF-AUTHORIZED-PATH.txt", "segment/".repeat(180));
         state.files = vec![(path.clone(), true)];
         terminal
-            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .draw(|frame| state.draw_within(frame, frame.area(), false, &Theme::from_env()))
             .unwrap();
         assert!(!terminal_text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
         for _ in 0..100 {
@@ -340,7 +350,7 @@ mod tests {
             ));
         }
         terminal
-            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .draw(|frame| state.draw_within(frame, frame.area(), false, &Theme::from_env()))
             .unwrap();
         assert!(terminal_text(&terminal).contains("END-OF-AUTHORIZED-PATH.txt"));
         assert!(terminal_text(&terminal).contains("Enter integrates"));
@@ -359,7 +369,7 @@ mod tests {
             let mut reached_end = false;
             for _ in 0..200 {
                 terminal
-                    .draw(|frame| state.draw_within(frame, frame.area(), false))
+                    .draw(|frame| state.draw_within(frame, frame.area(), false, &Theme::from_env()))
                     .unwrap();
                 let inner = centered(Rect::new(0, 0, width, height))
                     .inner(ratatui::layout::Margin::new(1, 1));
@@ -411,7 +421,7 @@ mod tests {
         state.confirming = true;
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
         terminal
-            .draw(|frame| state.draw_within(frame, frame.area(), false))
+            .draw(|frame| state.draw_within(frame, frame.area(), false, &Theme::from_env()))
             .unwrap();
         let rendered = terminal_text(&terminal);
         assert!(rendered.contains("project working tree"));

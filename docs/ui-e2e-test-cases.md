@@ -42,7 +42,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
 
-Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` next step (pause, continue, resume, or open what waits), `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`; a key has the same meaning on every surface. A key that did something in an earlier version shows a notice that names where the action is now.
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `J` what needs you in any session, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` next step (pause, continue, resume, or open what waits), `A` who decides approvals (you, the orchestrator, automatic), `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` agents, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`; a key has the same meaning on every surface. A key that did something in an earlier version shows a notice that names where the action is now.
 
 ---
 
@@ -369,6 +369,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Reviewer `Summary` combines checks and review results in one place: all obligations are visible before review starts, live checks update in real time during review, and the final verdict and findings appear above the completed checklist (ordered by severity: critical/high → medium → note; checks ordered: issue → blocked → checking → pending → settled).
   2. Header/tab strip displays provider/model/effort, checks gauge, and busy time cleanly.
   3. Folding/unfolding cards updates `… +N more` / `… N hidden` indicators accurately and scrolls smoothly with auto-reveal.
+  4. The plan reviewer has the tabs `Summary`, `PTY` and `Conversation`. Its Summary reads like the one of a task's reviewer: the verdict and its findings, then the checks `P1`–`P7` with their status and evidence. While it works the checks are listed as not settled; a review from an earlier version says that its checks were not recorded one by one.
 
 ### `UI-WB-004`: Workbench PTY Tab & Live Native Terminal Input Isolation
 - **Component / Surface:** Workbench `2 PTY` Tab & Native Terminal
@@ -384,8 +385,8 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Expected Design Results:**
   1. `t` switches to `2 PTY` and activates native input; hardware cursor renders inside the PTY bounds.
   2. While native input is active, **every key (including `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`) and paste** is forwarded exclusively to the underlying CLI — never intercepted by TUI shortcuts.
-  3. **Only `Ctrl+]`** (plus clicking a chrome keybar/tab or `Shift+↑/↓` agent step) releases native input.
-  4. Pinning (`P`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and sidebar footer reflects the pinned owner.
+  3. While native input is active, a bar runs down the left of the terminal, its last row is a reversed line `Typing to <agent> · Ctrl+] return · Esc can stop the agent`, and the dock says `Your keys go to <agent>` instead of `i type`. All three go away with the focus. **Only `Ctrl+]`** (plus clicking a chrome keybar/tab or `Shift+↑/↓` agent step) releases native input.
+  4. Pinning (`P`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and the sidebar footer reads `TERMINAL PINNED TO` with the pinned owner. The bottom row shows `P pin terminal` only in the split view, and `P unpin terminal` while a pin holds.
   5. Zooming expands the active pane to full work area and remembers the previous split ratio on unzoom.
   6. Clicking another Workbench tab exits native input cleanly.
 
@@ -426,13 +427,13 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** Task with 3 rounds (Rounds 1 and 2 completed/rejected; Round 3 live).
 - **User Actions:**
   1. Press `[` to step back to Round 2, then Round 1.
-  2. Attempt to open composer (`i`) to send a message while viewing Round 1.
-  3. View `2 PTY` on Round 1. Go to `1 Summary`, press `L` to explicitly resume the session of that round (if retained), and open `2 PTY` again.
+  2. Open the composer (`i`) while viewing Round 1.
+  3. View `2 PTY` on Round 1, then press `t`.
   4. Press `]` until returning to the live round (Round 3).
 - **Expected Design Results:**
-  1. Header clearly indicates the historical round (`Round 1 · history · return to current to send`); Round 0 is never shown once Round ≥ 1 exists.
-  2. Sending messages is blocked on historical rounds with a clear notice (`Select the live round to send a message.`), never silently routed to the live agent.
-  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it shows read-only status until explicitly resumed (`L` on another tab; on the PTY tab it only says that it is not available there) or displays that no retained snapshot is available.
+  1. Header clearly indicates the historical round (`Round 1 · history`); Round 0 is never shown once Round ≥ 1 exists.
+  2. The composer writes to the orchestrator, as on every screen; nothing is silently routed to the live agent.
+  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it reads `This round has ended · t opens its session again`. `t` opens the session of that round, also when its checkout was removed or the profile has another provider now; a session that cannot be opened says why.
   4. Returning to the live round restores full live PTY and messaging capability.
 
 ### `UI-WB-008`: Native PTY Failure & Input Recovery
@@ -442,12 +443,12 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** User is focused in live PTY (`native_input` active) when the daemon rejects or drops terminal input (e.g., terminal detached/died mid-type).
 - **User Actions:**
   1. Type or paste text into the live PTY as the terminal connection fails.
-  2. Leave the terminal with `Ctrl+]` and open the composer of that agent.
-  3. Go to `1 Summary` and press `T`.
+  2. Leave the terminal with `Ctrl+]` and press `i`.
+  3. Press `t`.
 - **Expected Design Results:**
   1. The panel of the terminal says why it is empty. The keys stay with it until `Ctrl+]`.
-  2. The typed/pasted text that was not delivered is kept in the agent's draft: the composer shows it when it is opened, and a draft that was there before is not overwritten.
-  3. `T` tries to attach the terminal again, once per press. On the PTY tab it only says that it is not available there.
+  2. The typed/pasted text that was not delivered is kept: an empty composer shows it, addressed to that agent (`@worker:t1 …`). A draft that was there before is not overwritten; the text follows it when it goes to the same agent, and else waits until the composer is empty or `Ctrl+R` picks that agent.
+  3. `t` tries to open the terminal again, once per press, from every tab.
 
 ### `UI-WB-009`: Per-Target Tab, Scroll & Search Query Memory
 - **Component / Surface:** Workbench Navigation State
@@ -541,6 +542,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Every cursor step and deletion operates strictly on extended grapheme cluster boundaries — `Backspace` on `👩‍💻` or `é` deletes the entire glyph cleanly without leaving broken codepoints or corrupting UTF-8.
   3. Cursor never renders out of bounds at exact line wrap widths; visual `↑`/`↓` preserves preferred column across wrapped lines.
   4. Leaving the composer (`Esc`) preserves the exact unsent draft and cursor position.
+  5. While the focused field is empty it shows a dim hint: `Give direction, change scope, ask a question…` on every screen, `Type a different answer here…` on the own-answer row of a question and `Choose Other to type your own answer…` on its options. The hint goes away with the first character, returns when the draft is empty again, and is never sent.
 
 ### `UI-ED-002`: Addressing, Broadcast (`@all`) & Delivery Modes (`Queue`, `Steer`, `Interrupt`)
 - **Component / Surface:** Direction Dock Addressing & Delivery Controls
@@ -571,7 +573,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. The plan holds the options tasks and quality gates of the chosen agents only, and the final audit runs only when chosen, also after a replay in the UI. The composer header shows `Direct execution` while `/direct` is written.
   3. `/direct` bypasses the options stage, the plan review and the quality gates while retaining task reviewer verification.
   4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
-  5. The review asked for in chat fills in the code review screen with that file and starts no review; the screen opens by itself when it would cover nothing and the composer is empty, else a notice names `/review`. `/review` opens the screen with that scope.
+  5. The review asked for in chat starts at once with that file as its scope, without a question and without a second message. The code review screen opens by itself on the running review when it would cover nothing and the composer is empty, else a notice names `/review`. `/review` opens the same running review. Asked for once more, the next review starts in a new session, which the UI opens under the same condition; else a notice says so.
 
 ### `UI-ED-004`: Large Paste, Sanitization & Image Attachments (Drop & Clipboard)
 - **Component / Surface:** Paste Handler & Image Attachment Controls
@@ -666,10 +668,10 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24` (`identity.width ≥ 60` vs `< 60`).
 - **Preconditions:** Active session with a CLI approval dialog held by the orchestrator (in `Autonomous` mode) AND one user-facing question in the queue.
 - **User Actions:**
-  1. Open Command Palette (`:`) and switch between `Approvals: the orchestrator decides, you can overrule` (Autonomous), `Approvals: automatic one-time permissions` (Automatic) and `Approvals: you decide what agents may do` (Supervised).
+  1. On the main screen press `A`, or click its hint in the bottom row, to go from `A approval: you` (Supervised) to `A approval: orchestrator` (Autonomous), `A approval: automatic` (Automatic) and back. Narrow rows say `A: you`, `A: orch` and `A: auto`.
   2. Observe the top-right header waiting badge (`N decision(s) waiting`) alongside the dock's queue head (`1 of M`).
 - **Expected Design Results:**
-  1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.
+  1. Switching approval mode updates the conversation's policy cleanly without restarting running agents. The hint changes only once the daemon has stored the mode; a refused change shows the error and keeps the mode. The Command Palette has no entry for it.
   2. When an approval is held by the orchestrator (so it has no user row in the dock), the header's waiting count includes it (`2 decision(s) waiting`) while the dock's queue position counts only user-drawable items (`1 of 1`) — both numbers remain accurate by design.
   3. In `Supervised` mode, escalated CLI approvals appear at the dock queue head and answer the underlying CLI using its own keys; trust dialogs about a runtime-allocated directory are answered automatically without nagging the user, while non-allocated directory dialogs go through approval. Claude's `Trust this repository?`, shown in a linked worktree or a subfolder of a repository it has never trusted, asks about the repository's main folder rather than the allocated directory: it goes through approval unless that main folder is itself allocated. The approval names the main folder and, when the dialog shows `Opened from`, that folder too.
 
@@ -931,7 +933,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Type a multi-word substring query (e.g., `"agents goal"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
   3. With the Palette open, type `?` (it is part of the query, not Help), remove it with `Backspace`, then `Enter` to execute an action or `Esc` to close Palette.
 - **Expected Design Results:**
-  1. Empty query shows the focused set of core session/approval/navigation actions; typing a query expands search across all extended workflow, agent, and flow-editor commands.
+  1. Empty query shows the focused set of core session and navigation actions; typing a query expands search across all extended workflow, agent, and flow-editor commands.
   2. Multi-word substring matching filters accurately and resets highlight to the top match.
   3. Closing Palette with `Esc` restores the exact prior focus and preserves any unsent composer draft.
 
@@ -1053,7 +1055,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider; the full-panel phase uses a configuration based on `examples/antislop.toml`.
 - **User Actions:**
   1. Open the editor (`C`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`) and observe the section-position pager.
-  2. Press `F2`, then `?` (in a field `?` is text); scroll to the compact-view help entries; dismiss with `Esc` and confirm the editor and draft survive.
+  2. Press `Ctrl+L`, then `?` (in a field `?` is text); scroll to the compact-view help entries; dismiss with `Esc` and confirm the editor and draft survive.
   3. On a model field, open the picker (`Ctrl+O`), pick a candidate (`Enter`), and save (`Ctrl+S`).
   4. Open the editor at each full-panel size; at `40×12` view the orchestrator profile choice, then type into the empty profile arguments.
   5. At `80×24`, make the profile arguments malformed and press `Ctrl+S`.
@@ -1061,9 +1063,9 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Every section and field is reachable by keyboard at compact sizes; the field window scrolls to the selection and long errors wrap below their field.
   2. The model picker is a bounded full-area viewport at compact sizes, keeps the selection visible, and picking writes the candidate into the field.
   3. `Ctrl+S` persists the picked model; the editor closes with `Esc` without discarding unrelated draft state.
-  4. Each full-panel size shows every footer action and help key in full (`Ctrl+S`, `Ctrl+R` with its discard warning, `Ctrl+O`, `Ctrl+N`, `Ctrl+D`, `F2`, `Shift+Left/Right`, `Esc close`); at `40×12` the choice reads `[ agent ]` and arguments show `[]`, then the typed text.
+  4. Each full-panel size shows every footer action and help key in full (`Ctrl+S`, `Ctrl+R` with its discard warning, `Ctrl+O`, `Ctrl+N`, `Ctrl+D`, `Ctrl+L`, `Shift+Left/Right`, `Esc close`); at `40×12` the choice reads `[ agent ]` and arguments show `[]`, then the typed text.
   5. The diagnostic states that a JSON array of strings is expected.
-  6. At `39×12` and `60×8` every action and navigation key is shown whole; at `12×5` the footer shows `F2 detail`, whose Actions page and `?` help scroll through every action. Typed text stays visible at the cursor.
+  6. At `39×12` and `60×8` every action and navigation key is shown whole; at `12×5` the footer shows `^L detail`, whose Actions page and `?` help scroll through every action. Typed text stays visible at the cursor.
 
 ### `UI-CF-004`: Config Validation Errors, External Conflict Detection & Explicit Reload
 - **Component / Surface:** Config Editor Safety & Conflict Resolution

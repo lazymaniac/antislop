@@ -18,6 +18,8 @@ pub(super) enum Command {
 /// Placeholders of an empty terminal.
 pub(super) const ENDED: &str = "this session has ended";
 pub(super) const UNREPORTED: &str = "the agent has not reported a session yet";
+pub(super) const WAITS: &str =
+    "it opens when the agent that works now finishes: single_agent runs one at a time";
 
 mod app;
 mod render;
@@ -674,7 +676,17 @@ mod tests {
                 received.try_recv(),
                 Ok(Command::Input(Input::Scroll { lines: 2 }))
             ));
-            app.native_retry();
+            // `t` tries a terminal again only when it shows none.
+            app.key(key_ctrl(']'));
+            app.key(key_press(KeyCode::Char('t')));
+            assert!(received.try_recv().is_err());
+            let view = app.native_views.values().next().unwrap();
+            *view.state.lock().unwrap() = Snapshot {
+                absent: Some(ENDED.into()),
+                ..Snapshot::default()
+            };
+            app.key(key_ctrl(']'));
+            app.key(key_press(KeyCode::Char('t')));
             assert!(matches!(received.try_recv(), Ok(Command::Retry)));
         }
     }
@@ -1300,27 +1312,16 @@ mod tests {
         app.input.insert_str("main draft");
         let mut details = Details::new("orchestrator".into());
         details.bind(app.active_conversation_key());
-        details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
-        {
-            let mut drafts = app.agent_drafts.borrow_mut();
-            drafts
-                .entry((current.clone(), "orchestrator".into()))
-                .or_default()
-                .input
-                .insert_str("existing ");
-            let unrelated = drafts
-                .entry((current.clone(), "worker:task".into()))
-                .or_default();
-            unrelated.input.insert_str("keep this draft");
-            unrelated.error = Some("existing draft error".into());
-            drafts
-                .entry((another.clone(), "orchestrator".into()))
-                .or_default()
-                .input
-                .insert_str("background existing ");
-        }
+        let orchestrator = (current.clone(), "orchestrator".to_owned());
+        let worker = (current.clone(), "worker:task".to_owned());
+        let background = (another.clone(), "orchestrator".to_owned());
+        app.undelivered.extend([
+            (orchestrator.clone(), "existing ".to_owned()),
+            (worker.clone(), "keep this text".to_owned()),
+            (background.clone(), "background existing ".to_owned()),
+        ]);
 
         app.apply_update(Update::NativeInputRejected {
             conversation: current.clone(),
@@ -1339,37 +1340,18 @@ mod tests {
             error: "the daemon disconnected".into(),
         });
 
-        {
-            let drafts = app.agent_drafts.borrow();
-            let draft = &drafts[&(current.clone(), "orchestrator".into())];
-            assert_eq!(draft.input.text, "existing 👩‍💻");
-            assert!(draft.error.is_none());
-            assert_eq!(
-                drafts[&(another.clone(), "orchestrator".into())].input.text,
-                "background existing x"
-            );
-            assert_eq!(
-                drafts[&(current.clone(), "worker:task".into())].input.text,
-                "keep this draft"
-            );
-            assert_eq!(
-                drafts[&(current.clone(), "worker:task".into())]
-                    .error
-                    .as_deref(),
-                Some("existing draft error")
-            );
-        }
+        assert_eq!(app.undelivered[&orchestrator], "existing 👩‍💻");
+        assert_eq!(app.undelivered[&background], "background existing x");
+        assert_eq!(app.undelivered[&worker], "keep this text");
         assert_eq!(app.input.text, "main draft");
         assert!(app.notice.is_none());
         assert!(app.details.as_ref().unwrap().native_focus);
-        assert!(!app.details.as_ref().unwrap().editing);
         assert!(app.navigation.presentation().native_input);
         assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
         assert_eq!(app.navigation.target, WorkbenchTarget::Session);
 
-        // Editing and a modal remain exactly as they were when a background
-        // rejection arrives; recovery never takes over the active composer.
-        app.details.as_mut().unwrap().editing = true;
+        // A modal remains exactly as it was when a background rejection
+        // arrives; recovery never takes over the screen.
         app.help = Some(Help::Chat);
         app.apply_update(Update::NativeInputRejected {
             conversation: another.clone(),
@@ -1379,17 +1361,11 @@ mod tests {
             },
             error: "another failure".into(),
         });
-        assert!(app.details.as_ref().unwrap().editing);
         assert!(app.help.is_some());
         assert!(app.notice.is_none());
-        assert_eq!(
-            app.agent_drafts.borrow()[&(another.clone(), "orchestrator".into())]
-                .input
-                .text,
-            "background existing x 👩‍💻"
-        );
+        assert_eq!(app.undelivered[&background], "background existing x 👩‍💻");
 
-        // Non-text and empty failures must not even allocate a draft.
+        // Non-text and empty failures leave nothing to keep.
         app.help = None;
         for input in [
             Input::Scroll { lines: 2 },
@@ -1413,11 +1389,7 @@ mod tests {
                 error: "not ready".into(),
             });
         }
-        assert!(
-            !app.agent_drafts
-                .borrow()
-                .contains_key(&(current, "no-text".into()))
-        );
+        assert!(!app.undelivered.contains_key(&(current, "no-text".into())));
         assert!(app.notice.is_none());
     }
 
@@ -1434,20 +1406,10 @@ mod tests {
         app.notice = Some("existing notice".into());
         let mut details = Details::new("orchestrator".into());
         details.bind(current.clone());
-        details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
-        app.agent_drafts
-            .borrow_mut()
-            .entry((current.clone(), "orchestrator".into()))
-            .or_default()
-            .input
-            .insert_str("existing ");
-        app.agent_drafts
-            .borrow_mut()
-            .entry((current.clone(), "orchestrator".into()))
-            .or_default()
-            .error = Some("existing draft error".into());
+        let key = (current, "orchestrator".to_owned());
+        app.undelivered.insert(key.clone(), "existing ".into());
         let received = app.bind_native_input_for_test();
         drop(received);
         assert!(app.native_focused());
@@ -1459,16 +1421,11 @@ mod tests {
             text: "👩‍💻".into()
         });
 
-        let drafts = app.agent_drafts.borrow();
-        let draft = &drafts[&(current.clone(), "orchestrator".into())];
-        assert_eq!(draft.input.text, "existing Q👩‍💻");
-        assert_eq!(draft.error.as_deref(), Some("existing draft error"));
-        drop(drafts);
+        assert_eq!(app.undelivered[&key], "existing Q👩‍💻");
         assert_eq!(app.input.text, "main draft");
         assert_eq!(app.notice.as_deref(), Some("existing notice"));
         assert!(app.native_focused());
         assert!(app.details.as_ref().unwrap().native_focus);
-        assert!(!app.details.as_ref().unwrap().editing);
 
         // Ctrl+] still owns the explicit exit path after a rejected input.
         app.key(key_ctrl(']'));
@@ -1477,7 +1434,7 @@ mod tests {
         assert!(!app.details.as_ref().unwrap().native_focus);
     }
     #[test]
-    fn text_rejected_by_a_resumed_round_is_kept_for_the_role_the_composer_addresses() {
+    fn text_rejected_by_a_resumed_round_is_kept_for_the_role_a_message_goes_to() {
         let mut app = App::test_app();
         let current = app.active_conversation_key();
         app.apply_update(Update::NativeInputRejected {
@@ -1488,10 +1445,9 @@ mod tests {
             },
             error: "the daemon disconnected".into(),
         });
-        let drafts = app.agent_drafts.borrow();
-        assert_eq!(drafts.len(), 1);
+        assert_eq!(app.undelivered.len(), 1);
         assert_eq!(
-            drafts[&(current, "worker:task".into())].input.text,
+            app.undelivered[&(current, "worker:task".into())],
             "round text"
         );
         assert!(app.notice.is_none());
@@ -1584,7 +1540,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = false;
         app.sync_native_views();
         assert!(app.native_views.is_empty());
-        app.key(key_press(KeyCode::Char('L')));
+        app.key(key_press(KeyCode::Char('t')));
         app.sync_native_views();
         wait_for_role("planning-analysis:a");
         let older = (
@@ -1603,16 +1559,13 @@ mod tests {
     }
 
     #[test]
-    fn text_rejected_by_a_planning_attempt_appears_in_the_family_composer() {
+    fn text_rejected_by_an_agent_appears_when_the_message_field_opens_for_it() {
         let mut app = App::test_app();
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Agent("planning-analysis".into());
         let mut details = Details::new("planning-analysis".into());
         details.bind(app.active_conversation_key());
-        details.drafts = app.agent_drafts.clone();
-        details.editing = true;
         app.details = Some(details);
-        app.navigation.focus = NavigationFocus::Composer;
         app.apply_update(Update::NativeInputRejected {
             conversation: app.active_conversation_key(),
             role: "planning-analysis:a".into(),
@@ -1621,12 +1574,9 @@ mod tests {
             },
             error: "the daemon disconnected".into(),
         });
-        let key = app.details.as_ref().unwrap().composer_key();
-        assert_eq!(key.1, "planning-analysis");
-        assert_eq!(
-            app.agent_drafts.borrow()[&key].input.text,
-            "held 👩‍💻 e\u{301}"
-        );
+        app.key(key_press(KeyCode::Char('i')));
+        assert_eq!(app.input.text, "@planning-analysis held 👩‍💻 e\u{301}");
+        assert!(app.undelivered.is_empty());
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cells = &terminal.backend().buffer().content;
@@ -1698,7 +1648,6 @@ mod tests {
         let still_native = |app: &App| {
             assert!(app.native_focused());
             assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
-            assert!(!app.details.as_ref().unwrap().editing);
             assert_eq!(app.input.text, "main draft");
         };
         pump_app(&mut app, &receiver, &mut terminal, "attach", attached("h1"));
@@ -1711,7 +1660,7 @@ mod tests {
         });
         pump_app(&mut app, &receiver, &mut terminal, "mouse", attached("h3"));
         still_native(&app);
-        assert!(app.agent_drafts.borrow().is_empty());
+        assert!(app.undelivered.is_empty());
 
         // Unconfirmed text is kept, and the replacement never receives it.
         app.native_send(Input::Paste {
@@ -1720,12 +1669,8 @@ mod tests {
         pump_app(&mut app, &receiver, &mut terminal, "text", attached("h4"));
         still_native(&app);
         let key = (conversation, "orchestrator".to_owned());
-        {
-            let drafts = app.agent_drafts.borrow();
-            assert_eq!(drafts.len(), 1);
-            assert_eq!(drafts[&key].input.text, "held 👩‍💻");
-            assert!(drafts[&key].error.is_none());
-        }
+        assert_eq!(app.undelivered.len(), 1);
+        assert_eq!(app.undelivered[&key], "held 👩‍💻");
         app.native_send(Input::Paste {
             text: "after".into(),
         });
@@ -1754,12 +1699,11 @@ mod tests {
         app.key(key_ctrl(']'));
         assert!(!app.native_focused());
         app.key(key_press(KeyCode::Char('i')));
-        assert!(app.details.as_ref().unwrap().editing);
-        assert_eq!(app.details.as_ref().unwrap().composer_key(), key);
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
         pump_app(&mut app, &receiver, &mut terminal, "composer", |_, text| {
             text.contains("held")
         });
-        assert_eq!(app.input.text, "main draft");
+        assert_eq!(app.input.text, "main draft\nheld 👩‍💻");
     }
 
     #[test]
@@ -1804,6 +1748,6 @@ mod tests {
         terminal.draw(|frame| details.draw(frame, &view)).unwrap();
         let text = terminal_text(&terminal);
         assert!(!text.contains("native-marker"));
-        assert!(text.contains("L resume this session"));
+        assert!(text.contains("t opens its session again"));
     }
 }

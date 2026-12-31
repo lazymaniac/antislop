@@ -9,7 +9,7 @@ impl App {
         if self.paste_native_or_overlay(text) {
             return;
         }
-        if self.paste_form(text) || self.paste_details(text) {
+        if self.paste_form(text) || self.details_drop_paste() {
             return;
         }
         if self.chat_paste_enabled() && self.attach_dropped_images(text) {
@@ -133,28 +133,13 @@ impl App {
         true
     }
 
-    fn paste_details(&mut self, text: &str) -> bool {
-        if !matches!(
+    /// The Workbench has no field of its own, so it drops what is pasted on it.
+    fn details_drop_paste(&self) -> bool {
+        matches!(
             self.input_owner(InputKind::Paste),
             InputOwner::DetailsInput | InputOwner::Navigation
-        ) || self.diff.is_some() && !self.details.as_ref().is_some_and(|details| details.editing)
-        {
-            return false;
-        }
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if details.editing && details.selected_round.is_none() {
-            let key = details.composer_key();
-            details
-                .drafts
-                .borrow_mut()
-                .entry(key)
-                .or_default()
-                .input
-                .insert_str(&sanitize_paste(text));
-        }
-        true
+        ) && self.diff.is_none()
+            && self.details.is_some()
     }
 
     fn paste_picker_editor_or_chat(&mut self, text: &str) {
@@ -183,9 +168,7 @@ impl App {
         ) && self.navigation.background_focus == Focus::Chat
             && self.plan_view.is_none()
             && self.diff.is_none()
-            && (self.details.is_none()
-                || (self.navigation.focus == NavigationFocus::Composer
-                    && !self.details.as_ref().is_some_and(|details| details.editing)))
+            && (self.details.is_none() || self.navigation.focus == NavigationFocus::Composer)
     }
 }
 

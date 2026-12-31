@@ -108,14 +108,19 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
     - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning. List in agents only the optional agents that this work needs.\n";
 
+/// Added to every turn of an interview, also to the one that reframes.
+pub(crate) const CODE_REVIEW_INSTRUCTIONS: &str = "\nCODE REVIEW:\n\
+    - When the user asks for a review of code, call start_code_review. It starts the review at once and the runtime carries it out: do not review the code yourself and do not ask whether to start.\n\
+    - Take every setting from the user's words. Give as scope exactly what they named; keep a commit, range or branch as they wrote it, and review a branch as a range that ends at it. If they named nothing, use what the conversation is about, such as the change they just described, or their uncommitted changes. Set looks_for to security for vulnerabilities or outdated dependencies, and to both when they also want the quality checked. Leave out reviewers and low_severity unless the user speaks about them.\n";
+
 /// Added to every interview but the turn that only reframes the request.
-pub(crate) const CODE_REVIEW_INTERVIEW_INSTRUCTIONS: &str = "\nCODE REVIEW:\n\
-    - When the user asks for a review of code, call open_code_review instead of submit_requirements. It fills in the review screen and starts no review: the user starts it there. Give as scope exactly what the user named; keep a commit, range or branch as they wrote it, and review a branch as a range that ends at it. If the target is missing or unclear, or the scope is refused, ask with ask_user.\n\
-    - Use submit_requirements for a request the review screen cannot answer, such as one that also asks for changes, and when the user asks for a written report without the list of findings. Users of `antislop chat`, which has no review screen, can ask for that report.\n";
+pub(crate) const CODE_REVIEW_INTERVIEW_INSTRUCTIONS: &str = "\
+    - If several targets fit equally well, or the scope is refused, ask with ask_user.\n\
+    - Use submit_requirements for a request a code review cannot answer, such as one that also asks for changes, and when the user asks for a written report without the list of findings. Users of `antislop chat`, which cannot list the findings, can ask for that report.\n";
 
 /// The first turn of a work entry: deepen the request, record it, stop.
 pub(crate) const REFRAMING_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n\
-    If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe.\n\n\
+    If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe. A request to review code is not reframed either: follow CODE REVIEW below. Only when you cannot tell what to review, or the scope is refused, reframe it, so that the next turn can ask the user.\n\n\
     For a work request, before any question or requirements, check:\n\
     1. What would a top professional in this field do that the user did not mention?\n\
     2. What is the rawest primary material (code, logs, data, specifications, sources)? Read it where you can, and name what you inspected and what is missing.\n\
@@ -357,9 +362,12 @@ pub(crate) const PLANNER_FINISH_BLOCKER: &str = "True when planning cannot proce
 pub(crate) const PLANNER_FINISH_RESUME_CONDITION: &str =
     "The concrete prerequisite that would unblock planning, and who can supply it";
 
-pub(crate) const TOOL_OPEN_CODE_REVIEW_SCOPE: &str = "What to review: \"project\", \"working_diff\" (uncommitted changes), {\"paths\":[...]} relative to the project root, {\"symbol\":name}, {\"commit\":name} or {\"range\":{\"from\":name,\"to\":name}}";
-pub(crate) const TOOL_OPEN_CODE_REVIEW_NOTE: &str =
-    "One or two sentences to the user, in their language, on what the review screen will cover";
+pub(crate) const TOOL_START_CODE_REVIEW_SCOPE: &str = "What to review: \"project\", \"working_diff\" (uncommitted changes), {\"paths\":[...]} relative to the project root, {\"symbol\":name}, {\"commit\":name} or {\"range\":{\"from\":name,\"to\":name}}";
+pub(crate) const TOOL_START_CODE_REVIEW_LOOKS_FOR: &str = "What to look for: quality (the default), security (weaknesses in the code and dependencies that are behind or unsafe) or both";
+pub(crate) const TOOL_START_CODE_REVIEW_REVIEWERS: &str =
+    "How many reviewers work at once. Leave it out unless the user named a number";
+pub(crate) const TOOL_START_CODE_REVIEW_LOW_SEVERITY: &str = "Whether findings of low severity are reported. Leave it out unless the user asked for them or against them; what is usual depends on the scope";
+pub(crate) const TOOL_START_CODE_REVIEW_NOTE: &str = "One or two sentences to the user, in their language, on what is being reviewed and with which settings";
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markdown";
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_AGENTS: &str = "Optional agents that this work needs; the user makes the final choice. Give at most one of static_checks and code_quality. Work without code changes needs none of options, static_checks, code_quality, testing and security_performance";
@@ -562,13 +570,48 @@ pub(crate) const REQUEST_LABEL: &str = "Request";
 
 pub(crate) const PREPARATION_REVIEW_RULES: &str = "Cited planning reports: read each exact reference in `planning_inputs` with `read_planning_result` (follow cursors until complete). Verify that specialist decisions, constraints, and verification scenarios are written directly into the owning tasks (workers do not read planning reports) and reject duplicate preparation tasks unless explicitly requested.\n";
 
-pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Merging into main: the orchestrator merges the finished session itself. Reject a task that merges this session's result into main or moves main; a requested merge without a task is not missing scope.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
-
-/// Emitted with PLAN_CHECKS only for plans that change code.
-pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n- Task size: reject a code task that combines outcomes which can each be built, verified, and landed on their own; name the separate tasks and their order in the finding. At five or more acceptance criteria (not counting formatting, lint, and general test-suite commands), check the reason its goal gives for staying whole. The count alone is no reason to reject, and neither approved work nor a task the revision leaves unchanged has to be split.\n";
+/// What the plan reviewer settles one by one: the id, what has to hold, which
+/// the user reads in the reviewer's Summary, and how the reviewer judges it.
+pub(crate) const PLAN_CHECKS: [(&str, &str, &str); 7] = [
+    (
+        "P1",
+        "Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.",
+        "",
+    ),
+    (
+        "P2",
+        "Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.",
+        "",
+    ),
+    (
+        "P3",
+        "Feasibility against real code: the affected files and interfaces are as the plan says; commands, outputs, and change_kind are executable at each checkpoint.",
+        " Inspect them directly.",
+    ),
+    (
+        "P4",
+        "Merging into main: no task merges this session's result into main or moves main.",
+        " The orchestrator merges the finished session itself; a requested merge without a task is not missing scope.",
+    ),
+    (
+        "P5",
+        "Missing inputs: every required scope, source document, target, and decision is there, readable, and not contradicted by the repository.",
+        " You cannot ask the user directly: reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.",
+    ),
+    (
+        "P6",
+        "Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.",
+        " `n/a` when no task changes code.",
+    ),
+    (
+        "P7",
+        "Task size: no code task combines outcomes which can each be built, verified, and landed on their own.",
+        " Reject such a task and name the separate tasks and their order in the finding. At five or more acceptance criteria (not counting formatting, lint, and general test-suite commands), check the reason its goal gives for staying whole. The count alone is no reason to reject, and neither approved work nor a task the revision leaves unchanged has to be split. `n/a` when no task changes code.",
+    ),
+];
 
 /// The evidence contract of the `review` tool for plan reviews (P13/P14).
-pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, what each check showed, and (on re-review) which prior findings are now resolved vs still open.\n- `findings`: list only open problems, each with `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
+pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, and (on re-review) which prior findings are now resolved vs still open.\n- `checks`: settle every check P1-P7 in every review, with `status` (`ok`, `issue`, `blocked` for evidence you could not get, `n/a` with the reason) and a `note` on what you inspected and what it showed. `issue` and `blocked` reject the plan.\n- `findings`: list only open problems, each with the `check` it breaks, `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `check` and `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
 
 pub(crate) const PROPOSED_PLAN_LABEL: &str = "Proposed plan";
 
@@ -867,12 +910,13 @@ macro_rules! template {
     (FINISH_TURN) => { "End the turn with your answer. {RETRY}" };
     (TOOL_ASK_USER) => { "Ask the user one question with 2–6 choices; this ends your turn and the answer arrives as the user's next message. {RETRY}" };
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
-    (TOOL_OPEN_CODE_REVIEW) => { "Interview only: fill in the review screen with what the user asked to have reviewed. It starts no review; only the user starts one. A refused scope leaves the turn open. This ends your turn. {RETRY}" };
+    (TOOL_START_CODE_REVIEW) => { "Interview only: start the code review the user asked for, with the settings they named. It runs at once, in a new session when this one already holds a review. A refused scope starts nothing and leaves the turn open. This ends your turn. {RETRY}" };
     (TOOL_SUBMIT_REFRAMING) => { "Interview only, once per interview entry: reframe the user's original request. State the expert contrast, the rawest material, the methods and tools, independent evidence (or explicitly that it is unavailable), and the reframed request. The runtime derives the conversation, turn, source boundary and entry identity; do not claim them. This ends your turn. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
     (TOOL_REPORT_FINDINGS) => { "Report a status for every check of your part and the problems found; this ends your turn. {RETRY}" };
     (TOOL_CONFIRM_FINDINGS) => { "Decide for every candidate finding whether it holds; this ends your turn. {RETRY}" };
+    (PLAN_REVIEW_TOOL) => { "Record your review of the plan; this ends your turn. The runtime approves the plan when every check is ok or n/a and no finding is critical, high, or medium. {RETRY}" };
     (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };
     (TASK_REVIEW_TOOL) => { "Record your review of the task; this ends your turn. The runtime approves the task when every check is ok or n/a and no finding is critical, high or medium. {RETRY}" };
     // native.rs

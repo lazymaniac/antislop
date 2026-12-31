@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
     pub(in crate::lean::tui) fn details_key(&mut self, key: event::KeyEvent) -> bool {
-        if self.details_edit_key(key) || self.details_search_key(key) {
+        if self.details_search_key(key) {
             return true;
         }
         self.details_screen_key(key)
@@ -51,49 +51,6 @@ impl App {
         {
             self.refetch_stale_details();
         }
-    }
-
-    fn details_edit_key(&mut self, key: KeyEvent) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if !details.editing {
-            return false;
-        }
-        if control && key.code == KeyCode::Char('r') {
-            self.picker = Some(Picker::new(Kind::Recipients));
-            return true;
-        }
-        if key.code == KeyCode::Esc {
-            details.editing = false;
-            self.leave_composer();
-            return true;
-        }
-        if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::ALT) {
-            self.submit_agent_message();
-            return true;
-        }
-        let width = details.input_width[details.active_panel];
-        let draft_key = details.composer_key();
-        let mut drafts = details.drafts.borrow_mut();
-        let composer = drafts.entry(draft_key).or_default();
-        if control && key.code == KeyCode::Char('t') {
-            use crate::lean::store::Delivery;
-            composer.mode = match composer.mode {
-                Delivery::Queue => Delivery::Steer,
-                Delivery::Steer => Delivery::Interrupt,
-                Delivery::Interrupt => Delivery::Queue,
-            };
-            return true;
-        }
-        let input = &mut composer.input;
-        match key.code {
-            KeyCode::Up => input.move_up(width),
-            KeyCode::Down => input.move_down(width),
-            _ => input.edit_key(key),
-        }
-        true
     }
 
     fn details_search_key(&mut self, key: KeyEvent) -> bool {

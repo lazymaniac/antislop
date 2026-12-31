@@ -34,7 +34,7 @@ impl PlanView {
         self.button_rects = [Rect::default(); 5];
         self.agents_rect = Rect::default();
         frame.render_widget(Clear, area);
-        frame.render_widget(Block::default().style(theme.overlay()), area);
+        frame.render_widget(Block::default().style(theme.backdrop()), area);
         if let Some(navigation) = history_navigation
             && (area.width < 14 || area.height < 8)
         {
@@ -64,7 +64,12 @@ impl PlanView {
         if view.tasks.is_empty() {
             self.graph_area = Rect::default();
             self.graph_focused = false;
-            self.draw_document(frame, chunks[1], view, theme);
+            let mut document = chunks[1];
+            if theme.office_cards() && document.width >= 24 {
+                frame.render_widget(Block::default().style(theme.card()), document);
+                document = document.inner(ratatui::layout::Margin::new(1, 0));
+            }
+            self.draw_document(frame, document, view, theme);
         } else {
             // A tall narrow screen, as a phone's, stacks the panes rather
             // than squeezing the description beside the graph.

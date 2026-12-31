@@ -247,7 +247,6 @@ impl App {
                 self.relations.toggle(usize::from(digit as u8 - b'1'));
             }
             KeyCode::Char('c') => self.open_graph_comment(),
-            KeyCode::Char('s') => self.open_live_steer(),
             KeyCode::Enter => {
                 if self.graph_link_source.is_some() {
                     self.toggle_flow_link();

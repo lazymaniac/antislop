@@ -97,8 +97,7 @@ impl App {
     pub(in crate::lean::tui) fn turn_page(&mut self, forward: bool) {
         let units = WorkUnits::new(&self.view);
         let Some(page) = self.told_page(&units) else {
-            let hint =
-                "Agents tell their story in the office: \u{201c}Graph style\u{201d} in the palette";
+            let hint = "Agents tell their story in the office: \u{201c}Screen style\u{201d} in the palette";
             self.notice = Some(hint.into());
             return;
         };

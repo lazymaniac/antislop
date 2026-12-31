@@ -157,6 +157,52 @@ pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
     add_worktree(project, path, &format!("antislop/{name}"), &commit)
 }
 
+/// Makes a worker's removed checkout again: from its branch, else from the
+/// commit that was kept when its session ended and gave its branches up.
+pub(crate) fn restore_work(project: &Path, path: &Path, session: &str) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| Error::Invalid("invalid checkout path".into()))?;
+    let branch = format!("antislop/{name}");
+    if branch_exists(project, &branch)? {
+        return add_worktree(project, path, &branch, &branch);
+    }
+    let kept = [
+        view_snapshot_ref(path),
+        session_history_ref(session, &branch),
+    ];
+    let commit = kept
+        .iter()
+        .find_map(|kept| ok(project, &["rev-parse", "--verify", "--quiet", kept]).ok())
+        .ok_or_else(|| {
+            Error::Invalid(
+                "the folder this agent worked in was removed, and git no longer has its commit"
+                    .into(),
+            )
+        })?;
+    add_worktree(project, path, &branch, &commit)
+}
+
+/// Deletes the branch of a checkout that was opened again after its session
+/// had given the branch up. The kept commit stays; a branch with newer work too.
+pub(crate) fn delete_released_branch(project: &Path, session: &str, branch: &str) -> Result<()> {
+    let commit = |name: &str| ok(project, &["rev-parse", "--verify", "--quiet", name]).ok();
+    let kept = commit(&session_history_ref(session, branch));
+    if kept.is_some() && kept == commit(&format!("refs/heads/{branch}")) {
+        delete_branch(project, branch)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn session_history_ref(session: &str, branch: &str) -> String {
+    format!(
+        "refs/antislop/session-history/{}/{}",
+        crate::hash(session.as_bytes()),
+        crate::hash(branch.as_bytes())
+    )
+}
+
 pub(crate) fn view_history_commits(project: &Path) -> Result<BTreeMap<String, String>> {
     Ok(ok(
         project,

@@ -40,6 +40,15 @@ pub fn open_obligations(verdict: &Verdict) -> BTreeSet<String> {
     checks.into_iter().chain(findings).collect()
 }
 
+/// The blocking findings of a plan's review, by id. Its checks do not count:
+/// they are broad, so one stays open while the reviewer finds new defects.
+pub fn open_findings(verdict: &Verdict) -> BTreeSet<String> {
+    let blocking = verdict.findings.iter().filter(|finding| blocks(finding));
+    blocking
+        .filter_map(|finding| finding["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 fn is_open(entry: &Value) -> bool {
     matches!(counted_status(entry), "issue" | "blocked" | "missing")
 }
@@ -186,6 +195,25 @@ mod tests {
     #[test]
     fn a_first_named_obligation_after_an_empty_rejection_is_new_information() {
         assert_eq!(rounds(&[&[], &["a"], &["a"]]), [false, false, true]);
+    }
+
+    #[test]
+    fn a_plan_check_that_stays_open_hides_no_closed_finding() {
+        let verdict = |id: &str| Verdict {
+            findings: vec![
+                json!({"id": id, "check": "P1", "severity": "high"}),
+                json!({"id": "P7:note", "check": "P7", "severity": "low"}),
+            ],
+            coverage: json!({"P1": {"status": "issue", "note": "a requirement has no owner"}})
+                .as_object()
+                .unwrap()
+                .clone(),
+            approved: false,
+            resolved: Vec::new(),
+            resolution_evidence: Default::default(),
+        };
+        assert_eq!(open_findings(&verdict("P1:a")), open(&["P1:a"]));
+        assert_eq!(open_findings(&verdict("P1:b")), open(&["P1:b"]));
     }
 
     #[test]

@@ -16,7 +16,7 @@ const fn bind(key: char, command: Command, label: &'static str) -> Binding {
     }
 }
 
-pub(super) const GLOBAL: [Binding; 21] = [
+pub(super) const GLOBAL: [Binding; 22] = [
     bind(':', Command::Palette, "command palette"),
     bind('?', Command::Help, "help"),
     bind('i', Command::Compose, "write a message"),
@@ -44,6 +44,11 @@ pub(super) const GLOBAL: [Binding; 21] = [
         Command::Proceed,
         "next step: pause, continue, resume or answer",
     ),
+    bind(
+        'A',
+        Command::Approvals,
+        "approvals: you, the orchestrator or automatic",
+    ),
     bind('X', Command::Cancel, "cancel work (asks first)"),
     bind('x', Command::Reject, "reject proposed plan"),
     bind('C', Command::Config, "configuration"),
@@ -65,8 +70,18 @@ const MOVED: &[(&[Help], &str, &str)] = &[
         "Space resumes a plan",
     ),
     (
+        &[Help::Graph, Help::Details],
+        "s",
+        "t opens the terminal of the agent, where you write to it",
+    ),
+    (
+        &[Help::Details],
+        "LT",
+        "t opens the terminal, of an earlier round too, and tries again",
+    ),
+    (
         &[Help::Graph],
-        "eASDl",
+        "eSDl",
         "m opens the menu of the card, which edits the graph",
     ),
     (
@@ -118,7 +133,6 @@ pub(super) type Keys = &'static [(char, &'static str)];
 const COMMENT: (char, &str) = ('c', "comment: agent, check, line or file");
 const TERMINAL: (char, &str) = ('t', "terminal (Ctrl+] returns)");
 const CHANGES: (char, &str) = ('v', "changes");
-const MESSAGE: (char, &str) = ('s', "message to the agent");
 const PANEL: (char, &str) = ('b', "side panel: show, hide or focus");
 const PREVIOUS: (char, &str) = ('[', "previous round, page, file or plan");
 const NEXT: (char, &str) = (']', "next round, page, file or plan");
@@ -137,7 +151,6 @@ const fn everywhere(key: char) -> (char, &'static str) {
 }
 
 pub(super) const GRAPH: Keys = &[
-    MESSAGE,
     CHANGES,
     TERMINAL,
     COMMENT,
@@ -156,14 +169,11 @@ pub(super) const GRAPH: Keys = &[
 pub(super) const WORKBENCH: Keys = &[
     PANEL,
     ('W', "switch worker / reviewer"),
-    ('P', "pin terminal owner"),
-    MESSAGE,
+    ('P', "split view: keep this terminal while you browse"),
     TERMINAL,
-    ('T', "retry terminal attach"),
     CHANGES,
     RESOLVE,
     DELETE,
-    ('L', "resume earlier round"),
     COMMENT,
     PREVIOUS,
     NEXT,
@@ -201,7 +211,22 @@ pub(super) const HISTORY: Keys = &[PANEL, PREVIOUS, NEXT, everywhere('?')];
 
 /// Ctrl+Y, which copies also where plain `y` is text.
 pub(super) fn copy_chord(key: KeyEvent) -> bool {
-    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y')
+    is_chord(key, 'y')
+}
+
+/// Ctrl+G, which opens and closes the attention list also where `J` is text.
+/// No function key does: a phone has none.
+pub(super) fn attention_chord(key: KeyEvent) -> bool {
+    is_chord(key, 'g')
+}
+
+/// Ctrl+L, which turns the detail pages of the settings editor.
+pub(super) fn detail_chord(key: KeyEvent) -> bool {
+    is_chord(key, 'l')
+}
+
+fn is_chord(key: KeyEvent, letter: char) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(letter)
 }
 
 pub(super) fn plain_char(key: KeyEvent) -> Option<char> {

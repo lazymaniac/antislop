@@ -299,7 +299,7 @@ fn malformed_args_and_command_state_the_expected_json_array() {
             text.contains(" ERROR: JSON array"),
             "{leaf} inline error: {text}"
         );
-        editor.key(key_press(KeyCode::F(2)));
+        editor.key(key_ctrl('l'));
         let (terminal, _) = render_config(&editor, 80, 24);
         let shown = screen_rows(&terminal, 80).join("\n");
         let squashed = |text: &str| text.split_whitespace().collect::<String>();
@@ -638,7 +638,7 @@ fn config_key_lines_stay_whole_at_narrow_widths() {
             assert!(text.contains("Configuration"), "{width}x{height}: {text}");
         }
         // The compact view has no room for every key; the detail pages list them.
-        let listed_on_detail_page = width < 40 && text.contains("F2 detail");
+        let listed_on_detail_page = width < 40 && text.contains("^L detail");
         for keys in [add, delete] {
             assert!(
                 listed_on_detail_page || keys.iter().any(|key| text.contains(key)),
@@ -1933,7 +1933,7 @@ fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
         "invalid boolean value for local_commits: expected true or false, got a very long diagnostic that must wrap across several lines and end with ZZZTAIL".into(),
     );
     let before = editor.inputs();
-    editor.key(key_press(KeyCode::F(2)));
+    editor.key(key_ctrl('l'));
     assert!(editor.pager_detail.is_some());
     let mut reached = false;
     for _ in 0..12 {
@@ -2569,7 +2569,7 @@ fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
     let rows: String = (0..40).map(|row| format!("\nrow-{row:02}")).collect();
     editor.fields[index].error = Some(format!("{}{rows}", "x".repeat(100)));
     let before = editor.inputs();
-    editor.key(key_press(KeyCode::F(2)));
+    editor.key(key_ctrl('l'));
     editor.status.clear();
 
     let press = |editor: &mut ConfigEditor, code: KeyCode, (width, height): (u16, u16)| {
@@ -2623,7 +2623,7 @@ fn normal_view_footer_shows_every_action_whole() {
         "Esc close",
         "Ctrl+N add",
         "Ctrl+D delete",
-        "F2 detail",
+        "^L detail",
         "Shift+Left/Right section",
     ];
     let mut editor =
@@ -2857,8 +2857,8 @@ fn assert_whole_hints(rows: &[String], context: &str) {
         "Ctrl+S save",
         "Ctrl+R reload",
         "? help",
-        "F2 detail",
-        "F2 next",
+        "^L detail",
+        "^L next",
         "Esc close",
         "Esc back",
         "Esc cancel",
@@ -2887,7 +2887,7 @@ fn assert_whole_hints(rows: &[String], context: &str) {
         "Enter cycles the available choices.",
     ];
     const KEYS: [&str; 10] = [
-        "Ctr", "Shift", "Esc", "Ente", "?", "F2", "PgU", "Up/", "↑", "^/",
+        "Ctr", "Shift", "Esc", "Ente", "?", "^L", "PgU", "Up/", "↑", "^/",
     ];
     for row in rows {
         for part in row.split(" | ").flat_map(|part| part.split("  ")) {
@@ -2920,7 +2920,7 @@ fn compact_view_shows_every_action_whole_or_points_to_the_full_list() {
             let context = format!("field {index}");
             let rows = shown_rows(&editor, size, &context);
             assert_whole_hints(&rows, &format!("{context} {size:?}"));
-            assert!(has(&rows, "F2 detail"), "{context} {size:?}: {rows:#?}");
+            assert!(has(&rows, "^L detail"), "{context} {size:?}: {rows:#?}");
             if matches!(size, (39, 12 | 8) | (60, 8)) {
                 let list = editor.fields[index].is_fallback_list();
                 for hint in COMPACT_HINTS {
@@ -2940,7 +2940,7 @@ const COMPACT_HINTS: [&str; 8] = [
     "Ctrl+R reload",
     "Ctrl+O models",
     "Ctrl+D delete",
-    "F2 detail",
+    "^L detail",
     "Esc close",
     "Shift+←/→ sections",
     "↑/↓ fields",
@@ -2965,7 +2965,7 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
                         before.ends_with('q'),
                         "{path:?} {length} {width}x{height}: {before:?} {rows:#?}"
                     );
-                    assert!(has(&rows, "F2 detail"), "{width}x{height}: {rows:#?}");
+                    assert!(has(&rows, "^L detail"), "{width}x{height}: {rows:#?}");
                 }
             }
         }
@@ -2983,7 +2983,7 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
         assert!(has(&rows, "JSON array"), "{size:?}: {rows:#?}");
         let error = editor.fields[index].error.clone().unwrap();
         let tail = error.rsplit(' ').next().unwrap();
-        editor.key(key_press(KeyCode::F(2)));
+        editor.key(key_ctrl('l'));
         assert!(
             (0..40).any(|_| {
                 let found = has(&shown_rows(&editor, size, "error page"), tail);
@@ -3049,7 +3049,7 @@ fn overlays_and_detail_pages_show_whole_hints_at_every_boundary_size() {
 
     let (mut editor, _) = example_editor(&["policy", "local_commits"]);
     for page in ["Diagnostics", "Source", "Actions"] {
-        editor.key(key_press(KeyCode::F(2)));
+        editor.key(key_ctrl('l'));
         for size in SWEEP {
             let rows = shown_rows(&editor, size, page);
             let hints = rows
@@ -3083,14 +3083,14 @@ fn full_action_lists_are_reachable_at_every_boundary_size() {
         });
         let (mut editor, _) = example_editor(&["policy", "local_commits"]);
         for _ in 0..3 {
-            editor.key(key_press(KeyCode::F(2)));
+            editor.key(key_ctrl('l'));
         }
         let page = scrolled(|_| {
             let rows = screen_rows(&render_config(&editor, width, height).0, width);
             editor.key(key_press(KeyCode::Down));
             rows
         });
-        for (name, rows) in [("help", &help), ("F2 Actions", &page)] {
+        for (name, rows) in [("help", &help), ("Actions page", &page)] {
             for key in [
                 "Ctrl+S",
                 "Ctrl+R",
@@ -3098,7 +3098,7 @@ fn full_action_lists_are_reachable_at_every_boundary_size() {
                 "Ctrl+N",
                 "Ctrl+D",
                 "?",
-                "F2",
+                "^L",
                 "Esc",
                 "Shift+←/→",
                 "save/apply",
@@ -3145,7 +3145,7 @@ fn hints_stay_whole_in_ascii_without_color() {
         let rows = screen_rows(&terminal, width);
         assert!(rows.iter().all(|row| row.is_ascii()), "{rows:#?}");
         assert_whole_hints(&rows, &format!("ascii {width}x{height}"));
-        assert!(has(&rows, "F2 detail"), "{rows:#?}");
+        assert!(has(&rows, "^L detail"), "{rows:#?}");
     }
 }
 
@@ -3156,7 +3156,7 @@ fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
     for size in SWEEP {
         assert_whole_hints(&shown_rows(&editor, size, "conflict"), "conflict");
     }
-    editor.key(key_press(KeyCode::F(2)));
+    editor.key(key_ctrl('l'));
     let page = scrolled(|_| {
         let rows = screen_rows(&render_config(&editor, 12, 5).0, 12);
         editor.key(key_press(KeyCode::Down));

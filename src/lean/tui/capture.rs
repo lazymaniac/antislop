@@ -103,6 +103,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "02 Workbench agent and session shell",
         &[
             "workbench-summary",
+            "office-workbench",
             "summary-compact",
             "workbench-agent",
             "native-pty",
@@ -159,6 +160,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "07 Plan and plan history",
         &[
             "plan-view",
+            "office-plan",
             "plan-view-held",
             "plan-history-ordinary",
             "plan-history-loading",
@@ -231,6 +233,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "16 Palette and existing picker variants",
         &[
             "palette",
+            "office-palette",
             "palette-empty",
             "new-session",
             "palette-projects",
@@ -247,7 +250,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     ("17 Graph filters", &["graph-filters"]),
-    ("18 Contextual help", &["help"]),
+    ("18 Contextual help", &["help", "office-help"]),
     ("19 Delete confirmation", &["delete-confirmation"]),
     (
         "20 New session",
@@ -358,6 +361,11 @@ const FIXTURES: &[Fixture] = &[
     fixture("office-ascii", "graph", "ordinary"),
     fixture("office-no-color", "graph", "ordinary"),
     fixture("office-below-minimal", "graph", "ordinary"),
+    // The look covers the whole screen, not only the graph.
+    fixture("office-workbench", "workbench-summary", "ordinary"),
+    fixture("office-plan", "plan", "ordinary"),
+    fixture("office-help", "help", "ordinary"),
+    fixture("office-palette", "palette", "ordinary"),
     fixture("workbench-summary", "workbench-summary", "ordinary"),
     fixture("workbench-agent", "workbench-agent", "ordinary"),
     fixture("workbench-chat-empty", "workbench-chat", "empty"),
@@ -868,6 +876,22 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             app.set_focus(Focus::Graph);
             office_key(app, crossterm::event::KeyCode::Char('m'));
         }
+        "office-workbench" => {
+            apply_office_team(app);
+            app.open_details("worker:office".into());
+            app.workbench_select_tab(WorkbenchTab::Summary);
+        }
+        "office-plan" => {
+            apply_office_team(app);
+            app.view.plan_doc = "# Draw the office\n\nEvery screen in pixel art.".into();
+            app.plan_view = Some(PlanView::new("p-office".into()));
+        }
+        "office-help" | "office-palette" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+            let key = if id == "office-help" { '?' } else { ':' };
+            office_key(app, crossterm::event::KeyCode::Char(key));
+        }
         // The arrow keys are sent between frames, once a draw has laid out
         // the graph they move over.
         "office-navigated" => {
@@ -1052,13 +1076,7 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
         }
         "new-session-empty" => {
             apply_fixture(app, "new-session-composer");
-            let details = app.details.as_mut().expect("new session details");
-            details
-                .drafts
-                .borrow_mut()
-                .get_mut(&details.composer_key())
-                .expect("session draft")
-                .input = InputBuffer::with_text("");
+            app.input = InputBuffer::with_text("");
         }
         "shell-session-empty" => {
             app.navigation.screen = Screen::Workbench;
@@ -1076,16 +1094,8 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                 app.navigation.target = WorkbenchTarget::Session;
                 let mut details = Details::new("orchestrator".into());
                 details.bind(app.active_conversation_key());
-                details.editing = true;
-                let composer_key = details.composer_key();
-                details.drafts.borrow_mut().insert(
-                    composer_key,
-                    details::Composer {
-                        input: InputBuffer::with_text("Describe the goal for this new session"),
-                        ..details::Composer::default()
-                    },
-                );
                 app.details = Some(details);
+                app.input = InputBuffer::with_text("Describe the goal for this new session");
             } else {
                 app.input = InputBuffer::with_text("");
             }
@@ -1099,22 +1109,20 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.focus = NavigationFocus::Composer;
             let mut details = Details::new("worker:t1".into());
             details.bind(app.active_conversation_key());
-            details.editing = true;
-            let mode = match id {
+            app.details = Some(details);
+            app.navigation.session_delivery = match id {
                 "composer-steer" => crate::lean::store::Delivery::Steer,
                 "composer-interrupt" => crate::lean::store::Delivery::Interrupt,
                 _ => crate::lean::store::Delivery::Queue,
             };
-            details.drafts.borrow_mut().insert(
-                (app.active_conversation_key(), "worker:t1".into()),
-                details::Composer {
-                    input: InputBuffer::with_text("Please coordinate with the other agents"),
-                    mode,
-                    address: (id == "composer-broadcast").then(|| "all".into()),
-                    ..details::Composer::default()
-                },
-            );
-            app.details = Some(details);
+            let recipient = if id == "composer-broadcast" {
+                "all"
+            } else {
+                "worker:t1"
+            };
+            app.input = InputBuffer::with_text(format!(
+                "@{recipient} Please coordinate with the other agents"
+            ));
         }
         "workbench-tab-conversation"
         | "conversation-no-history"
@@ -1366,7 +1374,6 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             let mut details = Details::new("orchestrator".into());
             details.bind(app.active_conversation_key());
             details.native_areas[0] = Rect::new(25, 2, 50, 10);
-            details.editing = false;
             app.details = Some(details);
             app.workbench_sessions
                 .push(crate::lean::store::SessionInfo {
@@ -2024,13 +2031,7 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             editor.title_input.text.is_empty() && editor.goal_input.text.is_empty()
         }),
         "shell-session-empty" => app.view.tasks.is_empty() && app.view.messages.is_empty(),
-        "new-session-empty" => app.details.as_ref().is_some_and(|details| {
-            details
-                .drafts
-                .borrow()
-                .get(&details.composer_key())
-                .is_some_and(|draft| draft.input.text.is_empty())
-        }),
+        "new-session-empty" => app.details.is_some() && app.input.is_empty(),
         "summary-empty" => app.view.tasks.is_empty(),
         "summary-waiting" => app
             .view
@@ -2184,7 +2185,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "palette-empty" => "No other projects yet",
         "new-session" => "No other conversations",
         "unblock-error" => "Fixture worker process failed",
-        "native-pty-empty-history" => "Historical PTY is read-only",
+        "native-pty-empty-history" => "t opens its session again",
         "plan-history-ordinary" => "Plan capture-history",
         "plan-history-empty" => "No plan records are retained",
         "plan-history-loading" => "loading",
@@ -2243,8 +2244,14 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "office-blocked" if geometry.width < 120 => "Run the fixture check",
         "office-failed" if geometry.width < 40 => "fai",
         "office-failed" if geometry.width < 120 => "Fixture worker process fail",
-        "office-focus" if geometry.width >= 80 => "enter send",
-        "office-menu" if geometry.width >= 40 && geometry.height >= 12 => "Draw the office",
+        // The key is a cap there, whose edge lies beside what it does.
+        "office-focus" if geometry.width >= 80 => "enter\u{258c}send",
+        "office-help" if geometry.width >= 40 => "terminal (Ctrl+] returns)",
+        "office-palette" if geometry.width >= 40 => "Actions",
+        "office-plan" if geometry.width >= 40 => "tasks completed",
+        "office-menu" | "office-workbench" if geometry.width >= 40 && geometry.height >= 12 => {
+            "Draw the office"
+        }
         // Below this, the rooms do not fit (54x14) and the classic cards carry
         // the same View, so the remaining markers start where the room fits.
         "office-team" | "office-resize" | "office-octant" | "office-selected"
@@ -2279,17 +2286,17 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         }
         "office-ascii" | "office-no-color" if geometry.width >= 80 => "Draw the office",
         "attention-badge-decision" if geometry.width < 60 => "Attn:2",
-        "attention-badge-decision" => "[F9 Attention: 2]",
+        "attention-badge-decision" => "[J Attention: 2]",
         "attention-list-mixed" if geometry.width < 24 => "Attn: 4",
         "attention-list-mixed" => "Attention: 4",
         "attention-list-empty" => "No sessions",
         "attention-list-error" if geometry.width < 24 => "E_BOOM",
         "attention-list-error" => "(stale)",
         "attention-list-compact" => "Attn: 2",
-        "attention-badge-unavailable" if geometry.width < 60 => "F9 Attn:?",
-        "attention-badge-unavailable" => "[F9 Attention: unavailable]",
-        "attention-badge-stale" if geometry.width < 60 => "F9 Attn:2?",
-        "attention-badge-stale" => "[F9 Attention: 2 (stale)]",
+        "attention-badge-unavailable" if geometry.width < 60 => "J Attn:?",
+        "attention-badge-unavailable" => "[J Attention: unavailable]",
+        "attention-badge-stale" if geometry.width < 60 => "J Attn:2?",
+        "attention-badge-stale" => "[J Attention: 2 (stale)]",
         "attention-list-unavailable" if geometry.width < 24 => "Attn: ?",
         "attention-list-unavailable" => "Attention: unavailable",
         "attention-list-stale" if geometry.width < 24 => "Attn: 2?",
@@ -2677,6 +2684,8 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             app.navigation.screen == Screen::Workbench
                 && app.navigation.focus == NavigationFocus::Composer
         }
+        "office-workbench" => app.navigation.screen == Screen::Workbench && app.details.is_some(),
+        "office-plan" => app.plan_view.is_some(),
         id if is_office_fixture(id) => {
             app.navigation.screen == Screen::Graph
                 && app.graph_area.is_some_and(|area| !area.is_empty())
@@ -2748,11 +2757,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "delete-confirmation" => app.picker.as_ref().is_some_and(|picker| picker.confirm_delete && picker.delete_target.as_ref().is_some_and(|item| item.id == "old-session")),
         "new-session" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Conversations),
         "new-session-composer" => app.navigation.focus == NavigationFocus::Composer
-            && app.details.as_ref().is_some_and(|details| {
-                details.editing
-                    && details.drafts.borrow().get(&details.composer_key())
-                        .is_some_and(|draft| draft.input.text.contains("new session"))
-            }),
+            && app.input.text.contains("new session"),
         "native-pty" => native_panel && native_fixture_state.0,
         "native-pty-empty-history" => !app.workbench_areas.terminal.is_empty() && app.details.as_ref().is_some_and(|details| details.selected_round == Some(0) && details.history_unavailable && !details.resume_round),
         "native-pty-error" => native_panel && native_fixture_state.2,
@@ -2768,7 +2773,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "recovery-integrated" => app.view.tasks.first().and_then(|task| task.integration.as_ref()).is_some_and(|value| value["outcome"] == "integrated") && agent_selected(&app, "worker:t4"),
         "unblock" | "unblock-manual-fix" => app.unblock.is_some(),
         "composer-attachment" => app.image_drafts.get(&app.active_conversation_key()).is_some_and(|paths| !paths.is_empty()),
-        "composer-broadcast" | "composer-steer" | "composer-interrupt" => app.details.as_ref().is_some_and(|details| details.drafts.borrow().values().any(|draft| match fixture.id { "composer-broadcast" => draft.address.as_deref() == Some("all"), "composer-steer" => draft.mode == crate::lean::store::Delivery::Steer, _ => draft.mode == crate::lean::store::Delivery::Interrupt })),
+        "composer-broadcast" => app.input.text.starts_with("@all "),
+        "composer-steer" => app.navigation.session_delivery == crate::lean::store::Delivery::Steer,
+        "composer-interrupt" => app.navigation.session_delivery == crate::lean::store::Delivery::Interrupt,
         "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,
         "workbench-tab-diff" => app.navigation.presentation().tab == WorkbenchTab::Diff,
@@ -2947,7 +2954,11 @@ fn office_reached_state(app: &App, id: &str) -> bool {
         | "office-octant"
         | "office-ascii"
         | "office-no-color"
-        | "office-below-minimal" => {
+        | "office-below-minimal"
+        | "office-workbench"
+        | "office-plan"
+        | "office-help"
+        | "office-palette" => {
             office_task_status(app, "map") == Some("approved")
                 && office_task_status(app, "office") == Some("working")
                 && office_task_status(app, "checks") == Some("failed")
@@ -3485,7 +3496,7 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         "native-pty-empty-history" if height >= 24 => {
             assert_eq!(record["identity"]["selected_round"], 0);
             assert!(
-                text.contains("Historical PTY is read-only"),
+                text.contains("t opens its session again"),
                 "missing historical PTY availability notice"
             );
             assert!(
@@ -3655,6 +3666,17 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
 }
 
 fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::Style {
+    if theme.office_cards() {
+        // The graph has no surface of its own there, but the dock below it.
+        let mut surface = match fixture.id {
+            "office-focus" => theme.focus_surface(),
+            "office-workbench" | "office-plan" | "office-help" | "office-palette" => theme.card(),
+            _ => theme.raised(),
+        };
+        surface.fg = None;
+        surface.bg = surface.bg.map(graph::evening);
+        return surface;
+    }
     if fixture.id == "office-no-color" {
         // Drawn with a NO_COLOR theme, so every application cell is Reset;
         // the host Theme::from_env used for the contract must not leak color.
@@ -4160,14 +4182,20 @@ fn graph_scroll_markers_stay_out_of_header_outcome_and_hidden_graph() {
             assert_eq!(reversed, expected, "{case}");
         }
         // Scrolling changes nothing above the graph but the marker's cell and
-        // what is beside it; the summary goes with the graph.
+        // what is beside it; the summary goes with the graph. The town
+        // behind the header moves, and the words in it stay.
         let rows_above = usize::from(width) * usize::from(area.y);
         for (before, after) in top.iter().zip(&scrolled).take(rows_above) {
             let beside = after["y"] == above && after["x"].as_u64() > Some(marker_x);
             if upper && after["x"] == marker_x && after["y"] == above {
                 assert_eq!(before["text"], " ", "{case} marker replaced text");
             } else if !(upper && beside || inspector && after["y"] == above) {
-                assert_eq!(before, after, "{case}");
+                let word = |cell: &Value| {
+                    let text = cell["text"].as_str().unwrap();
+                    let town = |c: char| c == ' ' || ('\u{2580}'..='\u{259f}').contains(&c);
+                    (!text.chars().all(town)).then(|| (text.to_owned(), cell["fg"].clone()))
+                };
+                assert_eq!(word(before), word(after), "{case}");
             }
         }
     }

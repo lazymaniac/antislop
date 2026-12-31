@@ -1,10 +1,11 @@
 use super::super::*;
-use super::confirm::{ConfirmAction, Outgoing};
+use super::confirm::ConfirmAction;
 use crate::lean::RecoveryAction;
 mod reopening;
 mod send;
 use reopening::reopened;
-use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_rejection_target};
+pub(in crate::lean::tui) use send::address;
+use send::{CommentSend, comment_text, is_rejection_target};
 
 impl App {
     pub fn submit(&mut self) {
@@ -30,27 +31,20 @@ impl App {
             self.notice = Some("Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.".into());
             return;
         }
-        let recipient = send::address(&self.input.text).0.to_owned();
-        if !self.asks_to_reopen(&recipient, Outgoing::Chat) {
+        let recipient = address(&self.input.text).0.to_owned();
+        if !self.asks_to_reopen(&recipient) {
             self.begin_chat_send();
         }
     }
 
     /// Whether the user has to agree first, since the message sets finished
     /// work back. The draft stays as it is.
-    fn asks_to_reopen(&mut self, recipient: &str, message: Outgoing) -> bool {
+    fn asks_to_reopen(&mut self, recipient: &str) -> bool {
         let finished = reopened(&self.view, recipient);
         if finished > 0 {
-            self.ask_confirmation(ConfirmAction::Reopen { finished, message });
+            self.ask_confirmation(ConfirmAction::Reopen { finished });
         }
         finished > 0
-    }
-
-    pub(super) fn send_agreed(&mut self, message: Outgoing) {
-        match message {
-            Outgoing::Chat => self.begin_chat_send(),
-            Outgoing::Agent => self.send_agent_message(),
-        }
     }
 
     pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
@@ -73,7 +67,7 @@ impl App {
         self.input_shown = 0;
     }
 
-    fn begin_chat_send(&mut self) {
+    pub(super) fn begin_chat_send(&mut self) {
         let active = self.active_conversation_key();
         self.send_request_id += 1;
         let request_id = self.send_request_id;
@@ -163,173 +157,6 @@ impl App {
                 result,
             });
         });
-    }
-
-    pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
-        let Some(target) = self.agent_message_target() else {
-            match self.details.as_ref().map(|details| details.key.clone()) {
-                Some(key) if view::planning_specialist(&key).is_some() => {
-                    self.notify_unaddressable(&key)
-                }
-                _ => self.report_unloaded_task(),
-            }
-            return;
-        };
-        let recipient = target.recipient.clone();
-        if self.agent_message_waits(target) && !self.asks_to_reopen(&recipient, Outgoing::Agent) {
-            self.send_agent_message();
-        }
-    }
-
-    fn agent_message_waits(&self, target: AgentMessageTarget) -> bool {
-        let drafts = self.agent_drafts.borrow();
-        let written = drafts.get(&(target.conversation, target.recipient));
-        written.is_some_and(|draft| !draft.sending && !draft.input.text.trim().is_empty())
-    }
-
-    fn send_agent_message(&mut self) {
-        let target = self.agent_message_target();
-        if let Some(send) = target.and_then(|target| self.prepare_agent_message(target)) {
-            send.spawn();
-        }
-    }
-
-    fn report_unloaded_task(&mut self) {
-        let Some(details) = self
-            .details
-            .as_ref()
-            .filter(|details| details.selected_round.is_none())
-        else {
-            return;
-        };
-        let written = details
-            .drafts
-            .borrow()
-            .get(&details.composer_key())
-            .is_some_and(|composer| !composer.input.text.trim().is_empty());
-        if !written {
-            return;
-        }
-        let reason = details
-            .fetch_error
-            .as_deref()
-            .unwrap_or("the task is still loading");
-        self.notice = Some(format!("✗ {reason}; the message is kept"));
-    }
-
-    fn agent_message_target(&self) -> Option<AgentMessageTarget> {
-        let details = self.details.as_ref()?;
-        let specialist = view::planning_specialist(&details.key).is_some();
-        if details.selected_round.is_some() && !specialist {
-            return None;
-        }
-        let (conversation, recipient) = details.composer_key();
-        let task = details.task.as_ref();
-        let addressed = if specialist {
-            self.runtime_role(&details.key)?
-        } else if let Some((role, _)) = recipient.split_once(':') {
-            let uuid = task.and_then(|task| task["id"].as_str())?;
-            format!("{role}:{uuid}")
-        } else {
-            recipient.clone()
-        };
-        let expected_run = if specialist {
-            self.specialist_turn(&addressed)
-        } else {
-            task.and_then(|task| task["_latest_run"].as_str())
-                .map(str::to_owned)
-        };
-        Some(AgentMessageTarget {
-            conversation,
-            recipient,
-            addressed,
-            plan: self.view.plan.clone(),
-            expected_run,
-            expected_round: task
-                .filter(|_| !specialist)
-                .and_then(|task| task["round"].as_u64())
-                .map(|round| round as u32),
-            delivery: details
-                .drafts
-                .borrow()
-                .get(&(details.composer_key()))
-                .map(|composer| composer.mode)
-                .unwrap_or_default(),
-        })
-    }
-
-    fn prepare_agent_message(&mut self, target: AgentMessageTarget) -> Option<AgentMessageSend> {
-        let broadcast = if target.recipient == "all"
-            && target.delivery != crate::lean::store::Delivery::Queue
-        {
-            let drafts = self.agent_drafts.borrow();
-            let text = drafts
-                .get(&(target.conversation.clone(), target.recipient.clone()))
-                .map(|composer| composer.input.text.clone())
-                .unwrap_or_default();
-            drop(drafts);
-            match send::addressed_deliveries(
-                &self.view,
-                &target.conversation.conversation,
-                "broadcast",
-                &format!("@all {text}"),
-                target.delivery,
-            ) {
-                Ok(messages) => Some(messages),
-                Err(error) => {
-                    self.agent_drafts
-                        .borrow_mut()
-                        .entry((target.conversation.clone(), target.recipient.clone()))
-                        .or_default()
-                        .error = Some(error);
-                    return None;
-                }
-            }
-        } else {
-            None
-        };
-        let mut drafts = self.agent_drafts.borrow_mut();
-        let composer = drafts
-            .entry((target.conversation.clone(), target.recipient.clone()))
-            .or_default();
-        if composer.sending || composer.input.text.trim().is_empty() {
-            return None;
-        }
-        let text = composer.input.text.clone();
-        if composer.sent_text.as_ref() != Some(&text)
-            || composer
-                .address
-                .as_ref()
-                .is_some_and(|address| *address != target.addressed)
-        {
-            composer.operation = None;
-        }
-        composer.sent_text = Some(text.clone());
-        let operation = composer
-            .operation
-            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
-            .clone();
-        composer.sending = true;
-        composer.delivery_receipts.clear();
-        composer.error = None;
-        composer.address = Some(target.addressed.clone());
-        let broadcast = broadcast.map(|messages| {
-            messages
-                .into_iter()
-                .map(|mut message| {
-                    message.operation_id = format!("{}:{}", operation, message.recipient);
-                    message
-                })
-                .collect()
-        });
-        Some(AgentMessageSend {
-            broadcast,
-            client: self.client.clone(),
-            updates: self.updates.clone(),
-            target,
-            operation,
-            text,
-        })
     }
 
     pub fn submit_comment(&mut self) {

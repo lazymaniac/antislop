@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
@@ -89,11 +89,16 @@ fn config_symlink_is_resolved_to_its_target() {
 }
 
 #[test]
-fn chat_says_where_a_prepared_code_review_starts() {
-    let event = json!({"kind":"code_review_requested",
-        "payload":{"scope":{"commit":"HEAD~1"},"note":"That commit."}});
-    let line = presentation::describe(&event).unwrap();
-    assert!(line.contains("commit `HEAD~1`"), "{line}");
-    assert!(line.contains("terminal UI with /review"), "{line}");
-    assert!(line.contains("written report without the list"), "{line}");
+fn chat_says_where_the_findings_of_a_started_code_review_are() {
+    let started = |moved_to: Value| {
+        let event = json!({"kind":"code_review_started", "payload":{
+            "scope":{"commit":"HEAD~1"},"note":"That commit.","review":"r","moved_to":moved_to}});
+        presentation::describe(&event).unwrap()
+    };
+    let line = started(Value::Null);
+    assert!(line.contains("commit `HEAD~1` started."), "{line}");
+    assert!(line.contains("findings with /review"), "{line}");
+    assert!(line.contains("written report without that list"), "{line}");
+    let line = started(json!({"conversation":"s2","project":"/p"}));
+    assert!(line.contains("started in a new session, s2."), "{line}");
 }

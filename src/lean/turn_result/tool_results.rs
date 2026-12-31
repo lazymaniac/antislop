@@ -2,9 +2,11 @@ use super::findings;
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
 use super::validation::REFRAMING_FIELDS;
+use crate::lean::code_review::Wishes;
 use crate::lean::tasks::{PlannedTask, SuggestedAgent};
 use crate::{Result, invalid, require};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// What a reviewer is shown of a completed turn: the prose report plus the
@@ -103,7 +105,7 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "report_findings" => findings::report_tool(args),
         "confirm_findings" => findings::confirm_tool(args),
         "submit_reframing" => reframing_tool_result(args),
-        "open_code_review" => code_review_tool(args),
+        "start_code_review" => code_review_tool(args),
         "submit_requirements" => {
             let branch = required_text(args, "branch")?.trim().to_owned();
             super::validation::validate_session_branch_name(&branch)?;
@@ -128,10 +130,25 @@ fn suggested_agents(suggested: &Value) -> Result<Vec<SuggestedAgent>> {
 fn code_review_tool(args: &Value) -> Result<TurnResult> {
     let scope = serde_json::from_value(args["scope"].clone())
         .map_err(|error| invalid(format!("scope: {error}")))?;
+    let wishes = Wishes {
+        topic: optional(args, "looks_for")?.unwrap_or_default(),
+        reviewers: optional(args, "reviewers")?,
+        trifles: optional(args, "low_severity")?,
+    };
+    require(
+        wishes.reviewers != Some(0),
+        "reviewers: at least one is needed",
+    )?;
     Ok(TurnResult::CodeReviewRequest {
         scope,
+        wishes,
         note: required_text(args, "note")?,
     })
+}
+
+fn optional<T: DeserializeOwned>(args: &Value, field: &str) -> Result<Option<T>> {
+    serde_json::from_value(args[field].clone())
+        .map_err(|error| invalid(format!("{field}: {error}")))
 }
 
 fn reframing_tool_result(args: &serde_json::Value) -> Result<TurnResult> {

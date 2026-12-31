@@ -95,9 +95,8 @@ fn input_scrolls_the_check_and_never_reaches_the_hidden_agent() {
     };
     assert!(app.check_output_takes("worker:t1", &text));
     assert!(app.notice.as_deref().unwrap().contains("read-only"));
-    let drafts = app.agent_drafts.borrow();
-    let draft = &drafts[&(app.active_conversation_key(), "worker:t1".to_owned())];
-    assert_eq!(draft.input.text, "keep me");
+    let key = (app.active_conversation_key(), "worker:t1".to_owned());
+    assert_eq!(app.undelivered[&key], "keep me");
 }
 
 #[test]

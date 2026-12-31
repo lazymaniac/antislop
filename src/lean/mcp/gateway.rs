@@ -27,8 +27,8 @@ pub(crate) const WAIT: &str = "wait_for_answer";
 pub(crate) const ASK_USER: &str = "ask_user";
 /// Ends an interview turn with the requirements summary.
 pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
-/// Ends an interview turn by preparing the review screen; it starts no review.
-pub(crate) const OPEN_CODE_REVIEW: &str = "open_code_review";
+/// Ends an interview turn by starting the code review the user asked for.
+pub(crate) const START_CODE_REVIEW: &str = "start_code_review";
 /// Ends an eligible orchestrator interview turn with a one-per-entry reframing.
 pub(crate) const SUBMIT_REFRAMING: &str = "submit_reframing";
 /// Ends a review turn with its findings; the runtime derives the verdict.
@@ -48,7 +48,7 @@ pub(super) fn is_terminal(name: &str) -> bool {
             | WAIT
             | ASK_USER
             | SUBMIT_REQUIREMENTS
-            | OPEN_CODE_REVIEW
+            | START_CODE_REVIEW
             | SUBMIT_REFRAMING
             | REPORT_FINDINGS
             | CONFIRM_FINDINGS

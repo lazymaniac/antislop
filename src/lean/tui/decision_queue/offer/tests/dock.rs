@@ -115,17 +115,15 @@ fn a_surface_over_the_dock_does_not_mention_the_offer() {
 }
 
 #[test]
-fn a_click_closes_the_workbench_message_field_and_keeps_its_text() {
+fn a_click_closes_the_message_field_of_the_workbench_and_keeps_its_text() {
     let (mut app, updates) = offer_app();
-    app.open_live_steer();
+    app.open_details("worker:t1".into());
+    app.start_composer();
     type_text(&mut app, "later");
     click(&mut app, "Review the whole project?");
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
     press(&mut app, KeyCode::Down);
     assert_eq!(app.raised_offer_option(), 1);
     assert_no_dispatch(&updates);
-    app.open_live_steer();
-    let details = app.details.as_ref().unwrap();
-    let drafts = details.drafts.borrow();
-    assert_eq!(drafts[&details.composer_key()].input.text, "later");
+    assert_eq!(app.input.text, "later");
 }

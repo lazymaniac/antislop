@@ -360,45 +360,23 @@ fn autonomous_vs_supervised_counts() {
         "orchestrator-held approval must not appear as a user dock row"
     );
 
-    // Switch approval mode to Autonomous via Command Palette (`:`).
+    // `A` goes through the modes, and the key row names the one that holds.
     helpers::escape(&mut tui);
-    tui.key(b":");
-    tui.wait_text("Actions");
-    tui.key(b"orchestrator decides");
-    tui.wait_text("Approvals: the orchestrator decides, you can overrule");
-    tui.key(helpers::ENTER);
-    wait_durable(
-        "approval mode switched to autonomous",
-        &fixture,
-        &mut tui,
-        |fixture| approval_mode(fixture).as_deref() == Some("autonomous"),
-    );
-
-    // Automatic is also available for concurrent execution.
-    tui.key(b":");
-    tui.wait_text("Actions");
-    tui.key(b"automatic one-time");
-    tui.wait_text("Approvals: automatic one-time permissions");
-    tui.key(helpers::ENTER);
-    wait_durable(
-        "approval mode switched to automatic",
-        &fixture,
-        &mut tui,
-        |fixture| approval_mode(fixture).as_deref() == Some("automatic"),
-    );
-
-    // Switch approval mode back to Supervised via Command Palette (`:`).
-    tui.key(b":");
-    tui.wait_text("Actions");
-    tui.key(b"you decide");
-    tui.wait_text("Approvals: you decide what agents may do");
-    tui.key(helpers::ENTER);
-    wait_durable(
-        "approval mode switched back to supervised",
-        &fixture,
-        &mut tui,
-        |fixture| approval_mode(fixture).as_deref() == Some("supervised"),
-    );
+    tui.wait_text("A approval: you");
+    for (shown, stored) in [
+        ("A approval: orchestrator", "autonomous"),
+        ("A approval: automatic", "automatic"),
+        ("A approval: you", "supervised"),
+    ] {
+        tui.key(b"A");
+        tui.wait_text(shown);
+        wait_durable(
+            &format!("approval mode switched to {stored}"),
+            &fixture,
+            &mut tui,
+            |fixture| approval_mode(fixture).as_deref() == Some(stored),
+        );
+    }
 
     // Header and dock counts remain consistent after mode toggles.
     tui.wait_text("2 decision(s) waiting");

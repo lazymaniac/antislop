@@ -90,7 +90,7 @@ fn editor_box(
     Paragraph::new(rows).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(theme.separator(true))
+            .border_style(theme.frame())
             .border_set(theme.borders())
             .title(match held {
                 Some(hint) => held_title(&editor.target, theme, &hint),
@@ -147,7 +147,11 @@ fn editor_prompt(target: &str) -> String {
     if let Some(plan) = target.strip_prefix("reject:") {
         return format!("Reason for rejecting plan {plan} (optional):");
     }
-    format!("Comment on {}:", target_name(target))
+    let name = target_name(target);
+    if crate::lean::diff::target(target).is_some() || target.starts_with("plan") {
+        return format!("Comment on {name}:");
+    }
+    format!("Comment on {name}, for the orchestrator to decide on:")
 }
 
 fn draw_editor_cursor(

@@ -1,5 +1,7 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
+use crate::lean::tui::app::compose;
+use crate::lean::tui::view::ORCHESTRATOR;
 use crate::lean::tui::{ConversationKey, InputBuffer, NavigationFocus, Screen, WorkbenchTab};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
@@ -275,8 +277,7 @@ impl App {
                     .retain(|(owner, _), _| owner != &conversation);
                 self.diff_states
                     .retain(|(owner, _), _| owner != &conversation);
-                self.agent_drafts
-                    .borrow_mut()
+                self.undelivered
                     .retain(|(owner, _), _| owner != &conversation);
                 self.deleted_conversations
                     .insert(conversation, PathBuf::from(&selected.project));
@@ -419,28 +420,10 @@ impl App {
     }
 
     fn address_recipient(&mut self, recipient: &str) {
-        if self.details.as_ref().is_some_and(|details| details.editing) {
-            self.open_details(recipient.to_owned());
-            if let Some(details) = &mut self.details {
-                details.editing = true;
-            }
-            self.enter_composer();
-            return;
-        }
         if self.navigation.focus == NavigationFocus::Composer {
             self.release_question();
-            let text = self
-                .input
-                .text
-                .strip_prefix('@')
-                .and_then(|rest| rest.split_once(char::is_whitespace).map(|(_, text)| text))
-                .unwrap_or(&self.input.text)
-                .to_owned();
-            self.input = InputBuffer::with_text(if recipient == "orchestrator" {
-                text
-            } else {
-                format!("@{recipient} {text}")
-            });
+            self.address_input(recipient);
+            self.insert_undelivered(recipient);
             return;
         }
         let origin = (self.navigation.screen == Screen::Workbench && self.details.is_some())
@@ -463,6 +446,17 @@ impl App {
         } else {
             self.input.insert_str(&format!(" @{recipient} "));
         }
+        self.insert_undelivered(recipient);
+    }
+
+    /// Names who gets the written text, in place of who got it before.
+    pub(in crate::lean::tui) fn address_input(&mut self, recipient: &str) {
+        let text = compose::address(&self.input.text).1.to_owned();
+        self.input = InputBuffer::with_text(if recipient == ORCHESTRATOR {
+            text
+        } else {
+            format!("@{recipient} {text}")
+        });
     }
 
     /// Run a command selected from the palette.
@@ -504,9 +498,7 @@ fn draws_no_surface(command: Command) -> bool {
         command,
         Command::CodeReview
             | Command::SecurityReview
-            | Command::ApprovalsSupervised
-            | Command::ApprovalsAutonomous
-            | Command::ApprovalsAutomatic
+            | Command::Approvals
             | Command::TakeControl
             | Command::SwitchConversation
             | Command::NewConversation

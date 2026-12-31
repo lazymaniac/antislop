@@ -30,9 +30,7 @@ impl App {
             }
             Command::Config => self.open_config(),
             Command::TaskActions => self.open_unblock(None),
-            Command::ApprovalsSupervised => self.set_approval_mode("supervised"),
-            Command::ApprovalsAutonomous => self.set_approval_mode("autonomous"),
-            Command::ApprovalsAutomatic => self.set_approval_mode("automatic"),
+            Command::Approvals => self.next_approval_mode(),
             Command::TakeControl => self.take_control(),
             Command::NewConversation => self.new_conversation(),
             Command::SwitchConversation => self.open_conversation_picker(),
@@ -43,7 +41,6 @@ impl App {
             Command::SplitTask => self.open_flow_split(),
             Command::HoldTask => self.toggle_flow_hold(),
             Command::RetireTask => self.open_flow_retire(),
-            Command::SteerAgent => self.open_live_steer(),
             Command::AcceptPlan => self.accept_plan(),
             Command::DirectExecute => self.trigger_direct_execute(),
             Command::LinkTask => self.toggle_flow_link(),
@@ -87,14 +84,15 @@ impl App {
         self.preferences = Some(kept);
     }
 
-    /// Switches the graph cards between the classic look and the office look.
+    /// Switches the screen between the classic look and the pixel art of the
+    /// office.
     pub fn toggle_office_view(&mut self) {
         self.office_view = !self.office_view;
         let notice = match (self.office_view, self.office_layout()) {
-            (false, _) => "Graph style: classic".to_owned(),
-            (true, true) => "Graph style: office".into(),
+            (false, _) => "Screen style: classic".to_owned(),
+            (true, true) => "Screen style: office".into(),
             (true, false) => {
-                "Graph style: office (needs color and Unicode; cards stay classic here)".into()
+                "Screen style: office (needs color and Unicode; it stays classic here)".into()
             }
         };
         self.keep_choice(notice);
@@ -273,34 +271,6 @@ impl App {
                 self.send_flow_revision(revision, request_ai_review, task.id, task.title);
             }
             Err(error) => self.notice = Some(format!("✗ {error}")),
-        }
-    }
-
-    pub fn open_live_steer(&mut self) {
-        let key = if self.navigation.screen == Screen::Workbench {
-            self.details
-                .as_ref()
-                .map(|details| details.key.clone())
-                .unwrap_or_else(|| ORCHESTRATOR.into())
-        } else {
-            self.selected_work_stage()
-                .unwrap_or_else(|| ORCHESTRATOR.into())
-        };
-        let origin = if self.navigation.screen == Screen::Graph {
-            (NavigationFocus::Graph, Focus::Graph)
-        } else {
-            (self.navigation.focus, self.navigation.background_focus)
-        };
-        self.graph_expanded = None;
-        self.open_details(key);
-        if let Some(details) = &mut self.details {
-            details.editing = true;
-            let composer_key = details.composer_key();
-            details.drafts.borrow_mut().entry(composer_key).or_default();
-            self.enter_composer();
-            if origin.0 != NavigationFocus::Composer {
-                self.navigation.composer_return = Some(origin);
-            }
         }
     }
 

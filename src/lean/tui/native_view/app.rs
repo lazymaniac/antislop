@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::app::compose;
 use crate::lean::tui::{ConversationKey, Screen};
 
 impl App {
@@ -117,6 +118,46 @@ impl App {
         })
     }
 
+    /// The name of the agent whose terminal gets every key now.
+    pub(in crate::lean::tui) fn typing_to(&self) -> Option<String> {
+        self.native_focused()
+            .then(|| view::agent_name(&self.terminal_agent()))
+    }
+
+    /// The agent of the terminal on the screen, by the id of its task.
+    fn terminal_agent(&self) -> String {
+        let owner = self.workbench_terminal_owner();
+        crate::lean::task_role(&owner)
+            .and_then(|(id, _)| self.view.task_by_id_or_uuid(id))
+            .and_then(|task| Some(format!("{}:{}", owner.split_once(':')?.0, task.id)))
+            .unwrap_or(owner)
+    }
+
+    /// Shows in the message field what the terminal on the screen did not take.
+    pub(in crate::lean::tui) fn show_undelivered(&mut self) {
+        let agent = if self.navigation.screen == Screen::Workbench {
+            self.terminal_agent()
+        } else {
+            view::ORCHESTRATOR.into()
+        };
+        if self.input.is_empty() && self.undelivered_roles(&agent).next().is_some() {
+            self.address_input(&agent);
+        }
+        self.insert_undelivered(&agent);
+    }
+
+    /// The keys that hold what the terminal of `agent` did not take. A task may
+    /// be known by its id or by its uuid.
+    fn undelivered_roles(&self, agent: &str) -> impl Iterator<Item = (ConversationKey, String)> {
+        let conversation = self.active_conversation_key();
+        let uuid = crate::lean::task_role(agent)
+            .and_then(|(id, _)| self.view.task_by_id(id)?.uuid.as_deref())
+            .and_then(|uuid| Some(format!("{}:{uuid}", agent.split_once(':')?.0)));
+        let keys = [Some(agent.to_owned()), uuid].map(|role| Some((conversation.clone(), role?)));
+        let held = keys.map(|key| key.filter(|key| self.undelivered.contains_key(key)));
+        held.into_iter().flatten()
+    }
+
     pub(in crate::lean::tui) fn native_send(&mut self, input: Input) {
         if let Some((role, _)) = self.native_binding() {
             if self.check_output_takes(&role, &input) {
@@ -142,38 +183,47 @@ impl App {
         if text.is_empty() {
             return;
         }
-        // A resumed round attaches as `role#rN`, but the composer addresses the
-        // role itself; the draft belongs where the user can open it.
+        // A resumed round attaches as `role#rN`, but a message goes to the role
+        // itself; the text belongs where the user can open it.
         let recipient = role.split_once("#r").map_or(role, |(owner, _)| owner);
         let recipient = view::planning_family(recipient).unwrap_or(recipient);
-        self.save_native_draft(conversation, recipient, &text);
+        self.undelivered
+            .entry((conversation.clone(), recipient.into()))
+            .or_default()
+            .push_str(&text);
     }
 
-    fn save_native_draft(&mut self, conversation: &ConversationKey, role: &str, text: &str) {
-        let mut drafts = self.agent_drafts.borrow_mut();
-        let draft = drafts
-            .entry((conversation.clone(), role.into()))
-            .or_default();
-        draft.input.insert_str(text);
-    }
-
-    pub(in crate::lean::tui) fn native_retry(&mut self) {
-        if self.navigation.screen != Screen::Workbench {
+    /// Moves what the terminal of `key` did not take behind the written text,
+    /// when that text goes to `key`.
+    pub(in crate::lean::tui) fn insert_undelivered(&mut self, key: &str) {
+        if compose::address(&self.input.text).0 != key {
             return;
         }
-        self.fetch_workbench_sessions();
-        if let Some((role, _)) = self.native_binding() {
-            match self
-                .native_views
-                .get(&(self.active_conversation_key(), role))
-            {
-                Some(view) => {
-                    if let Err(error) = view.send(Command::Retry) {
-                        self.notice = Some(format!("Could not retry CLI attachment: {error}"));
-                    }
-                }
-                None => self.notice = Some("CLI attachment is not ready to retry.".into()),
+        for key in self.undelivered_roles(key).collect::<Vec<_>>() {
+            let text = self.undelivered.remove(&key).unwrap_or_default();
+            self.input.cursor = self.input.text.len();
+            if !compose::address(&self.input.text).1.trim().is_empty() {
+                self.input.insert_char('\n');
             }
+            self.input.insert_str(&text);
+        }
+    }
+
+    /// Opens the terminal on the screen again when it could not open or ended.
+    pub(in crate::lean::tui) fn retry_missing_terminal(&mut self) {
+        let Some((role, _)) = self.native_binding() else {
+            return;
+        };
+        let key = (self.active_conversation_key(), role);
+        let Some(view) = self.native_views.get(&key) else {
+            return;
+        };
+        let missing = {
+            let shown = view.state.lock().expect("native view");
+            shown.screen.is_none() && (shown.absent.is_some() || shown.error.is_some())
+        };
+        if missing && let Err(error) = view.send(Command::Retry) {
+            self.notice = Some(format!("✗ could not open the terminal again: {error}"));
         }
     }
 }

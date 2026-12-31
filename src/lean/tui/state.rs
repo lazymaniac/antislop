@@ -107,6 +107,8 @@ pub struct App {
     pub(super) workbench_sessions_fetch_after: u64,
     pub(super) conversations_request_id: u64,
     pub(super) conversation_deletions: HashSet<ConversationKey>,
+    /// Sessions whose approval mode is being changed.
+    pub(super) approval_changes: HashSet<ConversationKey>,
     pub(super) plan_history: Option<planhistory::Browser>,
     pub(super) graph_layout_cache: graph::LayoutCache,
     pub(super) transcript_layout: TranscriptLayout,
@@ -120,7 +122,9 @@ pub struct App {
     /// Sends the marks of review findings.
     pub(super) mark_sender: InOrder,
     pub(super) config_drafts: HashMap<String, config::ConfigEditor>,
-    pub(super) agent_drafts: details::Drafts,
+    /// What was typed for an agent and its terminal did not take, by role. The
+    /// message field takes it over once it is addressed to that agent.
+    pub(super) undelivered: HashMap<(ConversationKey, String), String>,
     pub client: Client,
     pub project: String,
     pub conversation: String,
@@ -249,8 +253,10 @@ pub struct App {
     pub(super) graph_resize_anchors: ResizeAnchors,
     pub graph_collapsed: HashSet<String>,
     pub graph_grouping: graph::GroupingMode,
-    /// Graph cards show their agents as pixel-art office workers.
+    /// The screen is pixel art, and the graph an office building.
     pub office_view: bool,
+    /// What the look of the office adds to the frame being drawn.
+    pub(super) scenery: graph::Scenery,
     /// Whether pictures use the finest pixels, when the user chose.
     pub(in crate::lean::tui) fine_pixels: Option<bool>,
     /// Where the look is kept for the next start. Without it a choice holds
@@ -371,7 +377,7 @@ macro_rules! initial_app {
             pending_clipboard: None,
             config_editor: None,
             config_drafts: Default::default(),
-            agent_drafts: Default::default(),
+            undelivered: Default::default(),
             client: $client,
             project: "test".into(),
             conversation: "test-conv".into(),
@@ -418,6 +424,7 @@ macro_rules! initial_app {
             workbench_sessions_fetch_after: 0,
             conversations_request_id: 0,
             conversation_deletions: Default::default(),
+            approval_changes: Default::default(),
             diff: None,
             plan_view: None,
             review: None,
@@ -470,6 +477,7 @@ macro_rules! initial_app {
             graph_collapsed: HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            scenery: Default::default(),
             fine_pixels: None,
             preferences: None,
             presence: Default::default(),

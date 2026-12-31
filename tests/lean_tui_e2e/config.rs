@@ -19,7 +19,7 @@ const SHIFT_RIGHT: &[u8] = b"\x1b[1;2C";
 const SHIFT_LEFT: &[u8] = b"\x1b[1;2D";
 const HOME: &[u8] = b"\x1b[H";
 const END: &[u8] = b"\x1b[F";
-const F2: &[u8] = b"\x1b[12~";
+const CTRL_L: &[u8] = b"\x0c";
 
 cases! {
     ui_cf_001_navigation_and_save => ("UI-CF-001", "nav_gemini_hint_comment_save", ui_cf_001);
@@ -621,7 +621,7 @@ fn wait_for_log_line(project: &Path, needle: &str) -> String {
 }
 
 fn open_help_from_detail(fg: &mut Foreground) {
-    fg.key(F2);
+    fg.key(CTRL_L);
     fg.wait_text("Esc back");
     fg.key(b"?");
     fg.wait_for("help over the detail page", |display| {
@@ -993,7 +993,7 @@ fn compact_actions_phase() {
             "Ctrl+R reload",
             "Ctrl+O models",
             "Ctrl+D delete",
-            "F2 detail",
+            "^L detail",
             "Esc close",
             "Shift+←/→ sections",
             "↑/↓ fields",
@@ -1009,7 +1009,7 @@ fn compact_actions_phase() {
 
     fg.resize(12, 5);
     settle(&mut fg);
-    fg.wait_text("F2 detail");
+    fg.wait_text("^L detail");
     println!("--- config 12x5 ---\n{}", fg.display.text());
     assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
     open_help_from_detail(&mut fg);
@@ -1024,7 +1024,7 @@ fn compact_actions_phase() {
         "Shift+←/→:",
         "Ctrl+D:",
         "Ctrl+O:",
-        "F2: detail",
+        "Ctrl+L:",
         "?: this",
     ];
     for _ in 0..90 {
@@ -1038,7 +1038,7 @@ fn compact_actions_phase() {
     }
     assert!(missing.is_empty(), "unreachable in help: {missing:?}");
     close_help_and_detail(&mut fg);
-    fg.wait_text("F2 detail");
+    fg.wait_text("^L detail");
     assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
 }
 
@@ -1118,9 +1118,9 @@ fn compact_tiny_phase() {
     fg.wait_text("Config (pro");
     fg.wait_text("tiny");
 
-    // F2 detail pages: Diagnostics -> Source -> Actions. Source paging must
+    // Ctrl+L detail pages: Diagnostics -> Source -> Actions. Source paging must
     // expose the actual path even though the tiny body has one row.
-    fg.key(F2);
+    fg.key(CTRL_L);
     fg.wait_text("Diagnostics");
     fg.key(TAB);
     fg.wait_text("Source");
@@ -1330,7 +1330,7 @@ fn compact_error_phase() {
 
     fg.resize(12, 5);
     settle(&mut fg);
-    fg.key(F2);
+    fg.key(CTRL_L);
     fg.wait_text("Diagnostics");
     let mut saw_error_tail = false;
     for _ in 0..80 {
@@ -1407,7 +1407,7 @@ const FOOTER_KEYS: [&str; 8] = [
     "Ctrl+O models",
     "Ctrl+D delete",
     "Ctrl+N add",
-    "F2 detail",
+    "^L detail",
     "Shift+Left/Right section",
     "Esc close",
 ];

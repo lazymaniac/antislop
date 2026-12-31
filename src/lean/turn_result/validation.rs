@@ -136,18 +136,25 @@ impl TurnResult {
         reviewer: bool,
         selected_risks: &[(String, String)],
     ) -> Result<()> {
-        if let Self::Review { report, verdict } = self
-            && reviewer
-        {
+        if matches!(self, Self::Review { .. }) && reviewer {
             let obligations = crate::lean::tasks::task_review_obligations(
                 spec,
                 &format!("reviewer:{}", spec.id),
                 selected_risks,
             )?;
-            self.validate_size(minimum_coverage_bytes(&obligations)?)?;
-            return validate_review(report, verdict, &obligations);
+            return self.validate_checks(&obligations);
         }
         self.validate_task(spec, reviewer)
+    }
+
+    /// Validates a review against the checks it has to settle; any other
+    /// result has none.
+    pub fn validate_checks(&self, obligations: &[(String, String)]) -> Result<()> {
+        let Self::Review { report, verdict } = self else {
+            return Ok(());
+        };
+        self.validate_size(minimum_coverage_bytes(obligations)?)?;
+        validate_review(report, verdict, obligations)
     }
 
     fn validate_size(&self, mandatory_bytes: usize) -> Result<()> {

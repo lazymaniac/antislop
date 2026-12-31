@@ -84,20 +84,6 @@ fn refusing_app() -> (TestDir, App, UpdateReceiver, Receiver<Request>) {
     (directory, app, updates, requests)
 }
 
-fn details_with_draft(app: &mut App, text: &str) -> (ConversationKey, String) {
-    let mut details = Details::new(FAMILY.into());
-    details.bind(app.active_conversation_key());
-    details.drafts = app.agent_drafts.clone();
-    let key = details.composer_key();
-    app.agent_drafts
-        .borrow_mut()
-        .entry(key.clone())
-        .or_default()
-        .input = InputBuffer::with_text(text);
-    app.details = Some(details);
-    key
-}
-
 fn assert_comments_target(app: &mut App, attempt: Option<&str>, case: &str) {
     if attempt.is_some() && !app.view.agents.is_empty() {
         let work = WorkUnits::new(&app.view);
@@ -278,43 +264,5 @@ fn background_specialist_drafts_follow_the_family() {
         let restored = app.editor.as_ref().unwrap();
         assert_eq!(restored.target, role("b"));
         assert_eq!(restored.input.text, expected);
-    }
-}
-
-#[test]
-fn direct_specialist_messages_use_an_exact_role_and_keep_a_refused_draft() {
-    let (_directory, mut app, updates, requests) = refusing_app();
-    let key = details_with_draft(&mut app, "please check 👩‍💻");
-    app.submit_agent_message();
-    assert!(app.notice.take().is_some());
-    assert!(!app.agent_drafts.borrow()[&key].sending);
-    assert_eq!(
-        app.agent_drafts.borrow()[&key].input.text,
-        "please check 👩‍💻"
-    );
-
-    for (attempt, loaded) in [("b", false), ("a", true)] {
-        attempt_event(&mut app, "b", "turn_queued");
-        if loaded {
-            app.details.as_mut().unwrap().task = Some(run(attempt));
-        }
-        app.submit_agent_message();
-        let Request::Conversation(ConversationRequest::SendToAgent { message }) =
-            requests.recv_timeout(WAIT).unwrap()
-        else {
-            panic!("expected a direct message");
-        };
-        assert_eq!(message.recipient, role(attempt));
-        assert_eq!(message.expected_run, Some(format!("turn-{attempt}")));
-        app.apply_update(updates.recv_timeout(WAIT).unwrap());
-        let drafts = app.agent_drafts.borrow();
-        assert_eq!(drafts[&key].input.text, "please check 👩‍💻");
-        assert!(
-            drafts[&key]
-                .error
-                .as_ref()
-                .unwrap()
-                .contains("refused by the daemon")
-        );
     }
 }

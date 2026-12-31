@@ -325,8 +325,7 @@ impl App {
                 }
             }
             if key.code == KeyCode::Char('t') {
-                self.workbench_select_tab(WorkbenchTab::Pty);
-                self.focus_native_terminal();
+                self.open_shown_terminal();
                 return true;
             }
         }
@@ -363,9 +362,6 @@ impl App {
             details.change_result_document(if key.code == KeyCode::Right { 1 } else { -1 });
             self.schedule_output_document_fetch();
             return true;
-        }
-        if !control && !alt && key.code == KeyCode::Char('s') {
-            return self.start_composer();
         }
         if !control && !alt && key.code == KeyCode::Char('P') {
             let current = match &self.navigation.target {
@@ -516,11 +512,6 @@ impl App {
         if current == Some(key) {
             return;
         }
-        if self.navigation.focus == NavigationFocus::Composer
-            && self.details.as_ref().is_some_and(|details| details.editing)
-        {
-            self.leave_composer();
-        }
         let focus = self.navigation.focus;
         self.navigation
             .update_presentation(|presentation| presentation.native_input = false);
@@ -604,6 +595,17 @@ impl App {
             self.fetch_task();
         }
         true
+    }
+
+    /// Gives the keys to the terminal of the agent on the screen. An earlier
+    /// round gets its session back, and one that did not open is tried again.
+    fn open_shown_terminal(&mut self) {
+        self.workbench_select_tab(WorkbenchTab::Pty);
+        if let Some(details) = &mut self.details {
+            details.resume_round = details.selected_round.is_some();
+        }
+        self.focus_native_terminal();
+        self.retry_missing_terminal();
     }
 
     pub(in crate::lean::tui) fn focus_native_terminal(&mut self) {

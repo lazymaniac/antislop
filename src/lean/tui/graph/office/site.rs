@@ -1,17 +1,14 @@
 //! Everything of the building that is not a room: the sky behind it, its
 //! roof, walls and slabs, the lift and the street.
 
-use super::art::{Art, Paint, dither, glow, mix, noise};
+use super::art::{Art, Paint, glow, mix, noise};
 use super::building::Building;
 use super::cast::ENGINEERS;
 use super::people::{Person, Pose, cat};
 use super::pixmap::Rgb;
 use super::rooms::CONFETTI;
+use super::sky::{SKY, Sky};
 
-/// The evening from its top down to the horizon.
-const SKY: [Rgb; 7] = [
-    0x090c22, 0x0e1232, 0x171740, 0x231d4a, 0x33254f, 0x482f4e, 0x5e3f4c,
-];
 const SHELL: Rgb = 0x1c2138;
 const EDGE: Rgb = 0x4a5478;
 const EDGE_LIGHT: Rgb = 0x6a7498;
@@ -21,16 +18,13 @@ const ROW: i32 = 4;
 /// The construction site: where everything stands, in pixels.
 pub(super) struct Site<'a> {
     building: &'a Building,
-    /// The size of the whole graph.
-    width: i32,
-    height: i32,
+    /// As large as the whole graph.
+    pub(super) sky: Sky,
     /// The first pixels of the first room and after the last one.
     left: i32,
     right: i32,
     top: i32,
     street: i32,
-    tick: i32,
-    pub(super) seed: i32,
     /// Finished tasks and all of them, for the airship.
     pub(super) score: (usize, usize),
     /// The plan is done, and everybody celebrates.
@@ -38,25 +32,22 @@ pub(super) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    pub(super) fn new(building: &'a Building, (width, height): (i32, i32), tick: i32) -> Self {
+    pub(super) fn new(building: &'a Building, sky: Sky) -> Self {
         let left = i32::from(building.x) * 2;
         Self {
             building,
-            width: width * 2,
-            height: height * ROW,
+            sky,
             left,
             right: left + i32::from(building.width()) * 2,
             top: i32::from(building.roof) * ROW,
             street: i32::from(building.street) * ROW,
-            tick,
-            seed: 0,
             score: (0, 0),
             party: false,
         }
     }
 
     pub(super) fn paint(&self, art: &mut Art) {
-        self.sky(art);
+        self.sky.paint(art);
         self.skyline(art);
         if self.party {
             self.fireworks(art);
@@ -70,76 +61,20 @@ impl<'a> Site<'a> {
         self.street(art);
     }
 
-    /// The same small number for the same thing in this session.
-    fn chance(&self, thing: i32) -> i32 {
-        noise(self.seed ^ thing.wrapping_mul(7919))
-    }
-
-    fn sky(&self, art: &mut Art) {
-        let (first, last) = art.rows();
-        let (from, to) = art.columns();
-        for y in first..last {
-            let depth = (y as f32 / self.height as f32).clamp(0.0, 0.999) * 6.0;
-            let shade = depth as usize;
-            for x in from..to {
-                let next = depth.fract() > dither(x, y) * 0.3 + 0.35;
-                art.set(x, y, SKY[(shade + usize::from(next)).min(6)]);
-            }
-        }
-        self.stars(art);
-        self.clouds(art);
-    }
-
-    /// At most one star in each square of the sky.
-    fn stars(&self, art: &mut Art) {
-        const SQUARE: i32 = 18;
-        let ((from, to), (first, last)) = (art.columns(), art.rows());
-        for row in first / SQUARE..=last / SQUARE {
-            for column in from / SQUARE..=to / SQUARE {
-                let chance = self.chance(row * 1009 + column);
-                let twinkles = (chance + (self.tick >> 3)) % 17 == 0;
-                if chance % 3 == 0 && !twinkles {
-                    let x = column * SQUARE + chance / 3 % SQUARE;
-                    let y = row * SQUARE + chance / 61 % SQUARE;
-                    art.set(
-                        x,
-                        y,
-                        [0x3c4470, 0x59628e, 0x8d96bc][(chance / 7 % 3) as usize],
-                    );
-                }
-            }
-        }
-    }
-
-    fn clouds(&self, art: &mut Art) {
-        const BAND: i32 = 34;
-        let (first, last) = art.rows();
-        let way = self.width + 80;
-        for band in (first / BAND).max(0)..=last / BAND {
-            let chance = self.chance(band + 500);
-            let drift = self.tick * (1 + band % 3) / 9;
-            let x = (chance % way + drift) % way - 60;
-            let y = band * BAND + chance / 11 % 20;
-            let width = 18 + band % 4 * 7;
-            let sky = SKY[(y * 6 / self.height.max(1)).clamp(0, 6) as usize];
-            let color = mix(sky, 0xc8b0e0, 0.12);
-            art.rect(x, y, width, 2, color);
-            art.rect(x + 4, y - 2, width - 10, 2, color);
-            art.rect(x + 3, y + 2, width - 8, 1, mix(color, SKY[0], 0.3));
-        }
-    }
-
     /// The town far behind the lowest floors.
     fn skyline(&self, art: &mut Art) {
-        let ground = self.street.min(self.height);
+        let ground = self.street.min(self.sky.height);
         if art.rows().1 <= ground - 170 {
             return;
         }
-        let mut x = 0;
-        let mut house = 0;
+        // Beside the graph the town goes on.
+        let (mut x, mut house) = (-24, 900);
         while x < art.columns().1 {
-            let width = 7 + self.chance(house) % 8;
-            let height = 70 + self.chance(house + 9000) % 90;
+            if x >= 0 && house >= 900 {
+                (x, house) = (0, 0);
+            }
+            let width = 7 + self.sky.chance(house) % 8;
+            let height = 70 + self.sky.chance(house + 9000) % 90;
             if x + width > art.columns().0 {
                 let top = ground - height;
                 art.rect(x, top, width, height, 0x1e1a38);
@@ -148,7 +83,7 @@ impl<'a> Site<'a> {
                     for column in (1..width - 1).step_by(2) {
                         let window = noise(column * y + house);
                         if window % 5 < 2 {
-                            let dark = (window + self.tick / 60) % 9 == 0;
+                            let dark = (window + self.sky.tick / 60) % 9 == 0;
                             let color = if dark { 0x3a2c50 } else { 0x86624e };
                             art.set(x + column, y, color);
                         }
@@ -264,7 +199,7 @@ impl<'a> Site<'a> {
         if stops.is_empty() {
             return;
         }
-        let tick = self.tick + number * 57;
+        let tick = self.sky.tick + number * 57;
         let trip = (tick / TRIP + number) as usize;
         let part = (tick % TRIP) as f32 / TRIP as f32;
         let stop = |trip: usize| stops[ORDER[trip % ORDER.len()] % stops.len()] as f32;
@@ -292,7 +227,7 @@ impl<'a> Site<'a> {
         };
         let rider = Person {
             seed: trip as i32 % 50,
-            ..Person::new(&ENGINEERS[RIDERS[trip % RIDERS.len()]], pose, self.tick)
+            ..Person::new(&ENGINEERS[RIDERS[trip % RIDERS.len()]], pose, self.sky.tick)
         };
         rider.stand(&mut inside, 3, 34);
         for row in 1..34 {
@@ -342,23 +277,35 @@ impl<'a> Site<'a> {
     }
 
     fn street(&self, art: &mut Art) {
-        let (y, width) = (self.street, self.width);
-        if art.rows().1 <= y || self.height - y < 12 {
+        let (y, width) = (self.street, self.sky.width);
+        if art.rows().1 <= y || self.sky.height - y < 12 {
             return;
         }
-        art.rect(0, y, width, self.height - y, 0x3a3450);
-        art.rect(0, y, width, 2, 0xa8a0b8);
-        art.rect(0, y + 2, width, 5, 0x7a7494);
-        for x in (0..width).step_by(12) {
+        // It goes on beside and below the graph.
+        let (from, to) = art.columns();
+        let (from, wide) = (from.min(0), to.max(width) - from.min(0));
+        let deep = self.sky.height.max(art.rows().1) - y;
+        art.rect(from, y, wide, deep, 0x3a3450);
+        art.rect(from, y, wide, 2, 0xa8a0b8);
+        art.rect(from, y + 2, wide, 5, 0x7a7494);
+        let every =
+            |step: i32| (from.div_euclid(step)..=(from + wide) / step).map(move |n| n * step);
+        for x in every(12) {
             art.rect(x, y + 2, 1, 5, 0x5f5a7a);
         }
-        art.rect(0, y + 7, width, 1, 0x2a2440);
-        for x in (6..width).step_by(26) {
-            art.rect(x, y + 17, 12, 1, 0xe8d8a0);
+        art.rect(from, y + 7, wide, 1, 0x2a2440);
+        for x in every(26) {
+            art.rect(x + 6, y + 17, 12, 1, 0xe8d8a0);
         }
         let way = width + 200;
-        car(art, self.tick * 11 / 5 % way - 60, y, 0xe0a03c, false);
-        car(art, width + 60 - self.tick * 8 / 5 % way, y, 0x4c8ad0, true);
+        car(art, self.sky.tick * 11 / 5 % way - 60, y, 0xe0a03c, false);
+        car(
+            art,
+            width + 60 - self.sky.tick * 8 / 5 % way,
+            y,
+            0x4c8ad0,
+            true,
+        );
     }
 
     fn roof(&self, art: &mut Art) {
@@ -373,7 +320,7 @@ impl<'a> Site<'a> {
         let middle = self.left + (width - sign) / 2 - if width > 250 { 16 } else { 8 };
         let tall = ground >= 48;
         if tall {
-            let moon = (self.right - 10).min(self.width - 12);
+            let moon = (self.right - 10).min(self.sky.width - 12);
             art.disc(moon, ground - 45, 8, 8, 0xfff0c8);
             art.disc(moon - 3, ground - 47, 2, 2, 0xe8d4a8);
             art.disc(moon + 3, ground - 42, 1, 1, 0xe8d4a8);
@@ -389,7 +336,7 @@ impl<'a> Site<'a> {
         self.lights(art, garden, self.right - 4, ground);
         planter(art, garden + 4, ground);
         // Asleep between the legs of the sign, clear of what people say below.
-        cat(art, (middle + 69, ground), 0xe0944a, true, self.tick);
+        cat(art, (middle + 69, ground), 0xe0944a, true, self.sky.tick);
         if self.party {
             self.celebrate(art, ground);
         } else {
@@ -407,8 +354,8 @@ impl<'a> Site<'a> {
             return;
         }
         for rocket in 0..3 {
-            let tick = self.tick + rocket * LASTS / 3;
-            let chance = self.chance(tick / LASTS * 3 + rocket);
+            let tick = self.sky.tick + rocket * LASTS / 3;
+            let chance = self.sky.chance(tick / LASTS * 3 + rocket);
             // Not behind the guests on the roof.
             let wide = (self.right - 110 - self.left).max(1);
             let (x, y) = (self.left + chance % wide, 10 + chance / 13 % (sky / 2));
@@ -436,7 +383,7 @@ impl<'a> Site<'a> {
             (8, 18, Pose::Sip),
         ];
         for (balloon, x) in (0..).zip([92, 86, 8, 2]) {
-            let sway = ((self.tick + balloon * 11) as f32 / 9.0).sin() * 1.6;
+            let sway = ((self.sky.tick + balloon * 11) as f32 / 9.0).sin() * 1.6;
             let x = self.right - x;
             let (top, y) = (x + sway.round() as i32, ground - 30 - balloon % 2 * 5);
             let color = CONFETTI[balloon as usize % CONFETTI.len()];
@@ -446,14 +393,14 @@ impl<'a> Site<'a> {
         }
         for (seed, (guest, x, pose)) in (0..).zip(GUESTS) {
             let hop = match pose {
-                Pose::Cheer => [0, 1, 3, 1][((self.tick / 2 + seed) % 4) as usize],
+                Pose::Cheer => [0, 1, 3, 1][((self.sky.tick / 2 + seed) % 4) as usize],
                 _ => 0,
             };
             let person = Person {
                 seed: seed * 7 + 2,
                 flip: seed >= 2,
                 mug: Some(CONFETTI[seed as usize]),
-                ..Person::new(&ENGINEERS[guest], pose, self.tick)
+                ..Person::new(&ENGINEERS[guest], pose, self.sky.tick)
             };
             person.stand(art, self.right - x, ground + 1 - hop);
         }
@@ -465,7 +412,7 @@ impl<'a> Site<'a> {
             seed,
             flip,
             mug: Some(mug),
-            ..Person::new(look, pose, self.tick)
+            ..Person::new(look, pose, self.sky.tick)
         };
         person(&ENGINEERS[6], Pose::Talk, 3, 0xffd87a, false).stand(
             art,
@@ -488,9 +435,9 @@ impl<'a> Site<'a> {
         };
         let text = score.len() as i32 * 4 + 1;
         let half = (text / 2 + 10).max(20);
-        let way = self.width + 4 * half;
-        let x = (self.tick / 4 + 120) % way - 2 * half;
-        let y = y + ((self.tick as f32 / 20.0).sin() * 1.0).round() as i32;
+        let way = self.sky.width + 4 * half;
+        let x = (self.sky.tick / 4 + 120) % way - 2 * half;
+        let y = y + ((self.sky.tick as f32 / 20.0).sin() * 1.0).round() as i32;
         let middle = x + half;
         art.disc(middle, y, half, 7, 0x8a7ac8);
         art.disc(middle - 1, y - 2, half - 4, 4, 0xb8a8f0);
@@ -511,7 +458,7 @@ impl<'a> Site<'a> {
     }
 
     fn sign(&self, art: &mut Art, x: i32, ground: i32) {
-        let flickers = self.tick % 130 < 3;
+        let flickers = self.sky.tick % 130 < 3;
         for (row, line) in (0..).zip(SIGN) {
             for (column, letter) in (0..).zip(line.bytes()) {
                 if letter == b'1' {
@@ -532,7 +479,7 @@ impl<'a> Site<'a> {
         art.disc(x, ground - 14, 6, 5, 0xc8d0e8);
         art.disc(x + 2, ground - 15, 5, 4, 0x8a94b8);
         art.line((x + 2, ground - 15), (x + 8, ground - 20), 0xe0e4f0, 1);
-        let on = (self.tick >> 3) % 2 == 1;
+        let on = (self.sky.tick >> 3) % 2 == 1;
         art.set(x + 9, ground - 21, if on { 0xff5f5f } else { 0x6a2030 });
     }
 
@@ -547,7 +494,13 @@ impl<'a> Site<'a> {
             let y = ground - 28 + sag.round() as i32;
             art.set(x, y, 0x3c4568);
             if x % 7 == 0 {
-                art.rect(x, y + 1, 2, 2, BULBS[((x + (self.tick >> 4)) % 3) as usize]);
+                art.rect(
+                    x,
+                    y + 1,
+                    2,
+                    2,
+                    BULBS[((x + (self.sky.tick >> 4)) % 3) as usize],
+                );
             }
         }
         for pole in [from - 1, to] {

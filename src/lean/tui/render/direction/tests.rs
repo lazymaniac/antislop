@@ -921,6 +921,84 @@ fn collapsed_direction_input_has_empty_lines_above_and_below_text() {
     }
 }
 
+/// The focused input keeps its suggestion until the first letter, and brings it
+/// back once the draft is empty again.
+#[test]
+fn the_focused_input_suggests_what_to_write_while_it_is_empty() {
+    let press = |app: &mut App, code| {
+        app.key(crossterm::event::KeyEvent::new(code, KeyModifiers::NONE));
+    };
+    for (color, ascii) in [(true, false), (false, true)] {
+        let theme = Theme::new(color, ascii);
+        for (width, height) in [(160, 50), (80, 24), (40, 12), (12, 5)] {
+            let own_answer = [KeyCode::Char('I'), KeyCode::Up];
+            for (events, target, keys, hint) in [
+                (
+                    vec![],
+                    None,
+                    &[KeyCode::Char('i')][..],
+                    "Give direction, change scope, ask a question…",
+                ),
+                (
+                    vec![],
+                    Some("worker:t1"),
+                    &[KeyCode::Char('i')],
+                    "Give direction, change scope, ask a question…",
+                ),
+                (
+                    vec![question(5)],
+                    None,
+                    &own_answer,
+                    "Type a different answer here…",
+                ),
+                (
+                    vec![question(5)],
+                    None,
+                    &own_answer[..1],
+                    "Choose Other to type your own answer…",
+                ),
+            ] {
+                let mut app = app_with(&events);
+                app.view.user_decision = !events.is_empty();
+                if let Some(target) = target {
+                    app.view.tasks.push(view::TaskRow {
+                        id: "t1".into(),
+                        ..Default::default()
+                    });
+                    app.open_details(target.into());
+                }
+                for key in keys {
+                    press(&mut app, *key);
+                }
+                let shown = |app: &mut App| {
+                    let terminal = draw(app, width, height, &theme);
+                    let input = app.direction_input_area;
+                    let buffer = terminal.backend().buffer();
+                    let text = (input.x..input.right())
+                        .map(|x| buffer[(x, input.y)].symbol())
+                        .collect::<String>();
+                    (text.trim_end().to_owned(), buffer[(input.x, input.y)].fg)
+                };
+                let (text, color) = shown(&mut app);
+                assert!(text.starts_with(&hint[..4]), "{width}x{height}: {text:?}");
+                if width >= 80 {
+                    assert_eq!(text, theme.chrome(hint), "{width}x{height}");
+                }
+                let dim = theme.dim().fg.unwrap_or(ratatui::style::Color::Reset);
+                assert_eq!(color, dim, "{width}x{height}");
+
+                if app.mode() != Mode::Text {
+                    continue;
+                }
+                press(&mut app, KeyCode::Char('z'));
+                assert_eq!(shown(&mut app).0, "z", "{width}x{height}: {hint}");
+                press(&mut app, KeyCode::Backspace);
+                assert_eq!(shown(&mut app).0, text, "{width}x{height}: {hint}");
+            }
+        }
+    }
+}
+
 /// The text one frame row shows, left to right.
 fn row(terminal: &Terminal<TestBackend>, row: u16, width: u16) -> String {
     let buffer = terminal.backend().buffer();

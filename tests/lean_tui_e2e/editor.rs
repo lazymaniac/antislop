@@ -114,7 +114,7 @@ fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
 /// slow machine does not use up the tries.
 fn return_to_dock(tui: &mut Foreground) {
     let workbench_visible = |tui: &Foreground| {
-        tui.display.find("focus terminal").is_some() || tui.display.find("tab panes").is_some()
+        tui.display.find("focus terminal").is_some() || tui.display.find("→ tabs").is_some()
     };
     for _ in 0..4 {
         tui.settle();

@@ -510,7 +510,6 @@ impl App {
     /// An open text field ranks above a decision. Its text stays.
     pub(in crate::lean::tui) fn leave_text_fields(&mut self) {
         if let Some(details) = self.details.as_mut() {
-            details.editing = false;
             details.searching = false;
         }
         if self.navigation.focus == NavigationFocus::Composer {

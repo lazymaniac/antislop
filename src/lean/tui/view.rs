@@ -5,7 +5,6 @@ use super::super::tasks::{
     AgentSet, ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, UNKNOWN_ID_BYTES, bound, feedback_is_current,
     recovery_outcome, resets_card, status,
 };
-use super::review::Requested;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Paragraph};
@@ -471,10 +470,6 @@ pub struct View {
     comment_inputs: HashMap<u64, CommentInput>,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
-    /// The review an agent prepared, until a review starts.
-    pub(super) requested_review: Option<Requested>,
-    /// The history has announced the session's one code review.
-    review_announced: bool,
     /// Sequence of the newest completion projected from history.
     latest_completion: Option<u64>,
     /// Unsettled persisted requests, including those available only by message ID.
@@ -553,8 +548,8 @@ pub struct View {
     pub planning_stopped: bool,
     /// The user paused new plan work.
     pub paused: bool,
-    /// CLI approvals are handled autonomously where possible.
-    pub autonomous: bool,
+    /// Who decides what agents may do.
+    pub approval_mode: super::approval::ApprovalMode,
     /// Approval dialogs of agent CLIs that wait for a decision.
     pub approvals: Vec<PendingApproval>,
     /// Until it is answered.

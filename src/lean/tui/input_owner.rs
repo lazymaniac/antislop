@@ -124,8 +124,6 @@ impl App {
             Review
         } else if self.plan_view.is_some() {
             Plan
-        } else if self.details.as_ref().is_some_and(|details| details.editing) {
-            DetailsInput
         } else if self.offer_holds_keys() {
             Decision
         } else if composer_covers_search {
@@ -155,7 +153,7 @@ impl App {
             || self
                 .details
                 .as_ref()
-                .is_some_and(|details| details.editing || details.searching)
+                .is_some_and(|details| details.searching)
     }
 
     pub(in crate::lean::tui) fn native_input_blocked(&self) -> bool {

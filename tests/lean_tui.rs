@@ -1128,102 +1128,6 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
 }
 
 #[test]
-fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
-    let dir = test_tempdir();
-    let listener = UnixListener::bind(test_socket(dir.path())).unwrap();
-    let (tx, rx) = mpsc::channel::<Value>();
-    let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let request = serde_json::from_str::<Value>(&line).unwrap()["request"].clone();
-        tx.send(request).unwrap();
-        let mut writer = stream;
-        writer
-            .write_all(b"{\"data\":null,\"error\":\"task fixture unavailable\"}\n")
-            .unwrap();
-        writer.flush().unwrap();
-        for _ in 0..3 {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let request = serde_json::from_str::<Value>(&line).unwrap()["request"].clone();
-            tx.send(request).unwrap();
-            let mut writer = stream;
-            writer
-                .write_all(b"{\"data\":null,\"error\":null}\n")
-                .unwrap();
-            writer.flush().unwrap();
-        }
-    });
-
-    let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.conversation = "agent-conversation".into();
-    app.view.plan = Some("plan-7".into());
-    app.view.tasks.push(antislop::lean::tui::view::TaskRow {
-        id: "task-key".into(),
-        uuid: Some("task-uuid".into()),
-        ..Default::default()
-    });
-    app.open_details("worker:task-key".into());
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
-        "task"
-    );
-    let fetch = updates.recv_timeout(Duration::from_secs(120)).unwrap();
-    assert!(matches!(fetch, Update::TaskFailed { .. }));
-    app.apply_update(fetch);
-    let details = app.details.as_mut().unwrap();
-    details.task = Some(json!({"id":"task-uuid", "round":7, "_latest_run":"run-7"}));
-    details.editing = true;
-    let key = details.composer_key();
-
-    for (mode, expected) in [
-        (antislop::lean::store::Delivery::Queue, "queue"),
-        (antislop::lean::store::Delivery::Steer, "steer"),
-        (antislop::lean::store::Delivery::Interrupt, "interrupt"),
-    ] {
-        let text = format!("message in {expected} mode");
-        {
-            let details = app.details.as_ref().unwrap();
-            let mut drafts = details.drafts.borrow_mut();
-            let composer = drafts.entry(key.clone()).or_default();
-            composer.input = InputBuffer::with_text(&text);
-            composer.mode = mode;
-        }
-        app.key(key_press(KeyCode::Enter));
-        let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
-        assert_eq!(request["op"], "send_to_agent");
-        assert_eq!(request["message"]["conversation"], "agent-conversation");
-        assert_eq!(request["message"]["plan"], "plan-7");
-        assert_eq!(request["message"]["recipient"], "worker:task-uuid");
-        assert_eq!(request["message"]["delivery"], expected);
-        assert_eq!(request["message"]["expected_round"], 7);
-        assert_eq!(request["message"]["expected_run"], "run-7");
-        assert_eq!(request["message"]["text"], text);
-        let operation = request["message"]["operation_id"].as_str().unwrap();
-        assert!(!operation.is_empty());
-
-        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
-        let Update::AgentMessage {
-            operation: confirmed,
-            result: Ok(_),
-            ..
-        } = &update
-        else {
-            panic!("the daemon response must confirm the submitted operation");
-        };
-        assert_eq!(confirmed, operation);
-        app.apply_update(update);
-        let drafts = app.details.as_ref().unwrap().drafts.borrow();
-        assert_eq!(drafts[&key].delivery.as_deref(), Some("queued"));
-    }
-    server.join().unwrap();
-}
-
-#[test]
 fn app_graph_details_diff_navigation_and_search() {
     let mut app = App::test_app();
 
@@ -1953,7 +1857,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 14);
+    assert_eq!(items_len, 11);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -4262,7 +4166,6 @@ fn test_precise_comment_targets_and_labels() {
     }));
     let mut details = Details::new("worker:t1".into());
     details.selected_round = Some(2);
-    details.editing = true;
     app.details = Some(details);
     app.plan_view = Some(antislop::lean::tui::PlanView::new("p1".into()));
 
@@ -8260,7 +8163,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
 }
 
 #[test]
-fn inspector_round_navigation_and_role_drafts_survive_reopening() {
+fn inspector_round_navigation_survives_a_role_switch_and_reopening() {
     let mut app = App::test_app();
     app.view.plan = Some("plan".into());
     let uuid = uuid::Uuid::new_v4().to_string();
@@ -8277,26 +8180,10 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
         details.available_rounds = vec![1, 2];
         details.task = Some(json!({"round":2,"id":uuid}));
     }
-    app.key(key_press(KeyCode::Char('i')));
-    app.paste("worker 👩‍💻e\u{301}");
-    app.key(key_press(KeyCode::Esc));
     app.key(key_press(KeyCode::Char('W')));
-    app.key(key_press(KeyCode::Char('i')));
-    app.paste("reviewer draft");
+    assert_eq!(app.details.as_ref().unwrap().key, "reviewer:t1");
     app.details.as_mut().unwrap().available_rounds = vec![1, 2];
     app.details.as_mut().unwrap().task = Some(json!({"round":2,"id":uuid}));
-    let details = app.details.as_ref().unwrap();
-    let worker = (app.active_conversation_key(), format!("worker:{uuid}"));
-    let reviewer = (app.active_conversation_key(), format!("reviewer:{uuid}"));
-    assert_eq!(
-        details.drafts.borrow()[&worker].input.text,
-        "worker 👩‍💻e\u{301}"
-    );
-    assert_eq!(
-        details.drafts.borrow()[&reviewer].input.text,
-        "reviewer draft"
-    );
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     app.key(key_press(KeyCode::Tab));
@@ -8305,16 +8192,7 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     app.key(key_press(KeyCode::Esc));
     app.open_details("worker:t1".into());
-    let details = app.details.as_ref().unwrap();
-    assert_eq!(details.selected_round, None);
-    assert_eq!(
-        details.drafts.borrow()[&worker].input.text,
-        "worker 👩‍💻e\u{301}"
-    );
-    assert_eq!(
-        details.drafts.borrow()[&reviewer].input.text,
-        "reviewer draft"
-    );
+    assert_eq!(app.details.as_ref().unwrap().selected_round, None);
 }
 
 #[test]
@@ -8352,109 +8230,6 @@ fn inspection_fetches_are_serialized_and_changes_during_a_fetch_are_not_lost() {
         issued + 1,
         "one follow-up fetch incorporates all arrivals"
     );
-}
-
-#[test]
-fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery() {
-    use antislop::lean::tui::details::Composer;
-    let mut app = App::test_app();
-    app.open_details("orchestrator".into());
-    let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
-    let recipient = "worker:task-uuid".to_owned();
-    let key = (app.conversation_key("test-conv"), recipient.clone());
-    let operation = uuid::Uuid::new_v4().to_string();
-    let text = "full draft 👩‍💻".to_owned();
-    drafts.borrow_mut().insert(
-        key.clone(),
-        Composer {
-            input: InputBuffer::with_text(text.clone()),
-            sending: true,
-            operation: Some(operation.clone()),
-            address: Some(recipient.clone()),
-            sent_text: Some(text.clone()),
-            ..Default::default()
-        },
-    );
-    app.apply_update(Update::Events {conversation:app.conversation_key("test-conv"),generation:1,events:vec![json!({"seq":1,"kind":"mail_delivery_failed","payload":{"recipient":recipient,"ids":[7],"reason":"authentication required"}})],idle:true,observer:false,});
-    app.apply_update(Update::AgentMessage {
-        conversation: app.conversation_key("test-conv"),
-        recipient: recipient.clone(),
-        operation,
-        text: text.clone(),
-        result: Ok(json!({"mail":7,"state":"queued"})),
-    });
-    assert!(
-        drafts.borrow()[&key]
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("authentication required")
-    );
-    assert_eq!(drafts.borrow()[&key].sent_text.as_ref(), Some(&text));
-    app.apply_update(Update::Events {
-        conversation: app.conversation_key("test-conv"),
-        generation: 1,
-        events: vec![json!({"seq":2,"kind":"mail_delivered","payload":{"ids":[7]}})],
-        idle: true,
-        observer: false,
-    });
-    assert!(drafts.borrow()[&key].error.is_none());
-    assert_eq!(drafts.borrow()[&key].delivery.as_deref(), Some("delivered"));
-}
-
-#[test]
-fn inspector_receipt_uses_delivery_state_from_its_own_conversation() {
-    use antislop::lean::tui::details::Composer;
-    let mut app = App::test_app();
-    app.open_details("orchestrator".into());
-    let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
-    let operation = uuid::Uuid::new_v4().to_string();
-    let key = (
-        app.conversation_key("another-conversation"),
-        "orchestrator".to_owned(),
-    );
-    drafts.borrow_mut().insert(
-        key.clone(),
-        Composer {
-            operation: Some(operation.clone()),
-            sending: true,
-            ..Default::default()
-        },
-    );
-    app.view.messages.push(antislop::lean::tui::MessageEntry {
-        id: "7".into(),
-        sent_at: None,
-        sender: "user".into(),
-        target: "orchestrator".into(),
-        state: "delivered".into(),
-        text: "unrelated".into(),
-        kind: "agent_work".into(),
-    });
-    app.apply_update(Update::AgentMessage {
-        conversation: key.0.clone(),
-        recipient: key.1.clone(),
-        operation,
-        text: "sent".into(),
-        result: Ok(json!({"mail":7,"state":"queued"})),
-    });
-    assert_eq!(drafts.borrow()[&key].delivery.as_deref(), Some("queued"));
-    let operation = uuid::Uuid::new_v4().to_string();
-    {
-        let mut drafts = drafts.borrow_mut();
-        let composer = drafts.get_mut(&key).unwrap();
-        composer.operation = Some(operation.clone());
-        composer.sending = true;
-        composer.address = Some(key.1.clone());
-    }
-    app.apply_update(Update::Events {conversation:key.0.clone(),generation:1,events:vec![json!({"seq":9,"kind":"mail_delivered","payload":{"recipient":"orchestrator","ids":[9,10]}})],idle:true,observer:false,});
-    app.apply_update(Update::AgentMessage {
-        conversation: key.0.clone(),
-        recipient: key.1.clone(),
-        operation,
-        text: "sent".into(),
-        result: Ok(json!({"mail":9,"state":"queued"})),
-    });
-    assert_eq!(drafts.borrow()[&key].delivery.as_deref(), Some("delivered"));
 }
 
 #[test]
@@ -10047,11 +9822,11 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
         terminal_text(terminal)
     };
     let screen = render(&mut app, &mut terminal);
-    assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
+    assert!(screen.contains("[J Attention: 2]"), "{screen}");
     assert_eq!(app.conversation, "active-conv");
 
-    // F9 opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.
-    app.key(key_press(KeyCode::F(9)));
+    // Ctrl+G opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.
+    app.key(key_ctrl('g'));
     let modal = render(&mut app, &mut terminal);
     assert!(modal.contains("Approve billing rollout"), "{modal}");
     assert!(modal.contains("Need signoff for invoice worker"), "{modal}");
@@ -10061,8 +9836,8 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     app.key(key_press(KeyCode::Char('!')));
     assert_eq!(app.input.text, "unsent composer draft 👩‍💻!");
 
-    // Reopen via F9, select second item (stopped session) with Down, press Enter to jump.
-    app.key(key_press(KeyCode::F(9)));
+    // Reopen via Ctrl+G, select second item (stopped session) with Down, press Enter to jump.
+    app.key(key_ctrl('g'));
     app.key(key_press(KeyCode::Down));
     let modal = render(&mut app, &mut terminal);
     assert!(modal.contains("raw provider HTTP 503 upstream"), "{modal}");
@@ -10081,9 +9856,9 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
         "stopped workbench landing must display raw reason:\n{landed}"
     );
 
-    // Dismiss the landed recovery modal, then reopen Attention via F9 and click the first row (background decision).
+    // Dismiss the landed recovery modal, then reopen Attention via Ctrl+G and click the first row (background decision).
     app.key(key_press(KeyCode::Esc));
-    app.key(key_press(KeyCode::F(9)));
+    app.key(key_ctrl('g'));
     let _ = render(&mut app, &mut terminal);
     // Row 0 of the list sits inside the centered panel; find the row containing "Approve billing rollout".
     let buffer = terminal.backend().buffer();

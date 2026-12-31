@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Whether `[` and `]` are for the files of the changes on screen.
-    pub(super) fn shows_changed_files(&self) -> bool {
+    pub(in crate::lean::tui) fn shows_changed_files(&self) -> bool {
         self.diff.as_ref().is_some_and(DiffView::has_files) && !self.historical_diff_selected()
     }
 

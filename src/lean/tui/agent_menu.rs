@@ -123,8 +123,7 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
         agent.push(entry("v", "Changes", KeyCode::Char('v')));
     }
     agent.extend([
-        entry("s", "Message the agent", KeyCode::Char('s')),
-        entry("c", "Comment", KeyCode::Char('c')),
+        entry("c", "Comment to the orchestrator", KeyCode::Char('c')),
         entry("⏎", "Open in Workbench", KeyCode::Enter),
     ]);
     push("AGENT", agent);
@@ -224,7 +223,7 @@ impl Ink {
                 .fg(Color::Rgb(0x10, 0x16, 0x2c))
                 .bg(Color::Rgb(0xff, 0xe2, 0x8a))
                 .patch(bold),
-            frame: ink(0xf0, 0xe6, 0xc8),
+            frame: Style::default().fg(super::theme::ayu::FRAME),
             said: ink(0xff, 0xf0, 0xc8),
         }
     }
@@ -270,13 +269,8 @@ impl AgentMenu {
             area.width - 2 * margin,
             height,
         );
-        let borders = if theme.office_cards() {
-            ratatui::symbols::border::QUADRANT_OUTSIDE
-        } else {
-            theme.borders()
-        };
         let block = Block::bordered()
-            .border_set(borders)
+            .border_set(theme.borders())
             .border_style(ink.frame)
             .style(ink.paper);
         let mut inner = block.inner(self.area);

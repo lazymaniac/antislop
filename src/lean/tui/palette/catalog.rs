@@ -28,9 +28,8 @@ pub enum Command {
     ConversationDetails,
     Projects,
     TaskActions,
-    ApprovalsSupervised,
-    ApprovalsAutonomous,
-    ApprovalsAutomatic,
+    /// Lets the next one in turn decide what agents may do.
+    Approvals,
     TakeControl,
     ChooseAgents,
     EditTask,
@@ -38,7 +37,6 @@ pub enum Command {
     SplitTask,
     HoldTask,
     RetireTask,
-    SteerAgent,
     AcceptPlan,
     DirectExecute,
     LinkTask,
@@ -64,19 +62,7 @@ pub enum Command {
     Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 14] = [
-    (
-        Command::ApprovalsSupervised,
-        "Approvals: you decide what agents may do",
-    ),
-    (
-        Command::ApprovalsAutonomous,
-        "Approvals: the orchestrator decides, you can overrule",
-    ),
-    (
-        Command::ApprovalsAutomatic,
-        "Approvals: automatic one-time permissions",
-    ),
+pub(super) const COMMANDS: [(Command, &str); 11] = [
     (
         Command::ConversationDetails,
         "Conversation details (inspector)",
@@ -94,7 +80,7 @@ pub(super) const COMMANDS: [(Command, &str); 14] = [
     (Command::NewConversation, "New session"),
     (
         Command::ToggleOfficeView,
-        "Graph style: switch classic / office (pixel-art agents)",
+        "Screen style: switch classic / office (all in pixel art)",
     ),
     (
         Command::ToggleFinePixels,
@@ -110,7 +96,7 @@ pub(super) const COMMANDS: [(Command, &str); 14] = [
     ),
     (
         Command::Attention,
-        "Attention: what needs you in every session · F9",
+        "Attention: what needs you in every session · Ctrl+G",
     ),
 ];
 

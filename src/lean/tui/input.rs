@@ -59,6 +59,8 @@ impl App {
         self.navigation.background_focus = background;
     }
 
+    /// Opens the message field, with what the terminal on the screen did not
+    /// take.
     pub(super) fn start_composer(&mut self) -> bool {
         if self.plan_view.is_some()
             || self.editor.is_some()
@@ -67,24 +69,13 @@ impl App {
             || self
                 .details
                 .as_ref()
-                .is_some_and(|details| details.editing || details.searching)
+                .is_some_and(|details| details.searching)
         {
             return false;
         }
-        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
-            && self.navigation.screen == Screen::Workbench
-            && let Some(details) = &mut self.details
-        {
-            if details.selected_round.is_some()
-                && super::view::planning_specialist(&details.key).is_none()
-            {
-                self.notice = Some("Select the live round to send a message.".into());
-                return true;
-            }
-            details.editing = true;
-        }
         self.enter_composer();
         self.rearm_dismissed_decision();
+        self.show_undelivered();
         true
     }
 

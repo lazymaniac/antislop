@@ -16,9 +16,8 @@ pub struct CheckRow {
 }
 
 pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
-    let Ok(spec) = serde_json::from_value::<TaskContract>(stored["spec"].clone()) else {
-        return Vec::new();
-    };
+    // The review of a plan has checks and no task.
+    let spec = serde_json::from_value::<TaskContract>(stored["spec"].clone()).ok();
     let live = stored["checks"].as_array().filter(|rows| !rows.is_empty());
     let verdict = !stored["verdict"].is_null();
     // Index the live rows once by check id, keeping the first row for a
@@ -38,12 +37,14 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
             index
         })
     };
-    let goal = super::super::view::task_goal(
-        crate::lean::tasks::work_kind_name(spec.kind),
-        &spec.title,
-        &spec.goal,
-        spec.summary.as_deref(),
-    );
+    let goal = spec.as_ref().map(|spec| {
+        super::super::view::task_goal(
+            crate::lean::tasks::work_kind_name(spec.kind),
+            &spec.title,
+            &spec.goal,
+            spec.summary.as_deref(),
+        )
+    });
     // Render from the daemon-provided projection when present, in its
     // order and with its exact rendered text (pinned/legacy/unreviewed
     // selection already resolved server-side). Only a response with no
@@ -66,22 +67,23 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
         },
         None => None,
     };
-    let pairs = match projected {
-        Some(pairs) if !pairs.is_empty() => pairs,
-        Some(_) => return Vec::new(),
+    let pairs = match (projected, &spec) {
+        (Some(pairs), _) => pairs,
         // Legacy fixture fallback: explicitly named shipped defaults.
-        None => crate::lean::tasks::review_obligations(
-            &spec,
-            &crate::lean::risks::default_for_task(&spec),
+        (None, Some(spec)) => crate::lean::tasks::review_obligations(
+            spec,
+            &crate::lean::risks::default_for_task(spec),
         ),
+        (None, None) => return Vec::new(),
     };
     pairs
         .into_iter()
         .map(|(id, text)| {
-            let text = if id == crate::lean::tasks::GOAL_CHECK {
-                format!("The goal is met: {goal}")
-            } else {
-                text
+            let text = match &goal {
+                Some(goal) if id == crate::lean::tasks::GOAL_CHECK => {
+                    format!("The goal is met: {goal}")
+                }
+                _ => text,
             };
             make_check_row(id, text, stored, live_index.as_ref(), verdict)
         })
