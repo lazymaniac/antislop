@@ -351,6 +351,30 @@ fn a_project_risk_catalog_never_replaces_the_hygiene_checks() {
 }
 
 #[test]
+fn code_that_follows_a_comparison_of_options_owes_the_hygiene_checks() {
+    for options in ["t1-options", "t1-options-2"] {
+        let mut task = code_task("t1");
+        task.depends_on = vec![options.into()];
+        let risks = crate::lean::risks::default_for_task(&task);
+        let reviewed = review_obligations(&task, &risks);
+        assert!(
+            ids(&reviewed).ends_with(&HYGIENE_OBLIGATION_IDS),
+            "{options}"
+        );
+        for prompt in [
+            reviewer_prompt("/p", &task, "report", None, &risks),
+            reviewer_followup(&task, "report", None, &risks),
+        ] {
+            assert!(prompt.contains("H006"), "{options}");
+            assert!(prompt.contains(prompts::QUALITY_CHECK_RULES), "{options}");
+        }
+        assert!(
+            reviewer_prompt("/p", &task, "report", None, &risks).contains(prompts::OPTIONS_REVIEW)
+        );
+    }
+}
+
+#[test]
 fn tasks_that_write_no_code_are_checked_only_for_texts() {
     let base = code_task("t1");
     assert!(!task_review_applies(&base, "code-review:t1"));
@@ -366,18 +390,11 @@ fn tasks_that_write_no_code_are_checked_only_for_texts() {
     owned.options_for = Some("t1-options".into());
     assert!(!task_review_applies(&owned, "reviewer:t1"));
 
-    let mut dependent = code_task("t1");
-    dependent.depends_on = vec!["t1-options".into()];
-    assert!(!task_review_applies(&dependent, "reviewer:t1"));
-    let mut suffixed = code_task("t1");
-    suffixed.depends_on = vec!["t1-options-2".into()];
-    assert!(!task_review_applies(&suffixed, "reviewer:t1"));
-
     let mut non_code = code_task("t1");
     non_code.change_kind = ChangeKind::None;
     assert!(!task_review_applies(&non_code, "reviewer:t1"));
 
-    for task in [&options, &owned, &dependent, &suffixed, &non_code] {
+    for task in [&options, &owned, &non_code] {
         let reviewed = task_review_obligations(
             task,
             "reviewer:t1",

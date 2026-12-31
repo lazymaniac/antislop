@@ -72,13 +72,13 @@ pub fn hygiene_obligations() -> Vec<(String, String)> {
 }
 
 /// Whether this is an independent task review that owes the hygiene checks:
-/// a `reviewer:` turn for a code-changing task that is not an Options task,
-/// an Options owner or an Options-prerequisite dependent. Other review roles
-/// (plain `code-review`, `auditor`, `plan-reviewer`) keep the authored list.
+/// a `reviewer:` turn for a code-changing task, also one that implements the
+/// approach an Options task selected. An Options task itself writes no code.
+/// Other review roles (plain `code-review`, `auditor`, `plan-reviewer`) keep
+/// the authored list.
 pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
     role.strip_prefix("reviewer:").is_some()
         && task.changes_code()
         && task.kind != WorkKind::Options
         && task.options_for.is_none()
-        && !super::super::worker::has_options_prerequisite(task)
 }
