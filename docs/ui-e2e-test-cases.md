@@ -37,7 +37,7 @@ The TUI is always in one of two modes, shown as a badge in the bottom-right corn
 | Mode | Badge | Printable keys | How to leave |
 |---|---|---|---|
 | **Navigation** | `NAV` | Run commands (`:` palette, `?` help, `i` composer, `w` Workbench, …) | `i`, or focus any text field |
-| **Text** | `TXT` | Are typed: composer, comment editor, picker query, config field, flow editor, interview own answer | `Esc`, which keeps the draft |
+| **Text** | `TXT` | Are typed: composer, comment editor, picker query, config field, change of a task, interview own answer | `Esc`, which keeps the draft |
 | **Text (live CLI)** | `PTY` | Go to the native CLI, together with every other key | `Ctrl+]` |
 
 A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
@@ -64,7 +64,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 5. [Direction Dock, Composer, Unicode Editing, Paste, Clipboard & Selection (`UI-ED`)](#5-direction-dock-composer-unicode-editing-paste-clipboard--selection)
 6. [Unified Inline Decision Queue, Approvals, Interviews & Session Completion (`UI-DQ`)](#6-unified-inline-decision-queue-approvals-interviews--session-completion)
 7. [Plan View, Plan Comments, Revisions, Rejection & Plan History (`UI-PL`)](#7-plan-view-plan-comments-revisions-rejection--plan-history)
-8. [Direct DAG Flow Editor (`UI-FL`)](#8-direct-dag-flow-editor)
+8. [Changes of the Plan From a Task (`UI-FL`)](#8-changes-of-the-plan-from-a-task)
 9. [Task Recovery, Unblock Actions & Integration Consent (`UI-RC`)](#9-task-recovery-unblock-actions--integration-consent)
 10. [Command Palette, Pickers, Multi-Session, Multi-Project & Observer Control (`UI-PK`)](#10-command-palette-pickers-multi-session-multi-project--observer-control)
 11. [Configuration Editor & Model Discovery (`UI-CF`)](#11-configuration-editor--model-discovery)
@@ -713,10 +713,10 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** A decision is waiting in the queue (`1 of N`).
 - **User Actions:**
-  1. Open Plan View (`p`), Comment Editor (`c`), and Flow Editor (`m`, `e`) in turn.
+  1. Open Plan View (`p`), Comment Editor (`c`), and the window for a change (`m`, `e`) in turn.
   2. Press `Enter` inside each of those editors/views.
 - **Expected Design Results:**
-  1. While Plan View, Comment Editor, or Flow Editor is open, each keeps its own `Enter` and keybindings (never stolen by the decision queue).
+  1. While Plan View, Comment Editor, or the window for a change is open, each keeps its own `Enter` and keybindings (never stolen by the decision queue).
   2. The waiting decision remains visibly indicated on the frame's reserved last row so the user is aware of pending decisions without interrupting their edit.
 
 ---
@@ -796,52 +796,55 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 
 ---
 
-## 8. Direct DAG Flow Editor
+## 8. Changes of the Plan From a Task
 
-### `UI-FL-001`: Edit Task (`m`, `e`) — All Field Types & Save Modes
-- **Component / Surface:** Direct DAG Flow Editor (`m`, `e`)
+The menu of a task (`m`, the second tap on it, or the other mouse button) changes the plan, both on the Canvas of a running plan and in Plan View. The user writes in one text field what should change; the planner works out the tasks, their contracts and their order.
+
+### `UI-FL-001`: Describe a Change (`m`, then `e`, `A`, `S` or `D`)
+- **Component / Surface:** Window for a Change
 - **Priority:** P0
-- **Configurations:** `160×50`, `80×24`, `40×12`.
-- **Preconditions:** Active plan with an editable (non-approved) task.
+- **Configurations:** `160×50`, `80×24`, `40×12`, `12×5`; running plan and plan that waits for review.
+- **Preconditions:** A plan with at least 2 tasks (Task A → Task B), Task A in work, Task B queued.
 - **User Actions:**
-  1. Select task on Canvas and press `m`, then `e` (or open the Command Palette with `:` and pick the `edit selected task` entry).
-  2. Navigate all 9 fields (`Tab`/`↓`, `BackTab`/`↑`): Title, Goal, Kind (`←`/`→`/`Space` across all work kinds), Delivery (`None` / `Code` / `Artifact`), Dependencies, Output paths, Acceptance Criteria, Status (`Active` / `Paused-deferred`), Save mode (`Immediate` / `AI plan review`).
-  3. Save with `Enter` / `Ctrl+S` in `Immediate` mode; repeat in `AI plan review` mode.
-  4. Reopen and cancel with `Esc`.
+  1. Select Task B and press `m`, `S` (Split). Read the summary of the task, then press `Enter` without a text.
+  2. Write how to split it, close the window with `Esc`, and open it again.
+  3. Send with `Enter` (or tap `Enter send`).
+  4. Repeat with `e` (Edit) on Task A, `A` (Add dependent task) and `D` (Retire) with a text.
+  5. Open Plan View (`p`) of a proposed plan, select a task in the Tasks pane, press `m` (or tap `m change task`) and ask for a split there.
 - **Expected Design Results:**
-  1. `Immediate` mode applies the structural/text change directly to the active plan without invoking LLM replanning; Canvas and Details reflect the updated task immediately.
-  2. `AI plan review` mode routes the revision through plan review.
-  3. Pressing `Esc` closes the editor cleanly without mutating the plan.
+  1. The window names the task and shows its status, kind, goal, what it waits for, what needs it and its criteria, as far as there is room. The name of the task and the text field show in every size.
+  2. An empty text is not sent. `Esc` keeps what was written for the next time.
+  3. The text goes to the planner together with the comments that wait on the plan. The plan does not change until the planner's version arrives; a running plan takes it over after its review, a proposed plan comes back for review as a new version.
+  4. For a task in work the window says that it starts again once the change takes effect.
+  5. A failed delivery opens the window again with the text and the raw error. When the plan was replaced meanwhile, the window shows the task of the new plan and asks for a second `Enter`.
 
-### `UI-FL-002`: Add Dependent (`m`, `A`), Split (`m`, `S`), Hold & Retire (`m`, `D`)
-- **Component / Surface:** Direct DAG Flow Editor & Quick Flow Actions
+### `UI-FL-002`: Hold (`m`, `H`), Link (`m`, `l`) & Retire (`m`, `D`) Without the Planner
+- **Component / Surface:** Menu of a Task
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
-- **Preconditions:** Active plan with at least 2 tasks (Task A → Task B, neither approved).
+- **Preconditions:** Active plan with 3 tasks in a row, none of them approved.
 - **User Actions:**
-  1. Select Task A and press `m`, `A` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
-  2. Select Task B and press `m`, `S` (Split); enter Step A and Step B titles/goals and submit.
-  3. Trigger `HoldTask` via the Command Palette (`:`, `hold`) on a task; verify `⏸ HELD` badge appears; toggle again to resume.
-  4. Select a middle task and press `m`, `D` (Retire); confirm retirement.
+  1. Hold a task from its menu; release it with `HoldTask` in the Command Palette (`:`, `hold`).
+  2. Link two tasks: `m`, `l` on the first, select the second, `Enter`. Do it again and confirm that the link goes. Repeat in Plan View; cancel once with `Esc`.
+  3. Select the middle task, press `m`, `D`, and send without a text.
 - **Expected Design Results:**
-  1. Add Dependent creates a new task depending on Task A and updates DAG edges.
-  2. Split replaces Task B with Step A → Step B preserving downstream dependents.
-  3. Hold toggles deferred status visibly on Canvas cards without opening a modal.
-  4. Retire removes the task and cleanly rewires its downstream dependents to its predecessors.
+  1. Hold opens no window. The `⏸ HELD` badge and a notice say what it did; the kind and the contract of the task stay as they were.
+  2. While a link is made, the title of the graph says from which task. A cycle is refused with a clear notice.
+  3. The task leaves the plan at once, and what needed it gets what it needed. No agent is started for any of this.
 
-### `UI-FL-003`: Flow Editor Validation Guardrails
-- **Component / Surface:** Direct DAG Flow Editor Validation
+### `UI-FL-003`: What Cannot Be Changed
+- **Component / Surface:** Menu of a Task
 - **Priority:** P1
-- **Configurations:** `160×50`, `80×24`, `40×12` (long scrollable error messages).
-- **Preconditions:** Active plan with an `approved` task, a single-task plan, and a normal editable task.
+- **Configurations:** `160×50`, `80×24`, `40×12`.
+- **Preconditions:** Active plan with an `approved` task and a task that can be changed; a plan with a single task.
 - **User Actions:**
-  1. Attempt to save with: (a) empty Title, (b) duplicate Task ID on Add, (c) self-dependency, (d) `Artifact` delivery with empty output paths, (e) acceptance criterion missing `ID: text` format.
-  2. Attempt to Split, Hold, or Retire an `approved` task.
-  3. Attempt to Retire the last remaining task in a plan.
-  4. Scroll long validation error text with `PgUp`/`PgDn`.
+  1. Open the menu of the approved task and press every key of its changes; try the same from the Command Palette.
+  2. Retire the only task of a plan without a text.
+  3. Open the window for a task and let that task finish before the text is sent.
 - **Expected Design Results:**
-  1. Every invalid submission is rejected with a clear, specific, scrollable validation error before mutating the plan; the user's entered field values remain intact for correction.
-  2. Approved tasks cannot be split, held, or retired; the last remaining task cannot be retired.
+  1. The changes are dim under `FINISHED, LOCKED`. Each of them only shows `<task> is finished, so it is locked`.
+  2. The last task cannot be retired; the window stays open with the reason.
+  3. The change is not sent; the window says why and keeps the text.
 
 ---
 
@@ -933,7 +936,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   2. Type a multi-word substring query (e.g., `"agents goal"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
   3. With the Palette open, type `?` (it is part of the query, not Help), remove it with `Backspace`, then `Enter` to execute an action or `Esc` to close Palette.
 - **Expected Design Results:**
-  1. Empty query shows the focused set of core session and navigation actions; typing a query expands search across all extended workflow, agent, and flow-editor commands.
+  1. Empty query shows the focused set of core session and navigation actions; typing a query expands search across all extended workflow, agent, and plan commands.
   2. Multi-word substring matching filters accurately and resets highlight to the top match.
   3. Closing Palette with `Esc` restores the exact prior focus and preserves any unsent composer draft.
 
@@ -1094,7 +1097,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Open Help (`?`); while Help is open, click Workbench tabs, scroll wheel over background panes/scope preview, paste text, and press global shortcuts (`Space`, `t`, `X`).
   2. Dismiss Help (`Esc`); verify underlying role, focus, and draft are restored, then verify tab click / scope wheel works normally again.
   3. Open Config Editor (`C`) and edit a field, typing `:` and `?` (they are text there); close it with `Esc`, open the Command Palette (`:`) and Help (`?`) in turn, then reopen the editor.
-  4. Open Flow Editor, Filter Menu, Consent Modal, and Unblock Modal in turn and send paste + background clicks.
+  4. Open the window for a change, Filter Menu, Consent Modal, and Unblock Modal in turn and send paste + background clicks.
 - **Expected Design Results:**
   1. Topmost modal exclusively owns keyboard, paste, and mouse events; background tabs, Canvas, scope previews, and native PTY never receive leaked clicks, scrolls, pastes, or keys.
   2. Layers unwind cleanly one per `Esc` without closing underlying ones or losing drafts; the dirty config draft is still there on reopening.
@@ -1103,7 +1106,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Component / Surface:** Concurrent Daemon Events + Active Modals
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
-- **Preconditions:** User is actively editing inside Configuration Editor, Flow Editor, Comment Editor, or Recovery Consent Modal.
+- **Preconditions:** User is actively editing inside Configuration Editor, the window for a change, Comment Editor, or Recovery Consent Modal.
 - **User Actions:**
   1. While typing/navigating inside the open modal, have a CLI approval dialog and an interview question arrive from the daemon.
   2. Complete or cancel the modal.
@@ -1537,7 +1540,7 @@ summary and `090–099` first-open offer.
 | Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, choice of agents & `/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
 | Decision Queue, Approvals & Completion | `UI-DQ` | 5 | FIFO approval queue & draft safety, supervised/autonomous policy & counts, interview & scope confirmation, completion actions & retry arming, overlay indicator |
 | Plan View & Plan History | `UI-PL` | 5 | Dual-pane responsive layout, plan comments & accept guard, review revision & accept, rejection reason, read-only plan history browser |
-| Direct DAG Flow Editor | `UI-FL` | 3 | Edit task & save modes, add/split/hold/retire, validation guardrails |
+| Changes of the Plan From a Task | `UI-FL` | 3 | Described change for the planner, hold/link/retire at once, locked finished work |
 | Task Recovery & Consent | `UI-RC` | 5 | Context-sensitive unblock menu, retry/restart hints, manual snapshot review & cascade, two-step integration consent, freshness token guard |
 | Palette, Pickers & Multi-Client | `UI-PK` | 6 | Command palette, conversation switcher & isolation, delete confirmation, project switcher & badges, history/agent/recipient pickers, observer lease takeover |
 | Configuration Editor & Discovery | `UI-CF` | 4 | Section/field editing & comment-preserving save, add/delete entries, async model discovery picker, validation/conflict/reload |

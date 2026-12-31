@@ -757,11 +757,11 @@ fn the_queue_is_still_indicated_while_an_editor_owns_the_dock() {
     }
 }
 
-/// While the flow editor owns the frame the queued decision still has to
-/// be indicated: at the smallest terminal the editor filled every row, and
-/// the head line it covered was the only sign a decision waited.
+/// While the window for a change owns the frame the queued decision still has
+/// to be indicated: at the smallest terminal the window fills every row, and
+/// the head line it would cover is the only sign that a decision waits.
 #[test]
-fn the_queue_is_still_indicated_while_the_flow_editor_owns_the_frame() {
+fn the_queue_is_still_indicated_while_the_window_for_a_change_owns_the_frame() {
     for (color, ascii) in [(true, false), (false, true)] {
         let theme = Theme::new(color, ascii);
         let mut app = app_with(&[
@@ -769,16 +769,13 @@ fn the_queue_is_still_indicated_while_the_flow_editor_owns_the_frame() {
                 "plan": "p-flow", "tasks": [{"id": "t1", "title": "Work", "change_kind": "code"}]}}),
             approval(3, "run", "Run the capture check"),
         ]);
-        app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
+        let text = InputBuffer::with_text("typed");
+        app.editor = Some(Editor::new("change:add:p-flow:t1", text));
         let terminal = draw(&mut app, 12, 5, &theme);
         let screen = painted(&terminal);
         assert!(
-            screen.contains("Flow"),
-            "the flow editor still paints at 12x5: {screen:?}"
-        );
-        assert!(
-            screen.contains("Title"),
-            "the form keeps a field row after the one it left free: {screen:?}"
+            screen.contains("t1  Work") && screen.contains("typed"),
+            "the task and the text still show at 12x5: {screen:?}"
         );
         // The head line is painted on the frame's last row, which is the
         // one the keybar owns and the editor has to leave free.

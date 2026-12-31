@@ -38,6 +38,7 @@ fn draw_plan(
     let held = app.is_held(InputOwner::Plan);
     let plan = app.plan_view.as_mut().unwrap();
     plan.held = held;
+    plan.link_source = app.graph_link_source.clone();
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
     plan.draw(frame, area, &app.view, theme);
@@ -48,6 +49,7 @@ fn draw_plan(
         plan.doc_area.height,
     ));
     app.text_origin = plan.scroll;
+    app.draw_agent_menu(frame, area, theme);
     // The review paints no keybar of its own, so the head line is written here:
     // `direction::keybar` names no keys while a surface owns the dock, which
     // leaves the row it reserved to the head alone.

@@ -50,6 +50,9 @@ fn plan_target_name(rest: &str) -> String {
     if let Some((plan, line)) = rest.split_once(":line:") {
         return format!("Plan {plan} line {line}");
     }
+    if let Some((_, task)) = rest.split_once(":task:") {
+        return format!("Task {task} in the plan");
+    }
     if let Some(line) = rest.strip_prefix("line:") {
         return format!("Plan line {line}");
     }

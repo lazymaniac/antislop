@@ -80,9 +80,6 @@ impl App {
         self.returned.conversation = Some(self.active_conversation_key());
         self.returned.front = Some(self.input_owner(InputKind::Key));
         self.returned.spent = self.returned.last;
-        if let Some(editor) = self.flow_editor.as_mut() {
-            editor.takes_paste |= returned.contains(&InputOwner::Flow);
-        }
         for owner in returned {
             if !self.returned.held.contains(&owner) {
                 self.returned.held.push(owner);
@@ -134,13 +131,15 @@ impl App {
         let owner = match command {
             Command::Config => InputOwner::Config,
             Command::Plan => InputOwner::Plan,
-            Command::EditTask
-            | Command::AddDependentTask
-            | Command::SplitTask
-            | Command::RetireTask => InputOwner::Flow,
             Command::Filter => InputOwner::Filters,
             Command::TaskActions => InputOwner::Recovery,
-            Command::Comment | Command::CommentPlan | Command::Reject => InputOwner::Editor,
+            Command::Comment
+            | Command::CommentPlan
+            | Command::Reject
+            | Command::EditTask
+            | Command::AddDependentTask
+            | Command::SplitTask
+            | Command::RetireTask => InputOwner::Editor,
             Command::CodeReview | Command::SecurityReview => InputOwner::Review,
             _ => return,
         };
@@ -154,7 +153,6 @@ impl App {
             .is_some_and(|editor| editor.visible);
         [
             (settings, InputOwner::Config),
-            (self.flow_editor.is_some(), InputOwner::Flow),
             (self.graph_filters.is_some(), InputOwner::Filters),
             (self.recovery_consent.is_some(), InputOwner::Consent),
             (self.unblock.is_some(), InputOwner::Recovery),
@@ -218,7 +216,7 @@ impl App {
         !self.take_input(Input::Key(key.code, key.modifiers))
             && self.held_front().is_some_and(|owner| {
                 !(self.app_answers(owner, key)
-                    || key.code == KeyCode::Esc && owner != InputOwner::Flow
+                    || key.code == KeyCode::Esc
                     || self.edits_text(owner, key))
             })
     }
@@ -238,7 +236,7 @@ impl App {
             return true;
         }
         match key.code {
-            KeyCode::Esc => owner == InputOwner::Flow,
+            KeyCode::Esc => false,
             _ if self.app_answers(owner, key) => false,
             _ if is_move(key) => {
                 self.release_hold(owner);
@@ -260,13 +258,6 @@ impl App {
         let chord = control && matches!(key.code, KeyCode::Char('j' | 'w' | 'u' | 'k' | 'a' | 'e'));
         match owner {
             InputOwner::Editor => text || chord || alt && key.code == KeyCode::Enter,
-            InputOwner::Flow => {
-                (text || chord || alt && key.code == KeyCode::Enter)
-                    && self
-                        .flow_editor
-                        .as_ref()
-                        .is_some_and(flow_editor::FlowEditor::on_text_field)
-            }
             InputOwner::Config => {
                 text && self
                     .config_editor

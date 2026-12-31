@@ -5048,13 +5048,13 @@ fn modal_input_help_precedes_background_composer_buttons() {
 }
 
 #[test]
-fn modal_input_flow_blocks_paste_and_background_pointer_navigation() {
+fn modal_input_change_blocks_paste_and_background_pointer_navigation() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("draft");
-    app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
-    let title = app.flow_editor.as_ref().unwrap().title_input.text.clone();
+    let draft = InputBuffer::with_text("in the window");
+    app.editor = Some(Editor::new("change:add:p1:t1", draft));
     let navigation = app.navigation.clone();
     let scroll = app.scroll;
     app.paste("not a chat message");
@@ -5069,10 +5069,11 @@ fn modal_input_flow_blocks_paste_and_background_pointer_navigation() {
     assert_eq!(app.input.text, "draft");
     assert_eq!(app.scroll, scroll);
     assert_eq!(app.navigation, navigation);
-    assert_eq!(app.flow_editor.as_ref().unwrap().title_input.text, title);
+    let text = &app.editor.as_ref().unwrap().input.text;
+    assert_eq!(text, "in the windownot a chat message");
     assert!(app.native_input_blocked());
     app.key(key_press(KeyCode::Esc));
-    assert!(app.flow_editor.is_none());
+    assert!(app.editor.is_none());
     assert_eq!(app.input.text, "draft");
 }
 
@@ -5140,7 +5141,7 @@ fn modal_input_restores_native_key_paste_and_mouse_after_help() {
 }
 
 #[test]
-fn modal_input_help_is_visible_over_flow_and_configuration() {
+fn modal_input_help_is_visible_over_a_change_and_configuration() {
     for configuration in [false, true] {
         let mut app = test_app();
         if configuration {
@@ -5149,7 +5150,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
                     .unwrap(),
             );
         } else {
-            app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
+            app.editor = Some(Editor::new("change:add:p1:t1", InputBuffer::new()));
         }
         app.show_help(Help::Chat);
         assert!(app.help.is_some());
@@ -5162,7 +5163,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
         app.key(key_press(KeyCode::Esc));
         assert!(app.help.is_none());
         assert_eq!(app.config_editor.is_some(), configuration);
-        assert_eq!(app.flow_editor.is_some(), !configuration);
+        assert_eq!(app.editor.is_some(), !configuration);
     }
 }
 

@@ -221,13 +221,8 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         &["unblock", "unblock-manual-fix", "unblock-error"],
     ),
     (
-        "15 Flow editor",
-        &[
-            "flow-editor",
-            "flow-editor-empty",
-            "flow-editor-waiting",
-            "flow-editor-error",
-        ],
+        "15 Change of a task",
+        &["task-change", "task-change-empty", "task-change-error"],
     ),
     (
         "16 Palette and existing picker variants",
@@ -296,7 +291,7 @@ const FIXTURES: &[Fixture] = &[
     fixture("shell-session-empty", "workbench", "empty"),
     fixture("interview-error", "questions-scope", "error"),
     fixture("decision-queue-failure", "decision-queue-head", "error"),
-    fixture("flow-editor-empty", "flow-editor", "empty"),
+    fixture("task-change-empty", "task-change", "empty"),
     fixture("summary-empty", "workbench-summary", "empty"),
     fixture("summary-waiting", "workbench-summary", "waiting"),
     fixture(
@@ -326,8 +321,7 @@ const FIXTURES: &[Fixture] = &[
     fixture("config-waiting", "configuration", "waiting"),
     fixture("decision-queue-no-options", "decision-queue-head", "empty"),
     fixture("comment-editor-empty", "comment-editor", "empty"),
-    fixture("flow-editor-waiting", "flow-editor", "waiting"),
-    fixture("flow-editor-error", "flow-editor", "error"),
+    fixture("task-change-error", "task-change", "error"),
     fixture("palette-empty", "picker-projects", "empty"),
     fixture("graph-ordinary", "graph", "ordinary"),
     fixture("graph-empty", "graph", "empty"),
@@ -374,7 +368,7 @@ const FIXTURES: &[Fixture] = &[
     fixture("interview-question", "questions-scope", "waiting"),
     fixture("interview-scope", "questions-scope", "ordinary"),
     fixture("cli-approval", "cli-consent", "waiting"),
-    fixture("flow-editor", "flow-editor", "ordinary"),
+    fixture("task-change", "task-change", "ordinary"),
     fixture("graph-filters", "filters", "ordinary"),
     fixture("delete-confirmation", "delete-confirmation", "waiting"),
     fixture("new-session", "picker-sessions", "empty"),
@@ -1238,11 +1232,15 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                     orchestrator: false,
                 });
         }
-        "flow-editor" => {
+        "task-change" => {
             app.view.apply(&json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p-fixture","tasks":[
                 {"id":"t1","title":"Prepare implementation","goal":"Implement the requested change","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Behavior is verified"}],"depends_on":[]}
             ]}}));
-            app.flow_editor = Some(FlowEditor::edit_task(&app.view, &app.view.tasks[0]));
+            app.view.plan = Some("p-fixture".into());
+            app.editor = Some(Editor::new(
+                "change:edit:p-fixture:t1",
+                InputBuffer::with_text("Also cover the empty file 👩‍💻"),
+            ));
         }
         "plan-view" => {
             apply_fixture(app, "workbench-summary");
@@ -1589,9 +1587,9 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                 },
             );
         }
-        "flow-editor-empty" => {
-            apply_fixture(app, "flow-editor");
-            app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
+        "task-change-empty" => {
+            apply_fixture(app, "task-change");
+            app.editor = Some(Editor::new("change:add:p-fixture:t1", InputBuffer::new()));
         }
         "decision-queue-no-options" => {
             // The queue's empty head: a decision is queued and offers nothing
@@ -1607,11 +1605,9 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             app.editor = Some(Editor::new("task:t1", InputBuffer::with_text("")))
         }
         "palette-empty" => app.picker = Some(Picker::new(Kind::Projects)),
-        "flow-editor-waiting" | "flow-editor-error" => {
-            apply_fixture(app, "flow-editor");
-            let editor = app.flow_editor.as_mut().expect("flow editor fixture");
-            editor.sending = id == "flow-editor-waiting";
-            editor.error = (id == "flow-editor-error").then(|| "Fixture flow update failed".into());
+        "task-change-error" => {
+            apply_fixture(app, "task-change");
+            app.notice = Some("✗ Fixture change failed".into());
         }
         "help" => app.help = Some(Help::Graph),
         "palette" => app.picker = Some(Picker::new(Kind::Commands)),
@@ -2027,8 +2023,8 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
                 decision_queue::QueueId::Approval("approval-fixture-42".into()),
             ))
             .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
-        "flow-editor-empty" => app.flow_editor.as_ref().is_some_and(|editor| {
-            editor.title_input.text.is_empty() && editor.goal_input.text.is_empty()
+        "task-change-empty" => app.editor.as_ref().is_some_and(|editor| {
+            editor.target == "change:add:p-fixture:t1" && editor.input.is_empty()
         }),
         "shell-session-empty" => app.view.tasks.is_empty() && app.view.messages.is_empty(),
         "new-session-empty" => app.details.is_some() && app.input.is_empty(),
@@ -2114,14 +2110,7 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .picker
             .as_ref()
             .is_some_and(|picker| picker.kind == Kind::Projects && picker.projects.is_empty()),
-        "flow-editor-waiting" => app
-            .flow_editor
-            .as_ref()
-            .is_some_and(|editor| editor.sending && editor.error.is_none()),
-        "flow-editor-error" => app
-            .flow_editor
-            .as_ref()
-            .is_some_and(|editor| !editor.sending && editor.error.is_some()),
+        "task-change-error" => app.editor.is_some() && app.notice.is_some(),
         "attention-badge-decision" => {
             app.attention_list.is_none()
                 && app.attention_queue().count() == 2
@@ -2177,9 +2166,8 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "graph-waiting" => "waiting",
         "graph-error" => "failed",
         "session-completion" => "Capture session completed",
-        "flow-editor-waiting" if geometry.width == 12 => "Saving...",
-        "flow-editor-waiting" => "Saving graph changes",
-        "flow-editor-empty" => "add task after",
+        "task-change-empty" if geometry.width == 12 => "What",
+        "task-change-empty" => "What should the new task do?",
         "interview-error" => "Fixture answer delivery failed",
         "decision-queue-failure" => "Fixture approval delivery failed",
         "palette-empty" => "No other projects yet",
@@ -2220,8 +2208,8 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "decision-queue-12x5" if geometry.width < 13 => "1/2",
         "decision-queue-12x5" => "1 of 2",
         "comment-editor-empty" => "Comment",
-        "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
-        "flow-editor-error" => "Err PgUp/Dn",
+        "task-change-error" if geometry.width == 12 => return None,
+        "task-change-error" => "Fixture change failed",
         // Office markers name the painted state. The 12-column minimum keeps
         // only a cut status word.
         "office-empty" if geometry.width >= 80 => "This is how it goes",
@@ -2325,14 +2313,13 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         };
     }
     match fixture.id {
-        "flow-editor-error"
-        | "flow-editor-waiting"
+        "task-change-error"
         | "plan-history-loading"
         | "session-list-loading"
         | "session-list-error"
         | "session-delete-pending"
         | "session-delete-error" => None,
-        "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
+        "task-change" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
         // The model picker is a bounded full-area viewport below 40 columns
@@ -2634,7 +2621,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "decision-queue-head" => !app.decision_queue().is_empty(),
         "interview-question" | "interview-scope" => app.view.interview_question.is_some(),
         "cli-approval" => !app.decision_queue().is_empty(),
-        "flow-editor" => app.flow_editor.is_some(),
+        "task-change" => changes_a_task(&app),
         "graph-filters" => app.graph_filters.is_some(),
         "delete-confirmation" => app
             .picker
@@ -2704,7 +2691,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             "configuration" => app.config_editor.is_some(),
             "decision-queue-head" => !app.decision_queue().is_empty(),
             "comment-editor" => app.editor.is_some(),
-            "flow-editor" => app.flow_editor.is_some(),
+            "task-change" => changes_a_task(&app),
             "plan-history" => app.plan_history.is_some(),
             "unblock" => app.unblock.is_some(),
             "picker-projects" => app
@@ -2730,13 +2717,34 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         },
     };
     let reached_state = match fixture.id {
-        "session-list-loading" => app.picker.as_ref().is_some_and(|picker| picker.status.as_deref() == Some("Loading sessions...")),
-        "session-list-error" => app.picker.as_ref().is_some_and(|picker| picker.status.as_deref() == Some("RAW list failure")),
-        "session-delete-pending" => app.picker.as_ref().is_some_and(|picker| picker.status.as_deref() == Some("Deleting session...") && picker.delete_target.as_ref().is_some_and(|target| target.id == "old-session")) && !app.conversation_deletions.is_empty(),
-        "session-delete-error" => app.picker.as_ref().is_some_and(|picker| picker.status.as_deref() == Some("RAW delete failure")) && app.conversation_deletions.is_empty(),
+        "session-list-loading" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.status.as_deref() == Some("Loading sessions...")),
+        "session-list-error" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.status.as_deref() == Some("RAW list failure")),
+        "session-delete-pending" => {
+            app.picker.as_ref().is_some_and(|picker| {
+                picker.status.as_deref() == Some("Deleting session...")
+                    && picker
+                        .delete_target
+                        .as_ref()
+                        .is_some_and(|target| target.id == "old-session")
+            }) && !app.conversation_deletions.is_empty()
+        }
+        "session-delete-error" => {
+            app.picker
+                .as_ref()
+                .is_some_and(|picker| picker.status.as_deref() == Some("RAW delete failure"))
+                && app.conversation_deletions.is_empty()
+        }
         "graph-empty" => app.view.tasks.is_empty(),
         "graph-compact" => width == 40 && height == 12 && !graph_inspector,
-        "workbench-chat-empty" => app.input.text.is_empty() && app.navigation.focus == NavigationFocus::Composer,
+        "workbench-chat-empty" => {
+            app.input.text.is_empty() && app.navigation.focus == NavigationFocus::Composer
+        }
         "decision-queue-head" => app
             .decision_queue()
             .first()
@@ -2749,51 +2757,146 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                     head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())
                 })
         }
-        "interview-question" => app.view.interview_question.as_ref().is_some_and(|(_, question)| question.id == "scope-confirmation") && !app.view.user_decision,
-        "interview-scope" => app.view.user_decision && app.view.scope_confirmation_summary.is_some(),
-        "cli-approval" => app.decision_queue().first().is_some_and(|head| head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())) && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
-        "flow-editor" => app.flow_editor.as_ref().is_some_and(|editor| matches!(&editor.mode, flow_editor::FlowEditMode::Edit { original_id } if original_id == "t1")),
+        "interview-question" => {
+            app.view
+                .interview_question
+                .as_ref()
+                .is_some_and(|(_, question)| question.id == "scope-confirmation")
+                && !app.view.user_decision
+        }
+        "interview-scope" => {
+            app.view.user_decision && app.view.scope_confirmation_summary.is_some()
+        }
+        "cli-approval" => {
+            app.decision_queue().first().is_some_and(|head| {
+                head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())
+            }) && app.view.approvals.iter().any(|approval| {
+                approval.request == "approval-fixture-42" && approval.options.len() == 2
+            })
+        }
+        "task-change" => app
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.target == "change:edit:p-fixture:t1"),
         "graph-filters" => app.graph_filters.is_some(),
-        "delete-confirmation" => app.picker.as_ref().is_some_and(|picker| picker.confirm_delete && picker.delete_target.as_ref().is_some_and(|item| item.id == "old-session")),
-        "new-session" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Conversations),
-        "new-session-composer" => app.navigation.focus == NavigationFocus::Composer
-            && app.input.text.contains("new session"),
+        "delete-confirmation" => app.picker.as_ref().is_some_and(|picker| {
+            picker.confirm_delete
+                && picker
+                    .delete_target
+                    .as_ref()
+                    .is_some_and(|item| item.id == "old-session")
+        }),
+        "new-session" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Conversations),
+        "new-session-composer" => {
+            app.navigation.focus == NavigationFocus::Composer
+                && app.input.text.contains("new session")
+        }
         "native-pty" => native_panel && native_fixture_state.0,
-        "native-pty-empty-history" => !app.workbench_areas.terminal.is_empty() && app.details.as_ref().is_some_and(|details| details.selected_round == Some(0) && details.history_unavailable && !details.resume_round),
+        "native-pty-empty-history" => {
+            !app.workbench_areas.terminal.is_empty()
+                && app.details.as_ref().is_some_and(|details| {
+                    details.selected_round == Some(0)
+                        && details.history_unavailable
+                        && !details.resume_round
+                })
+        }
         "native-pty-error" => native_panel && native_fixture_state.2,
         "send-empty" => app.input.text.is_empty() && app.failed_send.is_none() && !app.sending,
         "send-pending" => app.sending && app.pending_send.is_some(),
         "send-error" => app.failed_send.is_some() && app.input.text.contains("Keep this draft"),
-        "config-error" => app.config_editor.as_ref().is_some_and(|editor| editor.fields.iter().any(|field| field.error.is_some())),
+        "config-error" => app
+            .config_editor
+            .as_ref()
+            .is_some_and(|editor| editor.fields.iter().any(|field| field.error.is_some())),
         "help" => app.help == Some(Help::Graph),
-        "plan-history-loading" => app.plan_history.as_ref().is_some_and(|browser| browser.loading),
-        "plan-history-empty" => app.plan_history.as_ref().is_some_and(|browser| !browser.loading && browser.total == 0 && browser.error.is_none()),
-        "plan-history-error" => app.plan_history.as_ref().is_some_and(|browser| browser.error.is_some()),
-        "recovery-summary" => app.view.tasks.first().is_some_and(|task| task.status == "needs_user" && task.reason.is_some()) && agent_selected(&app, "worker:t4"),
-        "recovery-integrated" => app.view.tasks.first().and_then(|task| task.integration.as_ref()).is_some_and(|value| value["outcome"] == "integrated") && agent_selected(&app, "worker:t4"),
+        "plan-history-loading" => app
+            .plan_history
+            .as_ref()
+            .is_some_and(|browser| browser.loading),
+        "plan-history-empty" => app.plan_history.as_ref().is_some_and(|browser| {
+            !browser.loading && browser.total == 0 && browser.error.is_none()
+        }),
+        "plan-history-error" => app
+            .plan_history
+            .as_ref()
+            .is_some_and(|browser| browser.error.is_some()),
+        "recovery-summary" => {
+            app.view
+                .tasks
+                .first()
+                .is_some_and(|task| task.status == "needs_user" && task.reason.is_some())
+                && agent_selected(&app, "worker:t4")
+        }
+        "recovery-integrated" => {
+            app.view
+                .tasks
+                .first()
+                .and_then(|task| task.integration.as_ref())
+                .is_some_and(|value| value["outcome"] == "integrated")
+                && agent_selected(&app, "worker:t4")
+        }
         "unblock" | "unblock-manual-fix" => app.unblock.is_some(),
-        "composer-attachment" => app.image_drafts.get(&app.active_conversation_key()).is_some_and(|paths| !paths.is_empty()),
+        "composer-attachment" => app
+            .image_drafts
+            .get(&app.active_conversation_key())
+            .is_some_and(|paths| !paths.is_empty()),
         "composer-broadcast" => app.input.text.starts_with("@all "),
         "composer-steer" => app.navigation.session_delivery == crate::lean::store::Delivery::Steer,
-        "composer-interrupt" => app.navigation.session_delivery == crate::lean::store::Delivery::Interrupt,
-        "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
+        "composer-interrupt" => {
+            app.navigation.session_delivery == crate::lean::store::Delivery::Interrupt
+        }
+        "workbench-tab-conversation" => {
+            app.navigation.presentation().tab == WorkbenchTab::Conversation
+        }
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,
         "workbench-tab-diff" => app.navigation.presentation().tab == WorkbenchTab::Diff,
-        "comment-editor" => app.editor.as_ref().is_some_and(|editor| editor.target == "task:t1"),
-        "reject-reason-editor" => app.editor.as_ref().is_some_and(|editor| editor.target.starts_with("reject:")),
-        "recovery-guidance-editor" => app.editor.as_ref().is_some_and(|editor| editor.target.starts_with("recovery:")),
-        "palette" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Commands),
-        "palette-projects" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Projects),
-        "palette-sessions" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Conversations),
-        "palette-agents" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Agents),
-        "palette-recipients" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Recipients),
-        "palette-history" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::History),
-        "agents-of-a-scope" | "agents-of-a-running-goal" => app.agent_choice.as_ref().is_some_and(|choice| choice.agents == app.view.goal_agents()),
+        "comment-editor" => app
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.target == "task:t1"),
+        "reject-reason-editor" => app
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.target.starts_with("reject:")),
+        "recovery-guidance-editor" => app
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.target.starts_with("recovery:")),
+        "palette" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Commands),
+        "palette-projects" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Projects),
+        "palette-sessions" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Conversations),
+        "palette-agents" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Agents),
+        "palette-recipients" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::Recipients),
+        "palette-history" => app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == Kind::History),
+        "agents-of-a-scope" | "agents-of-a-running-goal" => app
+            .agent_choice
+            .as_ref()
+            .is_some_and(|choice| choice.agents == app.view.goal_agents()),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
         "plan-view-held" => app.is_held(InputOwner::Plan),
         "workbench-summary" => {
-            !app.view.tasks.is_empty()
-                && app.navigation.presentation().tab == WorkbenchTab::Summary
+            !app.view.tasks.is_empty() && app.navigation.presentation().tab == WorkbenchTab::Summary
         }
         "workbench-agent" => !app.view.tasks.is_empty() && agent_selected(&app, "worker:t1"),
         "graph-ordinary" => !app.view.tasks.is_empty(),
@@ -2840,7 +2943,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "width":width,"height":height,"cell_count":cells.len(),"cells":cells,
         "na_reason":na_reason,"native_panel":native_panel,
         "rendering_finding":rendering_finding(fixture,geometry),
-        "flow_form_rect":fixture.view.eq("flow-editor").then(|| rendered_form_rect(&cells, " Flow")).flatten(),
         "panels":{"workbench_list_visible":app.workbench_areas.list_visible,
             "workbench_split":app.workbench_areas.split,
             "workbench_content":{"x":app.workbench_areas.content.x,"y":app.workbench_areas.content.y,"width":app.workbench_areas.content.width,"height":app.workbench_areas.content.height},
@@ -2850,8 +2952,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             "task_present":app.details.as_ref().map(|details| details.task.is_some()),
             "result_loading":app.details.as_ref().map(|details| details.result_loading.is_some()),
             "result_error":app.details.as_ref().and_then(|details| details.result_error.as_ref().map(|(_,error)|error.as_str())),
-            "flow_sending":app.flow_editor.as_ref().map(|editor|editor.sending),
-            "flow_error":app.flow_editor.as_ref().and_then(|editor|editor.error.as_deref()),
+            "change_error":app.notice.as_deref().filter(|_| changes_a_task(&app)),
             "history_loading":app.plan_history.as_ref().map(|browser|browser.loading),
             "history_total":app.plan_history.as_ref().map(|browser|browser.total),
             "config_pending":app.config_editor.as_ref().map(|editor|editor.pending),
@@ -2881,7 +2982,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             decision_queue::QueueId::Question(event) => format!("question:{event}"),
             decision_queue::QueueId::Completion(_) => "completion".to_owned(),
             decision_queue::QueueId::Offer => "offer".to_owned(),
-        }),"flow_editor":app.flow_editor.is_some(),
+        }),"task_change":changes_a_task(&app),
         "unblock":app.unblock.is_some(),
         "task_integration":app.view.tasks.first().and_then(|task| task.integration.clone())});
     if matches!(
@@ -3234,12 +3335,6 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             record["state_marker_visible"], false,
             "remove the finding if the renderer now exposes its status"
         );
-        if fixture.view == "flow-editor" {
-            assert!(
-                record["flow_form_rect"].is_object(),
-                "finding lacks measured form rectangle"
-            );
-        }
     } else if record["na_reason"].is_null() && record["state_marker"].is_string() {
         assert_eq!(
             record["state_marker_visible"],
@@ -3281,35 +3376,12 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         }
     }
     match fixture.id {
-        "flow-editor-waiting" => {
-            assert_eq!(record["model_state"]["flow_sending"], true);
-            assert!(record["model_state"]["flow_error"].is_null());
-        }
-        "flow-editor-error" => {
-            assert_eq!(record["model_state"]["flow_sending"], false);
-            assert_eq!(
-                record["model_state"]["flow_error"],
-                "Fixture flow update failed"
-            );
-        }
+        "task-change-error" => assert_eq!(
+            record["model_state"]["change_error"],
+            "✗ Fixture change failed"
+        ),
         "plan-history-loading" => assert_eq!(record["model_state"]["history_loading"], true),
         _ => {}
-    }
-    if fixture.id == "flow-editor-error" {
-        let painted = record["cells"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|cell| cell["text"].as_str())
-            .collect::<String>();
-        assert!(
-            painted.contains(if width == 12 {
-                "Fixture"
-            } else {
-                "Fixture flow update failed"
-            }),
-            "the visible error label must accompany the actual cause"
-        );
     }
     let geometry_id = geometry.id;
     let panels = &record["panels"];
@@ -3428,14 +3500,14 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 );
             }
         }
-        "flow-editor" => {
+        "task-change" => {
             assert!(
-                record["flow_editor"].as_bool().unwrap(),
-                "flow editor fixture failed to reach the editor renderer"
+                record["task_change"].as_bool().unwrap(),
+                "the window for a change is not open"
             );
             assert!(
-                text.contains("Flow Editor") || record["na_reason"].is_string(),
-                "flow editor not reached"
+                text.contains("Edit task t1") || record["na_reason"].is_string(),
+                "the window for a change is not painted"
             );
         }
         "unblock" => assert!(
@@ -3622,15 +3694,16 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
     }
 }
 
+fn changes_a_task(app: &App) -> bool {
+    let editor = app.editor.as_ref();
+    editor.is_some_and(|editor| editor.target.starts_with("change:"))
+}
+
 /// Select the painted semantic element, never unrelated document/native cells.
 fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value>> {
     let cells = record["cells"].as_array().unwrap();
-    if matches!(fixture.id, "flow-editor-empty" | "graph-filters") {
-        let rect = if fixture.id == "graph-filters" {
-            rendered_form_rect(cells, " Graph filters").expect("painted filter panel")
-        } else {
-            record["flow_form_rect"].clone()
-        };
+    if fixture.id == "graph-filters" {
+        let rect = rendered_form_rect(cells, " Graph filters").expect("painted filter panel");
         let x = rect["x"].as_u64().expect("painted form x");
         let y = rect["y"].as_u64().expect("painted form y");
         return Some(vec![
@@ -3638,8 +3711,7 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         ]);
     }
     let marker = match fixture.id {
-        "flow-editor-waiting" => record["state_marker"].as_str().unwrap(),
-        "flow-editor-error" => record["state_marker"].as_str().unwrap(),
+        "task-change-empty" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
         "decision-queue-12x5" | "attention-badge-unavailable" | "attention-badge-stale" => {
@@ -3688,15 +3760,9 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
     ) {
         return theme.dim();
     }
-    if matches!(
-        fixture.id,
-        "flow-editor-empty" | "flow-editor-waiting" | "flow-editor-error"
-    ) {
-        return match fixture.id {
-            "flow-editor-waiting" => theme.accent(),
-            "flow-editor-error" => theme.error(),
-            _ => theme.separator(true),
-        };
+    if fixture.id == "task-change-empty" {
+        let question = theme.accent().add_modifier(ratatui::style::Modifier::BOLD);
+        return theme.overlay().patch(question);
     }
     match fixture.view {
         // The dock's head line: an unbordered extension of the composer, with
@@ -3709,8 +3775,7 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         }
         "questions-scope" => theme.title(),
         "composer" => theme.dim(),
-        "flow-editor" => ratatui::style::Style::default()
-            .add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::REVERSED),
+        "task-change" => theme.accent(),
         "filters" => theme.separator(true),
         "new-session" => theme.dim(),
         "palette"
@@ -3892,8 +3957,11 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (13, "ordinary" | "empty" | "no_history") => Some(
             "Recovery actions require a concrete stopped task and await a choice. No task means no recovery surface; integrated results belong to Summary, not this dialog.",
         ),
+        (14, "waiting") => Some(
+            "The window for a change of a task closes when its text is sent; the text returns only with an error.",
+        ),
         (14, "no_history") => {
-            Some("Flow editor edits the current task contract, not retained history.")
+            Some("A change is asked for the current plan, not for retained history.")
         }
         (15, "no_history") => Some(
             "Session lists expose asynchronous fetch/deletion status, but no distinct history-availability flag. An empty history picker is the empty state.",
@@ -3938,7 +4006,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         &["questions-scope"],
         &["cli-consent"],
         &["unblock"],
-        &["flow-editor"],
+        &["task-change"],
         &[
             "palette",
             "picker-projects",

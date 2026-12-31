@@ -1,6 +1,7 @@
+use super::super::task_change::ChangeTarget;
 use super::super::*;
 use super::confirm::ConfirmAction;
-use crate::lean::RecoveryAction;
+use crate::lean::{RecoveryAction, TaskChange};
 mod reopening;
 mod send;
 use reopening::reopened;
@@ -166,11 +167,54 @@ impl App {
         let Some(editor) = &self.editor else {
             return;
         };
+        if let Some(change) = ChangeTarget::parse(&editor.target) {
+            return self.submit_change(change);
+        }
         let rejecting = is_rejection_target(&editor.target);
         if editor.input.text.trim().is_empty() && !rejecting {
             return;
         }
         self.begin_comment_send(rejecting);
+    }
+
+    /// Sends the change that the user described, if it is still for the task
+    /// that the window shows.
+    fn submit_change(&mut self, change: ChangeTarget) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if let Some(id) = &change.task {
+            let task = self.view.task_by_id(id);
+            if task.is_none_or(plan_edits::is_locked) {
+                self.notice = Some(match task {
+                    Some(_) => plan_edits::locked_notice(id),
+                    None => format!("✗ the plan has no task {id} any more"),
+                });
+                return;
+            }
+        }
+        let Some(plan) = self.view.plan.clone() else {
+            self.notice = Some("✗ there is no plan to change".into());
+            return;
+        };
+        if plan != change.plan {
+            editor.target = ChangeTarget { plan, ..change }.target();
+            self.notice = Some("✗ the plan was replaced while you wrote: check the task above, then press Enter again.".into());
+            return;
+        }
+        if !editor.input.text.trim().is_empty() {
+            return self.begin_comment_send(false);
+        }
+        match (change.change, change.task) {
+            (TaskChange::Retire, Some(task)) => {
+                let edit = plan_edits::retire_revision(&self.view, &task);
+                if edit.is_ok() {
+                    self.editor = None;
+                }
+                self.send_plan_edit(edit);
+            }
+            _ => self.notice = Some("✗ write first what should change".into()),
+        }
     }
 
     fn reject_duplicate_comment(&mut self) -> bool {
@@ -245,6 +289,7 @@ impl App {
         if self.plan_view.is_some()
             || target == "plan"
             || target.starts_with("plan:")
+            || target.starts_with("change:")
             || is_rejection_target(target)
         {
             return (default_plan, None, None);

@@ -36,8 +36,10 @@ pub enum PlanAction {
     SubmitReview,
     /// Choose the optional agents that work on this plan.
     ChooseAgents,
-    /// Remove a task from the plan.
-    RemoveTask(String),
+    /// Take the selected task out of the plan.
+    RetireTask,
+    /// Show what can be changed about the selected task.
+    TaskMenu,
     ToggleResolveComment {
         id: u64,
         next_status: String,
@@ -127,6 +129,10 @@ pub struct PlanView {
     /// Full task pane, including its header and selected-task details.
     pub(super) task_area: Rect,
     pub task_rects: Vec<(Rect, usize)>,
+    /// Hit-box for the words that open the menu of the selected task.
+    menu_rect: Rect,
+    /// The task that the next one picked is linked with.
+    pub(super) link_source: Option<String>,
     pub(in crate::lean::tui) graph_reveal: bool,
     task_scroll: usize,
     pending_g: bool,
@@ -160,11 +166,45 @@ impl PlanView {
             graph_area: Rect::default(),
             task_area: Rect::default(),
             task_rects: Vec::new(),
+            menu_rect: Rect::default(),
+            link_source: None,
             graph_reveal: true,
             task_scroll: 0,
             pending_g: false,
             held: false,
         }
+    }
+
+    /// The task under the selection: of the graph, or of the document line.
+    pub(super) fn selected_task<'a>(&self, view: &'a View) -> Option<&'a TaskRow> {
+        let of_line = || {
+            let lines = self.description_lines(view);
+            let id = lines.get(self.cursor)?.task_id.as_deref()?;
+            view.task_by_id(id)
+        };
+        let of_line = if self.graph_focused { None } else { of_line() };
+        of_line.or_else(|| view.tasks.get(self.graph_selected))
+    }
+
+    pub(super) fn select_task(&mut self, view: &View, id: &str) {
+        if let Some(index) = view.tasks.iter().position(|task| task.id == id) {
+            self.graph_focused = true;
+            self.graph_selected = index;
+            self.graph_reveal = true;
+        }
+    }
+
+    /// Comments on the task: on its lines, and the changes asked for it.
+    fn task_comments<'a>(&self, view: &'a View, task: &TaskRow) -> Vec<&'a Comment> {
+        let lines = self.build_lines(view);
+        let own = lines
+            .iter()
+            .filter(|line| line.task_id.as_deref() == Some(&task.id));
+        let changes = format!("plan:{}:task:{}", self.plan_id, task.id);
+        let changes = view.comments.values().filter(|c| c.target == changes);
+        own.flat_map(|line| self.line_comments(view, line.number))
+            .chain(changes.filter(|c| c.status != "deleted"))
+            .collect()
     }
 
     /// Comments attached to the whole plan rather than a single line.

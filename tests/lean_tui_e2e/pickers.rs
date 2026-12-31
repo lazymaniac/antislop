@@ -30,7 +30,7 @@ cases! {
     ui_pk_007_palette_extended_actions => ("UI-PK-007", "extended_workflow_actions", ui_pk_007);
 }
 
-/// One proposed plan task so the Canvas, Flow editor and Diff surfaces have
+/// One proposed plan task so the Canvas, changes of the plan and Diff surfaces have
 /// a real work unit to act on.
 fn seed_plan(store: &Store, conversation: &str, id: &str, title: &str) {
     let spec = json!({
@@ -63,7 +63,7 @@ fn ui_pk_001() {
     fg.wait_text("unsent draft text");
 
     // `:` with an empty query lists the concise core actions only: the
-    // extended workflow and flow-editor commands are hidden.
+    // extended workflow and plan commands are hidden.
     escape(&mut fg);
     fg.key(b":");
     fg.wait_text("Conversation details");
@@ -73,7 +73,7 @@ fn ui_pk_001() {
         "the key row, not the palette, changes who decides approvals"
     );
     assert!(
-        fg.display.find("Flow editor").is_none(),
+        fg.display.find("Plan: edit the selected task").is_none(),
         "empty query must not expose extended commands"
     );
     assert!(
@@ -82,23 +82,23 @@ fn ui_pk_001() {
     );
 
     // A query expands the search across extended commands (substring match).
-    fg.key(b"flow");
-    fg.wait_text("> flow");
-    fg.wait_text("Flow editor: edit selected task contract");
+    fg.key(b"edit");
+    fg.wait_text("> edit");
+    fg.wait_text("Plan: edit the selected task");
     assert!(
         fg.display.find("Take control").is_none(),
         "a query must filter out non-matching core actions"
     );
 
     // Multi-word substring filtering matches every word and resets the list.
-    for _ in 0..4 {
+    for _ in 0.."edit".len() {
         fg.key(BACKSPACE);
     }
     fg.key(b"agents goal");
     fg.wait_text("> agents goal");
     fg.wait_text("Agents: choose who works on this goal");
     assert!(
-        fg.display.find("Flow editor").is_none(),
+        fg.display.find("Plan: edit the selected task").is_none(),
         "multi-word query must exclude entries that lack a word"
     );
 
@@ -559,9 +559,9 @@ fn ui_pk_005() {
     fg.wait_for("agent picker closed", |display| {
         display.find("find agent").is_none()
     });
-    // The selection is real: the Flow editor edits the selected stage.
+    // The selection is real: the window changes the selected stage.
     fg.key(b"me");
-    fg.wait_text("Flow Editor");
+    fg.wait_text("Edit task");
     fg.wait_text("pk-search-task");
     fg.key(ESC);
     settle(&mut fg);

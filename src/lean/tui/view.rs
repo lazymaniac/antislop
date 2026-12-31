@@ -429,7 +429,7 @@ impl PendingApproval {
     }
 }
 
-/// Extra contract metadata per task id used by the Flow Editor and Graph UI.
+/// Extra contract metadata per task id used by changes of the plan and the graph.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TaskMeta {
     /// Approved historical result displayed while the replacement plan awaits consent.
@@ -850,7 +850,7 @@ impl View {
     }
 
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {
-        super::flow_editor::downstream_unfinished_dependents(self, task_id)
+        super::plan_edits::downstream_unfinished_dependents(self, task_id)
     }
 
     /// The agents of the session without those whose task has left the plan.
@@ -896,7 +896,7 @@ impl View {
     }
 
     pub fn critical_path_chain(&self) -> Vec<String> {
-        super::flow_editor::critical_path_tasks(self)
+        super::plan_edits::critical_path_tasks(self)
     }
 
     pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
@@ -983,7 +983,7 @@ impl View {
                 .max(0) as u64;
             Some(format!(
                 "{prefix}{}",
-                super::flow_editor::format_clock_mm_ss(elapsed_ms.saturating_add(agent.busy_ms))
+                super::plan_edits::format_clock_mm_ss(elapsed_ms.saturating_add(agent.busy_ms))
             ))
         };
         if let Some(agent) = self.agents.get(key).filter(|agent| agent.running)

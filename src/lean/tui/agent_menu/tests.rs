@@ -122,6 +122,11 @@ fn the_menu_offers_what_can_be_done_with_the_card() {
     assert_eq!(titles(&app), ["AGENT"]);
 }
 
+/// What the open window changes.
+fn asked(app: &mut App) -> String {
+    app.editor.take().expect("a window").target
+}
+
 #[test]
 fn an_entry_does_what_its_key_does_on_the_graph() {
     let mut app = app();
@@ -132,12 +137,12 @@ fn an_entry_does_what_its_key_does_on_the_graph() {
     app.key(key_press(KeyCode::Right));
     app.key(key_press(KeyCode::Enter));
     assert!(app.agent_menu.is_none());
-    assert!(app.flow_editor.take().is_some(), "Edit task");
-    for letter in ['A', 'S', 'D'] {
+    assert_eq!(asked(&mut app), "change:edit:p:parser");
+    for (letter, change) in [('A', "add"), ('S', "split"), ('D', "retire")] {
         app.key(key_press(KeyCode::Char('m')));
         app.key(key_press(KeyCode::Char(letter)));
         assert!(app.agent_menu.is_none(), "{letter}");
-        assert!(app.flow_editor.take().is_some(), "{letter}");
+        assert_eq!(asked(&mut app), format!("change:{change}:p:parser"));
     }
     app.key(key_press(KeyCode::Char('m')));
     app.key(key_press(KeyCode::Char('c')));
@@ -195,8 +200,7 @@ fn the_pointer_opens_the_menu_on_a_card_and_picks_an_entry() {
     assert!(app.agent_menu.is_some());
     send_mouse(&mut app, LEFT, place);
     assert!(app.agent_menu.is_none());
-    let editor = app.flow_editor.take().unwrap();
-    assert_eq!(editor.id_input.text, "docs");
+    assert_eq!(asked(&mut app), "change:edit:p:docs");
     // Outside of it a click only closes the menu.
     app.key(key_press(KeyCode::Char('m')));
     drawn_app(&mut app, 160, 44);
@@ -328,4 +332,70 @@ fn an_open_menu_keeps_drafts_and_ends_with_its_conversation() {
     assert!(app.native_input_blocked());
     app.open("another".into());
     assert!(app.agent_menu.is_none());
+}
+
+#[test]
+fn finished_work_is_locked_in_the_menu() {
+    for on_plan in [false, true] {
+        let mut app = app();
+        app.view.tasks[0].status = "approved".into();
+        if on_plan {
+            app.run_workflow(Command::Plan);
+        }
+        app.key(key_press(KeyCode::Char('m')));
+        let groups = labels(&app);
+        let (title, entries) = groups.last().unwrap();
+        assert_eq!((*title, entries.len()), (LOCKED, 6));
+        let text = shown(&drawn_app(&mut app, 160, 44));
+        assert!(text.contains(LOCKED), "{text}");
+        for letter in ['e', 'A', 'S', 'l', 'H', 'D'] {
+            app.notice = None;
+            app.key(key_press(KeyCode::Char(letter)));
+            let notice = app.notice.as_deref().unwrap_or_default();
+            assert!(notice.contains("parser is finished"), "{letter}: {notice}");
+            assert!(app.editor.is_none() && app.graph_link_source.is_none());
+        }
+    }
+    // A finished task is not changed without its menu, either.
+    let mut app = app();
+    app.view.tasks[0].status = "approved".into();
+    for command in [Command::EditTask, Command::RetireTask, Command::LinkTask] {
+        app.run_workflow(command);
+        assert!(app.editor.is_none() && app.graph_link_source.is_none());
+    }
+    // What still waits or is in work can be changed.
+    for status in ["pending", "working", "reviewing", "failed", "proposed"] {
+        app.view.tasks[0].status = status.into();
+        app.run_workflow(Command::EditTask);
+        assert_eq!(asked(&mut app), "change:edit:p:parser");
+    }
+}
+
+#[test]
+fn the_plan_has_the_menu_of_its_tasks() {
+    let mut app = app();
+    app.selected = "orchestrator".into();
+    app.run_workflow(Command::Plan);
+    app.key(key_press(KeyCode::Char('m')));
+    // There are no agents to open there, only the plan to change.
+    assert_eq!(titles(&app), ["GRAPH"]);
+    let text = shown(&drawn_app(&mut app, 160, 44));
+    assert!(app.agent_menu.is_some(), "it stays over the plan");
+    assert!(text.contains("Split task"), "{text}");
+    app.key(key_press(KeyCode::Char('S')));
+    assert_eq!(asked(&mut app), "change:split:p:parser");
+    assert_eq!(app.selected, "orchestrator");
+    // With the other button on a task, too.
+    drawn_app(&mut app, 160, 44);
+    let place = app.plan_view.as_ref().unwrap().task_rects[1].0;
+    send_mouse(&mut app, RIGHT, (place.x, place.y));
+    app.key(key_press(KeyCode::Char('e')));
+    assert_eq!(asked(&mut app), "change:edit:p:docs");
+    // Links are made in the graph of the plan.
+    app.key(key_press(KeyCode::Char('m')));
+    app.key(key_press(KeyCode::Char('l')));
+    let text = shown(&drawn_app(&mut app, 160, 44));
+    assert!(text.contains("LINKING FROM docs"), "{text}");
+    app.key(key_press(KeyCode::Esc));
+    assert!(app.graph_link_source.is_none() && app.plan_view.is_some());
 }

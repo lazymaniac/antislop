@@ -332,6 +332,18 @@ operations! {
         operation_id: Option<String>,
         plan: String,
     },
+    // The user describes a change of one task, or a new task, in words; the
+    // planner works it into the plan.
+    regular Conversation(ConversationRequest) ChangeTask {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        plan: String,
+        #[serde(default)]
+        task: Option<String>,
+        change: crate::lean::TaskChange,
+        text: String,
+    },
     adapter Conversation(ConversationRequest) Recover {
         conversation: String,
         plan: String,

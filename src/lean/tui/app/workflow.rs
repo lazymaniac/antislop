@@ -12,7 +12,8 @@ impl App {
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),
             PlanAction::ChooseAgents => self.run_workflow(Command::ChooseAgents),
-            PlanAction::RemoveTask(task_id) => self.open_flow_retire_task(&task_id),
+            PlanAction::RetireTask => self.run_workflow(Command::RetireTask),
+            PlanAction::TaskMenu => self.open_agent_menu(),
             PlanAction::ToggleResolveComment { id, next_status } => {
                 self.set_comment(id, &next_status)
             }

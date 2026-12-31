@@ -49,27 +49,27 @@ fn extended_command_items() -> Vec<(String, Action)> {
             Action::Run(Command::ChooseAgents),
         ),
         (
-            "Flow editor: edit selected task contract in-place (menu m of its card)".into(),
+            "Plan: edit the selected task: say what should change (menu m of its card)".into(),
             Action::Run(Command::EditTask),
         ),
         (
-            "Flow editor: add dependent task after selected (menu m of its card)".into(),
+            "Plan: add dependent task: say what it should do (menu m of its card)".into(),
             Action::Run(Command::AddDependentTask),
         ),
         (
-            "Flow editor: split selected task into two steps (menu m of its card)".into(),
+            "Plan: split the selected task: say how (menu m of its card)".into(),
             Action::Run(Command::SplitTask),
         ),
         (
-            "Flow editor: hold / release selected task (fast-path)".into(),
+            "Plan: hold / release the selected task (menu m of its card)".into(),
             Action::Run(Command::HoldTask),
         ),
         (
-            "Flow editor: retire / remove selected task (menu m of its card)".into(),
+            "Plan: retire / remove the selected task (menu m of its card)".into(),
             Action::Run(Command::RetireTask),
         ),
         (
-            "Flow editor: link / unlink dependency edge (menu m of its card)".into(),
+            "Plan: link / unlink two tasks (menu m of its card)".into(),
             Action::Run(Command::LinkTask),
         ),
         (

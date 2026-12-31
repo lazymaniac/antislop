@@ -642,6 +642,9 @@ impl App {
             {
                 self.open_menu_at(mouse.column, mouse.row);
             }
+            MouseEventKind::Down(MouseButton::Right) => {
+                self.open_plan_menu_at(mouse.column, mouse.row);
+            }
             _ => {}
         }
     }
@@ -678,9 +681,8 @@ impl App {
             InputOwner::Confirm
             | InputOwner::History
             | InputOwner::Config
-            | InputOwner::Flow
-            | InputOwner::Consent
-            | InputOwner::Editor => {}
+            | InputOwner::Consent => {}
+            InputOwner::Editor => self.click_editor(mouse),
             InputOwner::Plan
             | InputOwner::Decision
             | InputOwner::Composer
@@ -688,6 +690,24 @@ impl App {
             | InputOwner::Navigation => return false,
         }
         true
+    }
+
+    /// Only the window for a change of the plan has words to press.
+    fn click_editor(&mut self, mouse: event::MouseEvent) {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return;
+        }
+        let Some((send, close)) = self.direction_actions else {
+            return;
+        };
+        let at = (mouse.column, mouse.row).into();
+        for (place, code) in [(send, KeyCode::Enter), (close, KeyCode::Esc)] {
+            if place.contains(at) {
+                self.spent_click = Some((place, Instant::now()));
+                self.dispatch_key(event::KeyEvent::new(code, KeyModifiers::NONE));
+                return;
+            }
+        }
     }
 
     fn wheel_over_modal(&mut self, kind: MouseEventKind) {

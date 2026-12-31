@@ -49,7 +49,7 @@ pub(super) fn draw(
     };
     let glyph = health.stage_glyph(view, &stage.id.0, theme);
     let state = format!("{glyph} {label}");
-    let elapsed = super::super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
+    let elapsed = super::super::plan_edits::format_clock_mm_ss(unit.elapsed_ms(view));
     let state_width = width.saturating_sub(elapsed.width() + 1);
     canvas.text(
         text_x,

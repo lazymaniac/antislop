@@ -33,6 +33,7 @@ impl PlanView {
         self.task_area = Rect::default();
         self.button_rects = [Rect::default(); 5];
         self.agents_rect = Rect::default();
+        self.menu_rect = Rect::default();
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme.backdrop()), area);
         if let Some(navigation) = history_navigation

@@ -42,7 +42,7 @@ impl PlanView {
                         "b pane",
                         "↑/↓ select",
                         "c comment line",
-                        "D remove task",
+                        "m change task",
                         "M agents",
                         "? help",
                         ": actions",

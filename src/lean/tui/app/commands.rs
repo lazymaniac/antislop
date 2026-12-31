@@ -1,5 +1,7 @@
+use super::super::task_change::ChangeTarget;
 use super::super::*;
 use super::confirm::{ConfirmAction, linked};
+use crate::lean::TaskChange;
 use crate::lean::preferences::{Kept, Preferences};
 
 mod proceed;
@@ -36,11 +38,11 @@ impl App {
             Command::SwitchConversation => self.open_conversation_picker(),
             Command::Projects => self.open_projects_picker(),
             Command::ChooseAgents => self.open_goal_agents(),
-            Command::EditTask => self.open_flow_edit(),
-            Command::AddDependentTask => self.open_flow_add_dependent(),
-            Command::SplitTask => self.open_flow_split(),
+            Command::EditTask => self.open_task_change(TaskChange::Edit),
+            Command::AddDependentTask => self.open_task_change(TaskChange::Add),
+            Command::SplitTask => self.open_task_change(TaskChange::Split),
             Command::HoldTask => self.toggle_flow_hold(),
-            Command::RetireTask => self.open_flow_retire(),
+            Command::RetireTask => self.open_task_change(TaskChange::Retire),
             Command::AcceptPlan => self.accept_plan(),
             Command::DirectExecute => self.trigger_direct_execute(),
             Command::LinkTask => self.toggle_flow_link(),
@@ -146,7 +148,7 @@ impl App {
 
     pub fn toggle_flow_link(&mut self) {
         let Some(target) = self.active_graph_task().cloned() else {
-            self.notice = Some("No task is selected on the Canvas".into());
+            self.notice = Some("✗ select the task first".into());
             return;
         };
         if let Some(source_id) = self.graph_link_source.take() {
@@ -158,7 +160,7 @@ impl App {
                 self.send_link_toggle(&source_id, &target.id);
                 return;
             }
-            match flow_editor::toggle_dependency_edge_revision(&self.view, &source_id, &target.id) {
+            match plan_edits::toggle_dependency_edge_revision(&self.view, &source_id, &target.id) {
                 Ok(_) => {
                     self.graph_link_source = Some(source_id.clone());
                     self.ask_confirmation(ConfirmAction::UnlinkDependency {
@@ -168,8 +170,13 @@ impl App {
                 }
                 Err(error) => self.notice = Some(format!("✗ {error}")),
             }
+        } else if plan_edits::is_locked(&target) {
+            self.notice = Some(plan_edits::locked_notice(&target.id));
         } else {
-            self.set_focus(Focus::Graph);
+            match &mut self.plan_view {
+                Some(plan) => plan.graph_focused = true,
+                None => self.set_focus(Focus::Graph),
+            }
             self.graph_link_source = Some(target.id.clone());
             self.notice = Some(format!(
                 "Link from {}: select a target and press Enter (Esc cancels)",
@@ -188,21 +195,16 @@ impl App {
     }
 
     fn send_link_toggle(&mut self, source: &str, target: &str) {
-        match flow_editor::toggle_dependency_edge_revision(&self.view, source, target) {
-            Ok((revision, message)) => {
-                let title = self
-                    .view
-                    .task_by_id(target)
-                    .map(|task| task.title.clone())
-                    .unwrap_or_default();
-                self.notice = Some(format!("✓ {message}"));
-                self.send_flow_revision(revision, false, target.to_owned(), title);
-            }
-            Err(error) => self.notice = Some(format!("✗ {error}")),
-        }
+        let edit = plan_edits::toggle_dependency_edge_revision(&self.view, source, target);
+        self.send_plan_edit(edit);
     }
 
+    /// The task selected on what is on the screen: the plan, the Workbench
+    /// or the graph.
     pub fn active_graph_task(&self) -> Option<&view::TaskRow> {
+        if let Some(plan) = &self.plan_view {
+            return plan.selected_task(&self.view);
+        }
         let key = if self.navigation.screen == Screen::Workbench {
             self.details
                 .as_ref()
@@ -215,96 +217,60 @@ impl App {
         self.view.task_by_id(id)
     }
 
-    pub fn open_flow_edit(&mut self) {
-        let Some(task) = self.active_graph_task().cloned() else {
-            self.notice = Some("No task is selected on the Canvas to edit".into());
+    /// Opens the window in which the user says how the selected task should
+    /// change, or what a new one should do.
+    pub(super) fn open_task_change(&mut self, change: TaskChange) {
+        self.notice = None;
+        let plan = self.view.plan.clone();
+        let Some(plan) = plan.filter(|_| !self.view.tasks.is_empty()) else {
+            self.notice = Some("✗ there is no plan to change".into());
             return;
         };
-        self.flow_editor = Some(flow_editor::FlowEditor::edit_task(&self.view, &task));
-    }
-
-    pub fn open_flow_add_dependent(&mut self) {
-        if self.view.plan.is_none() && self.view.tasks.is_empty() {
-            self.notice = Some("No active plan for adding a task".into());
+        let task = self.active_graph_task();
+        if let Some(task) = task.filter(|task| plan_edits::is_locked(task)) {
+            self.notice = Some(plan_edits::locked_notice(&task.id));
             return;
-        };
-        let after_id = self
-            .active_graph_task()
-            .map(|t| t.id.clone())
-            .unwrap_or_default();
-        self.flow_editor = Some(flow_editor::FlowEditor::add_dependent(
-            &self.view, &after_id,
-        ));
-    }
-
-    pub fn open_flow_split(&mut self) {
-        let Some(task) = self.active_graph_task().cloned() else {
-            self.notice = Some("No task is selected on the Canvas to split".into());
+        }
+        if task.is_none() && change != TaskChange::Add {
+            self.notice = Some("✗ select the task first".into());
             return;
-        };
-        self.flow_editor = Some(flow_editor::FlowEditor::split_task(&self.view, &task));
-    }
-
-    pub fn open_flow_retire(&mut self) {
-        let Some(task) = self.active_graph_task().cloned() else {
-            self.notice = Some("No task is selected on the Canvas to retire".into());
-            return;
-        };
-        self.flow_editor = Some(flow_editor::FlowEditor::retire_task(&task));
-    }
-
-    pub fn open_flow_retire_task(&mut self, task_id: &str) {
-        let Some(task) = self.view.task_by_id(task_id).cloned() else {
-            self.notice = Some(format!("Task not found: {task_id}"));
-            return;
-        };
-        self.flow_editor = Some(flow_editor::FlowEditor::retire_task(&task));
+        }
+        let task = task.map(|task| task.id.clone());
+        let target = ChangeTarget { change, plan, task }.target();
+        self.open_comment_editor(target);
     }
 
     pub fn toggle_flow_hold(&mut self) {
-        let Some(task) = self.active_graph_task().cloned() else {
-            self.notice = Some("No task is selected on the Canvas".into());
+        let Some(task) = self.active_graph_task() else {
+            self.notice = Some("✗ select the task first".into());
             return;
         };
-        match flow_editor::toggle_hold_revision(&self.view, &task) {
-            Ok((revision, request_ai_review)) => {
-                self.send_flow_revision(revision, request_ai_review, task.id, task.title);
-            }
-            Err(error) => self.notice = Some(format!("✗ {error}")),
-        }
+        self.send_plan_edit(plan_edits::toggle_hold_revision(&self.view, task));
     }
 
-    pub fn send_flow_revision(
-        &self,
-        revision: crate::lean::store::PlanRevision,
-        request_ai_review: bool,
-
-        task_id: String,
-        task_title: String,
-    ) {
+    /// Changes the plan without the planner, or says why it cannot.
+    pub(super) fn send_plan_edit(&mut self, edit: plan_edits::Edit) {
+        let (revision, done) = match edit {
+            Ok(edit) => edit,
+            Err(error) => {
+                self.notice = Some(format!("✗ {error}"));
+                return;
+            }
+        };
         let client = self.client.clone();
         let updates = self.updates.clone();
         let conversation = self.active_conversation_key();
-        let generation = self.generation;
-        let rev_for_req = revision.clone();
+        let request = Request::Conversation(crate::lean::daemon::ConversationRequest::RevisePlan {
+            conversation: conversation.conversation.clone(),
+            operation_id: Some(crate::id()),
+            revision: Box::new(revision),
+            request_ai_review: false,
+        });
         std::thread::spawn(move || {
-            let reply = client
-                .call(&Request::Conversation(
-                    crate::lean::daemon::ConversationRequest::RevisePlan {
-                        conversation: conversation.conversation.clone(),
-                        operation_id: Some(crate::id()),
-                        revision: Box::new(rev_for_req),
-                        request_ai_review,
-                    },
-                ))
-                .map_err(|error| error.to_string());
+            let reply = client.call(&request).map_err(|error| error.to_string());
             let _ = updates.send(Update::PlanRevisionResult {
                 conversation,
-                generation,
-                revision,
-                request_ai_review,
-                task_id,
-                task_title,
+                done,
                 reply,
             });
         });

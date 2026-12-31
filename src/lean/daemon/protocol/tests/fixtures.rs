@@ -432,6 +432,20 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
+            request: Request::Conversation(ConversationRequest::ChangeTask {
+                conversation: "c".into(),
+                operation_id: Some("optional".into()),
+                plan: "p".into(),
+                task: Some("optional".into()),
+                change: crate::lean::TaskChange::Split,
+                text: "x".into(),
+            }),
+            expected: json!({"op":"change_task","conversation":"c","operation_id":"optional","plan":"p","task":"optional","change":"split","text":"x"}),
+            defaults: json!({"operation_id":null,"task":null}),
+            optional: &["operation_id", "task"],
+            omitted: &[],
+        },
+        Fixture {
             request: Request::Conversation(ConversationRequest::Recover(
                 crate::lean::TaskRecoveryRequest {
                     conversation: "c".into(),

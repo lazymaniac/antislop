@@ -21,9 +21,12 @@ impl App {
         if held && !view.selects_at(col, row) {
             return true;
         }
+        let picks = self.graph_link_source.is_some() && view.task_at(col, row).is_some();
         let action = view.mouse_click(col, row, &self.view);
         if held {
             self.release_hold(InputOwner::Plan);
+        } else if picks {
+            self.toggle_flow_link();
         } else {
             self.handle_plan_action(action);
         }
@@ -61,6 +64,18 @@ impl App {
                 && y < node.y.saturating_add(node.height)
         });
         node.map(|node| node.key.clone())
+    }
+
+    /// Opens the menu of the task under the pointer in the plan.
+    pub(super) fn open_plan_menu_at(&mut self, col: u16, row: u16) {
+        let Some(view) = &mut self.plan_view else {
+            return;
+        };
+        let task = view.task_at(col, row);
+        if let Some(task) = task.and_then(|index| self.view.tasks.get(index)) {
+            view.select_task(&self.view, &task.id);
+            self.open_agent_menu();
+        }
     }
 
     /// Opens the menu of the card under the pointer.

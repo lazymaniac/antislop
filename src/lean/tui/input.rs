@@ -64,7 +64,6 @@ impl App {
     pub(super) fn start_composer(&mut self) -> bool {
         if self.plan_view.is_some()
             || self.editor.is_some()
-            || self.flow_editor.is_some()
             || self.graph_filters.is_some()
             || self
                 .details

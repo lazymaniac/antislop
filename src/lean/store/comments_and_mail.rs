@@ -137,13 +137,40 @@ impl Store {
     /// message, so that they are answered together in one turn.
     pub fn send_draft_comments(&self, conversation: &str, plan_id: &str) -> Result<Vec<Comment>> {
         let _content_write = self.lock_content();
+        self.transaction(|tx| self.send_drafts(tx, conversation, plan_id))
+    }
+
+    /// Stores a comment on a plan and sends it at once, in one message with
+    /// the drafts that wait on that plan.
+    pub(in crate::lean) fn send_with_drafts(
+        &self,
+        conversation: &str,
+        comment: &Comment,
+    ) -> Result<Comment> {
+        let plan_id = comment
+            .plan_id
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("the comment has no plan".into()))?;
+        let _content_write = self.lock_content();
+        let stored_text = self.content.encode(&comment.text)?;
         self.transaction(|tx| {
-            let drafts = draft_comments(self, tx, conversation, plan_id)?;
-            let text = self.content.encode(&draft_message(&drafts))?;
-            let now = now_ms();
-            let message = insert_message_at(tx, conversation, "user", &text, Some(plan_id), now)?;
-            open_draft_comments(self, tx, conversation, drafts, message, now)
+            let added = insert_draft_comment(self, tx, conversation, comment, &stored_text)?;
+            self.send_drafts(tx, conversation, plan_id)?;
+            load_comment(self, tx, added.id)
         })
+    }
+
+    fn send_drafts(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        conversation: &str,
+        plan_id: &str,
+    ) -> Result<Vec<Comment>> {
+        let drafts = draft_comments(self, tx, conversation, plan_id)?;
+        let text = self.content.encode(&draft_message(&drafts))?;
+        let now = now_ms();
+        let message = insert_message_at(tx, conversation, "user", &text, Some(plan_id), now)?;
+        open_draft_comments(self, tx, conversation, drafts, message, now)
     }
 
     pub fn set_comment_status(&self, conversation: &str, id: u64, status: &str) -> Result<Comment> {

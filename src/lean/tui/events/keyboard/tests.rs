@@ -678,17 +678,9 @@ fn text_owners_insert_every_printable() {
             },
         ),
         (
-            "flow editor",
-            |app| {
-                let task = view::TaskRow {
-                    id: "t1".into(),
-                    ..Default::default()
-                };
-                let mut editor = FlowEditor::edit_task(&app.view, &task);
-                editor.title_input = InputBuffer::new();
-                app.flow_editor = Some(editor);
-            },
-            |app| app.flow_editor.as_ref().unwrap().title_input.text.clone(),
+            "change of a task",
+            |app| app.editor = Some(Editor::new("change:edit:p1:t1", InputBuffer::new())),
+            |app| app.editor.as_ref().unwrap().input.text.clone(),
         ),
     ];
     let head = decision_queue::QueueId::Approval("capture".into());

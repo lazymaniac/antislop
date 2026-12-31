@@ -1,6 +1,6 @@
 //! Owner-level regressions through App::draw; each environment runs in a fresh process.
 use super::*;
-use crate::lean::tui::tests::{key_ctrl, key_press};
+use crate::lean::tui::tests::key_press;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use serde_json::json;
@@ -638,17 +638,15 @@ fn separator_owner_states(theme: &Theme) {
         "Round 2 (2/3) {separator} [ previous {separator} ] next"
     )));
 
-    for mode in 0..4 {
+    for change in ["edit", "add", "split", "retire"] {
         let mut owner = app();
-        let task = &owner.view.tasks[0];
-        owner.flow_editor = Some(match mode {
-            0 => FlowEditor::edit_task(&owner.view, task),
-            1 => FlowEditor::add_dependent(&owner.view, &task.id),
-            2 => FlowEditor::split_task(&owner.view, task),
-            _ => FlowEditor::retire_task(task),
-        });
-        for size in [(166, 40), (40, 12), (12, 5), (11, 4)] {
-            application_cells(&draw(&mut owner, size), theme, "flow editor variant");
+        owner.view.plan = Some("p1".into());
+        for text in ["", "First the reader, then the writer"] {
+            let target = format!("change:{change}:p1:t1");
+            owner.editor = Some(Editor::new(target, InputBuffer::with_text(text)));
+            for size in [(166, 40), (40, 12), (12, 5), (11, 4)] {
+                application_cells(&draw(&mut owner, size), theme, "change of a task");
+            }
         }
     }
     let mut filters = app();
@@ -745,83 +743,6 @@ fn compact_statuses() {
     let theme = Theme::from_env();
     for size in [(12, 5), (40, 12), (80, 24), (100, 30), (120, 40), (160, 50)] {
         let mut app = app();
-        app.flow_editor = Some(FlowEditor::edit_task(&app.view, &app.view.tasks[0]));
-        app.flow_editor.as_mut().unwrap().criteria_input =
-            InputBuffer::with_text("C1: Status remains accessible");
-        app.flow_editor.as_mut().unwrap().sending = true;
-        let buffer = draw(&mut app, size);
-        assert!(
-            text(&buffer).contains("Saving"),
-            "{size:?}: {}",
-            text(&buffer)
-        );
-        application_cells(&buffer, &theme, "flow waiting");
-        let editor = app.flow_editor.as_mut().unwrap();
-        editor.sending = false;
-        let error = "BEGIN raw 👩‍💻 e\u{301} ".to_owned()
-            + &(0..30)
-                .map(|index| format!("segment-{index:02}-abcdefghij"))
-                .collect::<String>()
-            + " END";
-        editor.error = Some(error.clone());
-        let title = editor.title_input.text.clone();
-        let width = usize::from(size.0.saturating_sub(4).clamp(12, 82) - 2);
-        let expected = theme::wrap(&error, width);
-        let mut seen = vec![false; expected.len()];
-        let mut seen_end = false;
-        for _ in 0..error.len() {
-            let buffer = draw(&mut app, size);
-            assert!(
-                text(&buffer).contains("Err Pg"),
-                "{size:?}: {}",
-                text(&buffer)
-            );
-            application_cells(&buffer, &theme, "flow error");
-            let visible = text(&buffer);
-            for (row, found) in expected.iter().zip(&mut seen) {
-                *found |= visible.contains(row);
-            }
-            if visible.contains("END") {
-                seen_end = true;
-                break;
-            }
-            app.key(key_press(KeyCode::PageDown));
-        }
-        assert!(seen_end, "{size:?}: error tail inaccessible");
-        assert!(
-            seen.iter().all(|found| *found),
-            "{size:?}: skipped visual error rows"
-        );
-        for _ in 0..expected.len() {
-            app.key(key_press(KeyCode::PageUp));
-        }
-        assert!(text(&draw(&mut app, size)).contains("BEGIN"));
-        app.key(key_press(KeyCode::PageUp));
-        let editor = app.flow_editor.as_ref().unwrap();
-        assert_eq!(editor.error.as_deref(), Some(error.as_str()));
-        assert_eq!(editor.title_input.text, title);
-        assert_eq!(editor.field, 0);
-        let buffer = draw(&mut app, size);
-        assert!(text(&buffer).contains("Title:") || text(&buffer).contains("Title:"));
-        for _ in 0..8 {
-            app.key(key_press(KeyCode::Tab));
-        }
-        assert_eq!(app.flow_editor.as_ref().unwrap().field, 8);
-        app.key(key_press(KeyCode::Char(' ')));
-        assert!(app.flow_editor.as_ref().unwrap().request_ai_review);
-        let editor = app.flow_editor.as_ref().unwrap();
-        assert!(editor.build_revision(&app.view).unwrap().1);
-        let title = editor.title_input.text.clone();
-        app.flow_editor.as_mut().unwrap().title_input = InputBuffer::new();
-        app.key(key_press(KeyCode::Enter));
-        assert!(app.flow_editor.as_ref().unwrap().error.is_some());
-        assert!(!app.flow_editor.as_ref().unwrap().sending);
-        app.flow_editor.as_mut().unwrap().title_input = InputBuffer::with_text(title);
-        app.key(key_ctrl('s'));
-        assert!(app.flow_editor.as_ref().unwrap().sending);
-        assert!(text(&draw(&mut app, size)).contains("Saving"));
-        app.key(key_press(KeyCode::Esc));
-        assert!(app.flow_editor.is_none());
         app.plan_history = Some(planhistory::Browser::new());
         let buffer = draw(&mut app, size);
         assert!(

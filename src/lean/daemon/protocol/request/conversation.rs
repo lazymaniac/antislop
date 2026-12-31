@@ -32,6 +32,11 @@ impl ConversationRequest {
                 operation_id,
                 ..
             } => (conversation, operation_id, "review_comments"),
+            Self::ChangeTask {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "change_task"),
             Self::AnswerApproval {
                 conversation,
                 operation_id,

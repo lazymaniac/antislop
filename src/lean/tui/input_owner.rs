@@ -28,7 +28,6 @@ pub(super) enum InputOwner {
     AgentChoice,
     Attention,
     Config,
-    Flow,
     Filters,
     AgentMenu,
     Consent,
@@ -65,9 +64,6 @@ impl App {
                 .config_editor
                 .as_ref()
                 .is_some_and(|editor| editor.accepts_text()),
-            Flow => self.flow_editor.as_ref().is_some_and(|editor| {
-                !matches!(editor.mode, flow_editor::FlowEditMode::Retire { .. })
-            }),
             Editor | Composer | DetailsInput => true,
             Interview => self
                 .live_question()
@@ -100,8 +96,6 @@ impl App {
             .is_some_and(|editor| editor.visible)
         {
             Config
-        } else if self.flow_editor.is_some() {
-            Flow
         } else if self.graph_filters.is_some() {
             Filters
         } else if self.agent_menu.is_some() {

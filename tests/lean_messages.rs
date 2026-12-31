@@ -2,7 +2,7 @@ mod common;
 mod support;
 use antislop::{
     config::Config,
-    lean::{Core, store::AgentMessage},
+    lean::{Core, TaskChange, store::AgentMessage},
 };
 use common::{after_cleanup, wait_until};
 use serde_json::Value;
@@ -1208,12 +1208,35 @@ else:
 
 #[test]
 fn the_planner_revises_a_running_plan_after_an_orchestration_handoff() {
+    revise_running_plan(|core, conversation, _| {
+        core.send(conversation, "Please add a diagnostics task")
+            .unwrap();
+    });
+}
+
+#[test]
+fn the_planner_works_a_described_change_into_a_running_plan() {
+    revise_running_plan(|core, conversation, plan| {
+        let text = "Add diagnostics while the first inspection runs.";
+        let sent = core
+            .change_task(conversation, plan, Some("t1"), TaskChange::Add, text)
+            .unwrap();
+        wait_until("the planner handled the request", || {
+            let resolved = core.store.comments(conversation, "resolved").unwrap();
+            resolved.iter().any(|comment| comment.id == sent.id)
+        });
+    });
+}
+
+/// Adds a task to a plan whose first task runs, asked for as `ask` does it.
+fn revise_running_plan(ask: impl FnOnce(&Arc<Core>, &str, &str)) {
     let dir = tempfile::tempdir().unwrap();
     let worker_started = dir.path().join("running");
     let release = dir.path().join("release");
     let core = open(
         dir.path(),
         r#"
+import re
 call = _fixture_tool
 active = call('current_turn')
 if 'Accepted plan snapshot' in prompt:
@@ -1223,7 +1246,10 @@ if 'Accepted plan snapshot' in prompt:
     diagnostics = task('t2','Diagnostics')
     del diagnostics['reviewer']
     patch = dict(base_revision=0, reason='Add diagnostics', tasks=[diagnostics], retire=[])
+    comments = re.findall(r'user comment #(\d+) on task t1 .*; requested change: add a task', prompt)
     call('preview_plan_revision',**patch)
+    if comments:
+        patch['addressed'] = [dict(id=int(i), how='Added the task') for i in comments]
     receipt = call('revise_plan',**patch)
     assert receipt['state'] == 'reviewing', receipt
     answer = 'Submitted a focused revision.'
@@ -1256,8 +1282,7 @@ else:
     wait_until("the first worker is running", || worker_started.exists());
     let plan = core.store.accepted_plan(&conversation).unwrap().unwrap();
     let first = core.store.plan(&plan).unwrap()[0].clone();
-    core.send(&conversation, "Please add a diagnostics task")
-        .unwrap();
+    ask(&core, &conversation, &plan);
     wait_until("independent review applies the revision", || {
         core.store
             .plan(&plan)

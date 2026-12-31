@@ -5,7 +5,7 @@
 use super::*;
 use crate::lean::mail::parse_mail_address;
 use crate::lean::tasks::status;
-use crate::lean::tui::flow_editor::downstream;
+use crate::lean::tui::plan_edits::downstream;
 
 /// How many finished tasks start again when `recipient` gets a message.
 pub(super) fn reopened(view: &View, recipient: &str) -> usize {

@@ -103,7 +103,8 @@ impl PlanView {
             KeyCode::Char('x') => PlanAction::Unavailable("there is no plan to reject"),
             KeyCode::Char('4') => self.activate(BottomButton::Review, state),
             KeyCode::Char('M' | '5') => PlanAction::ChooseAgents,
-            KeyCode::Char('D') | KeyCode::Backspace => self.remove_selected_task(view, lines),
+            KeyCode::Char('D') | KeyCode::Backspace => self.of_task(view, PlanAction::RetireTask),
+            KeyCode::Char('m') => self.of_task(view, PlanAction::TaskMenu),
             KeyCode::Char('c') if self.graph_focused => self
                 .selected_line_number(view)
                 .and_then(|number| {
@@ -139,19 +140,11 @@ impl PlanView {
         PlanAction::None
     }
 
-    fn remove_selected_task(&self, view: &View, lines: &[DocLine]) -> PlanAction {
-        let task_id = if self.graph_focused {
-            view.tasks.get(self.graph_selected).map(|t| t.id.clone())
-        } else {
-            lines
-                .get(self.cursor)
-                .and_then(|line| line.task_id.clone())
-                .or_else(|| view.tasks.get(self.graph_selected).map(|t| t.id.clone()))
-        };
-        task_id.map_or(
-            PlanAction::Unavailable("there is no task to retire"),
-            PlanAction::RemoveTask,
-        )
+    fn of_task(&self, view: &View, action: PlanAction) -> PlanAction {
+        match self.selected_task(view) {
+            Some(_) => action,
+            None => PlanAction::Unavailable("the plan has no task to change"),
+        }
     }
 
     fn selected_comments<'a>(&self, view: &'a View) -> Vec<&'a Comment> {
@@ -159,11 +152,7 @@ impl PlanView {
             let Some(task) = view.tasks.get(self.graph_selected) else {
                 return Vec::new();
             };
-            self.build_lines(view)
-                .iter()
-                .filter(|line| line.task_id.as_deref() == Some(&task.id))
-                .flat_map(|line| self.line_comments(view, line.number))
-                .collect()
+            self.task_comments(view, task)
         } else {
             self.line_comments(view, self.selected_line_number(view).unwrap_or(0))
         }

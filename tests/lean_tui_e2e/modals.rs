@@ -70,7 +70,7 @@ const HELP_MARKER: &str = "help ·";
 const PALETTE_MARKER: &str = "Actions";
 const CONFIG_MARKER: &str = "Configuration (project)";
 const EDITOR_MARKER: &str = "Enter send · Alt+Enter newline · Esc cancel";
-const FLOW_MARKER: &str = "Flow Editor";
+const CHANGE_MARKER: &str = "What should the new task do?";
 const FILTER_MARKER: &str = "Graph filters";
 const UNBLOCK_MARKER: &str = "Task actions";
 const CONSENT_MARKER: &str = "Recovery integration consent";
@@ -485,7 +485,7 @@ fn modal_adapter_matrix() {
     // swallow it. None of them leaks it into the composer draft.
     for (open, accepts_paste, marker, close) in [
         (b"c".as_slice(), true, EDITOR_MARKER, "comment editor"),
-        (b":add dependent\r", false, FLOW_MARKER, "flow editor"),
+        (b":add dependent\r", true, CHANGE_MARKER, "change of a task"),
         (b"f", false, FILTER_MARKER, "filter menu"),
     ] {
         tui.key(open);
@@ -709,20 +709,23 @@ fn queue_behind_config_flow_and_consent() {
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
 
-    // Flow editor over the wait.
+    // The window for a change over the wait.
     helpers::run_action(&mut tui, "add dependent");
-    tui.wait_text(FLOW_MARKER);
+    tui.wait_text(CHANGE_MARKER);
     settle(&mut tui);
-    assert!(queue_indicated(&tui, "2"), "flow hides the queue");
-    tui.key(b"T");
-    settle(&mut tui);
-    assert!(tui.display.find(FLOW_MARKER).is_some());
     assert!(
         queue_indicated(&tui, "2"),
-        "the flow editor's keys answered"
+        "the window for a change hides the queue"
+    );
+    tui.key(b"T");
+    settle(&mut tui);
+    assert!(tui.display.find(CHANGE_MARKER).is_some());
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the keys of the window for a change answered"
     );
     escape(&mut tui);
-    gone(&mut tui, FLOW_MARKER);
+    gone(&mut tui, CHANGE_MARKER);
 
     // The recovery consent modal, opened from the task's actions.
     tui.key(DOWN);
@@ -765,8 +768,8 @@ fn queue_behind_config_flow_and_consent() {
 // UI-DQ-005 · the queue indicator persists behind overlays
 // ---------------------------------------------------------------------------
 
-/// While Plan View, the Comment Editor, the Flow Editor and the Config editor
-/// are open over a waiting decision, each keeps its own Enter and keybindings
+/// While Plan View, the Comment Editor, the window for a change and the Config
+/// editor are open over a waiting decision, each keeps its own Enter and keybindings
 /// and the `1 of N` indicator stays on the frame's reserved row.
 fn indicator_under_overlay_editors() {
     let mut fixture = Fixture::new(|store, conversation| {
@@ -843,16 +846,16 @@ fn indicator_under_overlay_editors() {
     escape(&mut tui);
     gone(&mut tui, EDITOR_MARKER);
 
-    // The Flow editor and the Config editor keep the indicator too.
+    // The window for a change and the Config editor keep the indicator too.
     helpers::run_action(&mut tui, "add dependent");
-    tui.wait_text(FLOW_MARKER);
+    tui.wait_text(CHANGE_MARKER);
     settle(&mut tui);
     assert!(
         queue_indicated(&tui, "2"),
-        "the flow editor hides the queue"
+        "the window for a change hides the queue"
     );
     escape(&mut tui);
-    gone(&mut tui, FLOW_MARKER);
+    gone(&mut tui, CHANGE_MARKER);
 
     tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
