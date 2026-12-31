@@ -11,7 +11,15 @@ pub(in crate::lean) struct PreparedContent {
 /// Keeps a renamed file from being collected until its reference is committed.
 pub(in crate::lean) struct PublishedContent {
     pub reference: Reference,
-    _lease: std::fs::File,
+    lease: std::fs::File,
+}
+
+impl Drop for PublishedContent {
+    /// Closing the file is not enough: a process that another thread starts at
+    /// this moment holds a copy of its descriptor, and the lock with it.
+    fn drop(&mut self) {
+        let _ = lock(&self.lease, libc::LOCK_UN);
+    }
 }
 
 fn lock(file: &std::fs::File, operation: i32) -> std::io::Result<()> {
@@ -88,7 +96,7 @@ impl Content {
         drop(directory);
         Ok(PublishedContent {
             reference: prepared.reference,
-            _lease: lease,
+            lease,
         })
     }
 
@@ -171,6 +179,23 @@ mod tests {
             assert!(content.prepare_text(input).unwrap().is_none());
         }
         assert_eq!(std::fs::read_dir(content.staging()).unwrap().count(), 0);
+    }
+
+    /// A process that another thread starts holds every descriptor until it
+    /// runs its program, as the clone does here.
+    #[test]
+    fn a_dropped_lease_ends_while_a_starting_process_still_holds_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("core.db");
+        let content = Content::new(&database);
+        let mut db = rusqlite::Connection::open(&database).unwrap();
+        let prepared = content.prepare_text("text".as_bytes()).unwrap().unwrap();
+        let published = content.publish(prepared).unwrap();
+        let inherited = published.lease.try_clone().unwrap();
+        assert_eq!(content.remove_unreferenced(&mut db).unwrap(), 0);
+        drop(published);
+        assert_eq!(content.remove_unreferenced(&mut db).unwrap(), 1);
+        drop(inherited);
     }
 }
 
