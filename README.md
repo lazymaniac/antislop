@@ -46,8 +46,16 @@ quota accordingly.
 | [![A plan with its tasks](docs/images/tui-plan.png)](docs/images/tui-plan.png)<br>**The work starts when you accept the plan.** Comment on any line, or reject it. | [![A task that came back from review](docs/images/tui-sent-back.png)](docs/images/tui-sent-back.png)<br>**A second agent reviews every task.** What does not hold goes back with a reason. |
 | [![The terminal of an agent](docs/images/tui-terminal.png)](docs/images/tui-terminal.png)<br>**You see the real terminal of every agent,** and you can write to it. | [![The diff of a task](docs/images/tui-workbench.png)](docs/images/tui-workbench.png)<br>**Every task has its diff, checks and conversation.** Comment on a line to have it changed. |
 
+These pictures show the pixel-art style. antislop starts in the classic one below,
+and "Screen style" in the actions menu (`:`) switches between them.
+
+![The tasks of a project as cards in the classic style](docs/images/tui-cards.png)
+
+| | |
+|---|---|
+| [![A plan in the classic style](docs/images/tui-cards-plan.png)](docs/images/tui-cards-plan.png)<br>**The plan** with the order of its tasks. | [![The diff of a task in the classic style](docs/images/tui-cards-diff.png)](docs/images/tui-cards-diff.png)<br>**The diff of a task,** next to all tasks and their agents. |
+
 It also works on a narrow terminal, such as a phone, with taps instead of keys.
-"Screen style" in the actions menu (`:`) turns everything into pixel art.
 
 ## How a request runs
 
