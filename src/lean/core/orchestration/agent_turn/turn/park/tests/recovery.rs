@@ -1158,8 +1158,10 @@ impl Harness {
     }
 
     fn idle(&self) {
+        // A finished session looks idle for a moment before its cleanup starts.
         until("the recovered work ends", || {
-            !self.core.busy() && self.core.is_idle(&self.conversation)
+            let idle = self.core.frontend_idle(&self.conversation, u64::MAX);
+            !self.core.busy() && idle.unwrap()
         });
     }
 }
