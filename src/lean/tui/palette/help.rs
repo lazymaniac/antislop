@@ -1,3 +1,4 @@
+mod pages;
 mod review;
 
 use super::super::keymap::{self, Keys};
@@ -64,23 +65,57 @@ impl Help {
     }
 
     pub fn lines_for_width(self, inner: usize) -> Vec<String> {
-        self.lines()
-            .into_iter()
-            .chain(self.global_lines())
-            .flat_map(|line| help_line(&line, inner))
-            .collect()
+        let keys = self.lines().into_iter().chain(self.global_lines());
+        let mut rows = self.introduction(inner);
+        rows.extend(keys.flat_map(|line| help_line(&line, inner)));
+        rows
+    }
+
+    fn page_rows(self, page: usize, inner: usize, theme: &Theme) -> Rows {
+        if let Some(topic) = self.topic(page) {
+            return pages::topic_rows(topic, inner, theme);
+        }
+        let introduced = self.introduction(inner).len();
+        let rows = self.lines_for_width(inner).into_iter().enumerate();
+        rows.map(|(index, line)| match index < introduced {
+            true => Line::styled(theme.chrome(&line), theme.text()),
+            false => key_colored(theme.chrome(&line), theme),
+        })
+        .collect()
+    }
+
+    /// Where `page` lies on a screen of `area`, and how far it scrolls.
+    fn layout(self, page: usize, area: Rect) -> (Rect, usize) {
+        if area.is_empty() {
+            return (Rect::default(), 0);
+        }
+        let (width, margin) = help_width(area.width);
+        let rows = self.page_rows(
+            page,
+            usize::from(width - 2 * margin),
+            &Theme::new(false, false),
+        );
+        let height = (rows.len() as u16 + 2).min(area.height).max(1);
+        let visible = usize::from(height.saturating_sub(2));
+        let place = help_box_area(area, width, height);
+        (place, rows.len().saturating_sub(visible))
     }
 
     pub fn max_scroll(self, area: Rect) -> usize {
-        if area.width == 0 || area.height == 0 {
-            return 0;
+        self.max_scroll_of(0, area)
+    }
+
+    pub(in crate::lean::tui) fn max_scroll_of(self, page: usize, area: Rect) -> usize {
+        self.layout(page, area).1
+    }
+
+    /// The row with the title. A tap on its left half goes to the page
+    /// before, on its right half to the next one.
+    pub(in crate::lean::tui) fn header(self, page: usize, area: Rect) -> Rect {
+        Rect {
+            height: 1,
+            ..self.layout(page, area).0
         }
-        let (width, margin) = help_width(area.width);
-        let inner = usize::from(width - 2 * margin);
-        let lines = self.lines_for_width(inner);
-        let height = (lines.len() as u16 + 2).min(area.height).max(1);
-        let visible_lines = usize::from(height.saturating_sub(2));
-        lines.len().saturating_sub(visible_lines)
     }
 
     pub fn draw(self, frame: &mut Frame) {
@@ -88,20 +123,40 @@ impl Help {
     }
 
     pub fn draw_scroll(self, frame: &mut Frame, scroll: usize) {
-        self.draw_themed(frame, scroll, &Theme::from_env());
+        self.draw_themed(frame, (0, scroll), &Theme::from_env());
     }
 
-    pub(in crate::lean::tui) fn draw_themed(self, frame: &mut Frame, scroll: usize, theme: &Theme) {
-        let area = frame.area();
-        if area.width == 0 || area.height == 0 {
+    pub(in crate::lean::tui) fn draw_themed(
+        self,
+        frame: &mut Frame,
+        (page, scroll): (usize, usize),
+        theme: &Theme,
+    ) {
+        let (place, scrolls) = self.layout(page, frame.area());
+        if place.is_empty() {
             return;
         }
-        let (width, margin) = help_width(area.width);
-        let inner = usize::from(width - 2 * margin);
-        let lines = self.lines_for_width(inner);
-        draw_help_box(frame, area, (width, margin), (lines, scroll), theme);
+        let margin = help_width(frame.area().width).1;
+        let inner = place.inner(Margin::new(margin, 1));
+        let rows = self.page_rows(page, usize::from(inner.width), theme);
+        let shown = rows.into_iter().skip(scroll.min(scrolls));
+        let shown: Rows = shown.take(usize::from(inner.height)).collect();
+        theme.dialog(frame, place);
+        let heading = if theme.office_cards() {
+            theme.card_header()
+        } else {
+            theme.title()
+        };
+        let title = theme.chrome(&self.title(page, (place.width, scrolls > 0)));
+        frame.render_widget(
+            Paragraph::new(theme.fit(&title, usize::from(inner.width))).style(heading),
+            Rect::new(inner.x, place.y, inner.width, 1),
+        );
+        frame.render_widget(Paragraph::new(shown).style(theme.text()), inner);
     }
 }
+
+type Rows = Vec<Line<'static>>;
 
 fn help_width(width: u16) -> (u16, u16) {
     if width >= 40 {
@@ -109,45 +164,6 @@ fn help_width(width: u16) -> (u16, u16) {
     } else {
         (width, 0)
     }
-}
-
-fn draw_help_box(
-    frame: &mut Frame,
-    area: Rect,
-    (width, margin): (u16, u16),
-    (lines, scroll): (Vec<String>, usize),
-    theme: &Theme,
-) {
-    let height = (lines.len() as u16 + 2).min(area.height).max(1);
-    let box_area = help_box_area(area, width, height);
-    let visible = usize::from(height.saturating_sub(2));
-    let max_scroll = lines.len().saturating_sub(visible);
-    let shown = lines
-        .iter()
-        .skip(scroll.min(max_scroll))
-        .take(visible)
-        .map(|line| key_colored(theme.chrome(line), theme))
-        .collect::<Vec<_>>();
-    let title = help_title(width, max_scroll > 0);
-    theme.dialog(frame, box_area);
-    let heading = if theme.office_cards() {
-        theme.card_header()
-    } else {
-        theme.title()
-    };
-    frame.render_widget(
-        Paragraph::new(theme.chrome(title)).style(heading),
-        Rect::new(
-            box_area.x + margin,
-            box_area.y,
-            box_area.width.saturating_sub(2 * margin),
-            1,
-        ),
-    );
-    frame.render_widget(
-        Paragraph::new(shown).style(theme.text()),
-        box_area.inner(Margin::new(margin, 1)),
-    );
 }
 
 /// In the look of the office the keys stand out from what they do, and a line
@@ -180,18 +196,6 @@ fn help_box_area(area: Rect, width: u16, height: u16) -> Rect {
         width,
         height,
     )
-}
-
-fn help_title(width: u16, scrolling: bool) -> &'static str {
-    match (scrolling, width) {
-        (true, 44..) => " help · ↑/↓ scroll · Esc closes ",
-        (true, 26..) => " help · ↑/↓ · Esc ",
-        (false, 36..) => " help · Esc closes ",
-        (false, 14..) => " help · Esc ",
-        (true, 12..) => "help ↑/↓ Esc",
-        (false, 12..) => " help · Esc ",
-        _ => " help ",
-    }
 }
 
 fn compact_help_line(line: &str) -> String {

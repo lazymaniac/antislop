@@ -7,7 +7,7 @@ use poller::Poller;
 impl App {
     pub fn help_max_scroll(&self) -> usize {
         if let Some(help) = self.help {
-            help.max_scroll(self.terminal_area)
+            help.max_scroll_of(self.help_page, self.terminal_area)
         } else {
             0
         }

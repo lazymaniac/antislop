@@ -3153,7 +3153,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     let backend = TestBackend::new(60, 12);
     let mut terminal = Terminal::new(backend).unwrap();
 
-    // 1. Initial page (scroll = 0): review first set of shortcuts and full descriptions
+    // 1. The first page says what the screen shows.
     terminal
         .draw(|frame| {
             app.draw(frame);
@@ -3162,12 +3162,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
 
     let buffer1 = terminal.backend().buffer();
     let text1: String = buffer1.content.iter().map(|c| c.symbol()).collect();
-
-    // Check shortcuts and their full descriptions
-    assert!(text1.contains("send to the displayed recipient"));
-    assert!(text1.contains("newline in draft"));
-    assert!(text1.contains("line in draft"));
-    assert!(text1.contains("scroll conversation"));
+    assert!(text1.contains("What you write goes to the agent named above"));
 
     // 2. Navigate/scroll help down and review modal isolation
     let bottom = app.help_max_scroll();
@@ -3206,6 +3201,10 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
         );
     }
 
+    assert!(text2.contains("send to the displayed recipient"));
+    assert!(text2.contains("newline in draft"));
+    assert!(text2.contains("line in draft"));
+    assert!(text2.contains("scroll conversation"));
     assert!(text2.contains("line start / end"));
     assert!(text2.contains("delete to start / end of line"));
     assert!(text2.contains("attach an image from the system clipboard"));

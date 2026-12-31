@@ -196,6 +196,10 @@ pub struct App {
     pub help: Option<Help>,
     pub(super) confirm: Option<Confirm>,
     pub help_scroll: usize,
+    /// The card of a new session on the last frame.
+    pub(super) welcome_area: Rect,
+    /// The page of the help; the first one has the keys.
+    pub(super) help_page: usize,
     pub terminal_area: Rect,
     pub history: Vec<String>,
     pub(super) history_path: Option<PathBuf>,
@@ -436,6 +440,8 @@ macro_rules! initial_app {
             help: None,
             confirm: None,
             help_scroll: 0,
+            welcome_area: Rect::default(),
+            help_page: 0,
             terminal_area: Rect::new(0, 0, 80, 24),
             history: vec![],
             history_path: None,

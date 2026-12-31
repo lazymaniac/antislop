@@ -371,6 +371,7 @@ src
    untracked +require_{added_files,new_outputs}
    worktree +commit_all,session_branch
   git.rs +git,ok
+  guide +contents,printed
   history
    content
    mail/agent +held_task_mail,queue_agent_task
@@ -632,7 +633,7 @@ src
    approval ApprovalMode(E)
    attention AttentionQueue,ConversationKey(C)
    attention_list
-   away_card
+   away_card Layout(C)
    buffer InputBuffer(C) +around_cursor
    capture +apply_fixture
    check_output
@@ -757,7 +758,7 @@ src
      site Site(C)
      sky Sky(C)
      stage Bubble(C)
-     story Tale(C) +pages
+     story Tale(C) +foot
      talk/ci +waiting_for
      talk.rs +rows,speech
      tubes +paint
@@ -800,7 +801,9 @@ src
     app
     app_tests
     catalog DrawnItems,Picker(C)
-    help/review +lines
+    help
+     pages +topic_rows
+     review +lines
     help.rs Help(E) +wrap_hint
     picker
     picker_layout HeaderSpec,PickerLayout(C)
@@ -847,28 +850,28 @@ src
      list +draw,drawn
      menu +draw,draw_entries
      preview +preview_rows
-     row +{line,path}_spans
-     rows Row,Rows(C)
+     row +line_spans
+     rows Row(C)
      scope
-      choose +choice,kinds
+      choose +kinds
       compact +rows
       form +rows
       menu +rows
      scope.rs +draw
-     text +cut,fit_end
+     text +fit_end
     review.rs +draw_review
     specialized_dashboard
     specialized_dashboard_cards +dashboard_card_lines
     specialized_details
-    specialized_details_layout +detail_{areas,block}
+    specialized_details_layout +detail_areas
     specialized_overview
     specialized_screens
      graph
       inspector/review_work
-      inspector.rs +footer,role_window
+      inspector.rs +footer
       summary
      graph.rs
-     portrait +draw_portrait,portrait_height
+     portrait +draw_portrait
     specialized_screens.rs +draw_secondary_or_main
     specialized_summary +draw
     transcript
@@ -960,6 +963,7 @@ src
     session_time
     switch AgentSwitch(C)
    view.rs View(C)
+   welcome_card
    work_units WorkUnits(C)
    workbench +sidebar
    workbench_summary +project
@@ -980,6 +984,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 393,208 LOC · input 3,633,128 · output 5,979 tokens · state a4d74723dcc3 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 393,922 LOC · input 3,639,724 · output 5,984 tokens · state a4994a096865 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

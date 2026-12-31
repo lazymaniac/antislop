@@ -103,7 +103,9 @@ fn draw_picker(app: &mut App, frame: &mut Frame, theme: &Theme) {
 
 fn draw_help(app: &mut App, frame: &mut Frame, theme: &Theme) {
     if let Some(help) = app.help {
-        app.help_scroll = app.help_scroll.min(help.max_scroll(frame.area()));
-        help.draw_themed(frame, app.help_scroll, theme);
+        app.help_scroll = app
+            .help_scroll
+            .min(help.max_scroll_of(app.help_page, frame.area()));
+        help.draw_themed(frame, (app.help_page, app.help_scroll), theme);
     }
 }

@@ -18,6 +18,7 @@ pub mod diff;
 pub mod doctor;
 mod feasibility;
 pub mod git;
+pub mod guide;
 pub mod interview;
 mod launch;
 mod local_time;

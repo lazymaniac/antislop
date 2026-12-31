@@ -1,4 +1,4 @@
-use antislop::lean::{build_turn, cli, daemon, mcp};
+use antislop::lean::{build_turn, cli, daemon, guide, mcp};
 use antislop::{Error, Result};
 use std::ffi::OsString;
 use std::path::Path;
@@ -8,6 +8,7 @@ antislop — a team of CLI agents working on your project
 
 usage:
   antislop [chat] [options] [message]
+  antislop help [TOPIC]       explain how antislop works; the topics are listed below
   antislop stop [--state DIR] [--force]
                               stop the daemon; --force cancels running work
   antislop activate --binary FILE [--conversation ID --task ID] [--config FILE] [--state DIR]
@@ -94,14 +95,22 @@ fn places(args: &[String]) -> Result<[&Path; 3]> {
     }
 }
 
+fn help(topic: Option<&String>) -> Result<()> {
+    match topic {
+        Some(topic) => print!("{}", guide::printed(topic)?),
+        None => print!(
+            "{HELP}\ntopics of antislop help, also in the app under ?:\n{}",
+            guide::contents()
+        ),
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args = arguments()?;
     match args.first().map(String::as_str) {
         Some("--version") => version(&args[1..]),
-        Some("help" | "--help" | "-h") => {
-            print!("{HELP}");
-            Ok(())
-        }
+        Some("help" | "--help" | "-h") => help(args.get(1)),
         Some("__core") => {
             let [project, config, state] = places(&args)?;
             daemon::serve(project, config, state)

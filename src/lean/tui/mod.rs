@@ -87,6 +87,7 @@ pub mod theme;
 pub mod unblock;
 pub mod update_queue;
 pub mod view;
+mod welcome_card;
 pub mod work_units;
 mod workbench;
 pub mod workbench_summary;

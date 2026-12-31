@@ -72,6 +72,7 @@ impl App {
         self.inspector_area = Rect::default();
         self.inspector_messages.area = Rect::default();
         self.chrome_keys.clear();
+        self.welcome_area = Rect::default();
         self.brand_actions.clear();
         self.workbench_tabs.clear();
         if let Some(list) = &mut self.attention_list {

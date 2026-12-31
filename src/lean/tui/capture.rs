@@ -2224,7 +2224,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "flow-editor-error" => "Err PgUp/Dn",
         // Office markers name the painted state. The 12-column minimum keeps
         // only a cut status word.
-        "office-empty" if geometry.width >= 80 => "· queued",
+        "office-empty" if geometry.width >= 80 => "This is how it goes",
         "office-empty" if geometry.width >= 40 => "○ que",
         "office-empty" => "que",
         // Idle and initial share the manager's "done" row; the header tells

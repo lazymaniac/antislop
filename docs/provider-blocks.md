@@ -19,7 +19,7 @@ These words are used throughout:
 - A **kept CLI** stays open after its turn, so the same agent gets its next prompt
   in the same session.
 
-The README section [Provider fallback](../README.md#provider-fallback) says how
+The help topic [When a provider stops](../src/lean/guide/fallback.md) says how
 to configure it and what a switch does. The classifier is
 `src/lean/native/blocks.rs` and the message shapes are in
 `src/lean/native/blocks/shapes.rs`; a running session calls it from
@@ -353,7 +353,7 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   for the whole project until the quoted time (up to about a day away), or for
   5 minutes when no time can be read. There is no command to clear a block. To
   use the profile sooner, see the paragraph "To use a blocked profile's provider
-  sooner" under [Provider fallback](../README.md#provider-fallback).
+  sooner" under [When a provider stops](../src/lean/guide/fallback.md).
 - A quoted limit message with other output below it can still switch, and blocks
   the profile for 5 minutes, when the CLI exits. With a line that starts like a
   limit it can also do so when the CLI goes silent for 10 s with no work mark. No

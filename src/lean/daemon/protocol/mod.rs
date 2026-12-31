@@ -1,6 +1,5 @@
 //! Local daemon protocol: grouped application requests, a flat tagged wire
-//! model and a separate versioned envelope. See README.md for compatibility
-//! rules and the independent operation inventory.
+//! model and a separate versioned envelope.
 
 mod envelope;
 mod operations;

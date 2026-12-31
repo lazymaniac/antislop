@@ -30,7 +30,32 @@ impl App {
 
     pub fn show_help(&mut self, help: Help) {
         self.help = Some(help);
+        self.help_page = 0;
         self.help_scroll = 0;
+    }
+
+    /// Opens the way of a request, the first topic of the manual.
+    pub(in crate::lean::tui) fn show_first_topic(&mut self) {
+        self.show_help(Help::Graph);
+        self.help_page = 1;
+    }
+
+    /// Goes to the next page of the help, or back; the last one is followed by
+    /// the first.
+    fn turn_help(&mut self, on: bool) {
+        let pages = Help::pages();
+        let step = if on { 1 } else { pages - 1 };
+        self.help_page = (self.help_page + step) % pages;
+        self.help_scroll = 0;
+    }
+
+    /// A tap on the title turns the page.
+    pub(in crate::lean::tui) fn click_help(&mut self, column: u16, row: u16) {
+        let area = self.terminal_area;
+        let header = self.help.map(|help| help.header(self.help_page, area));
+        if let Some(header) = header.filter(|header| header.contains((column, row).into())) {
+            self.turn_help(column >= header.x + header.width / 2);
+        }
     }
 
     /// Returns true while help owns the key, including the key that closes it.
@@ -47,6 +72,8 @@ impl App {
             KeyCode::PageDown => self.help_scroll = (self.help_scroll + 5).min(max_scroll),
             KeyCode::Home => self.help_scroll = 0,
             KeyCode::End => self.help_scroll = max_scroll,
+            KeyCode::Right | KeyCode::Tab => self.turn_help(true),
+            KeyCode::Left | KeyCode::BackTab => self.turn_help(false),
             KeyCode::Esc | KeyCode::Char('?') => {
                 self.help = None;
                 self.help_scroll = 0;

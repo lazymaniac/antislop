@@ -18,7 +18,7 @@ const WIDTH: u16 = 104;
 /// Columns of what became of the tasks, before their titles.
 const LABEL: usize = 18;
 /// The light over the reception.
-const MINT: Color = Color::Rgb(0xa4, 0xdf, 0xcc);
+pub(super) const MINT: Color = Color::Rgb(0xa4, 0xdf, 0xcc);
 
 /// As many of `titles` as fit into `width`, and how many more there are.
 fn enumerate(titles: &[&str], width: usize, theme: &Theme) -> String {
@@ -93,16 +93,16 @@ fn told(
     lines
 }
 
-/// The place of the card and of the text in it.
-struct Layout {
-    card: Rect,
+/// The place of a card of the reception and of the text in it.
+pub(super) struct Layout {
+    pub(super) card: Rect,
     /// Columns from the inner left edge to the text.
     beside: u16,
     pictured: bool,
 }
 
 impl Layout {
-    fn new(area: Rect, theme: &Theme) -> Self {
+    pub(super) fn new(area: Rect, theme: &Theme) -> Self {
         let margin = if area.width >= 80 { 2 } else { 0 };
         let width = WIDTH.min(area.width - 2 * margin);
         let pictured = theme.office_cards() && width >= 80;
@@ -114,18 +114,30 @@ impl Layout {
         }
     }
 
-    fn text_width(&self) -> u16 {
+    pub(super) fn text_width(&self) -> u16 {
         self.card.width.saturating_sub(self.beside + 3)
     }
 
     /// Puts a card with `lines` of text on the lower edge of `area`. One that
     /// hides most of the graph helps nobody.
-    fn settle(&mut self, lines: usize, area: Rect) -> bool {
+    pub(super) fn settle(&mut self, lines: usize, area: Rect) -> bool {
         let least = if self.pictured { RECEPTIONIST.1 } else { 0 };
         let rows = (lines as u16).max(least) + 2;
         self.card.y = area.bottom().saturating_sub(rows);
         self.card.height = rows;
         rows * 2 <= area.height + 2
+    }
+
+    /// The first row of a card, which says what it is about.
+    pub(super) fn heading(&self, title: &str, (theme, ink): (&Theme, &Ink)) -> Line<'static> {
+        let mut head = Vec::new();
+        if self.pictured {
+            head.push(Span::styled(" Reception ", ink.chosen.bg(MINT)));
+            head.push(Span::styled(" ", ink.paper));
+        }
+        let bold = ink.text.add_modifier(Modifier::BOLD);
+        head.push(Span::styled(theme.chrome(title), bold));
+        Line::from(head)
     }
 }
 
@@ -142,9 +154,19 @@ impl App {
         let Some(text) = self.absence_text(&layout, (theme, &ink)) else {
             return;
         };
-        if !layout.settle(text.len(), area) {
-            return;
+        if layout.settle(text.len(), area) {
+            self.draw_reception(frame, &layout, text, (theme, &ink));
+            self.presence.area = layout.card;
         }
+    }
+
+    pub(super) fn draw_reception(
+        &self,
+        frame: &mut Frame,
+        layout: &Layout,
+        text: Vec<Line<'static>>,
+        (theme, ink): (&Theme, &Ink),
+    ) {
         let block = Block::bordered()
             .border_set(theme.borders())
             .border_style(ink.frame)
@@ -159,7 +181,6 @@ impl App {
         let width = layout.text_width();
         let place = Rect::new(inner.x + layout.beside, inner.y, width, inner.height);
         frame.render_widget(Paragraph::new(text).style(ink.paper), place);
-        self.presence.area = layout.card;
     }
 
     fn absence_text(
@@ -174,16 +195,8 @@ impl App {
         let waiting = waiting.filter(|item| item.kind != AttentionKind::SessionCompletion);
         let waiting: Vec<_> = waiting.map(|item| item.title.as_str()).collect();
         let news = self.view.news_since(since);
-        let mut head = Vec::new();
-        if layout.pictured {
-            head.push(Span::styled(" Reception ", ink.chosen.bg(MINT)));
-            head.push(Span::styled(" ", ink.paper));
-        }
-        head.push(Span::styled(
-            theme.chrome(&format!("While you were away · {}", away_words(away))),
-            ink.text.add_modifier(Modifier::BOLD),
-        ));
-        let mut text = vec![Line::from(head), Line::default()];
+        let title = format!("While you were away · {}", away_words(away));
+        let mut text = vec![layout.heading(&title, (theme, ink)), Line::default()];
         let width = usize::from(layout.text_width());
         text.extend(told(&news, &waiting, width, (theme, ink)));
         Some(text)

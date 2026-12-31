@@ -65,7 +65,7 @@ provider = "agy"
 effort = "high"
 # Optional: profiles to continue with when this one's provider stops it (quota,
 # login, a CLI that cannot start, overload). They must be other profiles, without
-# cycles; see the README section "Provider fallback". To use it, uncomment this
+# cycles; see `antislop help fallback`. To use it, uncomment this
 # line and the table below, and keep a [providers.*] table for the backup's
 # provider. Older antislop versions reject a file with `fallback`.
 # fallback = ["agent-backup"]
@@ -125,7 +125,7 @@ profile = "agent"
 # form of the code_quality gate, static checks only, admits only the four shipped
 # IDs R181, R183, R184 and R186; new IDs are ordinary risks only.
 # The first reviewer for a task's input generation pins the effective
-# selection; see the README section "Reviewer risk catalog".
+# selection; see `antislop help risks`.
 #
 # Uncomment either form to use it (both together are valid TOML):
 #

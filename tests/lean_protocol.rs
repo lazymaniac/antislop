@@ -975,6 +975,23 @@ fn removed_options_are_refused_with_a_reason() {
 }
 
 #[test]
+fn the_manual_is_in_the_program() {
+    let help = |arguments: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"));
+        command.arg("help").args(arguments).output().unwrap()
+    };
+    let overview = String::from_utf8(help(&[]).stdout).unwrap();
+    assert!(overview.contains("  fallback   When a provider stops"));
+    let topic = help(&["fallback"]);
+    assert!(topic.status.success());
+    assert!(topic.stdout.starts_with(b"WHEN A PROVIDER STOPS\n"));
+    let unknown = help(&["nonsense"]);
+    assert!(!unknown.status.success());
+    let error = String::from_utf8(unknown.stderr).unwrap();
+    assert!(error.contains("no help about") && error.contains("fallback"));
+}
+
+#[test]
 fn unattended_start_uses_global_state_without_a_trust_registry() {
     let dir = common::tempdir();
     let root = dir.path().canonicalize().unwrap();

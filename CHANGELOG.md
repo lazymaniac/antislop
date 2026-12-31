@@ -25,6 +25,11 @@ agents that check the whole result once it is written. The *hygiene checks*
 comments and duplicates. The *risks* (numbers with R) are failures to rule out for
 one kind of work, and a project can replace them.
 
+- antislop explains itself. `?` says on every screen what you see there and which
+  keys work, and `←`/`→` or a tap on its title turn the pages to eleven short topics,
+  from the way of a request to the settings. `antislop help TOPIC` prints them in the
+  terminal. A new session starts with a card that tells how it goes on, and a tap on
+  it opens the help. The README is now a short overview.
 - The pixel-art look now covers the whole screen, not only the graph. The header,
   the message field, the inspector, the Workbench, the plan, the help, the settings
   and all dialogs have its colors and edges, the evening sky goes on behind them,

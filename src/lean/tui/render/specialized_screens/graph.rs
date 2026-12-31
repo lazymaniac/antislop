@@ -94,6 +94,7 @@ impl App {
         }
         self.draw_agent_menu(frame, inner, theme);
         self.draw_absence(frame, inner, theme);
+        self.draw_welcome(frame, inner, theme);
         told
     }
 

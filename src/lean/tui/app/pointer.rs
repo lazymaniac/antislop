@@ -317,6 +317,13 @@ impl App {
             }
             return true;
         }
+        let position = (mouse.column, mouse.row).into();
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.welcome_area.contains(position)
+        {
+            self.show_first_topic();
+            return true;
+        }
         // A click on the message field takes the keys back from the offer.
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && dock_uncovered
@@ -661,6 +668,9 @@ impl App {
             InputOwner::Filters => self.click_graph_filters(mouse),
             InputOwner::AgentMenu => self.click_agent_menu(mouse),
             InputOwner::Recovery => self.click_unblock(mouse, highlight_only),
+            InputOwner::Help if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                self.click_help(mouse.column, mouse.row);
+            }
             InputOwner::Help | InputOwner::Interview => self.wheel_over_modal(mouse.kind),
             InputOwner::Picker => self.picker_mouse(mouse),
             InputOwner::AgentChoice => self.agent_choice_mouse(mouse),

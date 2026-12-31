@@ -600,30 +600,14 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
     let backend = TestBackend::new(60, 12);
     let mut terminal = Terminal::new(backend).unwrap();
 
-    // 1. Initial page (scroll = 0): review first set of shortcuts and full descriptions
-    terminal
-        .draw(|frame| {
-            Help::Chat.draw(frame);
-        })
-        .unwrap();
-
-    let buffer = terminal.backend().buffer();
-    let rendered: String = buffer.content.iter().map(|c| c.symbol()).collect();
-
-    // Check shortcuts and their complete descriptions
-    assert!(rendered.contains("send to the displayed recipient"));
-    assert!(rendered.contains("newline in draft"));
-    assert!(rendered.contains("line in draft"));
-    assert!(rendered.contains("scroll conversation"));
-
     // Review every scroll position so new help entries cannot make an
     // earlier shortcut disappear from the coverage of the final page.
-    let mut rendered2 = String::new();
+    let mut rendered = String::new();
     for scroll in 0..=Help::Chat.max_scroll(Rect::new(0, 0, 60, 12)) {
         terminal
             .draw(|frame| Help::Chat.draw_scroll(frame, scroll))
             .unwrap();
-        rendered2.extend(
+        rendered.extend(
             terminal
                 .backend()
                 .buffer()
@@ -633,18 +617,22 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
         );
     }
 
-    assert!(rendered2.contains("line start / end"));
-    assert!(rendered2.contains("delete to start / end"));
-    assert!(rendered2.contains("attach an image from the system clipboard"));
-    assert!(rendered2.contains("remove the latest pending image"));
-    assert!(rendered2.contains("cancel work"));
-    assert!(rendered2.contains("next step: pause"));
-    assert!(rendered2.contains("always sent as chat"));
-    assert!(rendered2.contains("search conversation"));
-    assert!(rendered2.contains("command palette"));
-    assert!(rendered2.contains("close composer and retain draft"));
+    assert!(rendered.contains("send to the displayed recipient"));
+    assert!(rendered.contains("newline in draft"));
+    assert!(rendered.contains("line in draft"));
+    assert!(rendered.contains("scroll conversation"));
+    assert!(rendered.contains("line start / end"));
+    assert!(rendered.contains("delete to start / end"));
+    assert!(rendered.contains("attach an image from the system clipboard"));
+    assert!(rendered.contains("remove the latest pending image"));
+    assert!(rendered.contains("cancel work"));
+    assert!(rendered.contains("next step: pause"));
+    assert!(rendered.contains("always sent as chat"));
+    assert!(rendered.contains("search conversation"));
+    assert!(rendered.contains("command palette"));
+    assert!(rendered.contains("close composer and retain draft"));
 
-    // 3. Graph help at 60x12: review long filter relation description is fully accessible without clipping
+    // Graph help at 60x12: review long filter relation description is fully accessible without clipping
     let mut rendered_graph = String::new();
     for scroll in 0..=Help::Graph.max_scroll(Rect::new(0, 0, 60, 12)) {
         terminal
