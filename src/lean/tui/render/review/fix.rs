@@ -10,7 +10,7 @@ use super::super::super::view::wrap;
 use super::super::super::*;
 use super::detail;
 use super::findings::{draw_notice, notice};
-use super::list::in_view;
+use super::list::{Hits, in_view, line_hits};
 use super::roomy;
 use super::text::{cut, marker};
 use std::iter;
@@ -64,6 +64,7 @@ fn draw_list(frame: &mut Frame, area: Rect, screen: &mut ReviewScreen, theme: &T
     let scrolled = body.iter().skip(screen.fix.top).take(screen.fix.height);
     let shown: Vec<&Slot> = head.iter().chain(scrolled).collect();
     screen.hits.extend(button_hit(screen, area, &lines, &shown));
+    screen.hits.extend(finding_hits(area, &lines, &shown));
     let drawn: Vec<Line> = shown
         .into_iter()
         .map(|slot| {
@@ -119,6 +120,23 @@ fn button_hit(
     let (text, _) = slot.text.as_ref()?;
     let hit = Rect::new(area.x + 1, y, text.width() as u16, 1);
     Some((hit.intersection(area), Hit::CreateFix))
+}
+
+/// The checkbox of each marked finding, then the rows of every finding.
+fn finding_hits(area: Rect, lines: &[FixLine], shown: &[&Slot]) -> Hits {
+    let width = row::mark_width(area.width);
+    let marked = |slot: &Slot| slot.first && matches!(lines[slot.line], FixLine::Marked(_));
+    let marks = (area.y..).zip(shown).filter(|(_, slot)| marked(slot));
+    let marks = marks.map(|(y, slot)| {
+        let mark = Rect::new(area.x, y, width, 1);
+        (mark.intersection(area), Hit::Mark(slot.line))
+    });
+    let finding = |slot: &&Slot| {
+        let line = lines[slot.line];
+        matches!(line, FixLine::Marked(_) | FixLine::Started(_)).then_some(slot.line)
+    };
+    let rows: Vec<Option<usize>> = shown.iter().map(finding).collect();
+    marks.chain(line_hits(area, &rows, |_| None)).collect()
 }
 
 /// Findings are formatted only when drawn, but for what takes rows under

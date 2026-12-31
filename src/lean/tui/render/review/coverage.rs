@@ -11,7 +11,7 @@ use super::super::super::review::{ReviewScreen, STATES, Skipped};
 use super::super::super::theme::Theme;
 use super::super::super::*;
 use super::findings::{areas, draw_notice, draw_search, notice};
-use super::list::{draw_scrollbar, in_view, opens_part, with_gaps};
+use super::list::{Hits, draw_scrollbar, drawn, in_view, line_hits, opens_part, with_gaps};
 use super::text::{cut, wrapped};
 use super::{menu, roomy};
 use crate::lean::code_review::CheckStatus;
@@ -28,6 +28,7 @@ pub(super) fn draw_coverage(
         held,
         findings,
         coverage,
+        hits,
         ..
     } = screen;
     let Held::Review(review) = held else {
@@ -42,7 +43,7 @@ pub(super) fn draw_coverage(
         draw_totals(frame, status, coverage, review, theme);
     }
     draw_notice(frame, under, notice.as_deref().unwrap_or_default(), theme);
-    draw_body(frame, body, coverage, (review, findings), theme);
+    hits.extend(draw_body(frame, body, coverage, (review, findings), theme));
 }
 
 /// Why a part of the list is missing.
@@ -105,14 +106,15 @@ fn draw_body(
     coverage: &mut Coverage,
     held: (&ReviewInfo, &Findings),
     theme: &Theme,
-) {
+) -> Hits {
     if let Some(cursor) = coverage.menu {
         draw_menu(frame, body, coverage, cursor, theme);
     } else if coverage.open.is_some() {
         detail::draw(frame, body, coverage, held, theme);
     } else {
-        draw_list(frame, body, coverage, held, theme);
+        return draw_list(frame, body, coverage, held, theme);
     }
+    Hits::new()
 }
 
 fn draw_menu(frame: &mut Frame, area: Rect, coverage: &Coverage, cursor: usize, theme: &Theme) {
@@ -130,14 +132,14 @@ fn draw_list(
     coverage: &mut Coverage,
     held: (&ReviewInfo, &Findings),
     theme: &Theme,
-) {
+) -> Hits {
     coverage.height = usize::from(area.height);
     let lines = &coverage.index.lines;
     if lines.is_empty() {
         let text = theme.chrome("No check matches the filter.");
         let lines = wrapped(&text, area.width);
         frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
-        return;
+        return Hits::new();
     }
     let spaced = roomy(frame.area());
     let group = |at: usize| matches!(lines[at], CoverageLine::Group(_));
@@ -145,10 +147,9 @@ fn draw_list(
     let size = (coverage.height, lines.len());
     coverage.top = in_view(coverage.top, coverage.at, size, gap);
     let rows = row::Rows::new(coverage, held, usize::from(area.width), theme);
-    let shown = (coverage.top, lines.len());
-    let drawn = with_gaps(shown, coverage.height, gap, |at| {
-        rows.line(lines[at], at == coverage.at)
-    });
-    frame.render_widget(Paragraph::new(drawn), area);
+    let shown = with_gaps((coverage.top, lines.len()), coverage.height, gap);
+    let text = drawn(&shown, |at| rows.line(lines[at], at == coverage.at));
+    frame.render_widget(Paragraph::new(text), area);
     draw_scrollbar(frame, area, (lines.len(), coverage.top), theme);
+    line_hits(area, &shown, |_| None)
 }

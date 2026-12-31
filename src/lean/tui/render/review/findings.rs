@@ -6,6 +6,7 @@ use super::super::super::buffer::around_cursor;
 use super::super::super::review::{Findings, Grouping, Held, ReviewInfo, ReviewScreen};
 use super::super::super::theme::Theme;
 use super::super::super::*;
+use super::list::Hits;
 use super::rows::grouped;
 use super::text::{one_line, severity_style};
 use super::{detail, list, menu, roomy, tall};
@@ -22,7 +23,12 @@ pub(super) fn draw_findings(
     theme: &Theme,
     keys: bool,
 ) {
-    let ReviewScreen { held, findings, .. } = screen;
+    let ReviewScreen {
+        held,
+        findings,
+        hits,
+        ..
+    } = screen;
     let Held::Review(review) = held else {
         return;
     };
@@ -40,7 +46,7 @@ pub(super) fn draw_findings(
         draw_line(frame, status, findings, review, theme);
     }
     draw_notice(frame, under, notice.as_deref().unwrap_or_default(), theme);
-    draw_body(frame, body, findings, review, theme);
+    hits.extend(draw_body(frame, body, findings, review, theme));
 }
 
 /// The menu, the detail, both panes or the list.
@@ -50,15 +56,17 @@ fn draw_body(
     findings: &mut Findings,
     review: &ReviewInfo,
     theme: &Theme,
-) {
+) -> Hits {
     if findings.menu.is_some() {
         menu::draw(frame, body, findings, theme);
+        Hits::new()
     } else if findings.covers_list() {
-        detail::draw(frame, body, findings, theme);
+        let mark = detail::draw(frame, body, findings, theme);
+        mark.into_iter().collect()
     } else if findings.wide && !findings.index.lines.is_empty() {
-        beside(frame, body, findings, review, theme);
+        beside(frame, body, findings, review, theme)
     } else {
-        list::draw(frame, body, findings, review, theme);
+        list::draw(frame, body, findings, review, theme)
     }
 }
 
@@ -68,15 +76,16 @@ fn beside(
     findings: &mut Findings,
     review: &ReviewInfo,
     theme: &Theme,
-) {
+) -> Hits {
     let [left, _, right] = Layout::horizontal([
         Constraint::Percentage(55),
         Constraint::Length(2),
         Constraint::Min(0),
     ])
     .areas(area);
-    list::draw(frame, left, findings, review, theme);
-    detail::draw(frame, right, findings, theme);
+    let mut hits = list::draw(frame, left, findings, review, theme);
+    hits.extend(detail::draw(frame, right, findings, theme));
+    hits
 }
 
 /// Why the list is stale or incomplete, or why the review stopped. A small

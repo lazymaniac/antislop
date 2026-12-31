@@ -52,6 +52,7 @@ cases! {
     ui_rv_022_refused_mark => ("UI-RV-022", "refused_mark_is_undone", findings::ui_rv_022);
     ui_rv_023_small_ascii => ("UI-RV-023", "findings_small_ascii_no_color", findings::ui_rv_023);
     ui_rv_024_widened => ("UI-RV-024", "detail_is_read_after_widening", findings::ui_rv_024);
+    ui_rv_025_taps => ("UI-RV-025", "findings_are_chosen_opened_and_marked_by_tap", findings::ui_rv_025);
     ui_rv_040_stop_continue => ("UI-RV-040", "stop_and_continue_a_held_command", coverage::ui_rv_040);
     ui_rv_041_restart => ("UI-RV-041", "continue_after_a_daemon_restart", coverage::ui_rv_041);
     ui_rv_042_by_file => ("UI-RV-042", "a_file_is_opened_in_the_view_by_file", coverage::ui_rv_042);

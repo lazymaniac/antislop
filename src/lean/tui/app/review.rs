@@ -7,6 +7,7 @@ use super::super::review::{Act, Held, Reply, ReviewScreen, Started, daemon};
 use super::super::*;
 use crate::lean::code_review::Choices;
 use crossterm::event::{KeyEvent, MouseEvent};
+use ratatui::layout::Position;
 use std::path::Path;
 use std::thread;
 use std::time::Instant;
@@ -138,8 +139,16 @@ impl App {
     }
 
     /// The pointer on the review screen; nothing below it is reached.
-    pub(in crate::lean::tui) fn review_mouse(&mut self, mouse: MouseEvent) {
+    pub(in crate::lean::tui) fn review_mouse(&mut self, mouse: MouseEvent, highlight_only: bool) {
         self.text_selection.mouse(mouse);
+        let at = Position::new(mouse.column, mouse.row);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            let mut hints = self.chrome_keys.iter();
+            if let Some(&(_, code, modifiers)) = hints.find(|(area, ..)| area.contains(at)) {
+                self.press_hint(code, modifiers, highlight_only);
+                return;
+            }
+        }
         let Some(review) = self.review_for_input() else {
             return;
         };
@@ -147,11 +156,8 @@ impl App {
         match mouse.kind {
             MouseEventKind::ScrollUp => review.scroll_by(false),
             MouseEventKind::ScrollDown => review.scroll_by(true),
-            MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(hit) = review.hit(mouse.column, mouse.row) {
-                    act = review.click(hit);
-                }
-            }
+            MouseEventKind::Down(MouseButton::Left) => act = review.press(at),
+            MouseEventKind::Up(MouseButton::Left) => act = review.release(at),
             _ => {}
         }
         self.perform_review(act);

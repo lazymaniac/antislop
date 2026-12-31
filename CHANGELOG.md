@@ -49,6 +49,8 @@ one kind of work, and a project can replace them.
   severities and a progress line, and the arrow keys move through its form. For a
   path, a symbol, a commit or a range you now choose from a list that narrows as
   you type.
+- In the code review you choose, open and mark findings with a tap or click, and the
+  key hints in the bottom row work as buttons.
 - One command, `/review`, opens every review, and "Looks for" says whether it looks
   for quality, security or both in one go. Questions that both would ask are asked
   once. `/code-review` and `/security-review` still work; the actions menu has one

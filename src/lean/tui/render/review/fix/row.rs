@@ -70,6 +70,11 @@ fn before(outcome: Option<Outcome>) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The columns up to the severity, the cursor's one included.
+pub(super) fn mark_width(width: u16) -> u16 {
+    if usize::from(width) < NARROW { 4 } else { 7 }
+}
+
 /// The mark and the severity.
 fn marked_head(finding: &Finding) -> (&'static str, String) {
     ("  [x]", format!(" {:<8} ", finding.severity.name()))

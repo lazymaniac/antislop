@@ -145,6 +145,20 @@ impl Findings {
         }
     }
 
+    /// The keys go back from the detail to the list with the cursor.
+    pub(in crate::lean::tui::review) fn go_to_line(&mut self, at: usize) {
+        self.detail.focus = false;
+        self.place(at);
+    }
+
+    pub(in crate::lean::tui::review) fn tap(&mut self, at: usize) {
+        let again = self.at == at && !self.reading();
+        self.go_to_line(at);
+        if again || self.current_group().is_some() {
+            self.enter();
+        }
+    }
+
     fn enter(&mut self) {
         if self.current_group().is_some() {
             self.fold();

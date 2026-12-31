@@ -1362,6 +1362,20 @@ summary and `090–099` first-open offer.
   1. At `80×24` only the list is shown.
   2. At `120×40` the detail of the finding under the cursor is read and shown beside the list without a key.
 
+### Additional case `UI-RV-025`: Findings Are Chosen, Opened and Marked by Tap
+- **Component / Surface:** Code Review Screen → `1 Findings`
+- **Priority:** P1
+- **Configurations:** `48×34`, the size of a phone.
+- **Preconditions:** A session that holds a finished review with a high finding in `src/lib.rs` and a medium one in `src/new.rs`.
+- **User Actions:**
+  1. On the main screen tap `R Review`, then the finding in `src/new.rs`.
+  2. Tap it again, then tap `esc back` in the bottom row.
+  3. Tap its `[ ]`, then its `[x]`.
+- **Expected Design Results:**
+  1. The findings open. The first tap on one puts the cursor on it. It marks and opens nothing.
+  2. The second tap opens the finding with its `Suggested fix`, and `esc back` returns to the list.
+  3. The finding is marked and stored as marked, then unmarked again.
+
 ### Additional case `UI-RV-040`: Stop and Continue a Review
 - **Component / Surface:** Code Review Screen → `2 Coverage`
 - **Priority:** P0
@@ -1531,4 +1545,4 @@ summary and `090–099` first-open offer.
 | **Total** | | **70** | **All UI components, configurations, and cross-cutting invariants** |
 
 The table and its total count the 70 frozen ids only. Additional cases are not
-counted: `UI-CF-005` and the 27 `UI-RV` cases of section 13.
+counted: `UI-CF-005` and the 28 `UI-RV` cases of section 13.

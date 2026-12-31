@@ -1,6 +1,8 @@
 //! Everything about the finding under the cursor, wrapped and scrolled.
 
-use super::super::super::review::{Detail, Finding, FindingText, Findings, ReviewScreen, title_of};
+use super::super::super::review::{
+    Detail, Finding, FindingText, Findings, Hit, ReviewScreen, title_of,
+};
 use super::super::super::theme::{Paragraphs, Theme, wrapped_rows};
 use super::super::super::*;
 use super::roomy;
@@ -12,14 +14,30 @@ use ratatui::widgets::Padding;
 /// Texts with the style of each.
 pub(super) type Texts = Vec<(String, Style)>;
 
-pub(super) fn draw(frame: &mut Frame, area: Rect, findings: &mut Findings, theme: &Theme) {
+/// Returns the checkbox of the drawn finding.
+pub(super) fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    findings: &mut Findings,
+    theme: &Theme,
+) -> Option<(Rect, Hit)> {
     let Some(finding) = findings.current() else {
         let hint = vec![("Move to a finding to see it.".to_owned(), theme.dim())];
         draw_paragraphs(frame, area, hint, &mut 0, theme);
-        return;
+        return None;
     };
+    let markable = finding.markable();
     let paragraphs = paragraphs(findings, &findings.detail, finding, theme);
-    draw_paragraphs(frame, area, paragraphs, &mut findings.detail.scroll, theme);
+    let scroll = &mut findings.detail.scroll;
+    let inside = draw_paragraphs(frame, area, paragraphs, scroll, theme);
+    let shown = markable && *scroll == 0;
+    shown.then(|| (mark_area(inside), Hit::Mark(findings.at)))
+}
+
+/// Where the first row has the checkbox, behind the marker of a pane that has
+/// the keys.
+fn mark_area(inside: Rect) -> Rect {
+    Rect::new(inside.x, inside.y, 6, 1).intersection(inside)
 }
 
 /// The finding opened on the Fix tab, with what was read of it there.
@@ -32,18 +50,23 @@ pub(super) fn draw_opened(
 ) {
     let detail = &mut screen.fix.detail;
     let paragraphs = paragraphs(&screen.findings, detail, finding, theme);
-    draw_paragraphs(frame, area, paragraphs, &mut detail.scroll, theme);
+    let inside = draw_paragraphs(frame, area, paragraphs, &mut detail.scroll, theme);
+    let shown = finding.markable() && detail.scroll == 0;
+    if let Some(at) = screen.fix_cursor(&screen.fix_lines()).filter(|_| shown) {
+        screen.hits.push((mark_area(inside), Hit::Mark(at)));
+    }
 }
 
 /// Wrapped from `scroll`, which stops at the last full view. Where there is
-/// room, the texts stand on a card with a free row before each heading.
+/// room, the texts stand on a card with a free row before each heading. Returns
+/// where the texts are.
 pub(super) fn draw_paragraphs(
     frame: &mut Frame,
     area: Rect,
     mut paragraphs: Texts,
     scroll: &mut usize,
     theme: &Theme,
-) {
+) -> Rect {
     let spaced = roomy(frame.area());
     let inside = if spaced {
         card(frame, area, theme)
@@ -71,6 +94,7 @@ pub(super) fn draw_paragraphs(
     if spaced {
         draw_ends(frame, inside, (above, more), theme);
     }
+    inside
 }
 
 /// Fills `area` as a card and returns the room inside. Without colour a line

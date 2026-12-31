@@ -1,27 +1,31 @@
 //! The list of groups and findings. Only the lines in view are made.
 
-use super::super::super::review::{Findings, Line as ListLine, ReviewInfo};
+use super::super::super::review::{Findings, Hit, Line as ListLine, ReviewInfo};
 use super::super::super::theme::{Theme, scrollbar};
 use super::super::super::*;
 use super::empty::empty_text;
 use super::roomy;
-use super::row::line_spans;
+use super::row::{line_spans, mark_columns};
 use super::text::{marker, wrapped};
 use unicode_width::UnicodeWidthStr;
 
+/// What a tap reaches, the smaller targets first.
+pub(super) type Hits = Vec<(Rect, Hit)>;
+
+/// Returns what a tap on the drawn lines means.
 pub(super) fn draw(
     frame: &mut Frame,
     area: Rect,
     findings: &mut Findings,
     review: &ReviewInfo,
     theme: &Theme,
-) {
+) -> Hits {
     findings.height = usize::from(area.height);
     if findings.index.lines.is_empty() {
         let text = theme.chrome(&empty_text(findings, review));
         let lines = wrapped(&text, area.width);
         frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
-        return;
+        return Hits::new();
     }
     let lines = &findings.index.lines;
     let spaced = roomy(frame.area());
@@ -33,9 +37,35 @@ pub(super) fn draw(
         (findings.height, lines.len()),
         gap,
     );
-    let shown = visible(findings, area.width, gap, theme);
+    let rows = with_gaps((findings.top, lines.len()), findings.height, gap);
+    let shown = visible(findings, area.width, &rows, theme);
     frame.render_widget(Paragraph::new(shown), area);
     draw_scrollbar(frame, area, (lines.len(), findings.top), theme);
+    line_hits(area, &rows, |at| {
+        mark_columns(findings, lines[at], area.width)
+    })
+}
+
+/// A tap on a row means its line. `mark` gives the first column and the width
+/// of a line's checkbox.
+pub(super) fn line_hits(
+    area: Rect,
+    rows: &[Option<usize>],
+    mark: impl Fn(usize) -> Option<(u16, u16)>,
+) -> Hits {
+    let mut hits = Hits::new();
+    for (y, at) in (area.y..).zip(rows) {
+        let Some(at) = *at else {
+            continue;
+        };
+        let line = Rect::new(area.x, y, area.width, 1);
+        if let Some((start, width)) = mark(at) {
+            let mark = Rect::new(area.x + start, y, width, 1);
+            hits.push((mark.intersection(line), Hit::Mark(at)));
+        }
+        hits.push((line, Hit::Line(at)));
+    }
+    hits
 }
 
 /// Whether a free row belongs above line `at`: above a group, but not between
@@ -84,37 +114,46 @@ pub(super) fn in_view(
     top.min(at).max(below).min(last)
 }
 
-/// The rows from line `top` on, as many as `height` has room for.
+/// The line of each row from line `top` on, as many as `height` has room for;
+/// `None` is a free row.
 pub(super) fn with_gaps(
     (top, lines): (usize, usize),
     height: usize,
     gap: impl Fn(usize) -> bool,
-    draw: impl Fn(usize) -> Line<'static>,
-) -> Vec<Line<'static>> {
+) -> Vec<Option<usize>> {
     let mut rows = Vec::new();
     for at in top..lines {
         if rows.len() >= height {
             break;
         }
         if at > top && gap(at) {
-            rows.push(Line::default());
+            rows.push(None);
         }
-        rows.push(draw(at));
+        rows.push(Some(at));
     }
     rows.truncate(height);
     rows
 }
 
-/// The lines from the first one in view, as many as the list has room for.
+/// Draws the line of each row.
+pub(super) fn drawn(
+    rows: &[Option<usize>],
+    draw: impl Fn(usize) -> Line<'static>,
+) -> Vec<Line<'static>> {
+    let rows = rows.iter();
+    rows.map(|at| at.map_or_else(Line::default, &draw))
+        .collect()
+}
+
 fn visible(
     findings: &Findings,
     width: u16,
-    gap: impl Fn(usize) -> bool,
+    rows: &[Option<usize>],
     theme: &Theme,
 ) -> Vec<Line<'static>> {
     let width = usize::from(width);
     let lines = &findings.index.lines;
-    with_gaps((findings.top, lines.len()), findings.height, gap, |at| {
+    drawn(rows, |at| {
         let current = at == findings.at;
         let mut spans = line_spans(findings, lines[at], width, theme);
         let marker = marker(current && !findings.reading(), theme);
@@ -164,11 +203,16 @@ mod tests {
     #[test]
     fn the_drawn_rows_follow_the_viewport_and_not_the_findings() {
         let theme = Theme::new(true, false);
+        let shown = |count: u32| {
+            let findings = listed(count);
+            let lines = (findings.top, findings.index.lines.len());
+            let rows = with_gaps(lines, findings.height, |_| false);
+            visible(&findings, 80, &rows, &theme).len()
+        };
         for count in [30, 2500, 25_000] {
-            let drawn = visible(&listed(count), 80, |_| false, &theme);
-            assert_eq!(drawn.len(), 20, "{count}");
+            assert_eq!(shown(count), 20, "{count}");
         }
-        assert_eq!(visible(&listed(3), 80, |_| false, &theme).len(), 4);
+        assert_eq!(shown(3), 4);
     }
 
     /// Five groups of two findings, whose first lines are 0, 3, 6, 9 and 12.
@@ -179,10 +223,9 @@ mod tests {
             for at in 0..15 {
                 for before in 0..15 {
                     let top = in_view(before, at, (height, 15), gap);
-                    let drawn = with_gaps((top, 15), height, gap, |at| Line::raw(at.to_string()));
-                    let drawn: Vec<String> = drawn.iter().map(Line::to_string).collect();
+                    let drawn = with_gaps((top, 15), height, gap);
                     assert!(
-                        drawn.contains(&at.to_string()),
+                        drawn.contains(&Some(at)),
                         "{at} from {before} in {height}: {drawn:?}"
                     );
                     assert!(drawn.len() <= height);

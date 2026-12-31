@@ -10,34 +10,86 @@ use super::Around;
 use crate::lean::store::ReviewState;
 use unicode_width::UnicodeWidthStr;
 
+/// A key and where a tap presses it.
+pub(super) type Pressed = (Rect, KeyCode, KeyModifiers);
+
+/// Returns the keys that a tap on their hint presses.
 pub(super) fn draw_footer(
     frame: &mut Frame,
     area: Rect,
     (screen, scenery): (&ReviewScreen, &mut Scenery),
     theme: &Theme,
     around: Around<'_>,
-) {
+) -> Vec<Pressed> {
     let width = usize::from(area.width);
     let hint = if around.held {
         move_hint(theme, width, true)
     } else {
         fit_hint(&keys(screen, around.paused), width, true)
     };
-    name_keys(&hint, area, scenery, theme);
     let line = keys_apart(&hint, theme);
     frame.render_widget(Paragraph::new(line).style(theme.bar()), area);
-}
-
-/// Lets the office look show each key as one of a keyboard.
-fn name_keys(hint: &str, area: Rect, scenery: &mut Scenery, theme: &Theme) {
+    let mut pressed = Vec::new();
     let dot = theme.chrome(DOT).width() as u16;
     let mut x = area.x;
     for part in hint.split(DOT) {
-        let part = theme.chrome(part);
-        let width = part.width() as u16;
-        scenery.name_key(Rect::new(x, area.y, width, 1), &part);
-        x += width + dot;
+        let shown = theme.chrome(part);
+        let place = Rect::new(x, area.y, shown.width() as u16, 1);
+        // Lets the office look show the key as one of a keyboard.
+        scenery.name_key(place, &shown);
+        if !around.held {
+            pressed.extend(pressed_by(part, place.intersection(area), theme));
+        }
+        x = place.right() + dot;
     }
+    pressed
+}
+
+/// The keys that `hint` in `area` names. Of two, as in `←/→ finding`, the last
+/// one takes the words behind them too.
+fn pressed_by(hint: &str, area: Rect, theme: &Theme) -> Vec<Pressed> {
+    let named = hint.split(' ').next().unwrap_or_default();
+    let names: Vec<&str> = match named.len() {
+        1 => vec![named],
+        _ => named.split('/').collect(),
+    };
+    let mut pressed = Vec::new();
+    let mut x = area.x;
+    for (at, name) in names.iter().enumerate() {
+        let next = match at + 1 == names.len() {
+            true => area.right(),
+            false => x + theme.chrome(name).width() as u16 + 1,
+        };
+        let place = Rect::new(x, area.y, next.saturating_sub(x), 1);
+        let key = key_named(name);
+        pressed.extend(key.map(|(code, modifiers)| (place.intersection(area), code, modifiers)));
+        x = next;
+    }
+    pressed
+}
+
+/// The key that a hint calls `name`; `None` for a range such as `1-3`.
+fn key_named(name: &str) -> Option<(KeyCode, KeyModifiers)> {
+    let letter = |name: &str| {
+        let mut letters = name.chars();
+        letters.next().filter(|_| letters.next().is_none())
+    };
+    if let Some(name) = name.strip_prefix("ctrl+") {
+        let code = KeyCode::Char(letter(name)?);
+        return Some((code, KeyModifiers::CONTROL));
+    }
+    let code = match name.to_ascii_lowercase().as_str() {
+        "enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "space" => KeyCode::Char(' '),
+        "↑" => KeyCode::Up,
+        "↓" => KeyCode::Down,
+        "←" => KeyCode::Left,
+        "→" => KeyCode::Right,
+        _ => KeyCode::Char(letter(name)?),
+    };
+    Some((code, KeyModifiers::NONE))
 }
 
 /// The keys stand out from what they do.

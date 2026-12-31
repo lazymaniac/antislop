@@ -94,6 +94,26 @@ impl ReviewScreen {
         Act::None
     }
 
+    pub(in crate::lean::tui::review) fn tap_fix(&mut self, at: usize) -> Act {
+        let lines = self.fix_lines();
+        if self.fix_cursor(&lines) == Some(at) {
+            return self.fix_enter();
+        }
+        if at < lines.len() {
+            self.place_fix(&lines, at);
+        }
+        Act::None
+    }
+
+    pub(in crate::lean::tui::review) fn tap_fix_mark(&mut self, at: usize) -> Act {
+        let lines = self.fix_lines();
+        if at >= lines.len() {
+            return Act::None;
+        }
+        self.place_fix(&lines, at);
+        self.fix_space()
+    }
+
     /// A click on the button does what Enter does there.
     pub(in crate::lean::tui::review) fn click_fix(&mut self) -> Act {
         let lines = self.fix_lines();

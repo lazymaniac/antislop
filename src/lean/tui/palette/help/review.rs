@@ -22,6 +22,7 @@ const FINDINGS: &[&str] = &[
     "Enter, Tab       open the detail / change sides",
     "←/→, Esc         next finding / back to the list",
     "Ctrl+Y           copy the selection or the finding",
+    "Tap or click     choose a finding, again to open it; [ ] marks; a hint is a button",
 ];
 
 const COVERAGE: &[&str] = &[

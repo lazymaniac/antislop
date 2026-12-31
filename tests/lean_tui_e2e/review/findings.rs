@@ -108,7 +108,18 @@ fn findings(fixture: &mut Fixture, environment: &[&str]) -> Foreground {
     findings_sized(fixture, environment, (120, 40))
 }
 
-fn findings_sized(
+fn findings_sized(fixture: &mut Fixture, environment: &[&str], size: (u16, u16)) -> Foreground {
+    let mut tui = main_screen(fixture, environment, size);
+    tui.key(b":");
+    tui.key(b"Code review: look");
+    tui.wait_text("Code review: look for quality, security or both");
+    settle(&mut tui);
+    tui.key(ENTER);
+    tui.wait_text("src/new.rs:1");
+    tui
+}
+
+fn main_screen(
     fixture: &mut Fixture,
     environment: &[&str],
     (columns, rows): (u16, u16),
@@ -121,12 +132,6 @@ fn findings_sized(
     tui.assert_active();
     tui.wait_text("reviewed-session");
     tui.wait_text("NAV");
-    tui.key(b":");
-    tui.key(b"Code review: look");
-    tui.wait_text("Code review: look for quality, security or both");
-    settle(&mut tui);
-    tui.key(ENTER);
-    tui.wait_text("src/new.rs:1");
     tui
 }
 
@@ -235,5 +240,34 @@ pub fn ui_rv_024() {
     gone(&mut tui, "Split it.");
     tui.resize(120, 40);
     tui.wait_text("Split it.");
+    quit(tui, &mut fixture);
+}
+
+/// Taps where the terminal shows `label`.
+fn tap(tui: &mut Foreground, label: &str) {
+    let (x, y) = tui.wait_text(label);
+    settle(tui);
+    tui.click(x, y);
+}
+
+/// A phone has no arrows, Space or Esc at hand.
+pub fn ui_rv_025() {
+    let mut fixture = reviewed();
+    let mut tui = main_screen(&mut fixture, &[], (48, 34));
+    tap(&mut tui, "R Review");
+    tap(&mut tui, "src/new.rs:1");
+    tui.wait_for("the cursor on the second finding", |display| {
+        display.find("▸   [ ] medium").is_some()
+    });
+    assert!(marked(&fixture).is_empty());
+    tap(&mut tui, "src/new.rs:1");
+    tui.wait_text("Suggested fix");
+    tap(&mut tui, "esc back");
+    gone(&mut tui, "Suggested fix");
+    tap(&mut tui, "[ ] medium");
+    tui.wait_text("marked 1");
+    tui.wait_for("the stored mark", |_| marked(&fixture) == [2]);
+    tap(&mut tui, "[x] medium");
+    tui.wait_for("the mark taken back", |_| marked(&fixture).is_empty());
     quit(tui, &mut fixture);
 }

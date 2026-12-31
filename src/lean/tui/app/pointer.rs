@@ -98,7 +98,12 @@ impl App {
         };
     }
 
-    fn press_hint(&mut self, code: KeyCode, modifiers: KeyModifiers, highlight_only: bool) {
+    pub(super) fn press_hint(
+        &mut self,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+        highlight_only: bool,
+    ) {
         if !(highlight_only && self.hint_answers(code, modifiers)) {
             self.dispatch_key(event::KeyEvent::new(code, modifiers));
         }
@@ -659,7 +664,7 @@ impl App {
             InputOwner::Help | InputOwner::Interview => self.wheel_over_modal(mouse.kind),
             InputOwner::Picker => self.picker_mouse(mouse),
             InputOwner::AgentChoice => self.agent_choice_mouse(mouse),
-            InputOwner::Review => self.review_mouse(mouse),
+            InputOwner::Review => self.review_mouse(mouse, highlight_only),
             InputOwner::Confirm
             | InputOwner::History
             | InputOwner::Config

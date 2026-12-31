@@ -358,6 +358,11 @@ and `?` shows the screen's help. `Space` marks a finding or a whole group for fi
 `a` marks all that are shown. Findings outside the scope cannot be marked. Marks
 survive switching sessions and restarting.
 
+You need no keys for this, for example on a phone. A tap or click chooses a finding
+and a second one opens it. A tap on `[ ]` marks the finding or the whole group, and
+one on the name of a group folds it. The bottom row works as buttons too, so
+`esc back` closes the finding again. The Coverage and Fix tabs work the same way.
+
 The Coverage tab shows the result of every check, by source or by file, and the
 unreadable and skipped files. `Enter` on a failed check opens its findings.
 

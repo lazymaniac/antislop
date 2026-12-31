@@ -27,7 +27,7 @@ use crate::lean::tui::theme::Theme;
 use coverage::draw_coverage;
 use findings::draw_findings;
 use fix::draw_fix;
-use footer::draw_footer;
+use footer::{Pressed, draw_footer};
 use header::{draw_header, top_row};
 use ratatui::layout::Margin;
 pub(super) use rows::count;
@@ -98,7 +98,7 @@ pub(super) fn draw_review(
     let rest = draw_hint(frame, middle, reasons, theme);
     draw_content(frame, rest, screen, theme, around.keys);
     let screen = (&*screen, &mut app.scenery);
-    draw_bottom(frame, bottom, screen, theme, around);
+    app.chrome_keys = draw_bottom(frame, bottom, screen, theme, around);
     selectable(app, rest);
     true
 }
@@ -118,12 +118,15 @@ fn draw_bottom(
     screen: (&ReviewScreen, &mut Scenery),
     theme: &Theme,
     around: Around<'_>,
-) {
+) -> Vec<Pressed> {
     match around.head {
-        Some(head) => paint_head_line(frame, row, head, theme),
+        Some(head) => {
+            paint_head_line(frame, row, head, theme);
+            Vec::new()
+        }
         None => {
             let row = clear_of_mode_badge(row, frame.area());
-            draw_footer(frame, row, screen, theme, around);
+            draw_footer(frame, row, screen, theme, around)
         }
     }
 }

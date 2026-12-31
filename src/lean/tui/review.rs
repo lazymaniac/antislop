@@ -11,6 +11,7 @@ mod reply;
 mod scope;
 mod start;
 mod suggest;
+mod tap;
 #[cfg(test)]
 mod tests;
 
@@ -102,6 +103,10 @@ pub enum Hit {
     Tab(Tab),
     /// The button of the Fix tab.
     CreateFix,
+    /// A line of the shown tab's list.
+    Line(usize),
+    /// The checkbox of such a line, or of its finding shown in full.
+    Mark(usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -121,6 +126,8 @@ pub struct ReviewScreen {
     pub hint: Option<String>,
     /// Where the last frame drew what a click can reach.
     pub hits: Vec<(Rect, Hit)>,
+    /// Where the button went down on a line, which acts when it goes up there.
+    pressed: Option<Position>,
     pub findings: Findings,
     pub coverage: Coverage,
     pub fix: FixTab,
@@ -249,6 +256,8 @@ impl ReviewScreen {
         let more = match result {
             Ok(page) => {
                 let more = page.more;
+                // Another finding may be under the pointer now.
+                self.pressed.take_if(|_| !page.findings.is_empty());
                 self.findings.merge(page);
                 self.release_started_fix();
                 more

@@ -83,6 +83,9 @@ impl App {
         if let Some(picker) = &mut self.picker {
             picker.invalidate_drawn();
         }
+        if let Some(review) = &mut self.review {
+            review.hits.clear();
+        }
         self.direction_actions = None;
         self.direction_area = Rect::default();
         self.direction_input_area = Rect::default();

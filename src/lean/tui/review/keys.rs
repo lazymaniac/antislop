@@ -428,6 +428,8 @@ impl ReviewScreen {
             Hit::Choose { field, back } => self.edit(|form| form.choose(field, back)),
             Hit::Start => return self.confirm(),
             Hit::CreateFix => return self.click_fix(),
+            Hit::Line(at) => return self.tap_line(at),
+            Hit::Mark(at) => return self.tap_mark(at),
         }
         Act::None
     }

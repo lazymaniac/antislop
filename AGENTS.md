@@ -840,12 +840,12 @@ src
      empty +empty_text
      findings +draw_{notice,search}
      fix
-      row +finding_row,text_under
+      row +mark_width,text_under
       text +texts
      fix.rs +draw_fix
      footer +draw_footer
      header +draw_header,top_row
-     list +draw,in_view
+     list +draw,drawn
      menu +draw,draw_entries
      preview +preview_rows
      row +{line,path}_spans
@@ -909,6 +909,7 @@ src
     scope ScopeForm(C)
     start
     suggest Suggest(C)
+    tap
    review.rs ReviewScreen(C)
    sanitize +sanitize
    selection TextSelection(C)
@@ -980,6 +981,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 394,325 LOC · input 3,640,127 · output 5,981 tokens · state a965e00ac4d1 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 394,907 LOC · input 3,645,244 · output 5,982 tokens · state b48d6a11f1ec · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

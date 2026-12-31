@@ -70,6 +70,14 @@ impl ReviewScreen {
         }
     }
 
+    pub(in crate::lean::tui::review) fn tap_coverage(&mut self, at: usize) {
+        let again = self.coverage.at == at;
+        self.coverage.place(at);
+        if again || matches!(self.coverage.current(), Some(Line::Group(_))) {
+            self.coverage_enter();
+        }
+    }
+
     fn failed_check(&self, line: Line) -> Option<String> {
         let (Held::Review(review), Line::Row(group, row)) = (&self.held, line) else {
             return None;

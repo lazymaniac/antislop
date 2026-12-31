@@ -107,6 +107,19 @@ fn mark_cell(findings: &Findings, finding: &Finding, narrow: bool) -> &'static s
     }
 }
 
+/// The first column and the width of a line's checkbox with the free columns
+/// beside it, which a finger needs. The cursor's column is the first of all.
+pub(super) fn mark_columns(findings: &Findings, line: Line, width: u16) -> Option<(u16, u16)> {
+    match line {
+        Line::Group(at) => (findings.index.groups[at].markable > 0).then_some((3, 4)),
+        Line::Finding(row) => {
+            let narrow = usize::from(width) < NARROW;
+            let markable = findings.listing.rows[row].markable();
+            markable.then_some((0, if narrow { 4 } else { 8 }))
+        }
+    }
+}
+
 fn finding_spans(findings: &Findings, finding: &Finding, width: usize, theme: &Theme) -> Spans {
     let narrow = width + 1 < NARROW;
     let mark = mark_cell(findings, finding, narrow);
