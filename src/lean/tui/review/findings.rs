@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What the cursor stays on while lines come and go.
 #[derive(Debug, Clone, PartialEq)]
-enum Key {
+pub(super) enum Key {
     Group(GroupKey),
     Finding(String),
 }
@@ -192,6 +192,14 @@ impl Findings {
         }
     }
 
+    /// What the line `at` is about.
+    pub(super) fn key_at(&self, at: usize) -> Option<Key> {
+        Some(match self.index.lines.get(at)? {
+            Line::Group(group) => Key::Group(self.index.groups[*group].key.clone()),
+            Line::Finding(row) => Key::Finding(self.listing.rows[*row].id.clone()),
+        })
+    }
+
     /// The line of `key`; of its group when the group is folded.
     fn line_of(&self, key: &Key) -> Option<usize> {
         let lines = &self.index.lines;
@@ -215,10 +223,8 @@ impl Findings {
     /// what the cursor was on.
     fn place(&mut self, at: usize) {
         self.at = at.min(self.index.lines.len().saturating_sub(1));
-        let key = match self.index.lines.get(self.at) {
-            Some(Line::Group(group)) => Key::Group(self.index.groups[*group].key.clone()),
-            Some(Line::Finding(row)) => Key::Finding(self.listing.rows[*row].id.clone()),
-            None => return,
+        let Some(key) = self.key_at(self.at) else {
+            return;
         };
         if matches!(key, Key::Group(_)) {
             self.detail.close();

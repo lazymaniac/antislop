@@ -30,6 +30,7 @@ pub use reply::{
 };
 pub use scope::{CHOICES, Field, Kind, ScopeForm};
 pub use suggest::Listed;
+use tap::Pressed;
 
 use ratatui::layout::{Position, Rect};
 use std::time::Instant;
@@ -126,8 +127,8 @@ pub struct ReviewScreen {
     pub hint: Option<String>,
     /// Where the last frame drew what a click can reach.
     pub hits: Vec<(Rect, Hit)>,
-    /// Where the button went down on a line, which acts when it goes up there.
-    pressed: Option<Position>,
+    /// What the button went down on, which acts when it goes up there.
+    pressed: Option<Pressed>,
     pub findings: Findings,
     pub coverage: Coverage,
     pub fix: FixTab,
@@ -256,8 +257,6 @@ impl ReviewScreen {
         let more = match result {
             Ok(page) => {
                 let more = page.more;
-                // Another finding may be under the pointer now.
-                self.pressed.take_if(|_| !page.findings.is_empty());
                 self.findings.merge(page);
                 self.release_started_fix();
                 more

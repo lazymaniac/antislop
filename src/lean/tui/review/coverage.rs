@@ -58,7 +58,7 @@ impl Filter {
 
 /// What the cursor stays on while lines come and go: a group, and the check or
 /// the path of a row in it.
-type Key = (GroupKey, Option<String>);
+pub(super) type Key = (GroupKey, Option<String>);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coverage {
@@ -133,13 +133,18 @@ impl Coverage {
         }
     }
 
+    /// What the line `at` is about.
+    pub(super) fn key_at(&self, at: usize) -> Option<Key> {
+        let line = self.index.lines.get(at)?;
+        Some(self.index.key_of(*line))
+    }
+
     /// Puts the cursor on a line, or on the nearest one.
     fn place(&mut self, at: usize) {
         self.at = at.min(self.index.lines.len().saturating_sub(1));
-        let Some(line) = self.current() else {
+        let Some(key) = self.key_at(self.at) else {
             return;
         };
-        let key = self.index.key_of(line);
         if self.cursor.as_ref() != Some(&key) {
             self.cursor = Some(key);
             self.open = None;
