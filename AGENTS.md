@@ -79,7 +79,8 @@ src
     pin Pin(C)
     private Private(C)
     select +collapse_dots
-    symbol Search(C)
+    suggest Offered(E) +bounded
+    symbol Search(C) +declared
    scope.rs Scope(E) ScopeFile(C)
    security +security_checks,with_security
    size +measure_sizes,size_review
@@ -111,6 +112,7 @@ src
   content.rs Content(C) +valid_png_fixture
   core
    code_review
+    asked
     by_file/listing Wanted(C) +page
     by_file.rs ByFile(C)
     command +ran,run
@@ -360,7 +362,7 @@ src
    read Blobs(C) +blob_texts
    recovery +raw_git,repository_probe
    registry +add_detached
-   review_snapshot +review_snapshot,tree_files
+   review_snapshot +{tree,working}_files
    session_merge
     checkout +local_candidates,tracked
     restore
@@ -751,8 +753,10 @@ src
       shared +canteen,copy
       specialists +qa,sec
      rooms.rs Scene(C) State(E)
+     screen Scenery(C)
      screens +show
      site Site(C)
+     sky Sky(C)
      stage Bubble(C)
      story Tale(C) +pages
      talk/ci +waiting_for
@@ -777,7 +781,7 @@ src
     keyboard
     render
    interview.rs Form(C)
-   keymap +global,plain_char
+   keymap +key_of,plain_char
    layout
     cursor
     lines +{compute_visual,visual_text}_lines
@@ -844,15 +848,20 @@ src
      list +draw,in_view
      menu +draw,draw_entries
      preview +preview_rows
-     row
+     row +{line,path}_spans
      rows Row,Rows(C)
-     scope +rows
-     text +cursor_style,padded
+     scope
+      choose +choice,kinds
+      compact +rows
+      form +rows
+      menu +rows
+     scope.rs +draw
+     text +cut,fit_end
     review.rs +draw_review
     specialized_dashboard
     specialized_dashboard_cards +dashboard_card_lines
     specialized_details
-    specialized_details_layout +detail_areas,draw_scrollbar
+    specialized_details_layout +detail_{areas,block}
     specialized_overview
     specialized_screens
      graph
@@ -860,32 +869,33 @@ src
       inspector.rs +footer,role_window
       summary
      graph.rs
+     portrait +draw_portrait,portrait_height
     specialized_screens.rs +draw_secondary_or_main
     specialized_summary +draw
     transcript
-    transcript_cache TranscriptLayoutEntry(C) +fingerprint
-    transcript_cards +comment_status,tone_style
+    transcript_cache +fingerprint
+    transcript_cards +tone_style
    result_text/agent
    result_text.rs +worker_report
    review
     coverage
-     files Asked,Files(C)
-     index Index,View(C)
+     files Files(C)
+     index View(C)
      keys
      replies
-    coverage.rs Coverage,Filter(C)
+    coverage.rs Coverage(C)
     daemon/start +start
-    daemon.rs +file_checks,stop
+    daemon.rs +file_checks
     findings
      detail Detail(C)
      filter Filter(C)
-     index Grouping(E) Index(C)
+     index Index(C)
      keys +type_filter
      mark
      marks Marks(C)
-     menu Menu(C) +flip
-     rows Finding,Listing(C)
-     titles +check_meta,title_of
+     menu Menu(C)
+     rows Finding(C)
+     titles +title_of
     findings.rs Findings(C)
     fix
      keys
@@ -895,11 +905,12 @@ src
     keys
     movement +travel
     reply/fix
-    reply.rs ReviewInfo,Started(C)
-    scope
+    reply.rs ReviewInfo(C)
+    scope ScopeForm(C)
     start
+    suggest Suggest(C)
    review.rs ReviewScreen(C)
-   sanitize +sanitize,sanitize_line
+   sanitize +sanitize
    selection TextSelection(C)
    shell
    state
@@ -908,31 +919,31 @@ src
     update_details
     update_events
     update_records
-   state.rs App,ResizeAnchors(C)
+   state.rs App(C)
    taskinfo
-    effects +effect_{front,line}
-    project_check +check_activity,terminal_notice
-   taskinfo.rs +doing,worker_status
+    effects +effect_line
+    project_check +check_activity
+   taskinfo.rs +doing
    theme
     ascii
     palette
-    rows CardProps(C) +scrollbar
-    tokens Theme(C) +tone
+    rows CardProps(C)
+    tokens Theme(C)
     wrapping +wrapped_rows
-   theme.rs +rendering_variable,wrap
+   theme.rs +wrap
    theme_modes_tests
-   unblock Unblock(C) +is_blocked
-   update_queue/queue UpdateReceiver(C) +update_channel
+   unblock Unblock(C)
+   update_queue/queue UpdateReceiver(C)
    view
     check_words
     comments
     conversation/progress +progress_line
     conversation.rs
-    goals +first_sentence,scope_goal
+    goals +scope_goal
     header/footer +main_footer_hint
-    model Agent,CommentProgress(C)
+    model Agent(C)
     news
-    presentation +clean_line,truncate
+    presentation +truncate
     projection
      agents +on_agent_final
      approvals +on_approval_resolved
@@ -948,7 +959,7 @@ src
     rounds Story(C)
     session_time
     switch AgentSwitch(C)
-   view.rs TaskRow,View(C)
+   view.rs View(C)
    work_units WorkUnits(C)
    workbench +sidebar
    workbench_summary +project
@@ -969,6 +980,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 390,529 LOC · input 3,606,772 · output 5,986 tokens · state 4affe931c66f · features constants,private · targets AGENTS.md · budget 6000 A9
+· 394,406 LOC · input 3,640,782 · output 5,980 tokens · state 1fa872df3f9b · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->
